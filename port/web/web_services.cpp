@@ -2,7 +2,7 @@
  * Browser platform services bridge (port/pc/pc_services.cpp counterpart).
  * Routes lobby commands (list, create, join, offer, answer, refresh, phase,
  * devices, reload, quickplay, stop, leave) to browser fetch() + WebSocket via
- * JS in app.js, and buffers incoming one-line events for vr_launcher.cpp.
+ * JS in app.js, and buffers incoming one-line events for vr_menus.cpp.
  */
 #include <cstring>
 #include <deque>
@@ -16,6 +16,12 @@ extern "C" {
 void sysLogPrintf(int level, const char *fmt, ...);
 void netVoicePermissionResult(int granted);
 }
+
+/* The PC's friends client (port/pc/pc_friends.cpp), unchanged: friends,
+ * presence, invites, search and the speedrun ghost boards, over the browser's
+ * HTTP (web_http.cpp). Its player is /data/gevr_player.json, in IndexedDB. */
+std::string pcFriendsEvent(void);
+void pcFriendsCommand(const char *cmd);
 
 namespace {
 std::mutex g_lobbyLock;
@@ -55,7 +61,7 @@ std::string pcServiceString(const char *method)
     }
     if (!strcmp(method, "modsStatus")) return "idle|";
     if (!strcmp(method, "reportStatus")) return "idle";
-    if (!strcmp(method, "friendsEvent")) return std::string();
+    if (!strcmp(method, "friendsEvent")) return pcFriendsEvent();
     return std::string();
 }
 
@@ -71,8 +77,11 @@ void pcServiceCommand(const char *method, const char *arg)
         netVoicePermissionResult(0);
         return;
     }
-    if (!strcmp(method, "updaterCommand") || !strcmp(method, "modsCommand")
-        || !strcmp(method, "friendsCommand") || !strcmp(method, "reportCommand")) {
+    if (!strcmp(method, "friendsCommand")) {
+        pcFriendsCommand(arg ? arg : "");
+        return;
+    }
+    if (!strcmp(method, "updaterCommand") || !strcmp(method, "modsCommand") || !strcmp(method, "reportCommand")) {
         return;
     }
     sysLogPrintf(0, "web services: unhandled %s (%s)", method, arg ? arg : "");

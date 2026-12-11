@@ -63,6 +63,8 @@ extern int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 extern float VrMasterVolume, VrMusicVolume, VrSfxVolume, VrVoiceVolume;
 extern int netVoiceIsMuted(void);
 extern void netVoiceSetMuted(int muted);
+extern int netVoiceMuteOthers(void);
+extern void netVoiceSetMuteOthers(int muted);
 extern const char *netVoiceModeName(int mode);
 extern unsigned short get_mTrack2Vol(void);
 extern void set_mTrack2Vol(unsigned short volume);
@@ -77,11 +79,16 @@ extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenPassthrough;
 extern float VrScreenCurve;
 extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorCleanHud, VrMrDioramaAimLine;
+extern int VrHouseDepth, VrHouseStairs, VrHouseWarned;   /* Your House (docs/house-mixed-reality.md) */
+void gevrHouseRequestRescan(int on);                     /* gevr_house.h */
+int  gevrHouseRescanPending(void);
+int  gevrHouseRescanSupported(void);
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
 extern void gevrNotifyModeChange(const char *label);
 extern int VrScreenShape;   /* vr_settings.cpp: every flat mode's 2D screen, 4:3 or 16:9 */
+extern int VrScreenFit;     /* vr_settings.cpp: a flat window's Fit window */
 extern int VrTouchHaptics, VrGyroAim;   /* vr_settings.cpp: a phone's touch controls */
 extern int VrTriggerFeedback;            /* vr_settings.cpp: a pad's triggers */
 extern int VrAdaptiveTriggers;           /* vr_settings.cpp: a DualSense's trigger feel */
@@ -253,6 +260,20 @@ static const char *blockedAllyHealth(void)
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
 static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
+/* Your House: the safety warning shown again (the next time YOUR HOUSE is turned on), and a
+ * re-scan (Quest's Space Setup, over the game; the rooms are read again after it) */
+static const char *const s_houseWarnNames[] = { "Accepted", "Show again" };
+static int houseWarnPositions(void) { return 2; }
+static int houseWarnGet(void) { return !VrHouseWarned; }
+static void houseWarnSet(int i) { VrHouseWarned = !i; }
+static void houseWarnText(int i, char *b, int n) { snprintf(b, n, "%s", s_houseWarnNames[i ? 1 : 0]); }
+static const char *const s_houseScanNames[] = { "Keep it", "Scan now" };
+static int houseScanPositions(void) { return 2; }
+/* Scan now reads back until the headset takes it (the next frame) */
+static int houseScanGet(void) { return gevrHouseRescanPending(); }
+static void houseScanSet(int i) { gevrHouseRequestRescan(i); }
+static void houseScanText(int i, char *b, int n) { snprintf(b, n, "%s", s_houseScanNames[i ? 1 : 0]); }
+static const char *blockedHouseScan(void) { return gevrHouseRescanSupported() ? NULL : "Not on this headset"; }
 static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
 static int shownMrSpectator(void) { return netIsActive() ? netLocalIsPermanentSpectator() : shownMrDiorama(); }
 static const int s_mrRoofCutVals[] = { 0, 1, 2 };
@@ -613,6 +634,9 @@ static const char *const s_steadyNames[] = { "Off", "Low", "High" };
 static const char *const s_gunSizeNames[] = { "Normal", "Tiny", "Big" };
 static const char *const s_slotSizeNames[] = { "Small", "Normal", "Large" };
 static const int s_touch[] = { 0, 1, 2, 3, 4 };
+static const int s_talkGesture[] = { 0, 1, 2, 3 };
+static const char *const s_talkGestureNames[] = { "Off hand", "Gun hand", "Either hand", "None" };
+extern int VrTalkGesture;
 static const char *const s_touchNames[] = { "Auto", "Quest", "Quest 2", "Plus", "Pro" };
 #ifdef GEVR_PCVR
 /* PC VR: a desktop GPU takes 4x for little, and 8x, the most the eye images take
@@ -871,7 +895,27 @@ static const char *warnFlatMsaa(void)
 }
 static const int s_two[] = { 0, 1 };
 static const char *const s_moveNames[] = { "Smooth", "Teleport" };
-static const char *const s_shapeNames[] = { "4:3", "16:9" };
+static const char *const s_shapeNames[] = { "4:3", "16:9", "Fit window" };
+/*
+ * Screen shape. A flat game's window also offers Fit window (vr_settings.cpp
+ * VrScreenFit): ScreenShape stays 16:9 under it, so a build without it reads
+ * 16:9. A headset has no window, so only 4:3 and 16:9.
+ */
+static int shapePositions(void)
+{
+#ifdef GEVR_FLAT
+    return 3;
+#else
+    return 2;
+#endif
+}
+static int shapeGet(void) { return VrScreenFit && shapePositions() > 2 ? 2 : VrScreenShape == 1; }
+static void shapeSet(int i)
+{
+    VrScreenFit = i == 2 && shapePositions() > 2;
+    VrScreenShape = i >= 1;
+}
+static void shapeText(int i, char *b, int n) { snprintf(b, n, "%s", s_shapeNames[i < 0 ? 0 : i > 2 ? 2 : i]); }
 static const int s_ten[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 static const char *const s_allyGunNames[] = { "PP7", "Silenced PP7", "DD44", "KF7 Soviet", "D5K Deutsche",
                                               "ZMG", "AR33", "RC-P90", "Shotgun", "Automatic shotgun" };
@@ -891,8 +935,9 @@ static const char *blockedHostRule(void) { return netIsActive() && !netIsHost() 
 static int funFlags(void) { return (netIsActive() ? gevrNetConfigGet(CFG_FUN_FLAGS) : VrMpFunFlags) & NET_FUN_MASK; }
 static void funSetFlags(int flags)
 {
-    VrMpFunFlags = flags;
-    if (netIsHost()) gevrNetConfigSet(CFG_FUN_FLAGS, flags);
+    /* the host's setter saves it (Practice's into its Cheats, net_core.c gevrNetConfigSet) */
+    if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FUN_FLAGS, flags);
+    else VrMpFunFlags = flags;
 }
 #define FUN_BIT(name, bit) \
     static int name##Get(void) { return (funFlags() & (bit)) != 0; } \
@@ -925,6 +970,17 @@ static void mpGunText(int i, char *b, int n) { snprintf(b, n, "%s", s_gunSizeNam
 /* Audio: the microphone, the volumes (5% steps), and the voice mode (the host's) */
 static int micGet(void) { return netVoiceIsMuted() != 0; }
 static void micSet(int i) { netVoiceSetMuted(i); }
+static int muteOthersGet(void) { return netVoiceMuteOthers() != 0; }
+static void muteOthersSet(int i) { netVoiceSetMuteOthers(i); }
+/* Talk (GE32's push to talk): open mic, push to talk, toggle (net_voice.c voiceTalkGate) */
+extern int VrVoiceTalk;
+static int talkGet(void) { return VrVoiceTalk < 0 || VrVoiceTalk > 2 ? 0 : VrVoiceTalk; }
+static void talkSet(int i) { VrVoiceTalk = i < 0 || i > 2 ? 0 : i; }
+static void talkText(int i, char *b, int n)
+{
+    static const char *const names[] = { "Open mic", "Push to talk", "Toggle" };
+    snprintf(b, n, "%s", names[i < 0 ? 0 : i > 2 ? 2 : i]);
+}
 static int volumePositions(void) { return 21; }
 static int musicGet(void)
 {
@@ -988,9 +1044,10 @@ static const Row s_rows[] = {
     { .label = "Vignette", .headset = 1, .tooltip = "Darkens the edges of your view while you move or turn.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_COMFORT, .where = GEVR_SET_BOTH, .fvar = &VrComfortVignette,
       .lo = 0, .hi = 1, .step = 0.1f, .scale = 1, .fmt = "%.1f", .zero = "Off", .def = 0 },
-    TOGGLE(GEVR_SEC_COMFORT, "No knockback", VrNoKnockback, "Hits don't push you around."),
-    TOGGLE(GEVR_SEC_COMFORT, "No hitstun", VrNoHitstun, "Hits don't stop you moving."),
-    TOGGLE(GEVR_SEC_COMFORT, "Hit flash", VrDamageFlash, "The screen flashes red when you're hit."),
+    /* #404: these three act only in the headset (bondview2.c g_gevrStereo), so a flat game doesn't show them */
+    TOGGLE_VR(GEVR_SEC_COMFORT, "No knockback", VrNoKnockback, "Hits don't push you around."),
+    TOGGLE_VR(GEVR_SEC_COMFORT, "No hitstun", VrNoHitstun, "Your gun still fires while a hit shows, in solo missions."),
+    TOGGLE_VR(GEVR_SEC_COMFORT, "Hit flash", VrDamageFlash, "The screen flashes white when you're hit."),
     TOGGLE(GEVR_SEC_COMFORT, "Head bob", VrHeadBob, "The view bobs as Bond walks, on a flat screen. The headset never bobs."),
 
     /* Controls */
@@ -1035,6 +1092,9 @@ static const Row s_rows[] = {
 
     /* Gestures */
     TOGGLE(GEVR_SEC_GESTURES, "Watch gesture", VrWatchGesturePause, "Raise your watch to open it."),
+    CHOICE(GEVR_SEC_GESTURES, "Talk gesture", VrTalkGesture, s_talkGesture, s_talkGestureNames,
+           "Voice chat's Talk (Push to talk or Toggle) in a headset: hold that hand at your mouth, as a radio. "
+           "The buttons all have their jobs in play; the keyboard's T works too."),
     TOGGLE(GEVR_SEC_GESTURES, "Body slots WIP", VrBodySlots, "Holsters on your body: reach and grip to draw or put away."),
     { .label = "Slot size", .headset = 1, .tooltip = "How far from a slot your hand still reaches it.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GESTURES, .where = GEVR_SET_BOTH, .ivar = &VrBodySlotSize, .ivalues = s_three,
@@ -1072,7 +1132,7 @@ static const Row s_rows[] = {
                  "hold both grips to move/spin/scale, R-stick = table size, L-stick = ceiling height, L-grip+Y = reset.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
-      .cdefault = 1, .def = NAN },
+      .cdefault = -1, .def = NAN },   /* the built-in: Stereo VR in a headset, the flat screen in a flat game */
     /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
      * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
     { .label = "Diorama scale", .headset = 1,
@@ -1104,11 +1164,33 @@ static const Row s_rows[] = {
       .tooltip = "Hides spectator labels, HUD notices, stats, crosshair and nameplates for clean recording. Toggle live with Y.",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
       .ivar = &VrMrSpectatorCleanHud, .def = 0, .shown = shownMrSpectator },
+    /* Your House (docs/house-mixed-reality.md): Horde's guards in the scanned home */
+    { .label = "House: depth", .headset = 1,
+      .tooltip = "Your House: the headset's view of the room hides guards behind people, pets and things "
+                 "moved since the scan. Costs a little GPU.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER,
+      .ivar = &VrHouseDepth, .def = 1 },
+    { .label = "House: stairs warning", .headset = 1,
+      .tooltip = "Your House: an amber glow along the edge where the real floor drops away ahead of your feet "
+                 "(stairs going down, a landing). Needs a room scan with a mesh (Quest 3).",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER,
+      .ivar = &VrHouseStairs, .def = 1 },
+    { .label = "House: safety warning", .headset = 1,
+      .tooltip = "Your House: Show again shows the safety warning the next time YOUR HOUSE is turned on.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = houseWarnPositions, .cget = houseWarnGet, .cset = houseWarnSet, .ctext = houseWarnText, .cdefault = 1 },
+    { .label = "House: room scan", .headset = 1,
+      .tooltip = "Your House: Scan now opens the headset's Space Setup to scan your rooms again (add a room, "
+                 "moved furniture); the game reads them again when it closes.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = houseScanPositions, .cget = houseScanGet, .cset = houseScanSet, .ctext = houseScanText, .cdefault = -1,
+      .blocked = blockedHouseScan },
     /* Refresh and SpaceWarp: the launcher's with the other graphics rows (Comfort & display >
      * Graphics), General having run out of room */
     { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN,
-      .cpositions = refreshPositions, .cget = refreshGet, .cset = refreshSet, .ctext = refreshText, .cdefault = 0, .headset = 1 },
+      .cpositions = refreshPositions, .cget = refreshGet, .cset = refreshSet, .ctext = refreshText, .headset = 1,
+      .cdefault = -1 },   /* the built-in: Auto on a Quest, 90 Hz on PC VR (vr_settings_defaults.c) */
     { .label = "SpaceWarp", .headset = 1, .tooltip = "Draws half the frames and has the headset make the rest. "
                                        "On by default with Bean at 120 Hz.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN, .blocked = blockedSpaceWarp,
@@ -1165,9 +1247,12 @@ static const Row s_rows[] = {
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
       .def = NAN, .cpositions = fullscreenPositions, .cget = fullscreenGet, .cset = fullscreenSet, .ctext = fullscreenText,
       .cdefault = 0 },
-    { .label = "Screen shape", .tooltip = "The flat game's shape: 4:3 as the N64 drew it, or 16:9 with a wider view and the HUD at the edges.",
+    { .label = "Screen shape", .tooltip = "The flat game's shape: 4:3 as the N64 drew it, or 16:9 with a wider view and the HUD at the edges. "
+                                          "Fit window (not in a headset): a window wider than 16:9, an ultrawide monitor or a phone held sideways, "
+                                          "is filled edge to edge, up to 21:9.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
-      .ivar = &VrScreenShape, .ivalues = s_two, .names = s_shapeNames, .count = 2, .def = NAN },
+      .def = NAN, .cpositions = shapePositions, .cget = shapeGet, .cset = shapeSet, .ctext = shapeText,
+      .cdefault = -1 },   /* the built-in: 16:9 on a flat screen, 4:3 in a headset (vr_settings.cpp) */
     { .label = "Anti-aliasing", .flatgame = 1,
       .tooltip = "Smooths jagged edges. Changes right away; higher costs GPU time.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
@@ -1270,7 +1355,7 @@ static const Row s_rows[] = {
                                          "The launcher's Mods page picks the pack.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .def = NAN, .shown = texpackShown,
       .cpositions = texpackPositions, .cget = texpackGet, .cset = texpackSet, .ctext = texpackText, .cdefault = 1 },
-    /* the launcher's Mods tab draws these with their packs (vr_launcher.cpp gevrModsPage) */
+    /* the launcher's Mods tab draws these with their packs (vr_menus.cpp gevrModsPage) */
     { .label = "GoldenEye X", .tooltip = "GoldenEye X's guns, hands and reloads.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .ivar = &VrGexGuns, .def = NAN, .blocked = blockedGex },
     { .label = "Gun size", .headset = 1, .tooltip = "Tiny or big guns, as the cheat.", .kind = GEVR_SET_CHOICE,
@@ -1306,6 +1391,15 @@ static const Row s_rows[] = {
     { .label = "Mute mic", .tooltip = "Mute your microphone; you still hear the others.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
       .cpositions = twoPositions, .cget = micGet, .cset = micSet, .ctext = onOffText, .cdefault = -1 },
+    { .label = "Mute everyone", .tooltip = "Silence every other player's voice on this machine; they still hear you. "
+                                           "The match's pause panel has it beside the players too.", .kind = GEVR_SET_TOGGLE,
+      .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = twoPositions, .cget = muteOthersGet, .cset = muteOthersSet, .ctext = onOffText, .cdefault = 0 },
+    { .label = "Talk", .tooltip = "Open mic: your mic sends whenever it hears you. Push to talk: only while you hold Talk: "
+                                  "T, a pad's left stick click (rebind both in Controls), the touch screen's TALK, or in a "
+                                  "headset your off hand at your mouth (Gestures). Toggle: press Talk to start, again to stop.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER,
+      .def = NAN, .cpositions = threePositions, .cget = talkGet, .cset = talkSet, .ctext = talkText, .cdefault = 0 },
     /* Music and Sound effects here are also what the match's pause panel
      * shows (gevr_pause_widgets.h lists this section): players turn them down
      * mid-match. The Play tab has the same two settings for every game. */

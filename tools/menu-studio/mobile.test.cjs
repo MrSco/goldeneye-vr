@@ -15,7 +15,7 @@ async function touchDrag(page, from, to) {
 }
 async function main() {
   await fs.mkdir(OUT,{recursive:true});
-  const browser=await chromium.launch({executablePath:process.env.MENU_STUDIO_CHROMIUM || '/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+  const browser=await chromium.launch({executablePath:process.env.MENU_STUDIO_CHROMIUM || '/usr/bin/chromium',headless:true,args:['--no-sandbox','--mute-audio']});
   try {
     for (const profile of ['iPhone 13','Pixel 7']) {
       const context=await browser.newContext({...devices[profile],defaultBrowserType:undefined,acceptDownloads:true});

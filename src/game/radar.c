@@ -1,5 +1,6 @@
 #ifdef GEVR
 #include "net_game.h"
+#include "gevr_radar_floor.h"
 #include "gevr_watch_status.h"
 #include "../../port/vr/gevr_pause_menu.h"
 #endif
@@ -54,7 +55,7 @@ s32 gevrRadarClearX(void)
     s32 left;
     s32 vidx;
 
-    if (getPlayerCount() == 1 || g_CurrentPlayer == NULL || g_CurrentPlayer->mpmenuon || g_CurrentPlayer->bonddead)
+    if ((getPlayerCount() == 1 && !netHordeActive()) || g_CurrentPlayer == NULL || g_CurrentPlayer->mpmenuon || g_CurrentPlayer->bonddead)
     {
         return -1;
     }
@@ -69,6 +70,101 @@ s32 gevrRadarClearX(void)
         left += (s32) (0xF * gevrRadarSqueeze() + 0.5f);
     }
     return left - (s32) (30 * gevrRadarSqueeze() + 0.5f);   /* the arcs reach about 24 left of the radar's centre */
+}
+#endif
+
+#ifdef GEVR
+#include "net_horde.h"
+#include "system.h"
+/*
+ * Enemies on the radar (owner 2026-12-07): this port brings guards into
+ * multiplayer, and GoldenEye's radar shows a match's opponents as dots, as
+ * Call of Duty's zombies show on its map. Horde's wave guards are drawn as
+ * the radar draws the players - their bearing from the heading, the same
+ * bright range, clamped and dimmed past it - in red, the other players
+ * keeping GoldenEye's yellow, so teammates and enemies read apart.
+ */
+#define GEVR_RADAR_ENEMIES 48
+
+/* the floor caret (gevr_radar_floor.h): a little ^ over the dot for one a floor above, a v
+ * under it for one below, in the dot's colour */
+static Gfx *gevrRadarCaret(Gfx *DL, s32 x, s32 y, s32 rs, s32 colour, s32 step)
+{
+    if (step > 0)
+    {
+        DL = microcode_constructor_related_to_menus(DL, x - 2 * rs, y - 4 * rs, x + 2 * rs, y - 3 * rs, colour | 0xFF);
+        DL = microcode_constructor_related_to_menus(DL, x - rs, y - 5 * rs, x + rs, y - 4 * rs, colour | 0xFF);
+    }
+    else if (step < 0)
+    {
+        DL = microcode_constructor_related_to_menus(DL, x - 2 * rs, y + 3 * rs, x + 2 * rs, y + 4 * rs, colour | 0xFF);
+        DL = microcode_constructor_related_to_menus(DL, x - rs, y + 4 * rs, x + rs, y + 5 * rs, colour | 0xFF);
+    }
+    return DL;
+}
+
+/* this player's feet (gevr_radar_floor.h gevrRadarFeetOf): a player at this machine
+ * stands on its own ground (field_70), another machine's on the ground the sync found
+ * under its eye (gevrNetRemoteGround); one with neither has only its eye */
+static f32 gevrRadarFeet(struct player *pl)
+{
+    extern bool netIsActive(void);
+    extern bool netSlotIsLocalHuman(int slot);
+    extern f32 gevrNetRemoteGround(PropRecord *prop, f32 ground);
+    const f32 none = -3.4028235e38f;
+    const f32 own = !netIsActive() || netSlotIsLocalHuman(getPlayerPointerIndex(pl->prop)) ? pl->field_70 : none;
+    return gevrRadarFeetOf(pl->prop->pos.f[1], pl->eyeheight, gevrNetRemoteGround(pl->prop, own));
+}
+
+/* the log when a dot's caret changes: each height the step could come from, viewer and dot */
+static void gevrRadarNote(s32 dot, s32 step)
+{
+    static s8 s_last[4][8];
+    const s32 me = get_cur_playernum();
+    struct player *a = g_CurrentPlayer, *b = g_playerPointers[dot];
+    if (me < 0 || me >= 4 || dot < 0 || dot >= 8 || s_last[me][dot] == (s8) (step + 2)) return;
+    s_last[me][dot] = (s8) (step + 2);
+    sysLogPrintf(LOG_NOTE, "radar: player %d sees player %d caret %d: feet %.0f (prop %.0f eye %.0f stan %.0f ground %.0f), "
+                 "own feet %.0f (prop %.0f eye %.0f stan %.0f ground %.0f)", me, dot, step,
+                 gevrRadarFeet(b), b->prop->pos.f[1], b->eyeheight, b->stanHeight, b->field_70,
+                 gevrRadarFeet(a), a->prop->pos.f[1], a->eyeheight, a->stanHeight, a->field_70);
+}
+
+static Gfx *gevrRadarEnemies(Gfx *DL, s32 start_left, s32 start_top, s32 radar_scale, f32 sq)
+{
+    f32 xz[GEVR_RADAR_ENEMIES][2], feet[GEVR_RADAR_ENEMIES];
+    s32 n = gevrHordeRadarGuards(xz, feet, GEVR_RADAR_ENEMIES);
+    s32 i;
+    const f32 range = 16 * radar_scale;
+    PropRecord *self = g_CurrentPlayer->prop;
+
+    for (i = 0; i < n && self != NULL; i++)
+    {
+        f32 dx = xz[i][0] - self->pos.f[0];
+        f32 dz = xz[i][1] - self->pos.f[2];
+        f32 angle = ((atan2f(dx, dz) * 180.0f) / M_PI_F) + g_CurrentPlayer->vv_theta + 180.0f;
+        f32 dist = sqrtf(dx * dx + dz * dz) * (range / NET_RADAR_BRIGHT_RANGE);
+        s32 colour = 0xFF0000A0;
+        s32 x, y;
+
+        if (dist >= range)
+        {
+            dist = range;
+            colour = 0xFF000060;
+        }
+        x = (s32) (sinf(angle * 0.017453292f) * dist * sq) + start_left;
+#if defined(VERSION_EU)
+        y = (s32) (cosf(angle * 0.017453292f) * dist * 1.2f) + start_top;
+#else
+        y = (s32) (cosf(angle * 0.017453292f) * dist) + start_top;
+#endif
+        DL = microcode_constructor_related_to_menus(DL, x - 2 * radar_scale, y - 2 * radar_scale,
+                                                    x + 2 * radar_scale, y + 2 * radar_scale, 0x40);
+        DL = microcode_constructor_related_to_menus(DL, x - radar_scale, y - radar_scale,
+                                                    x + radar_scale, y + radar_scale, colour);
+        DL = gevrRadarCaret(DL, x, y, radar_scale, colour, gevrRadarFloorStep(feet[i], gevrRadarFeet(g_CurrentPlayer)));
+    }
+    return DL;
 }
 #endif
 
@@ -113,7 +209,12 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     cur_playernum = get_cur_playernum();
     player_count = getPlayerCount();
     
+#ifdef GEVR
+    /* Horde's guards are its opponents: the radar shows them alone too (gevrRadarEnemies) */
+    if (player_count == 1 && !netHordeActive())
+#else
     if (player_count == 1)
+#endif
     {
         return DL;
     }
@@ -356,11 +457,19 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
                 DL = microcode_constructor_related_to_menus(DL, loop_start_left - radar_scale,
                     loop_start_top - radar_scale, loop_start_left + radar_scale,
                     loop_start_top + radar_scale, dl_color_2);
+#ifdef GEVR
+                {
+                    const s32 step = gevrRadarFloorStep(gevrRadarFeet(g_playerPointers[i]), gevrRadarFeet(g_CurrentPlayer));
+                    gevrRadarNote(i, step);
+                    DL = gevrRadarCaret(DL, loop_start_left, loop_start_top, radar_scale, dl_color_2, step);
+                }
+#endif
             }
         }
     }
 
 #ifdef GEVR
+    DL = gevrRadarEnemies(DL, start_left, start_top, radar_scale, sq);
     if (netIsActive()) {
         extern Gfx *gevrRenderRadarGauges(Gfx *, s32, s32, s32);
         DL = gevrRenderRadarGauges(DL, start_left, start_top, 16 * radar_scale);
@@ -382,12 +491,24 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
 void gevrPauseLocalRadar(GevrPauseRadarView *radar)
 {
     extern int netGetLocalSlot(void);
+    radar->visible=radar->count=0;
+    if(!netIsActive())return;
+    gevrPlayerRadar(netGetLocalSlot(),1,radar);
+}
+
+/* The same view for any player: online, the session's filters (occupied and
+ * active slots, the followed player hidden); offline (GoldenEye's own split
+ * screen) every other player in the match. The Apple Watch's radar in an
+ * offline split screen is player 1's (gevr_companion_game.c; owner
+ * 2026-12-07: the watch had none there, the game's views each have theirs). */
+void gevrPlayerRadar(int slot,int online,GevrPauseRadarView *radar)
+{
     extern bool netSlotOccupied(int slot);
     extern bool netIsRemotePlayerActive(int slot);
     extern int gevrNetOwnsSlot(int slot);
-    int slot=netGetLocalSlot();
+    extern int gevrSlotInRound(int slot);
     radar->visible=radar->count=0;
-    if(!netIsActive() || slot<0 || slot>=MAX_PLAYER_COUNT ||
+    if(slot<0 || slot>=MAX_PLAYER_COUNT ||
         !g_playerPointers[slot] || !g_playerPointers[slot]->prop ||
         g_playerPointers[slot]->bonddead || cheatIsActive(CHEAT_NO_RADAR_MP))return;
     struct player *local=g_playerPointers[slot];
@@ -396,7 +517,8 @@ void gevrPauseLocalRadar(GevrPauseRadarView *radar)
         scenario==SCENARIO_2v1 || scenario==SCENARIO_TLD || scenario==SCENARIO_MWTGG;
     radar->visible=1;
     GevrPauseRadarBlip *center=&radar->blips[radar->count++];
-    center->x=center->y=0;
+    const f32 mine=gevrRadarFeet(local);
+    center->x=center->y=0;center->floor=0;
     center->r=center->g=center->b=255;center->a=160;
     if(teams) {
         int token=g_playerPlayerData[slot].have_token_or_goldengun;
@@ -404,8 +526,10 @@ void gevrPauseLocalRadar(GevrPauseRadarView *radar)
     }
     for(int i=0;i<getPlayerCount() && i<MAX_PLAYER_COUNT;i++) {
         struct player *other=g_playerPointers[i];
-        if(i==slot || i==netSpectatorTarget() || !netSlotOccupied(i) ||
-            (!netIsRemotePlayerActive(i) && !gevrNetOwnsSlot(i)) || !other || !other->prop || other->bonddead)continue;
+        if(i==slot || !other || !other->prop || other->bonddead)continue;
+        if(online && (i==netSpectatorTarget() || !netSlotOccupied(i) ||
+            (!netIsRemotePlayerActive(i) && !gevrNetOwnsSlot(i))))continue;
+        if(!online && !gevrSlotInRound(i))continue;   /* a couch match loads four: its empty seats */
         f32 dx=other->prop->pos.f[0]-local->prop->pos.f[0];
         f32 dz=other->prop->pos.f[2]-local->prop->pos.f[2];
         f32 angle=(((atan2f(dx,dz)*180.f)/M_PI_F)+local->vv_theta+180.f)*0.017453292f;
@@ -414,10 +538,28 @@ void gevrPauseLocalRadar(GevrPauseRadarView *radar)
         GevrPauseRadarBlip *blip=&radar->blips[radar->count++];
         blip->x=sinf(angle)*distance;blip->y=cosf(angle)*distance;
         blip->r=255;blip->g=255;blip->b=0;blip->a=far?96:160;
+        blip->floor=(signed char)gevrRadarFloorStep(gevrRadarFeet(other),mine);
         if(teams) {
             int token=g_playerPlayerData[i].have_token_or_goldengun;
             blip->r=token?40:255;blip->g=token?40:0;blip->b=token?255:0;
             blip->a=token?(far?176:255):(far?96:160);
+        }
+    }
+    {
+        /* Horde's guards, red as on the gameplay radar (gevrRadarEnemies) */
+        f32 xz[GEVR_RADAR_ENEMIES][2], feet[GEVR_RADAR_ENEMIES];
+        int room=(int)(sizeof(radar->blips)/sizeof(radar->blips[0]))-radar->count;
+        int n=gevrHordeRadarGuards(xz, feet, room<GEVR_RADAR_ENEMIES?room:GEVR_RADAR_ENEMIES);
+        for(int k=0;k<n;k++) {
+            f32 dx=xz[k][0]-local->prop->pos.f[0];
+            f32 dz=xz[k][1]-local->prop->pos.f[2];
+            f32 angle=(((atan2f(dx,dz)*180.f)/M_PI_F)+local->vv_theta+180.f)*0.017453292f;
+            f32 distance=sqrtf(dx*dx+dz*dz)/NET_RADAR_BRIGHT_RANGE;
+            int far=distance>=1.f;if(far)distance=1.f;
+            GevrPauseRadarBlip *blip=&radar->blips[radar->count++];
+            blip->x=sinf(angle)*distance;blip->y=cosf(angle)*distance;
+            blip->r=255;blip->g=0;blip->b=0;blip->a=far?96:160;
+            blip->floor=(signed char)gevrRadarFloorStep(feet[k],mine);
         }
     }
 }

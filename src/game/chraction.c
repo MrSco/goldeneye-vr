@@ -6276,6 +6276,38 @@ s32 chrlvSetSubroty(ChrRecord *self, s32 arg1, f32 arg2, f32 arg3, f32 arg4)
 
 
 
+#ifdef GEVR
+/*
+ * #410 ("the enemies make a strange 'no' gesture", online co-op): the torso
+ * aim below refines its twist from where the rifle was last placed, which the
+ * game read from the gun's last drawn matrices with last frame's camera
+ * (currentPlayerGetMatrix10EC): on the N64 the player who drew the guard was
+ * always the one he aimed at. Here the last view to place a guard is often
+ * another: online every other player's copy gets a view pass after the
+ * host's (lv.c gevrViewPass) that places him again in its own camera's space
+ * and leaves the matrices undrawn (floats, not the draw's fixed point); a
+ * split screen's later views place him for their cameras; and the co-op host
+ * runs his AI as the player he acts on (chr.c set_cur_player), whose camera
+ * the getter then returns. A guard firing at the guest read the guest
+ * pass's floats as fixed point: his rifle thousands of kilometres off, a
+ * point that jumped every frame, and his torso swung from one aim limit to
+ * the other (80 degrees) and back several times a second. The rifle's world
+ * point is the same from
+ * every view: each view works it out as it places the gun, with its own
+ * camera (gevrChrNoteGunAim, the fire path's sub_GAME_7F02D630), and the aim
+ * reads it here, for the gun the guard holds now.
+ */
+static s32 gevrChrGunAim(ChrRecord *chr, GUNHAND hand, PropRecord *gun, coord3d *pos)
+{
+    if (gun == NULL || chr->gevraimgun[hand] != gun)
+    {
+        return FALSE;
+    }
+    *pos = chr->gevraimgunpos[hand];
+    return TRUE;
+}
+#endif
+
 /**
  * @param self:
  * @param arg1:
@@ -6463,6 +6495,12 @@ s32 chrlvUpdateAimendsideback(ChrRecord *self, struct weapon_firing_animation_ta
                 weapon_prop_model = obj->model;
                 intersect_flag = 0;
 
+#ifdef GEVR
+                if (gevrChrGunAim(self, arg3 ? GUNRIGHT : GUNLEFT, weapon_prop, &sp104))
+                {
+                    intersect_flag = 1;
+                }
+#else
                 if (weapon_prop_model->obj->Switches[0])
                 {
                     temp_a0 = modelFindNodeMtx(weapon_prop_model, weapon_prop_model->obj->Switches[0], 0);
@@ -6494,6 +6532,7 @@ s32 chrlvUpdateAimendsideback(ChrRecord *self, struct weapon_firing_animation_ta
 
                     intersect_flag = 1;
                 }
+#endif
 
                 if (intersect_flag != 0)
                 {
@@ -7042,6 +7081,17 @@ s32 sub_GAME_7F02D630(ChrRecord *self, GUNHAND hand, coord3d *arg2)
 
     return ret;
 }
+
+#ifdef GEVR
+/* chr.c chrTick, as a view places his guns: where each aims from, in the world, with
+ * the camera that placed it (the aim's rifle point, gevrChrGunAim above, #410) */
+void gevrChrNoteGunAim(ChrRecord *chr, GUNHAND hand)
+{
+    PropRecord *gun = chrGetEquippedWeaponProp(chr, hand);
+
+    chr->gevraimgun[hand] = (gun != NULL && sub_GAME_7F02D630(chr, hand, &chr->gevraimgunpos[hand])) ? gun : NULL;
+}
+#endif
 
 
 

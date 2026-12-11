@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cassert>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 
 #include <map>
@@ -34,6 +36,7 @@
 
 #include "gfx_pc.h"
 #include "gevr_frame_timing.h"
+#include "gevr_screen_fit.h"
 #include "gfx_cc.h"
 #include "gfx_window_manager_api.h"
 #include "gfx_rendering_api.h"
@@ -43,7 +46,10 @@
 #include "glad/glad.h"
 
 #include <atomic>
+#include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
+extern "C" void gfx_opengl_set_portal(int mode);   // a house breach's slice kept to its hole
+extern "C" int gfx_opengl_env_depth_running(void);   // gfx_opengl.cpp: the house's room depth is on
 #include <menuimage.h>
 
 #include "../vr/vr_log.h"
@@ -93,6 +99,7 @@ static uint8_t s_beanNodePrimA;   // prim alpha before a cut-out batch zeroed it
 static float s_beanRoomFogLine[2];
 static unsigned s_beanPaintUploads, s_beanPaintHits;
 extern "C" int gevrStatsPicture(const void *addr, const uint8_t **rgba, int *w, int *h);   // bondview2.c
+extern "C" int gevrPhotoPicture(const void *addr, const uint8_t **rgba, int *w, int *h, uint32_t *version);   // gevr_photo.c
 #include "gevr_bean.h"
 #include "gevr_modblood.h"
 #include "gevr_modassets.h"   /* a mod's textures (assets/textures) */
@@ -219,6 +226,7 @@ void gfx_mod_optic_scope_record(const float* projection, bool invert_y);
 #include "gevr_modoptic.h"
 void gfx_mod_optic_surface(const GevrOpticSurface* surface, const float projection[16], bool invert_y);   // gfx_opengl.cpp (issue #40)
 void gfx_vr_scope_only(int hand);                   // GUNRIGHT 0 / GUNLEFT 1, -1 ends
+void gfx_vr_scope_skip(bool on);                    // the eyes' draws alone, not the scopes'
 void gfx_vr_scope_render(void);
 void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* presentation);
 void gfx_vr_eye_hand(int ctrl);
@@ -521,6 +529,81 @@ static struct RDP {
     int16_t subpixel_ofs_x;
     int16_t subpixel_ofs_y;
 } rdp;
+
+#ifdef GEVR
+/*
+ * The Apple Watch's 3D items (docs/apple-watch.md, gevr_companion_game.c
+ * gevrCompanionModelDraw): a model drawn between the tags 0x5743SSII (begin:
+ * serial SS, item II) and 0x57440000 (end) is recorded, not drawn - its
+ * triangles as the RSP leaves them (positions in the capture's own view
+ * space, the shade colour with the game's lighting in it, the UVs normalised
+ * as gfx_sp_tri1 does) and each texture decoded natively. The RSP and RDP
+ * state is put back at the end, so the frame goes on as if the model were
+ * never there. A replay of the same serial (an interpolated frame) records
+ * nothing again but still draws nothing.
+ */
+struct GevrCapTex { uint32_t hash; uint16_t w, h; uint8_t flags; std::vector<uint8_t> rgba; };
+struct GevrCapVert { float x, y, z, u, v; uint8_t c[4]; int16_t tex; uint8_t ch; };
+static bool s_gevrCapture;          // between the tags: nothing is drawn
+static bool s_gevrCapRecord;        // ... and this serial is new: record it
+static bool s_gevrCapDecode;        // a capture's texture decode: uploads come here instead
+static int s_gevrCapSerial = -1, s_gevrCapItem;
+static bool s_gevrCapIcon;          // an ammo icon's, a picture's, a portrait's or a font's capture: its textured rectangles
+static int s_gevrCapKind;           // the ask's kind (gevr_companion.h GEVR_COMP_ASK_*): the begin tag's
+static uint8_t s_gevrCapChar;       // a font's capture: the glyph drawn next (tag 0x5748)
+static bool s_gevrCapWait;          // ... whose pack picture is still decoding: nothing sent, the watch asks again
+static int s_gevrCapTexNow = -1;    // the texture the decode just gave
+static uint8_t s_gevrCapTexFlags;
+static std::vector<GevrCapTex> s_gevrCapTex;
+static std::vector<GevrCapVert> s_gevrCapVerts;
+static struct RSP s_gevrCapRsp;
+static struct RDP s_gevrCapRdp;
+static float s_gevrCapDecalZ;      // gfx_decal_proj_z: the model's own P may set it
+#define GEVR_CAP_MAX_VERTS (3 * 6000)
+#define GEVR_CAP_MAX_TEXTURES 32
+#define GEVR_CAP_TEX_SIDE 64        // bigger pictures are shrunk to this on their longer side
+
+static void gevr_capture_texture(const uint8_t *rgba, uint32_t w, uint32_t h) {
+    s_gevrCapTexNow = -1;
+    if (rgba == nullptr || w == 0 || h == 0) return;
+    // a picture's or a font's keeps more (up to the format's 255); the box under each texel averaged
+    // (a portrait's four parts to 128: the HD pack's would not fit GEVR_COMP_MODEL_MAX)
+    const uint32_t side = s_gevrCapKind == 3 ? 128u : s_gevrCapIcon ? 255u : (uint32_t)GEVR_CAP_TEX_SIDE;
+    uint32_t step = 1;
+    while (w / step > side || h / step > side) step++;
+    const uint32_t ow = std::max(1u, w / step), oh = std::max(1u, h / step);
+    std::vector<uint8_t> px((size_t)ow * oh * 4);
+    for (uint32_t y = 0; y < oh; y++)
+        for (uint32_t x = 0; x < ow; x++) {
+            if (!s_gevrCapIcon || step == 1) {
+                memcpy(&px[((size_t)y * ow + x) * 4], rgba + ((size_t)(y * step) * w + x * step) * 4, 4);
+                continue;
+            }
+            uint32_t sum[4] = { 0, 0, 0, 0 };
+            for (uint32_t by = 0; by < step; by++)
+                for (uint32_t bx = 0; bx < step; bx++) {
+                    const uint8_t *p = rgba + ((size_t)(y * step + by) * w + x * step + bx) * 4;
+                    for (int k = 0; k < 4; k++) sum[k] += p[k];
+                }
+            for (int k = 0; k < 4; k++) px[((size_t)y * ow + x) * 4 + k] = (uint8_t)(sum[k] / (step * step));
+        }
+    uint32_t hash = 2166136261u ^ (ow << 16) ^ oh ^ ((uint32_t)s_gevrCapTexFlags << 24);
+    for (uint8_t b : px) hash = (hash ^ b) * 16777619u;
+    for (size_t i = 0; i < s_gevrCapTex.size(); i++) {
+        if (s_gevrCapTex[i].hash == hash) { s_gevrCapTexNow = (int)i; return; }
+    }
+    if (s_gevrCapTex.size() >= (s_gevrCapKind == 2 ? 128u : (size_t)GEVR_CAP_MAX_TEXTURES)) return;   // a font: a glyph each
+    s_gevrCapTex.push_back({ hash, (uint16_t)ow, (uint16_t)oh, s_gevrCapTexFlags, std::move(px) });
+    s_gevrCapTexNow = (int)s_gevrCapTex.size() - 1;
+}
+#define GEVR_UPLOAD(px, w, h) do { if (s_gevrCapDecode) gevr_capture_texture((px), (w), (h)); \
+                                   else gfx_rapi->upload_texture((px), (w), (h)); } while (0)
+#define GEVR_UPLOAD_HD(px, w, h) do { if (s_gevrCapDecode) gevr_capture_texture((px), (w), (h)); \
+                                      else gfx_rapi->upload_texture_hd((px), (w), (h)); } while (0)
+#else
+#define GEVR_UPLOAD(px, w, h) gfx_rapi->upload_texture((px), (w), (h))
+#define GEVR_UPLOAD_HD(px, w, h) gfx_rapi->upload_texture_hd((px), (w), (h))
+#endif
 
 static struct RenderingState {
     uint16_t depth_mode;   /* gfx_sp_tri1: with zmode >> 6, its pull level too */
@@ -1019,7 +1102,50 @@ void gfx_texture_cache_clear() {
 	extTexFree();
 }
 
+/*
+ * reports #56: the game's per-frame memory - dyn.c's two aux buffers, each
+ * started over every other frame - holds a picture for a frame or two: the
+ * death blood mask (blood_animation.c) takes a fresh buffer at every step of
+ * its run. The cache keeps an upload for each address a picture was read
+ * from, and nothing dropped the ones left behind: about 120 a death, never
+ * drawn again. With an HD pack matching the mask each was an HD upload, and a
+ * Quest 2's graphics memory ran out in ten minutes of a bots match (the
+ * game's own memory flat, then the watchdog's 8 s stall). A buffer that starts
+ * over drops what was read from it - only when something was, so most frames
+ * cost two compares at a miss and none at a hit.
+ */
+struct GfxFrameMemory {
+    const uint8_t *lo = nullptr, *hi = nullptr;
+    bool read = false;
+};
+static GfxFrameMemory s_tcFrameMemory[2];
+
+/* a miss read its picture from a buffer: drop it when that buffer starts over */
+static void gfx_frame_memory_note(GfxFrameMemory *slots, int count, const uint8_t *at) {
+    for (int i = 0; i < count; i++) {
+        if (at >= slots[i].lo && at < slots[i].hi) {
+            slots[i].read = true;
+        }
+    }
+}
+
+/* the buffer in `slot` starts over at [lo, hi): true with the range to drop
+ * (its last one: a new stage's buffers may lie elsewhere) when a picture was read from it */
+static bool gfx_frame_memory_reuse(GfxFrameMemory &slot, const uint8_t *lo, const uint8_t *hi,
+                                   const uint8_t **dropLo, const uint8_t **dropHi) {
+    const bool drop = slot.read;
+    *dropLo = slot.lo;
+    *dropHi = slot.hi;
+    slot.lo = lo;
+    slot.hi = hi;
+    slot.read = false;
+    return drop;
+}
+
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
+#ifdef GEVR
+    if (s_gevrCapDecode) return false;   // a capture's decode: the pixels, the cache untouched
+#endif
     GevrProfileSection profile(GEVR_TIME_TEX_LOOKUP);
     TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
     TextureCacheNode** n = &rendering_state.textures[i];
@@ -1055,6 +1181,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     }
 #ifdef GEVR
     s_gevrTcMisses++;
+    gfx_frame_memory_note(s_tcFrameMemory, 2, key.texture_addr);   // reports #56: from per-frame memory?
     gevrFrameTimingCounters(0,0,1,0,0,1);
 #endif
 
@@ -1204,6 +1331,18 @@ void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) {
 #endif
 }
 
+/* dyn.c's aux buffer `index` starts over at [lo, hi) (dynSwapBuffers): the
+ * pictures read from it are gone (reports #56, s_tcFrameMemory above) */
+void gfx_texture_cache_frame_memory(int index, const uint8_t *lo, const uint8_t *hi) {
+    const uint8_t *dropLo, *dropHi;
+    if (index < 0 || index >= 2) {
+        return;
+    }
+    if (gfx_frame_memory_reuse(s_tcFrameMemory[index], lo, hi, &dropLo, &dropHi)) {
+        gfx_texture_cache_delete_range(dropLo, dropHi);
+    }
+}
+
 
 #ifdef GEVR
 /*
@@ -1259,6 +1398,10 @@ static void gevr_upload_native(uint32_t width, uint32_t height) {
                 memcpy(tex_upload_buffer + (size_t)y * width * 4, tex_upload_buffer + (size_t)(ch - 1) * width * 4, (size_t)width * 4);
             }
         }
+    }
+    if (s_gevrCapDecode) {   // the watch's capture: the decoded picture, no upload
+        gevr_capture_texture(tex_upload_buffer, width, height);
+        return;
     }
     if (s_td.pending) {
         s_td.pending = false;
@@ -1768,6 +1911,9 @@ void gevr_tlut_note(uint32_t palofs, uint32_t count, const void *base) {
     memcpy(s_filterPalette + 8 + at, img, n);
 }
 static uint32_t s_tpSkipLoad, s_tpSkipSize;
+/* while a stage's gun warm-up runs (gevrTexpackWarmDl): the gun's buffer, the only memory a lookup may read */
+static const uint8_t *s_tpReadLo, *s_tpReadHi;
+static int s_tpWarmOutside;
 
 extern "C" int g_StageNum;   // src/boss.c
 static std::unordered_set<std::string> s_tdSeen;
@@ -1863,6 +2009,15 @@ static int gevr_texpack_lookup(int tile, const LoadedTexture &lt, uint32_t *hw, 
     if (w <= 0 || h <= 0 || ((w << size) >> 1) < 4 || h > 1024 || w > 1024) {
         ++s_tpSkipSize;
         return -1;
+    }
+    // a warm-up's reads stay in its gun's buffer (gevrTexpackWarmDl); tp_byte reads a word's 4 bytes swizzled
+    if (s_tpReadHi != nullptr) {
+        const uint8_t* first = base + (start & ~(intptr_t)3);
+        const uint8_t* last = base + ((start + (intptr_t)(h - 1) * bpl + ((w << size) >> 1) - 1) | 3);
+        if (bpl < 0 || first < s_tpReadLo || last >= s_tpReadHi) {
+            ++s_tpWarmOutside;
+            return -1;
+        }
     }
 
     s_tpSwap = lt.img_siz == G_IM_SIZ_32b ? 0 : 3;
@@ -1982,6 +2137,32 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
     return false;
 }
 
+/* The watch's ammo icon capture (s_gevrCapIcon): the pack's picture, as the screen shows it, laid
+ * out as gevr_texpack_upload lays it (the checksum's part scaled, the padding repeated), so the
+ * rectangle's coordinates fall where they fall on the screen. Models keep the native picture. */
+static bool gevr_capture_texpack(int tile, const LoadedTexture &lt) {
+    if (!s_tpActive) return false;
+    uint32_t hw, hh, iw, ih;
+    const int id = gevr_texpack_lookup(tile, lt, &hw, &hh);
+    const uint8_t *img = id >= 0 ? gevrtp::image(id, &iw, &ih) : nullptr;
+    if (id < 0 || hw == 0 || hh == 0) return false;   // the pack has none: the native one
+    if (img == nullptr) { s_gevrCapWait = true; return true; }   // not decoded yet (asking starts it): later
+    const uint32_t uw = rdp.texture_tile[tile].width, uh = rdp.texture_tile[tile].height;
+    if (uw == hw && uh == hh) { gevr_capture_texture(img, iw, ih); return true; }
+    if (uw < hw || uh < hh || uw > 4 * hw || uh > 4 * hh) return false;
+    const uint32_t cw = (uint32_t)((uint64_t)uw * iw / hw), ch = (uint32_t)((uint64_t)uh * ih / hh);
+    if (cw == 0 || ch == 0 || cw > 2048 || ch > 2048) return false;
+    std::vector<uint8_t> canvas((size_t)cw * ch * 4);
+    for (uint32_t y = 0; y < ch; ++y) {
+        const uint8_t *src = img + (size_t)std::min(y, ih - 1) * iw * 4;
+        uint8_t *dst = &canvas[(size_t)y * cw * 4];
+        memcpy(dst, src, (size_t)std::min(iw, cw) * 4);
+        for (uint32_t x = iw; x < cw; ++x) memcpy(dst + x * 4, src + (iw - 1) * 4, 4);
+    }
+    gevr_capture_texture(canvas.data(), cw, ch);
+    return true;
+}
+
 extern "C" char g_ActiveExtTexPack[];                  /* port/src/ext_tex.c, the launcher's Mods page */
 extern "C" const char *fsFullPath(const char *relPath);
 
@@ -2006,7 +2187,7 @@ extern "C" int gevrTexpackToggle(void) {
 }
 
 /*
- * The launcher's Start (vr_launcher.cpp), once the pack is chosen: index it
+ * The launcher's Start (vr_menus.cpp), once the pack is chosen: index it
  * while the game boots. Started at the first frame on a low-priority thread,
  * the index was ready only around the file select, and clearing the texture
  * cache then to look everything up again was a visible hitch (user).
@@ -2033,15 +2214,24 @@ extern "C" void gevrTexpackStartEarly(void) {
             char rel[320];
             struct stat st;
             snprintf(rel, sizeof(rel), "$S/texture-packs/%s/GOLDENEYE", pack);
-            if (stat(fsFullPath(rel), &st) == 0 && S_ISDIR(st.st_mode)) {
+            const int got = stat(fsFullPath(rel), &st);
+            if (got == 0 && S_ISDIR(st.st_mode)) {
                 snprintf(rel, sizeof(rel), "$S/texture-packs/%s", pack);
                 normal = fsFullPath(rel);
                 s_tpFillOnly = true;
                 break;
             }
+            /* which one was looked for and why it was not taken: a missing pack is the
+             * usual answer, anything else (a link not followed, access) is a fault */
+            sysLogPrintf(LOG_NOTE, "texpack: no %s to fill Bean's gaps (%s: %s)", pack, fsFullPath(rel),
+                         got == 0 ? "not a folder" : strerror(errno));
         }
     }
     s_tpHasPack = !normal.empty();
+    if (!s_tpHasPack) {
+        sysLogPrintf(LOG_NOTE, "texpack: none at boot (pack \"%s\", campaign %d, retail art %d, Bean %d)",
+                     g_ActiveExtTexPack, VrCampaign, (int)retailArt, gevrBeanIsEnabled());
+    }
     /* the mod campaign's own textures (assets/textures), a layer over all of it */
     const char *mod = gevrModAssetTextureDir();
     /*
@@ -2251,7 +2441,7 @@ static void import_texture(int i, int tile, bool is_rect) {
             /* mipmapped and trilinear like a pack image: Bean's foliage drawn far
              * smaller than its pictures sparkled and stair-stepped in the headset,
              * which no Anti-aliasing setting touched (2026-10-17) */
-            gfx_rapi->upload_texture_hd(beanRgba, (uint32_t)beanW, (uint32_t)beanH);
+            GEVR_UPLOAD_HD(beanRgba, (uint32_t)beanW, (uint32_t)beanH);
             loaded_texture.id_mask = 0;
             return;
         }
@@ -2387,12 +2577,22 @@ static void import_texture(int i, int tile, bool is_rect) {
     {   // the Show stats readout, drawn as one picture (bondview2.c gevrDrawStatsText)
         const uint8_t *picture = nullptr;
         int pictureW = 0, pictureH = 0;
-        if (gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH)) {
+        uint32_t pictureVersion = 0;
+        // or a player's photos, or the FACE page's line-up picture (gevr_photo.c)
+        const bool stats = gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH) != 0;
+        const bool photo = !stats && gevrPhotoPicture(orig_addr, &picture, &pictureW, &pictureH, &pictureVersion);
+        if (stats || photo) {
             TextureCacheKey key = { orig_addr, {}, G_IM_FMT_RGBA, G_IM_SIZ_32b, 0, 0, 0 };
             key.width = (uint32_t)pictureW;
             key.height = (uint32_t)pictureH;
+            // a photo's version is in its key: a changed one is a new upload, whatever draws it
+            // (a head's list, a portrait), its older ones let go
+            key.ext_key = pictureVersion;
+            if (photo && gfx_texture_cache.map.find(key) == gfx_texture_cache.map.end()) {
+                gfx_texture_cache_delete(orig_addr);
+            }
             if (!gfx_texture_cache_lookup(i, key)) {
-                gfx_rapi->upload_texture(picture, (uint32_t)pictureW, (uint32_t)pictureH);
+                GEVR_UPLOAD(picture, (uint32_t)pictureW, (uint32_t)pictureH);
             }
             loaded_texture.id_mask = 0;
             return;
@@ -2426,7 +2626,7 @@ static void import_texture(int i, int tile, bool is_rect) {
                 return;
             }
             ++s_beanPaintUploads;
-            gfx_rapi->upload_texture(paint, (uint32_t)paintW, (uint32_t)paintH);
+            GEVR_UPLOAD(paint, (uint32_t)paintW, (uint32_t)paintH);
             loaded_texture.id_mask = 0;
             return;
         }
@@ -2446,7 +2646,7 @@ static void import_texture(int i, int tile, bool is_rect) {
         }
 
         // 3. Otherwise, upload it to OpenGL
-        gfx_rapi->upload_texture(hdImage, menuImgW, menuImgH);
+        GEVR_UPLOAD(hdImage, menuImgW, menuImgH);
         menuImageFreeReplacement(hdImage);
         loaded_texture.id_mask = 0;
         return;
@@ -2510,16 +2710,17 @@ static void import_texture(int i, int tile, bool is_rect) {
                 // safety check: if even the native fallback doesn't have a valid address
                 tex_upload_buffer[0] = 255; tex_upload_buffer[1] = 0;
                 tex_upload_buffer[2] = 255; tex_upload_buffer[3] = 255;
-                gfx_rapi->upload_texture(tex_upload_buffer, 1, 1);
+                GEVR_UPLOAD(tex_upload_buffer, 1, 1);
             }
             return;
         }
-        gfx_rapi->upload_texture(addr, width, height);
+        GEVR_UPLOAD(addr, width, height);
         return;
 	}
 
 #ifdef GEVR
-    if (gevr_texpack_import(tile, loaded_texture, key)) {
+    if (s_gevrCapDecode ? s_gevrCapIcon && gevr_capture_texpack(tile, loaded_texture)
+                        : gevr_texpack_import(tile, loaded_texture, key)) {   // a model's capture: the native picture
         return;
     }
 #endif
@@ -2546,6 +2747,88 @@ static void calculate_normal_dir(const Light_t* light, float coeffs[3]) {
     gfx_normalize_vector(coeffs);
 }
 
+/*
+ * Stereo reflections (issue #30) key the sphere map's LookAt to the body's axes, handed
+ * over in VIEW space (bondview2.c gevrReflectionAxisToView) so the camera's rotation in
+ * the modelview cancels. That holds for props, drawn with the plain projection and the
+ * camera in their modelview. The level's rooms are drawn with the camera folded into the
+ * projection instead (bg.c: field_10E0, P = camera x projection) and only the room's own
+ * matrix in the modelview, so their glass took the view-space axes as world ones and
+ * twisted with every turn of the head: Facility's windows in the Diorama, "just like the
+ * truck and guardhouse on Dam were before in VR mode" (owner, 2026-12-10). For a draw
+ * under such a projection the reflection is figured through modelview x camera, the
+ * camera taken out of that projection against the last plain one (C = P_cam P_plain^-1).
+ * A plain projection has no camera column: P[0][1] = P[1][0] = P[0][3] = P[1][3] = 0.
+ */
+static bool s_gevrReflectWorld;      // the game's stereo view: LookAt keyed to the body (bondview2.c)
+static bool s_gevrProjCamera;        // the projection loaded holds the camera
+static bool s_gevrHavePlainProj;
+static float s_gevrPlainProj[4][4];
+static float s_gevrProjCameraMtx[4][4];
+
+extern "C" void gfx_set_reflect_world(int on) { s_gevrReflectWorld = on != 0; }
+
+static bool gevr_proj_is_plain(const float p[4][4]) {
+    return p[0][1] == 0.0f && p[1][0] == 0.0f && p[0][3] == 0.0f && p[1][3] == 0.0f;
+}
+
+static bool gevr_mat4_invert(const float m[4][4], float out[4][4]) {
+    float a[4][8];
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 8; c++) a[r][c] = c < 4 ? m[r][c] : (c - 4 == r ? 1.0f : 0.0f);
+    for (int c = 0; c < 4; c++) {
+        int piv = c;
+        for (int r = c + 1; r < 4; r++)
+            if (fabsf(a[r][c]) > fabsf(a[piv][c])) piv = r;
+        if (!(fabsf(a[piv][c]) > 1e-12f)) return false;
+        if (piv != c)
+            for (int k = 0; k < 8; k++) { const float t = a[c][k]; a[c][k] = a[piv][k]; a[piv][k] = t; }
+        const float inv = 1.0f / a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] *= inv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c) continue;
+            const float f = a[r][c];
+            if (f != 0.0f)
+                for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
+        }
+    }
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++) out[r][c] = a[r][c + 4];
+    return true;
+}
+
+static void gfx_matrix_mul(float res[4][4], const float a[4][4], const float b[4][4]);
+
+// a projection loaded (gfx_sp_matrix): plain, or the camera x projection of the rooms
+static void gevr_reflect_note_projection(const float p[4][4]) {
+    const bool wasCamera = s_gevrProjCamera;
+    if (gevr_proj_is_plain(p)) {
+        memcpy(s_gevrPlainProj, p, sizeof(s_gevrPlainProj));
+        s_gevrHavePlainProj = true;
+        s_gevrProjCamera = false;
+    } else {
+        float inv[4][4];
+        s_gevrProjCamera = s_gevrHavePlainProj && gevr_mat4_invert(s_gevrPlainProj, inv);
+        if (s_gevrProjCamera) gfx_matrix_mul(s_gevrProjCameraMtx, p, inv);
+    }
+    if (s_gevrReflectWorld && (s_gevrProjCamera || wasCamera)) rsp.lights_changed = true;
+}
+
+// the modelview the stereo reflection is figured through: the view's, camera included
+static const float (*gevr_reflect_mv(float tmp[4][4]))[4] {
+    const float (*mv)[4] = rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1];
+    if (!s_gevrReflectWorld || !s_gevrProjCamera) return mv;
+    gfx_matrix_mul(tmp, mv, s_gevrProjCameraMtx);
+    return tmp;
+}
+
+static void calculate_lookat_dir(const Light_t* light, float coeffs[3]) {
+    const float light_dir[3] = { light->dir[0] / 127.f, light->dir[1] / 127.f, light->dir[2] / 127.f };
+    float tmp[4][4];
+    gfx_transposed_matrix_mul(coeffs, light_dir, gevr_reflect_mv(tmp));
+    gfx_normalize_vector(coeffs);
+}
+
 static void calculate_normal_dir(const struct NormalColor *vcn, float coeffs[3]) {
     const float light_dir[3] = { vcn->x / 127.f, vcn->y / 127.f, vcn->z / 127.f };
 
@@ -2563,11 +2846,12 @@ static void calculate_normal_dir(const struct NormalColor *vcn, float coeffs[3])
  * axis and the camera's position (the modelview inverted).
  */
 static void gevr_reflect_frame(float f[4][3]) {
-    const float (*m)[4] = rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1];
-    calculate_normal_dir(&rsp.lookat[0], f[0]);
-    calculate_normal_dir(&rsp.lookat[1], f[1]);
+    float mvCam[4][4];   // a room under the camera's projection: its modelview x the camera
+    const float (*m)[4] = gevr_reflect_mv(mvCam);
+    calculate_lookat_dir(&rsp.lookat[0], f[0]);
+    calculate_lookat_dir(&rsp.lookat[1], f[1]);
     const float back[3] = { 0.0f, 0.0f, 1.0f };
-    gfx_transposed_matrix_mul(f[2], back, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1]);
+    gfx_transposed_matrix_mul(f[2], back, m);
     gfx_normalize_vector(f[2]);
     // the model point the modelview takes to the eye: p M3 + t = 0
     const float a = m[0][0], b = m[0][1], c = m[0][2], d = m[1][0], e = m[1][1], g = m[1][2],
@@ -2732,6 +3016,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         } else {
             gfx_matrix_mul(rsp.P_matrix, matrix, rsp.P_matrix);
         }
+        gevr_reflect_note_projection(rsp.P_matrix);
     } else { // G_MTX_MODELVIEW
         if ((parameters & G_MTX_PUSH) && rsp.modelview_matrix_stack_size < 11) {
             ++rsp.modelview_matrix_stack_size;
@@ -2758,7 +3043,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     }
 
     gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
-    gevr_interp_matrix(parameters, addr);
+    if (!s_gevrCapture) gevr_interp_matrix(parameters, addr);   // a watch capture moves nothing
     {
         /*
          * gfx_opengl.cpp's decal band scales a view-space distance by the
@@ -2841,14 +3126,23 @@ static void gfx_sp_pop_matrix(uint32_t count) {
 /*
  * Screen shape (VrScreenShape, vr_settings.cpp): every flat mode's 2D screen
  * (a phone, a PC window, the headset's virtual screen) at 4:3 or 16:9.
+ * Fit window (VrScreenFit, a flat game's window only): a window wider than
+ * 16:9 gets its own shape, up to GEVR_SCREEN_FIT_MAX; any other draws as
+ * 16:9 does (port/include/gevr_screen_fit.h). It follows the window as it
+ * is resized or the phone turns.
  * gevr_screen_shape_width: the target's width for a height, even.
  * portNativeAspect (port/include/hudaspect.h, gepc-ref D334): what the game
  * projects and lays its HUD out for while it builds this frame, the screen's
  * aspect when the frame goes to the 2D screen, else 0 (stereo).
  */
 extern "C" int VrScreenShape;
+extern "C" int VrScreenFit;
 static float gevr_screen_shape_aspect(void)
 {
+#ifdef GEVR_FLAT
+    if (VrScreenFit && gfx_current_window_dimensions.width > 0 && gfx_current_window_dimensions.height > 0)
+        return gevrScreenFitAspect((float)gfx_current_window_dimensions.width / (float)gfx_current_window_dimensions.height);
+#endif
     return VrScreenShape == 1 ? 16.0f / 9.0f : 4.0f / 3.0f;
 }
 static uint32_t gevr_screen_shape_width(uint32_t h)
@@ -3028,8 +3322,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                     calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
                 }
                 if (rsp.lookat_enabled) {
-                    calculate_normal_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
-                    calculate_normal_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
+                    calculate_lookat_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
+                    calculate_lookat_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
                 }
                 rsp.lights_changed = false;
             }
@@ -3532,7 +3826,94 @@ static int gevr_n64_fog_tri(LoadedVertex* const in3[3], LoadedVertex out[8]) {
     return n;
 }
 
+#ifdef GEVR
+static int s_gevrCapTexCur = -2;    // the capture's texture for the next triangles, -2: decode it
+
+/* one triangle of the watch's capture (s_gevrCapture): its texture decoded
+ * natively when it changed, and its UVs as gfx_sp_tri1 normalises them */
+static void gevr_capture_tri(const LoadedVertex *const v[3]) {
+    if (s_gevrCapVerts.size() + 3 > GEVR_CAP_MAX_VERTS) return;
+    {   // none of a part hidden by a collapsed matrix (the Touch pair's): it draws nothing, but its point would set the bounds
+        const float ax = v[1]->x - v[0]->x, ay = v[1]->y - v[0]->y, az = v[1]->z - v[0]->z;
+        const float bx = v[2]->x - v[0]->x, by = v[2]->y - v[0]->y, bz = v[2]->z - v[0]->z;
+        const float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+        if (cx * cx + cy * cy + cz * cz == 0.0f) return;
+    }
+    ColorCombinerKey key;
+    key.combine_mode = rdp.combine_mode;
+    key.options = 0;
+    const ColorCombiner *comb = gfx_lookup_or_create_color_combiner(key);
+    int tex = -1;
+    float scale[2] = { 0, 0 }, origin[2] = { 0, 0 }, size[2] = { 1, 1 };
+    bool uvHalf = false, uvCentre = false;
+    if (s_gevrCapIcon && !comb->used_textures[0]) return;   // the icon's black box under it (microcode_generation_ammo_related)
+    if (comb->used_textures[0]) {
+        const uint32_t tile = rdp.first_tile_index + gfx_lod_tile_offset(0);
+        if (rdp.textures_changed[0] || s_gevrCapTexCur == -2) {
+            const auto &t = rdp.texture_tile[tile];
+            s_gevrCapTexFlags = ((t.cms & G_TX_CLAMP) ? 1 : 0) | ((t.cmt & G_TX_CLAMP) ? 2 : 0)
+                              | ((t.cms & G_TX_MIRROR) ? 4 : 0) | ((t.cmt & G_TX_MIRROR) ? 8 : 0);
+            s_gevrCapDecode = true;
+            s_gevrCapTexNow = -1;
+            import_texture(0, tile, false);
+            s_gevrCapDecode = false;
+            rdp.textures_changed[0] = false;
+            s_gevrCapTexCur = s_gevrCapTexNow;
+        }
+        tex = s_gevrCapTexCur;
+        const auto &t = rdp.texture_tile[tile];
+        uint32_t line = t.line_size_bytes ? t.line_size_bytes : 1;
+        uint32_t th = rdp.loaded_texture[t.tmem].orig_size_bytes / line;
+        switch (t.siz) {
+            case G_IM_SIZ_4b: line <<= 1; break;
+            case G_IM_SIZ_8b: break;
+            case G_IM_SIZ_16b: line /= G_IM_SIZ_16b_LINE_BYTES; break;
+            case G_IM_SIZ_32b: line /= G_IM_SIZ_32b_LINE_BYTES; th /= 2; break;
+        }
+        uint32_t tw = line;
+        if (t.from_block) gevr_cap_to_mask(t.masks, t.maskt, tw, th);
+        size[0] = (float)(t.from_block ? tw : (uint32_t)(t.lrs - t.uls + 4) / 4);
+        size[1] = (float)(t.from_block ? th : (uint32_t)(t.lrt - t.ult + 4) / 4);
+        if (size[0] <= 0) size[0] = 1;
+        if (size[1] <= 0) size[1] = 1;
+        const int shift[2] = { t.shifts, t.shiftt };
+        for (int a = 0; a < 2; a++) {
+            float k = 1.0f / 32.0f;
+            if (shift[a] != 0) k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
+            scale[a] = k;
+        }
+        origin[0] = t.uls / 4.0f;
+        origin[1] = t.ult / 4.0f;
+        uvHalf = !s_gevrCapIcon && !(rdp.other_mode_h & G_TP_PERSP);   // a rectangle's are whole, as gfx_sp_tri1 has them
+        uvCentre = !s_gevrCapIcon && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+    }
+    for (int i = 0; i < 3; i++) {
+        GevrCapVert c;
+        c.x = v[i]->x; c.y = v[i]->y; c.z = v[i]->z;
+        float u = v[i]->u * scale[0] - origin[0], w = v[i]->v * scale[1] - origin[1];
+        if (uvHalf) { u *= 0.5f; w *= 0.5f; }
+        if (uvCentre) { u += 0.5f; w += 0.5f; }
+        c.u = u / size[0];
+        c.v = w / size[1];
+        c.c[0] = v[i]->color.r; c.c[1] = v[i]->color.g; c.c[2] = v[i]->color.b; c.c[3] = v[i]->color.a;
+        c.tex = (int16_t)tex;
+        c.ch = s_gevrCapChar;
+        s_gevrCapVerts.push_back(c);
+    }
+}
+#endif
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
+#ifdef GEVR
+    if (s_gevrCapture) {   // the watch's capture: recorded, never drawn
+        if (s_gevrCapRecord && (!is_rect || s_gevrCapIcon)) {
+            const LoadedVertex *const v[3] = { &rsp.loaded_vertices[vtx1_idx], &rsp.loaded_vertices[vtx2_idx],
+                                               &rsp.loaded_vertices[vtx3_idx] };
+            gevr_capture_tri(v);
+        }
+        return;
+    }
+#endif
     GevrProfileSection profile(GEVR_TIME_CLIP);
     if (gevrMenuTrace) ++gevrMenuTriangles;
     struct LoadedVertex* v1 = &rsp.loaded_vertices[vtx1_idx];
@@ -3770,6 +4151,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (!use_alpha) {
         cc_options &= ~((0xfff << 16) | ((uint64_t)0xfff << 44));
     }
+    /* only a house round's shaders test the room depth. After the mask above: fast3d's, it
+     * clears options 16 to 27 of every draw without alpha, so set before it the test left
+     * every opaque wall and guard (test_shader_options). */
+    if (gfx_opengl_env_depth_running()) cc_options |= SHADER_OPT_ENVDEPTH;
 
     ColorCombinerKey key;
     key.combine_mode = rdp.combine_mode;
@@ -4235,6 +4620,29 @@ static void gfx_sp_extra_geometry_mode(uint32_t clear, uint32_t set) {
     gfx_update_aspect_mode();
 }
 
+/* #399: the watch in one view of a split screen (VR_SCREEN_BOX_BEGIN/END,
+ * bondview2.c bondviewRenderWatch). Its pages' screen rectangles and scissors are
+ * laid out for the whole screen; in the box they are scaled into the view the game
+ * set last, about its centre, at the view's height over the screen's, as the
+ * watch's models are by their projections (options.c gevrWatchViewShape). Before,
+ * the text kept its full-screen size and place: it ran off a half view's watch. */
+static bool s_screenBox;
+static float s_screenBoxScale = 1.0f, s_screenBoxCx, s_screenBoxCy;   // 10.2 fixed point
+static float s_gameVpLeft, s_gameVpTop, s_gameVpWidth, s_gameVpHeight;   // the game's last viewport, native pixels
+
+static void gfx_screen_box_begin(void) {
+    s_screenBox = s_gameVpWidth > 0.0f && s_gameVpHeight > 0.0f;
+    s_screenBoxScale = s_gameVpHeight / (float)SCREEN_HEIGHT;
+    s_screenBoxCx = (s_gameVpLeft + s_gameVpWidth * 0.5f) * 4.0f;
+    s_screenBoxCy = (s_gameVpTop + s_gameVpHeight * 0.5f) * 4.0f;
+}
+
+static void gfx_screen_box_map(int32_t& x, int32_t& y) {
+    if (!s_screenBox) return;
+    x = (int32_t)lroundf(s_screenBoxCx + ((float)x - 2.0f * SCREEN_WIDTH) * s_screenBoxScale);
+    y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
+}
+
 static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_aspect = false) {
     if (gevr_screen_pass && gevr_target_width() * 3 > gevr_target_height() * 4 + 4) {
         // The 2D screen wider than 4:3 (Screen shape 16:9): the canvas is
@@ -4303,6 +4711,11 @@ static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     float height = 2.0f * viewport->vscale[1] / 4.0f;
     float x = viewport->vtrans[0] / 4.0f - width / 2.0f;
     float y = viewport->vtrans[1] / 4.0f + height / 2.0f;
+
+    s_gameVpLeft = x;
+    s_gameVpTop = y - height;
+    s_gameVpWidth = width;
+    s_gameVpHeight = height;
 
     if (gevr_screen_pass) {
         // The screen target is laid out in the game's own native units.
@@ -4389,6 +4802,13 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
 
 
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+    if (s_screenBox) {   // #399: a watch page's clip, into its view
+        int32_t x0 = (int32_t)ulx, y0 = (int32_t)uly, x1 = (int32_t)lrx, y1 = (int32_t)lry;
+        gfx_screen_box_map(x0, y0);
+        gfx_screen_box_map(x1, y1);
+        ulx = (uint32_t)std::max(x0, 0); uly = (uint32_t)std::max(y0, 0);
+        lrx = (uint32_t)std::max(x1, 0); lry = (uint32_t)std::max(y1, 0);
+    }
     float x = ulx / 4.0f;
     float y = lry / 4.0f;
     float width = lrx > ulx ? (lrx - ulx) / 4.0f : 0.0f;
@@ -4787,6 +5207,9 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     if (cycle_type == G_CYC_COPY) {
         rdp.other_mode_h = (rdp.other_mode_h & ~(3U << G_MDSFT_TEXTFILT)) | G_TF_POINT;
     }
+
+    gfx_screen_box_map(ulx, uly);   // #399: a watch page's text and bars, into its view
+    gfx_screen_box_map(lrx, lry);
 
     ulx += rdp.subpixel_ofs_x;
     lrx += rdp.subpixel_ofs_x;
@@ -5303,13 +5726,19 @@ static void gevr_mesh_frame(void) {
         }
     }
     if (!s_gevrMeshLive.empty() && (!s_gevrMeshOn || !gevrBeanIsEnabled())) {
-        for (GevrStaticMesh* m : s_gevrMeshLive) {
+        // Bean's meshes go with Bean; one that is not Bean's (keepWithoutBean) only with the switch
+        for (auto it = s_gevrMeshLive.begin(); it != s_gevrMeshLive.end();) {
+            GevrStaticMesh* m = *it;
+            if (s_gevrMeshOn && m->keepWithoutBean) {
+                ++it;
+                continue;
+            }
             if (m->gpu != nullptr) {
                 s_gevrMeshDead.push_back(m->gpu);
                 m->gpu = nullptr;
             }
+            it = s_gevrMeshLive.erase(it);
         }
-        s_gevrMeshLive.clear();
     }
     if (gfx_rapi->delete_mesh != nullptr) {
         for (void* gpu : s_gevrMeshDead) {
@@ -5664,6 +6093,7 @@ static volatile int s_dlDepth;                          // lists open now: 0 = n
 static volatile unsigned long s_dlThread;               // the thread drawing them
 static const void* volatile s_dlVtx;                    // the last vertex load's resolved address
 static volatile int s_gevrCrashTest;                    // gevr_crashtest.txt: the next top-level load faults
+static int s_gevrHangTest;                              // gevr_crashtest.txt "hang": a frame stops for 9 s
 struct GevrDlTrack {
     const int depth;
     explicit GevrDlTrack(const Gfx* start) : depth(s_dlDepth) {
@@ -5799,16 +6229,285 @@ static void gevrMaybeCrashTest(void) {
     const char* marker = "gevr_crashtest.txt";
 #endif
     if (FILE* f = fopen(marker, "rb")) {
-        const int tkill = fgetc(f) == 't';
+        const int first = fgetc(f);
+        const int tkill = first == 't';
         fclose(f);
         remove(marker);
-        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : "");
+        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang" : "");
+        if (first == 'h') {
+            s_gevrHangTest = 1;   // gevrMaybeHangTest: no fault, a stop
+            return;
+        }
 #ifndef _WIN32
         if (tkill) raise(SIGSEGV);
 #endif
         s_gevrCrashTest = 1;
     }
 }
+
+/* The frame watchdog's test (gevr_engine_shim.c, test_pc_watchdog.py): a file
+ * saying "hang" stops the game thread for 9 s at its 300th frame, in this
+ * function, which the watchdog's stack of the game thread must then show. */
+extern "C" __attribute__((noinline)) void gevrCrashTestHang(void) {
+    sysLogPrintf(LOG_ERROR, "crashdl: hang test: the game thread stops for 9 s in gevrCrashTestHang at %p",
+                 (void*)&gevrCrashTestHang);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(9);
+    while (std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+static void gevrMaybeHangTest(void) {
+    static int frames;
+    if (s_gevrHangTest && ++frames == 300) {
+        s_gevrHangTest = 0;
+        gevrCrashTestHang();
+    }
+}
+
+#ifdef GEVR
+/* the watch's capture, encoded for gevr_companion.c (layout in gevr_companion.h,
+ * GEVR_COMP_MODEL), and taken from there once */
+static std::mutex s_gevrCapOutLock;
+static std::vector<uint8_t> s_gevrCapOut;
+static int s_gevrCapOutItem = -1;
+
+static void gevr_cap_put(std::vector<uint8_t> &o, const void *p, size_t n) {
+    o.insert(o.end(), (const uint8_t *)p, (const uint8_t *)p + n);
+}
+
+/*
+ * A house breach's hole (VR_HOUSE_PORTAL_MARK / _CLEAR, gevr_house_slice.c): its quad sets
+ * the modes it draws with, and the slice's rooms, whose lists set only part of theirs, must
+ * not inherit them. The state a quad changes is kept at its tag and put back at the next
+ * (TEST after MARK, OFF after CLEAR), so the rooms draw as if it had never been there.
+ */
+static struct {
+    bool kept;
+    uint32_t geometry_mode, other_mode_l, other_mode_h;
+    uint64_t combine_mode;
+    struct RGBA prim_color, fill_color;
+    uint8_t prim_lod_fraction, tex_min_lod;
+    float modelview[4][4], mp[4][4];
+    bool hidden;
+} s_gevrPortalKept;
+
+static void gevr_portal_keep(bool keep) {
+    if (keep) {
+        s_gevrPortalKept.kept = true;
+        s_gevrPortalKept.geometry_mode = rsp.geometry_mode;
+        s_gevrPortalKept.other_mode_l = rdp.other_mode_l;
+        s_gevrPortalKept.other_mode_h = rdp.other_mode_h;
+        s_gevrPortalKept.combine_mode = rdp.combine_mode;
+        s_gevrPortalKept.prim_color = rdp.prim_color;
+        s_gevrPortalKept.fill_color = rdp.fill_color;
+        s_gevrPortalKept.prim_lod_fraction = rdp.prim_lod_fraction;
+        s_gevrPortalKept.tex_min_lod = rdp.tex_min_lod;
+        if (rsp.modelview_matrix_stack_size > 0) {
+            memcpy(s_gevrPortalKept.modelview, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], sizeof(s_gevrPortalKept.modelview));
+            s_gevrPortalKept.hidden = rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1];
+        }
+        memcpy(s_gevrPortalKept.mp, rsp.MP_matrix, sizeof(s_gevrPortalKept.mp));
+        return;
+    }
+    if (!s_gevrPortalKept.kept) return;
+    s_gevrPortalKept.kept = false;
+    rsp.geometry_mode = s_gevrPortalKept.geometry_mode;
+    rdp.other_mode_l = s_gevrPortalKept.other_mode_l;
+    rdp.other_mode_h = s_gevrPortalKept.other_mode_h;
+    rdp.combine_mode = s_gevrPortalKept.combine_mode;
+    rdp.prim_color = s_gevrPortalKept.prim_color;
+    rdp.fill_color = s_gevrPortalKept.fill_color;
+    rdp.prim_lod_fraction = s_gevrPortalKept.prim_lod_fraction;
+    rdp.tex_min_lod = s_gevrPortalKept.tex_min_lod;
+    if (rsp.modelview_matrix_stack_size > 0) {
+        memcpy(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], s_gevrPortalKept.modelview, sizeof(s_gevrPortalKept.modelview));
+        rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1] = s_gevrPortalKept.hidden;
+    }
+    memcpy(rsp.MP_matrix, s_gevrPortalKept.mp, sizeof(rsp.MP_matrix));
+}
+
+static void gevr_capture_begin(uint32_t tag) {
+    const int serial = (int)((tag >> 8) & 0xFF);
+    s_gevrCapture = true;
+    s_gevrCapRecord = serial != s_gevrCapSerial;
+    s_gevrCapSerial = serial;
+    // 0x5743 an item, 0x5745 a picture, 0x5746 a font, 0x5747 a portrait (GEVR_COMP_ASK_*): kind << 8 | id
+    const uint32_t prefix = tag >> 16;
+    s_gevrCapKind = prefix == 0x5743u ? 0 : (int)(prefix - 0x5744u);
+    s_gevrCapItem = (s_gevrCapKind << 8) | (int)(tag & 0xFF);
+    s_gevrCapIcon = s_gevrCapKind != 0 || ((tag & 0xFF) >= 0x80 && (tag & 0xFF) < 0xFD);   // GEVR_COMP_MODEL_AMMO | item
+    s_gevrCapChar = 0;
+    s_gevrCapWait = false;
+    s_gevrCapRsp = rsp;
+    s_gevrCapRdp = rdp;
+    extern float gfx_decal_proj_z;
+    s_gevrCapDecalZ = gfx_decal_proj_z;
+    s_gevrCapTexCur = -2;
+    s_gevrCapTex.clear();
+    s_gevrCapVerts.clear();
+}
+
+/* A font's capture (s_gevrCapKind 2, gevr_companion_game.c companionFontDraw):
+ * each glyph's rectangle, cropped to the part its coordinates draw and turned
+ * as they run, as coverage (the alpha, or the brightness of an opaque
+ * picture), no taller than 64 (boxes averaged). gevr_companion.c makes the
+ * TrueType font from them and the game's metrics. The layout:
+ *   'F', u8 font, u8 glyphs, u8 0; then each: u8 character, u8 0, u16 w, u16 h, w*h coverage, rows top down */
+static void gevr_capture_font(void) {
+    std::vector<uint8_t> o = { 'F', (uint8_t)(s_gevrCapItem & 0xFF), 0, 0 };
+    int glyphs = 0;
+    for (int ch = 0x21; ch <= 0x7E; ch++) {
+        const GevrCapVert *first = nullptr;
+        float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f, yTop = -1e30f, vTop = 0, vBot = 0, xLeft = 1e30f, uLeft = 0, uRight = 0;
+        float yBot = 1e30f, xRight = -1e30f;
+        for (const GevrCapVert &c : s_gevrCapVerts) {
+            if (c.ch != ch || c.tex < 0) continue;
+            if (first == nullptr) first = &c;
+            if (c.tex != first->tex) continue;
+            u0 = std::min(u0, c.u); u1 = std::max(u1, c.u); v0 = std::min(v0, c.v); v1 = std::max(v1, c.v);
+            if (c.y > yTop) { yTop = c.y; vTop = c.v; }
+            if (c.y < yBot) { yBot = c.y; vBot = c.v; }
+            if (c.x < xLeft) { xLeft = c.x; uLeft = c.u; }
+            if (c.x > xRight) { xRight = c.x; uRight = c.u; }
+        }
+        if (first == nullptr) continue;
+        const GevrCapTex &t = s_gevrCapTex[(size_t)first->tex];
+        auto span = [](float a, float b, uint32_t n, uint32_t &lo, uint32_t &hi) {
+            lo = (uint32_t)std::clamp(lrintf(std::max(0.0f, a) * (float)n), 0L, (long)n);
+            hi = (uint32_t)std::clamp(lrintf(std::min(1.0f, b) * (float)n), (long)lo, (long)n);
+        };
+        uint32_t x0, x1, y0, y1;
+        span(u0, u1, t.w, x0, x1);
+        span(v0, v1, t.h, y0, y1);
+        if (x1 <= x0 || y1 <= y0) continue;
+        const bool flipV = vTop > vBot, flipH = uLeft > uRight;   // y is up here: the top's v below the bottom's is upright
+        bool opaque = true;
+        for (size_t i = 3; i < t.rgba.size(); i += 4) opaque &= t.rgba[i] == 255;
+        const uint32_t cw = x1 - x0, chh = y1 - y0;
+        uint32_t step = 1;
+        while (chh / step > 64) step++;
+        const uint32_t ow = std::max(1u, cw / step), oh = std::max(1u, chh / step);
+        const uint8_t head[6] = { (uint8_t)ch, 0, (uint8_t)(ow & 0xFF), (uint8_t)(ow >> 8), (uint8_t)(oh & 0xFF), (uint8_t)(oh >> 8) };
+        gevr_cap_put(o, head, 6);
+        for (uint32_t y = 0; y < oh; y++)
+            for (uint32_t x = 0; x < ow; x++) {
+                uint32_t sum = 0, count = 0;
+                for (uint32_t by = 0; by < step; by++)
+                    for (uint32_t bx = 0; bx < step; bx++) {
+                        uint32_t sx = x * step + bx, sy = y * step + by;
+                        if (sx >= cw || sy >= chh) continue;
+                        if (flipH) sx = cw - 1 - sx;
+                        if (flipV) sy = chh - 1 - sy;
+                        const uint8_t *p = &t.rgba[((size_t)(y0 + sy) * t.w + x0 + sx) * 4];
+                        sum += opaque ? (uint32_t)(p[0] * 30 + p[1] * 59 + p[2] * 11) / 100 : p[3];
+                        count++;
+                    }
+                o.push_back((uint8_t)(count ? sum / count : 0));
+            }
+        glyphs++;
+    }
+    o[2] = (uint8_t)glyphs;
+    sysLogPrintf(LOG_NOTE, "watch font: font %d, %d glyphs, %zu bytes", s_gevrCapItem & 0xFF, glyphs, o.size());
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    s_gevrCapOut = std::move(o);
+    s_gevrCapOutItem = s_gevrCapItem;
+}
+
+static void gevr_capture_end(void) {
+    if (!s_gevrCapture) return;
+    rsp = s_gevrCapRsp;   // as if the model had never been there
+    rdp = s_gevrCapRdp;
+    extern float gfx_decal_proj_z;
+    gfx_decal_proj_z = s_gevrCapDecalZ;   // the decals after it keep the level's bias
+    s_gevrCapture = false;
+    if (!s_gevrCapRecord) return;
+    s_gevrCapRecord = false;
+    if (s_gevrCapWait) {   // the native picture would stick on the watch: its ask comes again in 3 s
+        sysLogPrintf(LOG_NOTE, "watch model: item %d waits for its texture pack picture", s_gevrCapItem);
+        return;
+    }
+    const size_t n = s_gevrCapVerts.size();
+    if (n == 0) {
+        sysLogPrintf(LOG_NOTE, "watch model: item %d drew no triangles", s_gevrCapItem);
+        return;
+    }
+    if (s_gevrCapKind == 2) { gevr_capture_font(); return; }   // a font: its glyphs, not a model
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (const GevrCapVert &c : s_gevrCapVerts) {
+        const float p[3] = { c.x, c.y, c.z };
+        for (int a = 0; a < 3; a++) { lo[a] = std::min(lo[a], p[a]); hi[a] = std::max(hi[a], p[a]); }
+    }
+    float centre[3], radius = 0;
+    for (int a = 0; a < 3; a++) {
+        centre[a] = (lo[a] + hi[a]) * 0.5f;
+        radius = std::max(radius, (hi[a] - lo[a]) * 0.5f);
+    }
+    if (radius <= 0) radius = 1;
+
+    std::vector<uint8_t> o;
+    const uint8_t head[4] = { 1, (uint8_t)s_gevrCapItem, (uint8_t)s_gevrCapTex.size(), 0 };
+    gevr_cap_put(o, head, 4);   // the group count is filled in below
+    gevr_cap_put(o, centre, sizeof(centre));
+    gevr_cap_put(o, &radius, sizeof(radius));
+    for (const GevrCapTex &t : s_gevrCapTex) {
+        bool twoAlphas = true;
+        for (size_t i = 3; i < t.rgba.size(); i += 4) twoAlphas &= t.rgba[i] == 0 || t.rgba[i] == 255;
+        const uint8_t th[4] = { (uint8_t)t.w, (uint8_t)t.h, (uint8_t)(t.flags | (twoAlphas ? 0 : 0x10)), 0 };
+        gevr_cap_put(o, th, 4);
+        for (size_t i = 0; i < t.rgba.size(); i += 4) {
+            const uint8_t *p = &t.rgba[i];
+            const uint16_t px = twoAlphas
+                ? (uint16_t)(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >= 128 ? 1 : 0))
+                : (uint16_t)(((p[0] >> 4) << 12) | ((p[1] >> 4) << 8) | ((p[2] >> 4) << 4) | (p[3] >> 4));
+            gevr_cap_put(o, &px, 2);
+        }
+    }
+    uint8_t groups = 0;
+    for (int tex = -1; tex < (int)s_gevrCapTex.size(); tex++) {
+        uint16_t count = 0;
+        for (size_t i = 0; i < n; i += 3) count += s_gevrCapVerts[i].tex == tex ? 3 : 0;
+        if (count == 0) continue;
+        const uint8_t gh[2] = { (uint8_t)(tex < 0 ? 0xFF : tex), 0 };
+        gevr_cap_put(o, gh, 2);
+        gevr_cap_put(o, &count, 2);
+        for (size_t i = 0; i < n; i++) {
+            const GevrCapVert &c = s_gevrCapVerts[i];
+            if (c.tex != tex) continue;
+            const float p[3] = { c.x, c.y, c.z };
+            int16_t q[5];
+            for (int a = 0; a < 3; a++) q[a] = (int16_t)lrintf(std::clamp((p[a] - centre[a]) / radius, -1.0f, 1.0f) * 32767.0f);
+            q[3] = (int16_t)lrintf(std::clamp(c.u * 512.0f, -32767.0f, 32767.0f));
+            q[4] = (int16_t)lrintf(std::clamp(c.v * 512.0f, -32767.0f, 32767.0f));
+            gevr_cap_put(o, q, sizeof(q));
+            gevr_cap_put(o, c.c, 4);
+        }
+        groups++;
+    }
+    o[3] = groups;
+    sysLogPrintf(LOG_NOTE, "watch model: item %d, %zu triangles, %zu textures, %zu bytes",
+                 s_gevrCapItem, n / 3, s_gevrCapTex.size(), o.size());
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    s_gevrCapOut = std::move(o);
+    s_gevrCapOutItem = s_gevrCapItem;
+}
+
+/* gevr_companion.c: the newest capture, once: its bytes (up to cap) and item */
+extern "C" int gfx_watch_model_take(int *item, uint8_t *out, int cap) {
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    if (s_gevrCapOutItem < 0 || s_gevrCapOut.empty()) return 0;
+    const int size = (int)s_gevrCapOut.size();
+    if (size > cap) {
+        sysLogPrintf(LOG_WARNING, "watch model: item %d is %d bytes, more than %d", s_gevrCapOutItem, size, cap);
+        s_gevrCapOutItem = -1;
+        return 0;
+    }
+    memcpy(out, s_gevrCapOut.data(), (size_t)size);
+    *item = s_gevrCapOutItem;
+    s_gevrCapOutItem = -1;
+    return size;
+}
+#endif
 
 static void gfx_run_dl(Gfx* cmd) {
     GevrProfileSection profile(GEVR_TIME_DL);
@@ -5827,6 +6526,7 @@ static void gfx_run_dl(Gfx* cmd) {
         static thread_local const unsigned long tid = gevrCrashThreadId();
         s_dlThread = tid;
         gevrMaybeCrashTest();
+        gevrMaybeHangTest();
     }
 
     for (;;) {
@@ -5916,6 +6616,19 @@ static void gfx_run_dl(Gfx* cmd) {
                         rdp.viewport_or_scissor_changed = false;
                     }
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x57430000u || ((tag_w1 >> 16) >= 0x5745u && (tag_w1 >> 16) <= 0x5747u)) {
+                    // the Apple Watch's 3D item, picture, font or portrait (gevr_companion_game.c gevrCompanionModelDraw)
+                    gevr_capture_begin(tag_w1);
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x57480000u) {
+                    s_gevrCapChar = (uint8_t)(tag_w1 & 0xFF);   // a font's next glyph (gevr_companion_game.c companionFontDraw)
+                    break;
+                }
+                if (tag_w1 == 0x57440000u) {
+                    gevr_capture_end();
                     break;
                 }
                 if ((tag_w1 & GEVR_INTERP_TAG_MASK) == GEVR_INTERP_TAG_PREFIX) {
@@ -6043,6 +6756,24 @@ static void gfx_run_dl(Gfx* cmd) {
                         gevrCullMirror = false;
                         break;
 
+                    case VR_SCREEN_BOX_BEGIN:
+                        gfx_screen_box_begin();
+                        break;
+
+                    case VR_SCREEN_BOX_END:
+                        s_screenBox = false;
+                        break;
+
+                    case VR_HOUSE_PORTAL_OFF:   // gevr_house_slice.c: a breach's hole and its slice
+                    case VR_HOUSE_PORTAL_MARK:
+                    case VR_HOUSE_PORTAL_TEST:
+                    case VR_HOUSE_PORTAL_CLEAR:
+                        gfx_flush();
+                        /* a hole's quad keeps the state it changes; what follows it gets it back */
+                        gevr_portal_keep(tag_w1 == VR_HOUSE_PORTAL_MARK || tag_w1 == VR_HOUSE_PORTAL_CLEAR);
+                        gfx_opengl_set_portal((int)(tag_w1 - VR_HOUSE_PORTAL_OFF));
+                        break;
+
                     case VR_CULL_OFF_BEGIN:
                     case VR_CULL_OFF_END: {
                         extern bool gevrGunDl;   // gfx_opengl.cpp: its decals' narrow band
@@ -6089,6 +6820,12 @@ static void gfx_run_dl(Gfx* cmd) {
                     case VR_SCOPE_ONLY_END:
                         gfx_flush();
                         gfx_vr_scope_only(tag_w1 == VR_SCOPE_ONLY_BEGIN ? 0 : tag_w1 == VR_SCOPE_ONLY_BEGIN_L ? 1 : -1);
+                        break;
+
+                    case VR_SCOPE_SKIP_BEGIN:   // gevr_house_setup.c: a house round's see-through walls
+                    case VR_SCOPE_SKIP_END:
+                        gfx_flush();
+                        gfx_vr_scope_skip(tag_w1 == VR_SCOPE_SKIP_BEGIN);
                         break;
 
                     case VR_ROOM_DL_BEGIN:   // bg.c: a room's own display list (issue #72)
@@ -6210,7 +6947,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 if (mesh != nullptr && meshRun < mesh->numRuns && mesh->runs[meshRun].start == (const void*)cmd) {
                     const GevrStaticMeshRun* run = &mesh->runs[meshRun++];
                     fallbackRun = run;
-                    if (gevr_mesh_draw_run(mesh, run, skin)) {
+                    if (!s_gevrCapture && gevr_mesh_draw_run(mesh, run, skin)) {   // a capture takes the triangles
                         cmd = (Gfx*)run->end - 1;   // past the run (++cmd below)
                         break;
                     }
@@ -6655,7 +7392,7 @@ extern "C" void gfx_sdl_get_mirror_dimensions(int* w, int* h);
 #ifdef GEVR_PCVR
 extern "C" void gfx_sdl_mirror_present(void);   // gfx_sdl2.cpp: the mirror window's events, toolbar and swap
 
-// The in-VR launcher's frames (vr_launcher.cpp): the mirror window, as the game's frames update it
+// The in-VR launcher's frames (vr_menus.cpp): the mirror window, as the game's frames update it
 extern "C" void gfx_pc_mirror_frame(void)
 {
     int mw = 0, mh = 0;
@@ -6788,17 +7525,37 @@ static int gevr_warm_dl(const Gfx* cmd, std::unordered_set<int>& ids, int depth)
     return found;
 }
 
-/* seg5: the model file the lists' segment-5 references are offsets into */
-extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
+/*
+ * seg5: the model file the lists' segment-5 references are offsets into.
+ * buf, len: the buffer the gun was loaded into, its model and its texture
+ * pool (bondview_r.c gevrPreloadStageGuns, gevr_heldgun.c): every texture
+ * the gun's lists load is in it, so the checksum reads nothing outside it.
+ *
+ * Reports #52 (PC 0.5.33, Bean: Dam, the title, then Facility's gun preload)
+ * was an access violation in tp_rice here. A real draw reads only the tiles
+ * its combiner uses, sized by what its load filled; this walk reads both
+ * tiles at every triangle, and it borrows the last frames' RDP state, whose
+ * loads point into the stage before's memory. So the borrowed loads are
+ * dropped (only what the list loads is looked up), and each read is held to
+ * the gun's buffer (a tile load sized past its image, masks past the pool).
+ */
+extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5, const void* buf, int len) {
     static std::unordered_set<int> s_ids;
     if (dl == nullptr) {   /* a new stage */
         s_ids.clear();
+        s_tpWarmOutside = 0;
         gevrtp::stageBegin();
         return 0;
     }
-    if (!s_tpActive) return 0;
+    if (!s_tpActive || buf == nullptr || len <= 0) return 0;
     static RDP saved;
     saved = rdp;
+    for (LoadedTexture& lt : rdp.loaded_texture) {
+        lt.load_type = 0;
+        lt.img_addr = nullptr;
+    }
+    s_tpReadLo = (const uint8_t*)buf;
+    s_tpReadHi = (const uint8_t*)buf + len;
     uint8_t palette[sizeof(s_filterPalette)];
     memcpy(palette, s_filterPalette, sizeof(palette));
     const uint32_t tlutEnd = s_gevrTlutEnd;
@@ -6808,12 +7565,18 @@ extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
     segmentPointers[5] = (uintptr_t)seg5;
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
     const int found = gevr_warm_dl((const Gfx*)dl, s_ids, 0);
+    s_tpReadLo = s_tpReadHi = nullptr;
     segmentPointers[5] = seg;
     s_tdOn = dump;
     s_gevrTlutEnd = tlutEnd;
     memcpy(s_filterPalette, palette, sizeof(palette));
     rdp = saved;
     return found;
+}
+
+/* the stage's warm-ups so far: textures left unread for reaching outside their gun's buffer (the gunpreload log) */
+extern "C" int gevrTexpackWarmOutside(void) {
+    return s_tpWarmOutside;
 }
 #endif
 
@@ -6839,6 +7602,7 @@ static void gevr_flat_mesh_report(void) {
 
 extern "C" void gfx_run(Gfx* commands) {
     ++num_dls;
+    s_gevrCapture = s_gevrCapRecord = false;   // a watch capture never runs past its frame
     s_surfaceSampleFrame = false;
     if (gevrSurfaceProbeEnabled()) {
         static uint64_t nextLog;
@@ -6853,6 +7617,7 @@ extern "C" void gfx_run(Gfx* commands) {
         }
     }
     gfx_sp_reset();
+    s_screenBox = false;   // #399: a box never outlives the frame that opened it
 
 #ifdef GEVR
     gevr_texpack_frame();

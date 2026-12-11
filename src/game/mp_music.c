@@ -31,6 +31,19 @@ s32 music_slot_seconds_0[4];
 //D:800484C0
 s32 mission_state = MISSION_STATE_0;
 
+#ifdef GEVR
+/*
+ * The players whose watch is open (bit per player, #399). The cartridge's
+ * watch music kept the mission's state when the watch opened and put it back
+ * when it closed, as one player ever had a watch. In couch co-op, a second
+ * watch opening under the first kept the watch's own state, so the last one
+ * to close put the watch music back for good (it played on in the level).
+ * The first watch to open starts it, the last one to close ends it.
+ */
+static u32 s_gevrWatchMusicOpen;
+extern s32 get_cur_playernum(void);
+#endif
+
 
 
 u16 sub_GAME_7F0C0BF0(void)
@@ -321,6 +334,9 @@ void sub_GAME_7F0C11FC(s32 stagenum)
     musicTrack3Stop();
     mission_state = MISSION_STATE_0;
     stageMusicID = stagenum;
+#ifdef GEVR
+    s_gevrWatchMusicOpen = 0;   /* no watch is open at a stage start */
+#endif
 
     if (musicGetBgTrackForStage(stageMusicID) < 0)
     {
@@ -365,12 +381,32 @@ void sub_GAME_7F0C12CC(void)
 
 void sub_GAME_7F0C1310(void)
 {
+#ifdef GEVR
+    const u32 me = 1u << (get_cur_playernum() & 31);
+    const u32 was = s_gevrWatchMusicOpen;
+
+    s_gevrWatchMusicOpen |= me;
+    if (was != 0)
+    {
+        return;
+    }
+#endif
     dword_CODE_bss_8008C604 = mission_state;
     set_missionstate(MISSION_STATE_3);
 }
 
 void sub_GAME_7F0C1340(void)
 {
+#ifdef GEVR
+    const u32 me = 1u << (get_cur_playernum() & 31);
+
+    if (s_gevrWatchMusicOpen & ~me)
+    {
+        s_gevrWatchMusicOpen &= ~me;   /* another player's watch is still open */
+        return;
+    }
+    s_gevrWatchMusicOpen = 0;
+#endif
     set_missionstate(dword_CODE_bss_8008C604);
 }
 

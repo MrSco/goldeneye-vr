@@ -114,6 +114,12 @@ Simulator test:
 4. Launch with `--boot-stage 33`.
 5. Read the log from `Documents/gevr.log`.
 
+The test rig runs here too (`--input-script`, a file in Documents): its pad is
+played as the runtime's pad, and its `text` and `key Return` type into the
+keyboard window. `tools/visionos_sim_keyboard_test.sh` uses it to check the
+soft keyboard end to end: it joins a typed code from the Online folder and says
+PASS or FAIL.
+
 ## State (2026-11-16)
 
 - Builds for the simulator. The app links and launches straight into the space.

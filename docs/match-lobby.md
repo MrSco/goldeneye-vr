@@ -128,7 +128,7 @@ AI" pack has them). The window comes back on the tab that opened a screen.
 
 ## The internet game list
 
-The game reports the lobby as its own phase, `lobby` (`vr_launcher.cpp
+The game reports the lobby as its own phase, `lobby` (`vr_menus.cpp
 gevrLobbyPhaseName`, `port/server/server_lobby.c`), which the lobby service
 (goldeneyevr.com `services/lobbies`) lists as "In lobby" and idles as warmup:
 30 minutes alone from its last phase change. The launcher's list says

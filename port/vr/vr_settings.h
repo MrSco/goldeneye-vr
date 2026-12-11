@@ -50,22 +50,36 @@ extern int VrDismemberment;
 extern float VrDismemberDamage;
 extern int VrDismemberChance;
 extern int VrMicMuted;
+extern int VrVoiceTalk;        // Talk: 0 open mic, 1 push to talk, 2 toggle (net_voice.c)
+extern int VrTalkGesture;      // a headset's Talk: 0 the off hand at the mouth, 1 the gun hand, 2 either, 3 none
+extern int VrMuteOthers;       // Mute everyone: the other players' voices silent here (net_voice.c)
 extern float VrMasterVolume;   // the whole output, 0..1, under audio.c's fixed headroom
 extern float VrMusicVolume;
 extern float VrVoiceVolume;
 extern float VrSfxVolume;
 extern char VrPlayerName[16];  // multiplayer name, up to 15 characters (launcher "Your name")
 extern char VrGuestName[3][16]; // online split-screen guest names (seats 2..4)
+extern int VrMpOutfit[4], VrMpHead[4];   // the look over each seat's character (gevr_look.c): 0 its own, else 1 + a list index
+#define VR_FACES 10                       // the saved faces (gevr_photo.h GEVR_FACES)
+extern char VrFaceName[VR_FACES][16];     // each saved face's name; empty: a free place
+extern int VrFaceChr[VR_FACES], VrFaceOutfit[VR_FACES], VrFaceHead[VR_FACES];   // the look it wears
+extern int VrSeatFace[4];                 // the face each seat wears (MpFace, Guest2Face..), -1 none
+extern int VrOthersFaces;                // FACE's Others' faces: other players' photos drawn (step 6c), 1 by default
 extern int VrGuestChr[3];       // online split-screen guest characters (seats 2..4)
 extern int VrGuestLoadout[3][4]; // online split-screen guest loadouts (seats 2..4)
-void vrSyncGuestSeatConfigs(void);
+#ifdef __cplusplus
+extern "C"
+#endif
+void vrSyncGuestSeatConfigs(void);   // the guests' names, characters and kits to the seats (also the Names page, gevr_online.c)
 // The multiplayer page's choices, kept between runs (the launcher restarts the app).
 // Stage is a LEVELID; sets, scenario, length, health are net_match.c indices;
 // the guns are ITEM_IDS values; the favorites are bitmasks over net_match.c's lists.
 // VrMpVisibility: 0 public, 1 private, 2 friends only (listed to the host's friends).
 extern int VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat;
 extern int VrMpHandReloadOnly, VrMpHideButton;   // the host's "Hand reload only"; the Join list's filter
+extern int VrMpFaces;                            // host: the Faces rule, players' photo faces drawn (default on)
 extern int VrMpAllowSpectators;                  // host: allow permanent voluntary spectators (default on)
+extern int VrMpMusic;                            // host: the match's music (net_rules.h NET_MUSIC_*), the Practice page's too
 // The Join page's server choice (0 all games, 1 dedicated servers, 2 player-hosted,
 // 3 a custom server) and the custom servers typed there, "host[:port]" joined by ';'.
 extern int VrMpServerFilter;
@@ -79,14 +93,26 @@ extern int VrMpFriendlyFire;
 extern int VrHordeFriendlyFire;
 extern int VrHordeStage;
 extern int VrHordeStartWave;
+extern int VrPracticeMode;
+extern int VrHordeHouse;
+extern int VrHouseDepth;   /* the house's Depth occlusion (vr_openxr.cpp vr_envdepth_frame, gevr_envdepth.h) */
+extern int VrHouseStairs;  /* the house's stairs warning (gevr_house_drop.h) */
+extern int VrHouseWarned;  /* the house's safety warning accepted */
 extern int VrHostEqualization, VrHostLatencyCapMs;
 extern int VrMpFunFlags, VrMpGunSize;
+extern int VrPracticeCheats;   /* the Practice page's Cheats: NET_FUN_DK/PAINTBALL/NO_RADAR, NET_PRACTICE_TURBO */
 extern int VrMpMaxPlayers; // the host's player count, 2..8 on any stage
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty; // bots: NET_BOT_OFF/FILL/FIXED, 1..7, NET_BOT_MEAT..DARK
+extern int VrMpBotFace;                  // Bots' face: 0 their own characters, else every bot in saved face N - 1
+extern int VrMpBotPersonality;           // All personalities: NET_PERS_NORMAL..NET_PERS_VENGEFUL (net_game.h)
+extern int VrMpBotLook[7], VrMpBotPers[7]; // bot N's own: 0 All looks/All personalities; a look 1 + a face or 100 + a character; 1 + a personality
 extern int VrDetailedGuns;   // guards and other players hold the first-person gun models (#95); 0 = the game's own
 extern int VrGexGuns;        // GoldenEye X's first-person models (guns, items, hands, the watch arm) from data/gex.z64
 extern int VrCampaign;       // 0 GoldenEye, 1 Goldfinger 64, 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters. The retail ROM stays put.
 extern char VrCampaignMod[33]; // a mod campaign's id (gevr_modpack.h), played on VrCampaign's cartridge; empty: none
+extern char VrCampaignModNext[33];   // with VrCampaignModNextSet: the mod chosen while the game runs ("" none),
+extern int VrCampaignModNextSet;     // saved as CampaignMod, played from the next start (as VrCampaignNext)
+extern int VrCampaignNext;   // one chosen while the game runs (-1 none): saved as Campaign, played from the next start
 extern int VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound;
 extern int VrMpHandicaps;       // the host's Handicaps rule: each player picks their own health
 extern int VrMpLobby;           // the host's Lobby rule: the pre-match lobby before each match
@@ -168,6 +194,7 @@ extern int VrSpeedrunTimer;     // the mission time on the HUD, to the hundredth
 extern int VrGhostRace;         // race your best run of the mission as a see-through Bond (gevr_ghost.c)
 extern int VrLiveSplit;         // the mission clock to LiveSplit's TCP server (gevr_livesplit.c)
 extern char VrLiveSplitHost[64]; // its computer's address; empty: this one
+extern int VrWatchCompanion;    // the HUD to the Apple Watch app, itself or through an iPhone (gevr_companion.c)
 extern int VrSpaceWarp;         // Application SpaceWarp: 1 on, 0 off, -1 on while Bean is, at 120 Hz
 extern int VrResetRenderScale;  // the test build's RenderScale key was read: scale back to 1
 extern int VrEyeMsaa;           // eye images' anti-aliasing: 1 off, 2 samples (live)

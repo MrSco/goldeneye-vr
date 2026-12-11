@@ -21,4 +21,9 @@ typedef int (*GevrTextWidthFn)(const char *line, void *ctx);
 int gevrTextFlow(const char *src, char *dst, int dstsize, int wrapwidth,
                  GevrTextWidthFn width, void *ctx);
 
+/* A one-line status too wide for wrapwidth broken between its " - " parts, joined while
+ * they fit, and by words within a part too wide (the bottom line, bondview2.c). */
+int gevrTextFlowStatus(const char *src, char *dst, int dstsize, int wrapwidth,
+                       GevrTextWidthFn width, void *ctx);
+
 #endif

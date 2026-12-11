@@ -19,6 +19,7 @@ void netHordeHostStart(void);        /* START WAVE, or the restart on the pendin
 int gevrHordeStartRun(unsigned ticks);        /* the host: release the setup break */
 int gevrHordeSetStartWave(unsigned wave);     /* the host: a new first wave, in the setup break */
 void netHordeAdmitPlayers(void);
+int netHordeHeldOut(int slot);   /* left the fight mid-wave, down or up: plays again at the wave's end */
 void netHordeTick(void);
 void netHordeReceive(struct netbuf *b);
 void netHordeReceiveClient(int slot, struct netbuf *b);
@@ -46,6 +47,10 @@ uint64_t gevrHordeGuardToken(const struct ChrRecord *chr);
 int gevrHordeTokenCurrent(uint64_t token);
 unsigned gevrHordeGuardId(const struct ChrRecord *chr);
 void gevrHordeSetGuardId(struct ChrRecord *chr, unsigned id);
+/* The radar's enemies (radar.c, owner 2026-12-07): the world x and z of each wave
+ * guard still standing, at most max; how many were written. 0 outside Horde. */
+/* feet (NULL: not wanted): each guard's floor height, for the radar's floor carets */
+int gevrHordeRadarGuards(float (*xz)[2], float *feet, int max);
 /* The kind's look and run speed from the body the host chose (every headset). */
 void gevrHordeDecorateGuard(struct ChrRecord *chr, int body);
 /* The lobby's Start at wave, 1 normally (net_core.c). */

@@ -44,6 +44,15 @@ extern struct ModelFileHeader *gevrModelPendingHeader;
  * their geometry. The caller restores this after load_object_fill_header(). */
 extern struct ModelFileHeader *gevrModelWatchGripHeader;
 
+/* Optional target for a private load that keeps one texture's triangles only
+ * (gevr_oddjobhat.c: Oddjob's hat out of his head's list). Every other face
+ * command is struck out before the texture markers are expanded; the
+ * matrices, vertex loads and state stay. Nothing else draws such a copy:
+ * load_object_fill_header() gives it no Bean or magazine registrations. The
+ * caller restores both after the load. */
+extern struct ModelFileHeader *gevrModelKeepHeader;
+extern u32 gevrModelKeepTexture;
+
 /*
  * Convert the decompressed model at data (size bytes, in a buffer of capacity
  * bytes) in place. Returns the host-layout size, or 0 if the file could not

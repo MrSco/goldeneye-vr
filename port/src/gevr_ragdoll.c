@@ -42,18 +42,10 @@ extern f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size); /* propobj.c */
 extern f32 getinstsize(Model *model);                             /* model.c */
 extern void lerp_rgba_s32_with_rgba_f32(rgba_s32 *dest, s32 enable, rgba_f32 *src); /* propobj.c */
 extern s32 g_gevrExtraPass;
-extern unsigned int vr_mr_scene_version(void);
-extern int vr_mr_scene_export_mesh(float unitsPerPlayM, float *outVerts, int maxVerts,
-                                   int *outIndices, int maxTris, int *outVertCount, int *outTriCount);
-extern int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]);
 extern void chrHandleJointPositioned(enum CHR_RENDER_PART bodypart, Mtxf *matrix);
 extern void (*g_ModelJointPositionedFunc)(enum CHR_RENDER_PART, Mtxf *);
 extern ChrRecord *g_CurModelChr;
 extern ModelRenderData D_8002CC6C;
-
-#define RD_MR_ROOM 4000
-static unsigned s_mrSceneVersion;
-static float s_mrSceneScale;
 
 static RdBody s_bodies[RD_BODIES];
 /* frames between ticks: the body each slot was last drawn as (its serial), and the
@@ -203,17 +195,6 @@ void gevrRagdollReset(void)
     pdphysShutdown();
     gevrBeanSetCuts(NULL);
     s_failed=0;
-    s_mrSceneVersion=0;
-    s_mrSceneScale=0.0f;
-}
-
-void gevrRagdollClearMrRoom(void)
-{
-    for (int i=0;i<RD_BODIES;i++) {
-        if (s_bodies[i].used && s_bodies[i].mrRoom) {
-            rdRelease(&s_bodies[i]);
-        }
-    }
 }
 
 void gevrRagdollForgetChr(ChrRecord *chr)
@@ -526,6 +507,7 @@ static void rdRooms(RdBody *body)
         int a=g_BgPortals[i].connectedRoom1,b=g_BgPortals[i].connectedRoom2;
         if(a<MAXROOMCOUNT && b<MAXROOMCOUNT) { if(include[a])nearby[b]=1; if(include[b])nearby[a]=1; }
     }
+    rdHouseRooms(include,nearby);   /* a house's rooms have no portals: all of its walls */
     /* And the rooms whose walls are near it, portal or not: a body a blast
      * threw at 600 units/s through Dam's room 111 went through a wall of room
      * 119, which no portal joins to it, and fell out of the level (headset
@@ -799,7 +781,7 @@ void gevrRagdollBlast(const coord3d *centre, float radius, float damage)
     if(!VrRagdolls || !pdphysIsReady() || !centre || radius<=0)return;
     for(int i=0;i<RD_BODIES;i++) {
         RdBody *b=&s_bodies[i];
-        if(!b->used || b->mrRoom)continue;
+        if(!b->used)continue;
         float dist=0;
         for(int k=0;k<3;k++){float x=b->joints[b->root].m[3][k]-centre->f[k];dist+=x*x;}
         if(dist<radius*radius*2.25f)rdBlastBody(b,centre->f,radius,damage);
@@ -1162,7 +1144,7 @@ void gevrRagdollTick(int ticks60)
      * camera or after the pelvis moves 12 units, else every 4th tick (staggered) */
     for(int i=0;i<RD_BODIES;i++) {
         RdBody *b=&s_bodies[i];
-        if(!b->used || b->mrRoom || (b->asleep && pdphysRagdollIsAsleep(b->handle)))continue;
+        if(!b->used || (b->asleep && pdphysRagdollIsAsleep(b->handle)))continue;
         float moved=0;
         for(int k=0;k<3;k++){float x=b->joints[b->root].m[3][k]-b->colroompos[k];moved+=x*x;}
         if(rdCameraDistance2(b->joints[b->root].m[3])<RD_FAR*RD_FAR || moved>RD_COLROOM_MOVE*RD_COLROOM_MOVE
@@ -1180,10 +1162,13 @@ void gevrRagdollTick(int ticks60)
         float before[3];memcpy(before,b->joints[b->root].m[3],sizeof(before));
         if(!(b->asleep && asleep))pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
         if(b->asleep && !asleep)rdRewakeLog(b);
-        if(!b->asleep && asleep)b->rewakefrom=b->age;
+        if(!b->asleep && asleep) {
+            b->rewakefrom=b->age;
+            if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3],"lies still"); }
+        }
         b->asleep=asleep;
         rdRest(b,dt,asleep);
-        if (!b->mrRoom) rdCrossCheck(b,before,dt);
+        rdCrossCheck(b,before,dt);
         /* A piece cut off that fell out of the level sleeps where it is: one
          * fell on at 9000 units/s and kept its body awake for good, every
          * other piece lying still (headset log, 2026-11-28) */
@@ -1203,9 +1188,12 @@ void gevrRagdollTick(int ticks60)
             continue;
         }
         if(!VrBodiesStay) {
-            const float fadeStart = b->mrRoom ? 9.0f : 5.5f;
-            b->alpha=fmaxf(0,fminf(255,(fadeStart-b->age)*170));
-            if(b->alpha<=0){rdRelease(b);continue;}
+            b->alpha=fmaxf(0,fminf(255,(5.5f-b->age)*170));
+            if(b->alpha<=0) {
+                if(!b->restlogged && rdHouseFigureRoom(b->rooms[0]))rdHouseRestLog(b->serial,b->joints[b->root].m[3],"fades");
+                rdRelease(b);
+                continue;
+            }
         }
         if(b->doorhit) {
             b->doorfade+=dt;
@@ -1258,7 +1246,7 @@ int gevrRagdollBodyParts(int body, coord3d *pos, int max)
 {
     if (body<0 || body>=RD_BODIES || !pos || max<=0) return 0;
     RdBody *b=&s_bodies[body];
-    if (!b->used || b->doorhit || b->mrRoom) return 0;
+    if (!b->used || b->doorhit) return 0;
     int size[RD_PARTS+1]={0},biggest=rdPiece(b,b->root),n=0;
     for (int i=0;i<b->count;i++) size[rdPiece(b,i)]++;
     for (int p=0;p<=RD_PARTS;p++) if (size[p]>size[biggest]) biggest=p;
@@ -1277,7 +1265,7 @@ unsigned gevrRagdollBodyRest(int body, coord3d *root, int *resting)
 {
     if (body<0 || body>=RD_BODIES || !root || !resting) return 0;
     const RdBody *b=&s_bodies[body];
-    if (!b->used || b->doorhit || b->mrRoom || b->alpha<=0) return 0;
+    if (!b->used || b->doorhit || b->alpha<=0) return 0;
     for (int k=0;k<3;k++) root->f[k]=b->joints[b->root].m[3][k];
     *resting=b->asleep || b->age>1.5f;
     return b->serial;
@@ -1495,8 +1483,10 @@ int gevrRagdollCutFrom(const Model *model, int piece, int *own)
     }
     return -1;
 }
-/* the body gevrRagdollRender is drawing: its render_pos is this view's */
+/* the body gevrRagdollRender is drawing: its render_pos is this view's, from the world
+ * through s_capWorldToView (the level's camera, or the Diorama room's) */
 static const RdBody *s_capView;
+static const Mtxf *s_capWorldToView;
 /* Bean's skin found a hole's rim (gevr_bean_caps.inc.h): drawn after the body */
 void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int nedges,int piece,int other)
 {
@@ -1570,7 +1560,7 @@ void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int
             gevrBeanAnchorAsDrawn(b->model.render_pos[matrix].pos.m,drawn.m);
             drawn.m[0][3]=drawn.m[1][3]=drawn.m[2][3]=0; drawn.m[3][3]=1;
             hashub=rdInverse(&drawn,&local);
-            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(camGetWorldToScreenMtxf(),hub,1);rdTransform(&local,hub,1);}
+            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(s_capWorldToView,hub,1);rdTransform(&local,hub,1);}
         } else {
             hashub=rdInverse(&world,&local);
             if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(&local,hub,1);}
@@ -1600,291 +1590,108 @@ int gevrRagdollRemap(const Model *model,int owner,int matrix,float p[3],float n[
     return owner;
 }
 
-Gfx *gevrRagdollRender(Gfx *gdl)
+/* One body through worldToView. In the level (room 0) fogged and faded by distance as the
+ * living guard was, and paired with itself a tick earlier for the frames between ticks; in
+ * the Diorama's room (room 1) lit as the room's figures are (chr.c gevrMrRoomRender). */
+static Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room)
 {
-    if(!VrRagdolls || !pdphysIsReady())return gdl;
-    gdl=bgScissorCurrentPlayerViewDefault(gdl);
-    sub_GAME_7F073FC8(0); /* the native upright shadow does not follow a falling rig */
-    for(int i=0;i<RD_BODIES;i++) {
-        RdBody *b=&s_bodies[i]; if(!b->used || b->mrRoom)continue;
-        /* Rooms and camera are now those of the view being drawn. */
-        b->onscreen=rdOnScreen(b);
-        if(!b->onscreen)continue;
-        b->model.render_pos=dynAllocate(b->matrices*sizeof(RenderPosView));
-        if(!b->model.render_pos)continue;
-        for(int j=0;j<b->matrices;j++) {
-            Mtxf world;
-            rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
-            rdMul(&world,camGetWorldToScreenMtxf(),&b->model.render_pos[j].pos);
-        }
-        b->nbean=0; /* this view's Bean rims arrive during subdraw */
-        ModelRenderData render=D_8002CCBC;
-        render.gdl=gdl; render.flags=3;
+    b->model.render_pos=dynAllocate(b->matrices*sizeof(RenderPosView));
+    if(!b->model.render_pos)return gdl;
+    for(int j=0;j<b->matrices;j++) {
+        Mtxf world;
+        rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
+        rdMul(&world,worldToView,&b->model.render_pos[j].pos);
+    }
+    b->nbean=0; /* this view's Bean rims arrive during subdraw */
+    ModelRenderData render=D_8002CCBC;
+    render.gdl=gdl; render.flags=3;
+    s32 alpha;
+    if(room) {
+        alpha=(s32)b->alpha;
+        if(alpha<=0)return gdl;
+        render.fogcolour.word=0xE6E6E600u;   /* chr.c's room shade, 230 230 230 0 */
+    } else {
         /* Fogged as the living guard was (chr.c): the root's depth through the
          * game's prop fog. Unfogged, a body shot in fog showed its textures the
          * moment it fell (Surface 2, 2026-10-26). */
         const f32 depth=-b->model.render_pos[0].pos.m[3][2];   /* the chr's zDepth (sub_GAME_7F06C768) */
         rgba_f32 fog;
         const s32 fogged=gevrFogDepthColor(depth,&fog);
-        if(!fogged)continue;
+        if(!fogged)return gdl;
         /* And faded by distance as he was (chrRenderProp's chrobjFogVisRangeRelated,
          * which reads only the prop's zDepth): a guard faint in the distance came
          * in solid the moment he fell (player report, Jungle and Surface 2). The
          * corpse's own fade (b->alpha) on top. */
         PropRecord at; memset(&at,0,sizeof(at)); at.zDepth=depth;
         const f32 range=chrobjFogVisRangeRelated(&at,getinstsize(&b->model));
-        const s32 alpha=(s32)(range*b->alpha);
-        if(alpha<=0)continue;
-        render.PropType=alpha<255?8:7;
-        render.envcolour.word=0x5a000000u|(alpha<255?(u8)alpha:0);
+        alpha=(s32)(range*b->alpha);
+        if(alpha<=0)return gdl;
         rgba_s32 shade={.r=b->shade.r,.g=b->shade.g,.b=b->shade.b,.a=b->shade.a};
         lerp_rgba_s32_with_rgba_f32(&shade,fogged,&fog);
         render.fogcolour.word=((u32)shade.r<<24)|((u32)shade.g<<16)|((u32)shade.b<<8)|(u32)shade.a;
-        /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
-        if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
-        /* frames between ticks (docs/high-refresh.md): a falling body is this body,
-         * paired with itself a tick earlier, joint by joint */
-        render.gdl=rdInterpTag(render.gdl,i);
-        s_capView=b;
-        subdraw(&render,&b->model);
-        s_capView=NULL;
-        if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|0xFFu);
-        {
-            /* the cut caps fade with the body (gevr_ragdoll_mesh.c reads b->alpha) */
-            const f32 own=b->alpha;
-            b->alpha=(f32)alpha;
-            gdl=rdDrawCaps(b,render.gdl);
-            b->alpha=own;
-        }
-        gDPNoOpTag(gdl++,GEVR_INTERP_TAG_NONE);
-        bondviewTransformManyPosToViewMatrix(b->model.render_pos,b->matrices);
+    }
+    render.PropType=alpha<255?8:7;
+    render.envcolour.word=0x5a000000u|(alpha<255?(u8)alpha:0);
+    /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
+    if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
+    /* frames between ticks (docs/high-refresh.md): a falling body is this body,
+     * paired with itself a tick earlier, joint by joint. Not in the room, whose
+     * view moves with the head each frame. */
+    if(room) { gDPNoOpTag(render.gdl++,GEVR_INTERP_TAG_NONE); }
+    else render.gdl=rdInterpTag(render.gdl,i);
+    s_capView=b; s_capWorldToView=worldToView;
+    subdraw(&render,&b->model);
+    s_capView=NULL;
+    if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|0xFFu);
+    {
+        /* the cut caps fade with the body (gevr_ragdoll_mesh.c reads b->alpha) */
+        const f32 own=b->alpha;
+        b->alpha=(f32)alpha;
+        gdl=rdDrawCaps(b,render.gdl);
+        b->alpha=own;
+    }
+    gDPNoOpTag(gdl++,GEVR_INTERP_TAG_NONE);
+    bondviewTransformManyPosToViewMatrix(b->model.render_pos,b->matrices);
+    return gdl;
+}
+
+Gfx *gevrRagdollRender(Gfx *gdl)
+{
+    extern int vr_mr_active(void);
+    if(!VrRagdolls || !pdphysIsReady())return gdl;
+    gdl=bgScissorCurrentPlayerViewDefault(gdl);
+    sub_GAME_7F073FC8(0); /* the native upright shadow does not follow a falling rig */
+    for(int i=0;i<RD_BODIES;i++) {
+        RdBody *b=&s_bodies[i]; if(!b->used)continue;
+        /* a body in the Diorama's figures' house is the room pass's (gevrRagdollRenderRoom) */
+        if(vr_mr_active() && rdHouseFigureRoom(b->rooms[0]))continue;
+        /* Rooms and camera are now those of the view being drawn. */
+        b->onscreen=rdOnScreen(b);
+        if(!b->onscreen)continue;
+        gdl=rdDrawBody(gdl,b,i,camGetWorldToScreenMtxf(),0);
     }
     return gdl;
 }
 
-/* ============================================================================
- * Mixed Reality Room-Space Jolt Ragdolls (colliding with scanned room furniture)
- * ============================================================================ */
-static void rdSyncMrRoomMesh(float unitsPerPlayM)
+/*
+ * The Diorama's figures' house (gevr_house_figures.c): a guard who died there lies in its
+ * rooms beside the level, which the level never draws. The room pass draws the bodies there
+ * through worldToView, the house's world on the real room's floor at figure size (owner,
+ * 2026-12-05: with Ragdolls on, a guard shot in the room vanished as he died). *drawn: how
+ * many.
+ */
+Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *view, int *drawn)
 {
-    const unsigned ver = vr_mr_scene_version();
-    if (ver == s_mrSceneVersion && fabsf(unitsPerPlayM - s_mrSceneScale) < 1.0f) {
-        return;
-    }
-    pdphysLevelRemoveRoomGroup(RD_MR_ROOM, 0);
-    {
-        /* room boxes, or the scanned room mesh near the player (3 vertices a triangle) */
-        enum { MAX_T = 8192, MAX_V = MAX_T * 3 };
-        float *verts = (float *)malloc((size_t)MAX_V * 3 * sizeof(float));
-        int *indices = (int *)malloc((size_t)MAX_T * 3 * sizeof(int));
-        int nv = 0, nt = 0;
-        if (verts && indices &&
-            vr_mr_scene_export_mesh(unitsPerPlayM, verts, MAX_V, indices, MAX_T, &nv, &nt) &&
-            nv > 0 && nt > 0) {
-            pdphysLevelAddRoomGroup(RD_MR_ROOM, 0, verts, nv, indices, nt);
-            pdphysLevelFinish(NULL);
-        }
-        free(verts);
-        free(indices);
-    }
-    s_mrSceneVersion = ver;
-    s_mrSceneScale = unitsPerPlayM;
-}
-
-int gevrRagdollCaptureMrRoom(ChrRecord *chr, const float posPlay[3], float yawRad,
-                             float heightM, const float shotDirPlay[3], int weapon, int hitpart)
-{
-    if (!VrRagdolls || s_failed || !chr || !chr->model || !chr->model->obj || !posPlay) {
-        return 0;
-    }
-    if (chr->model->obj->Skeleton != &skeleton_guard) {
-        return 0;
-    }
-    if (!rdStart()) {
-        return 0;
-    }
-    const float h = (heightM > 0.05f) ? heightM : 0.30f;
-    const float unitsPerPlayM = 180.0f / h;
-    rdSyncMrRoomMesh(unitsPerPlayM);
-
-    /* Compute exact full-scale MR-world-space bone matrices from the actor's live animation pose */
-    Model *model = chr->model;
-    coord3d origOff, roomOff;
-    f32 origRotY, feetOffset;
-    RenderPosView *origRP = model->render_pos;
-    Mtxf mrBase;
-    ModelRenderData pose = D_8002CC6C;
-
-    getsuboffset(model, &origOff);
-    origRotY = getsubroty(model);
-    feetOffset = origOff.y - chr->ground;
-    if (feetOffset < 55.0f || feetOffset > 130.0f) {
-        feetOffset = 98.0f;
-    }
-
-    {
-        const float cy = cosf(yawRad);
-        const float sy = sinf(yawRad);
-        memset(&mrBase, 0, sizeof(mrBase));
-        /* GoldenEye local axes in MR ragdoll space: +X=(cy,0,sy), +Y=(0,1,0), +Z=(-sy,0,cy) */
-        mrBase.m[0][0] =  cy; mrBase.m[0][1] = 0.0f; mrBase.m[0][2] = sy;
-        mrBase.m[1][0] = 0.0f; mrBase.m[1][1] = 1.0f; mrBase.m[1][2] = 0.0f;
-        mrBase.m[2][0] = -sy; mrBase.m[2][1] = 0.0f; mrBase.m[2][2] = cy;
-        mrBase.m[3][0] = posPlay[0] * unitsPerPlayM;
-        mrBase.m[3][1] = posPlay[1] * unitsPerPlayM;
-        mrBase.m[3][2] = posPlay[2] * unitsPerPlayM;
-        mrBase.m[3][3] = 1.0f;
-    }
-
-    roomOff.x = 0.0f;
-    roomOff.y = feetOffset;
-    roomOff.z = 0.0f;
-    setsuboffset(model, &roomOff);
-    setsubroty(model, 0.0f);
-
-    pose.basemtx = &mrBase;
-    pose.mtxlist = dynAllocate(model->obj->numMatrices * sizeof(Mtxf));
-    if (!pose.mtxlist) {
-        setsuboffset(model, &origOff);
-        setsubroty(model, origRotY);
-        model->render_pos = origRP;
-        return 0;
-    }
-    g_ModelJointPositionedFunc = chrHandleJointPositioned;
-    g_CurModelChr = chr;
-    subcalcmatrices(&pose, model);
-    g_ModelJointPositionedFunc = NULL;
-
-    /* Find or recycle a ragdoll slot */
-    int limit = rdBodyLimit();
-    int count = 0;
-    RdBody *slot = NULL, *oldest = NULL;
-    for (int i = 0; i < RD_BODIES; i++) {
-        RdBody *b = &s_bodies[i];
-        if (!b->used) { if (!slot) slot = b; continue; }
-        count++;
-        if (!oldest || b->serial < oldest->serial) oldest = b;
-    }
-    if (count >= limit || !slot) { slot = oldest; rdRelease(slot); }
-
-    const int cloned = (slot && rdCloneCore(slot, chr, 1));
-    /* Restore actor's model state immediately */
-    setsuboffset(model, &origOff);
-    setsubroty(model, origRotY);
-    model->render_pos = origRP;
-
-    if (!cloned) {
-        if (slot) rdRelease(slot);
-        return 0;
-    }
-
-    slot->torso = rdTorsoLength(slot);
-    slot->dk = cheatIsActive(CHEAT_DK_MODE);
-    {
-        float velocity[3] = { 0.0f, 0.0f, 0.0f };
-        pdphysRagdollPart parts[RD_PARTS];
-        rdBuildParts(slot, parts, velocity);
-        slot->handle = pdphysRagdollCreate(parts, slot->count);
-    }
-    if (slot->handle < 0) {
-        rdRelease(slot);
-        return 0;
-    }
-
-    {
-        int mrRoom = RD_MR_ROOM;
-        pdphysRagdollSetRooms(slot->handle, &mrRoom, 1);
-    }
-
-    slot->used = 1;
-    slot->mrRoom = 1;
-    slot->mrUnitsPerPlayM = unitsPerPlayM;
-    slot->serial = ++s_serial;
-    slot->alpha = 255.0f;
-    slot->shade.r = 230; slot->shade.g = 230; slot->shade.b = 230; slot->shade.a = 0;
-
-    /* Apply authentic GoldenEye bullet impulse + optional hit-part dismemberment */
-    if (shotDirPlay) {
-        float l = sqrtf(shotDirPlay[0]*shotDirPlay[0] + shotDirPlay[1]*shotDirPlay[1] + shotDirPlay[2]*shotDirPlay[2]);
-        if (l > 1e-4f) {
-            float hitspeed, allspeed, liftspeed, push[3], all[3];
-            const int useWep = (weapon > 0 && weapon < ITEM_IDS_MAX) ? weapon : ITEM_WPPK;
-            int sp = (hitpart > 0) ? rdSkelForHit(slot, hitpart) : -1;
-            int hitBody = (sp >= 0 && slot->body[sp] >= 0) ? slot->body[sp]
-                        : ((slot->body[1] >= 0) ? slot->body[1] : slot->root);
-            rdPushSpeeds(useWep, &hitspeed, &allspeed, &liftspeed);
-            for (int k = 0; k < 3; k++) {
-                push[k] = (shotDirPlay[k] / l) * hitspeed;
-                all[k]  = (shotDirPlay[k] / l) * allspeed;
-            }
-            all[1] += liftspeed;
-            pdphysRagdollAddVelocity(slot->handle, -1, all);
-            pdphysRagdollAddVelocity(slot->handle, hitBody, push);
-            {
-                const int cut = rdCutForHit(slot, hitBody, useWep);
-                if (cut >= 0) rdCut(slot, cut);
-            }
-        }
-    }
-
-    return 1;
-}
-
-int gevrRagdollMrRoomRestPos(int index, float outPosPlay[3], unsigned int *outSerial)
-{
-    if (index < 0 || index >= RD_BODIES || !outPosPlay) return 0;
-    const RdBody *b = &s_bodies[index];
-    if (!b->used || !b->mrRoom || b->mrUnitsPerPlayM <= 1e-3f) return 0;
-    /* Wait ~0.45s for the body to land on the desk/floor before bleeding pools */
-    if (b->age < 27) return 0;
-    const Mtxf *root = &b->joints[b->root];
-    outPosPlay[0] = root->m[3][0] / b->mrUnitsPerPlayM;
-    outPosPlay[1] = root->m[3][1] / b->mrUnitsPerPlayM;
-    outPosPlay[2] = root->m[3][2] / b->mrUnitsPerPlayM;
-    if (outSerial) *outSerial = b->serial;
-    return 1;
-}
-
-Gfx *gevrRagdollRenderMrRoom(Gfx *gdl)
-{
-    if (!VrRagdolls || !pdphysIsReady()) return gdl;
+    const Mtxf *worldToView=view;
+    *drawn=0;
+    if(!VrRagdolls || !pdphysIsReady())return gdl;
     sub_GAME_7F073FC8(0);
-    for (int i = 0; i < RD_BODIES; i++) {
-        RdBody *b = &s_bodies[i];
-        Mtxf mrToView;
-        s32 alpha;
-        ModelRenderData render;
-
-        if (!b->used || !b->mrRoom) continue;
-        alpha = (s32)b->alpha;
-        if (alpha <= 0) continue;
-        if (!vr_mr_room_space_to_view_mtx(b->mrUnitsPerPlayM, &mrToView.m[0][0])) continue;
-
-        b->model.render_pos = dynAllocate(b->matrices * sizeof(RenderPosView));
-        if (!b->model.render_pos) continue;
-
-        for (int j = 0; j < b->matrices; j++) {
-            Mtxf world;
-            rdMul(&b->offset[j], &b->joints[b->owner[j]], &world);
-            rdMul(&world, &mrToView, &b->model.render_pos[j].pos);
-        }
-
-        b->nbean = 0;
-        render = D_8002CCBC;
-        render.gdl = gdl;
-        render.flags = 3;
-        render.PropType = (alpha < 255) ? 8 : 7;
-        render.envcolour.word = 0x5a000000u | (alpha < 255 ? (u8)alpha : 0);
-        render.fogcolour.word = ((u32)b->shade.r << 24) | ((u32)b->shade.g << 16) | ((u32)b->shade.b << 8) | (u32)b->shade.a;
-
-        if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | (u8)alpha);
-        render.gdl = rdInterpTag(render.gdl, i);   /* frames between ticks */
-        s_capView = NULL; /* local world-space hub for MR cut caps */
-        subdraw(&render, &b->model);
-        if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | 0xFFu);
-        gdl = rdDrawCaps(b, render.gdl);
-        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
-        bondviewTransformManyPosToViewMatrix(b->model.render_pos, b->matrices);
+    for(int i=0;i<RD_BODIES;i++) {
+        RdBody *b=&s_bodies[i];
+        if(!b->used || !rdHouseFigureRoom(b->rooms[0]))continue;
+        b->onscreen=1;
+        gdl=rdDrawBody(gdl,b,i,worldToView,1);
+        (*drawn)++;
     }
     return gdl;
 }

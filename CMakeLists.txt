@@ -210,7 +210,10 @@ if(GEVR_HEADLESS OR GEVR_PC)
     # desktop game with GLES 3 / WebGL2 shaders and browser JS/WebRTC services.
     add_definitions(-DGEVR_PC=1 -DGEVR_PC_FLAT=1 -DGEVR_FLAT=1 -DGEVR_WEB=1
       -DGEVR_GLES=1 -D_GNU_SOURCE -DSDL_MAIN_HANDLED -DIMGUI_IMPL_OPENGL_ES3)
-    add_compile_options(-pthread -msimd128 -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
+    # -fwasm-exceptions: C++ exceptions. Without it every throw aborts the game, the
+    # HttpError the friends client and the sync catch too (a 429 from the lobby
+    # service ended the browser game); test_web_page.py plays one.
+    add_compile_options(-pthread -msimd128 -fwasm-exceptions -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
   elseif(WIN32)
     # LLVM-MinGW (UCRT): winpthreads gives the POSIX threads and clocks, and
     # _USE_MATH_DEFINES the M_PI the NDK and glibc define by default
@@ -454,7 +457,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX ".*(preprocess|pdmain|pdsched|communityart|mp
 # GoldenEye. port/src/gevr_romload.c stands in for them; see that file for what
 # a GoldenEye replacement has to do.
 list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
-# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26 (touching this line makes the glob re-run)
+# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04; src/game/gevr_killfeed.c, gevr_pressstart.c 2026-12-05 (touching this line makes the glob re-run)
 # src/game/gevr_ally.c added 2026-10-17 (refresh the game source glob).
 # port/src/gevr_pull.c, src/game/gevr_forcepull.c added 2026-11-05 (force pull).
 # src/game/gevr_thirdperson.c added 2026-11-05 (third person, #230).
@@ -462,11 +465,14 @@ list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
 # src/game/gevr_speedrun.c added 2026-11-11 (speedrun timer).
 # src/game/gevr_ghost.c added 2026-11-11 (ghost race).
 # src/game/gevr_mpoptions.c added 2026-11-24 (the in-match Multiplayer Options folder).
+# src/game/gevr_talk.c added 2026-12-05 (push to talk's HUD "talking").
 # port/src/gevr_settings.c added 2026-11-05 (the settings table, docs/launcher-unify.md).
 # port/src/gevr_volumetric.c added 2026-11-23 (volumetric smoke & explosions, #249).
 # port/src/gevr_modattach_net.c added 2026-11-26 (mod.attach on the other players, #335).
 # port/src/gevr_dlight.c, src/game/gevr_dlights.c added 2026-11-30 (dynamic lights, #386).
 # port/vr/vr_mr.cpp added 2026-11-29 (mixed reality mode: Room sky, Window, Diorama).
+# src/game/gevr_online.c, port/src/gevr_resume.c added 2026-12-03 (the game's Online folder, Restart Game).
+# port/src/gevr_house.c, gevr_house_nav.c, gevr_house_tiles.c, gevr_house_stan.c and gevr_house_pads.c added 2026-12-03 (the scanned home, docs/house-mixed-reality.md); gevr_house_occlude.c 2026-12-04 (its see-through surfaces); gevr_house_decal.c 2026-12-04 (marks on it); gevr_house_breach.c 2026-12-04 (breaches in its outside walls).
 file(GLOB_RECURSE SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/*.cpp")
 list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/(external|tests)/.*")
 # port/server: the dedicated server's main and the headset, renderer and
@@ -492,7 +498,7 @@ if(GEVR_MOBILE)
   list(APPEND SRC_PORT_CXX
     "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp"
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"
@@ -523,7 +529,7 @@ if(GEVR_PC)
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp")
   # the Quest's launcher and friends list in the window (port/pc/pc_launcher.cpp)
   list(APPEND SRC_PORT_CXX
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"
@@ -546,6 +552,18 @@ if(GEVR_PC)
   if(GEVR_WEB)
     list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/src/net/net_ice\\.cpp$")
     file(GLOB SRC_WEB CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/*.c" "${CMAKE_SOURCE_DIR}/port/web/*.cpp")
+    # the PC's friends client, as is (friends, invites, search, ghost boards):
+    # its HTTP is the browser's (port/web/web_http.cpp), its files /data's IndexedDB
+    list(APPEND SRC_WEB
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_http.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_files.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp"
+      # the cross-platform sync (Google Drive), on its own threads: the browser's
+      # HTTP blocks only there (docs/cloud-sync.md)
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_core.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_drive.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_files.cpp")
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_WEB})
   else()
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})
@@ -842,18 +860,37 @@ endif()
 if(GEVR_PC)
   if(GEVR_WEB)
     # Emscripten + WebGL2 + pthreads (SharedArrayBuffer) browser build.
-    # Produces gevr.js + gevr.wasm + gevr.data alongside port/web/shell/*.
-    add_executable(gevr ${SRC})
-    add_dependencies(gevr gevr_buildid)
-    set_target_properties(gevr PROPERTIES SUFFIX ".js")
-    target_include_directories(gevr PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
-    target_compile_options(gevr PRIVATE
+    # Produces gevr.js + gevr.wasm alongside port/web/shell/*, and from the
+    # same objects gevr-compat.js + gevr-compat.wasm: wasm64 lowered to 32-bit
+    # memory by Binaryen (MEMORY64=2) for browsers without Memory64 (Safari,
+    # so every iPhone and iPad). Pointers stay 64-bit inside, so the structs
+    # are laid out as on every other build; the page picks one
+    # (port/web/shell/app.js). Off for a quicker local build.
+    option(GEVR_WEB_COMPAT "Also link the 32-bit-memory build for Safari" ON)
+    add_library(gevr_web_objs OBJECT ${SRC})
+    add_dependencies(gevr_web_objs gevr_buildid)
+    target_include_directories(gevr_web_objs PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
+    target_compile_options(gevr_web_objs PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
-    target_link_libraries(gevr PRIVATE opus gevr_physics gevr_lua)   # gevr_lua: mods' scripts (the other targets take it in ${LIBS})
-    target_link_options(gevr PRIVATE
+    target_link_libraries(gevr_web_objs PRIVATE opus gevr_physics gevr_lua)   # gevr_lua: mods' scripts (the other targets take it in ${LIBS})
+    set(GEVR_WEB_TARGETS gevr)
+    if(GEVR_WEB_COMPAT)
+      list(APPEND GEVR_WEB_TARGETS gevr-compat)
+    endif()
+    foreach(web_target ${GEVR_WEB_TARGETS})
+    if(web_target STREQUAL "gevr-compat")
+      set(GEVR_WEB_MEMORY64 2)
+    else()
+      set(GEVR_WEB_MEMORY64 1)
+    endif()
+    add_executable(${web_target} $<TARGET_OBJECTS:gevr_web_objs>)
+    set_target_properties(${web_target} PROPERTIES SUFFIX ".js")
+    target_link_libraries(${web_target} PRIVATE opus gevr_physics gevr_lua)
+    target_link_options(${web_target} PRIVATE
       -pthread
       -msimd128
-      -sMEMORY64=1
+      -fwasm-exceptions
+      -sMEMORY64=${GEVR_WEB_MEMORY64}
       -sUSE_SDL=2
       -sUSE_ZLIB=1
       -sUSE_WEBGL2=1
@@ -874,11 +911,12 @@ if(GEVR_PC)
       -sNO_EXIT_RUNTIME=1
       -sMODULARIZE=1
       -sEXPORT_NAME=createGevrModule
-      "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
-      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush']"
+      "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ENV','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
+      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush','_gevrWebType','_gevrWebPadRescan']"
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""
     )
+    endforeach()
     file(GLOB GEVR_WEB_SHELL CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/shell/*")
     foreach(shell_file ${GEVR_WEB_SHELL})
       get_filename_component(shell_name "${shell_file}" NAME)

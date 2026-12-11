@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Quest 1 APK (the "quest1" flavor, issue #403; unsupported): the Quest's
+    game, package and manifest, except the device list. The Quest 1's runtime
+    stopped updating before the Quest 3 and reads com.oculus.supportedDevices at
+    OpenXR start: a name newer than itself ("quest3", "quest3s") aborts the game
+    ("Unknown device to support: quest3"). So only the names it knows go here,
+    the list a player ran v0.5.34 with on a Quest 1 (launcher and gameplay).
+    test_quest1_flavor.py checks the merged manifest.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <meta-data
+            android:name="com.oculus.supportedDevices"
+            android:value="quest|quest2|questpro"
+            tools:replace="android:value" />
+    </application>
+</manifest>

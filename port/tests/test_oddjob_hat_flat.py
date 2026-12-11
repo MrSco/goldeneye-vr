@@ -21,7 +21,11 @@ assert "gunofs.x += (handnum == GUNRIGHT ? 1.0f : -1.0f) * *cur;" in fire
 # the spread: nothing unless the held knife draws as the hat; the tune file's "flat" line, default 10
 body = hat[hat.index("float gevrHatDualSpread(void)"):]
 body = body[:body.index("\n}\n")]
-assert "if (!VrOddjobHat || !s_hat.ok) return 0.0f;" in body, body
+assert "if (!hatReady()) return 0.0f;" in body, body
+# a hat to draw: the pack's (Mods > Oddjob's hat), or Oddjob Hats' own (the cartridge's or Bean's)
+ready = hat[hat.index("static int hatReady(void)"):]
+ready = ready[:ready.index("\n}\n")]
+assert "(VrOddjobHat && s_hat.ok) || ((s_own.ok || s_bean.ok) && netOddjobHatsActive())" in ready, ready
 assert "s_models[r].kind == HAT_HELD && s_models[r].header" in body, body
 assert 'sscanf(line, "flat %f", &s_tune.spread)' in hat
 assert re.search(r"#define HAT_FLAT_SPREAD 10\.0f", hat)

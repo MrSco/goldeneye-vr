@@ -210,7 +210,7 @@ static void sweep(bool online, const char *state) {
     GevrPauseView pause; GevrPauseUi pauseUi;
     panel.settings = pause.settings = api;
     snprintf(panel.session, sizeof(panel.session), "Surface II");
-    snprintf(panel.note, sizeof(panel.note), "Going back to the launcher does not save this mission.");
+    snprintf(panel.note, sizeof(panel.note), "Leaving does not save this mission.");
     pauseUi.tab = GEVR_PAUSE_SETTINGS;
     for (int s = 0; s < api.sectionCount(); s++) {
         float footer = 0;
@@ -299,21 +299,37 @@ int main() {
             int ids[48];
             const int n = rows.sectionRows(tab, GEVR_SET_INGAME, ids, 48);
             std::snprintf(what, sizeof(what), "%s: its rows (%d)", state, n);
-            /* Rules: mpmenu.c's 8 less its three fun copies, and the table's seven fun rows; Audio: the table's five */
-            settingsFitFail(n == (tab == GEVR_PAUSE_RULES ? 5 + 7 : tab == GEVR_PAUSE_PLAYER ? 4 : 5), what);
+            /* Rules: mpmenu.c's 8 less its three fun copies, and the table's seven fun rows; Audio: the table's seven (Talk, Mute everyone) */
+            settingsFitFail(n == (tab == GEVR_PAUSE_RULES ? 5 + 7 : tab == GEVR_PAUSE_PLAYER ? 4 : 7), what);
             online++;
         }
     }
     settingsFitFail(online == 6, "the online Rules, Player and Audio tabs, as host and joiner");
+    // the header's lines at their longest stay inside the window (owner, 2026-12-08: Horde's end
+    // line ran past its edge, under the friends list): horde_rules.h hordePlayerStatus's widest,
+    // a house round's session with the match clock beside it
+    {
+        GevrPauseView pause; GevrPauseUi pauseUi;
+        pause.settings = gevrSettingsLive();
+        std::snprintf(pause.session, sizeof(pause.session), "Horde: Runway (Your House) - Facility II (Bunker)");
+        std::snprintf(pause.status, sizeof(pause.status), "HORDE OVER - 4294967295 WAVES - 4294967295 KILLS - 4294967295 PTS");
+        std::snprintf(pause.clock, sizeof(pause.clock), "59:59");
+        for (int pass = 0; pass < 3; pass++) { ImGui::NewFrame(); gevrDrawPauseWindow(pause, pauseUi); ImGui::Render(); }
+        char what[160];
+        std::snprintf(what, sizeof(what), "the header's status line ends inside the window (at %.0f, room to 1262)", gevrPauseHeaderRight(1));
+        settingsFitFail(gevrPauseHeaderRight(1) > 742 && gevrPauseHeaderRight(1) <= 1263, what);
+        std::snprintf(what, sizeof(what), "the header's session line ends before the clock (at %.0f)", gevrPauseHeaderRight(0));
+        settingsFitFail(gevrPauseHeaderRight(0) > 742 && gevrPauseHeaderRight(0) <= 1262 - ImGui::CalcTextSize("59:59").x - 15, what);
+    }
     // Flat PC: Controls has Keyboard & mouse / Gamepad / Look sub-tabs so top tab row stays compact
-    // without shrinking, and Back to launcher opens a confirmation modal instead of exiting immediately.
+    // without shrinking, and Back to title opens a confirmation modal instead of leaving the mission at once.
     {
         GevrPanelView panel; GevrPanelUi panelUi;
         panel.settings = gevrSettingsLive();
         panel.settings.drawKbm = []() { ImGui::TextUnformatted("KBM"); };
         panel.settings.drawGamepad = []() { ImGui::TextUnformatted("PAD"); };
         snprintf(panel.session, sizeof(panel.session), "Dam");
-        snprintf(panel.note, sizeof(panel.note), "Going back to the launcher does not save this mission.");
+        snprintf(panel.note, sizeof(panel.note), "Leaving does not save this mission.");
         VrPlayMode = 0; s_net = 0;
         for (int pass = 0; pass < 3; pass++) {
             if (pass == 0) panelUi.openSection = GEVR_SEC_CONTROLS;
@@ -326,7 +342,7 @@ int main() {
             if (ImGuiTabBar *bar = g.TabBars.TryGetMapData(t))
                 settingsFitFail(bar->WidthAllTabsIdeal <= bar->BarRect.GetWidth() + 1,
                                 "flat in-game tab bar and Controls sub-tab bar fit without shrinking");
-        // Clicking Back to launcher (948..1262, 886..938) opens Return to launcher? confirmation modal
+        // Clicking Back to title (948..1262, 886..938) opens the Back to the title? confirmation modal
         int panelAction = GEVR_PANEL_NONE;
         auto runFrame = [&]() {
             ImGui::NewFrame();
@@ -342,18 +358,18 @@ int main() {
             runFrame();
         };
         clickPanel(1100.0f, 912.0f);
-        settingsFitFail(panelAction == GEVR_PANEL_NONE, "Back to launcher requires confirmation");
-        ImGuiWindow *modal = ImGui::FindWindowByName("Return to launcher?");
-        settingsFitFail(modal && modal->Active, "Return to launcher? confirmation modal is visible");
+        settingsFitFail(panelAction == GEVR_PANEL_NONE, "Back to title requires confirmation");
+        ImGuiWindow *modal = ImGui::FindWindowByName("Back to the title?");
+        settingsFitFail(modal && modal->Active, "Back to the title? confirmation modal is visible");
         // Cancel (left button) keeps the game open
         clickPanel(modal->Pos.x + 100.0f, modal->Pos.y + modal->Size.y - 36.0f);
-        settingsFitFail(panelAction == GEVR_PANEL_NONE, "Cancel closes modal without returning to launcher");
+        settingsFitFail(panelAction == GEVR_PANEL_NONE, "Cancel closes modal without leaving the mission");
         // Open again and confirm (second button beside Cancel)
         clickPanel(1100.0f, 912.0f);
-        modal = ImGui::FindWindowByName("Return to launcher?");
-        settingsFitFail(modal && modal->Active, "Return to launcher? reopens");
+        modal = ImGui::FindWindowByName("Back to the title?");
+        settingsFitFail(modal && modal->Active, "Back to the title? reopens");
         clickPanel(modal->Pos.x + 320.0f, modal->Pos.y + modal->Size.y - 36.0f);
-        settingsFitFail(panelAction == GEVR_PANEL_LAUNCHER, "Confirm returns GEVR_PANEL_LAUNCHER");
+        settingsFitFail(panelAction == GEVR_PANEL_LEAVE, "Confirm returns GEVR_PANEL_LEAVE");
     }
     // Mods' pages under Mods/Fun: solo (flat, stereo) and online, at their fullest
     makeModPages();

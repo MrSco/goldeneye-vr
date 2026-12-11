@@ -122,6 +122,11 @@
 #include "gevr_xr_metrics.h"
 #include "gevr_hud_bounds.h"
 #include "gevr_settings.h"                           // the graphics defaults' Auto (gevrAutoRefreshHz ...)
+#include "gevr_house.h"                              // the scene pass's whole house, room by room (docs/house-mixed-reality.md)
+#include "gevr_house_stairs.h"                       // its stairs, found in the mesh
+#include "gevr_envdepth.h"                           // the room's depth hiding the game (XR_META_environment_depth)
+extern "C" int gevrHouseFadeNoDepth;                 // gfx_opengl.cpp: a fading draw writes no depth over the room
+extern "C" int VrHouseDepth;                         // vr_settings: the house's Depth occlusion
 
 // Which build's GL and runtime the code below is for:
 //   GEVR_XR_ES  OpenGL ES 3.0 swapchains and the Quest's GL paths: the Quest,
@@ -313,6 +318,7 @@ static bool g_posesRelocate = false;      // vr_relocate_on_begin: locate again 
 static bool vr_locate_frame_poses(XrTime t, bool outside);
 static XrFrameState g_frameState   = { XR_TYPE_FRAME_STATE };
 static std::array<XrView, 2> g_frameViews = { XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW} };
+static uint64_t g_viewsLocates, g_viewsLocatedAt;   // locates asked, and the last that knew the head
 // GoldenEye stereo: the views the game's camera was built from, and the views of
 // the eye image actually in the swapchain. The game runs at 60 Hz against a
 // 72+ Hz display and builds its camera a frame or more before the image is
@@ -481,8 +487,16 @@ static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
+static bool g_envDepthSupported = false;
+// XR_META_boundary_visibility (vr_boundary_tick), declared here: the vendored openxr.h predates it
+#define GEVR_XR_BOUNDARY_VISIBILITY_NAME "XR_META_boundary_visibility"
+enum { GEVR_BOUNDARY_NOT_SUPPRESSED = 1, GEVR_BOUNDARY_SUPPRESSED = 2 };   // XrBoundaryVisibilityMETA
+static const XrResult GEVR_XR_BOUNDARY_SUPPRESSION_NOT_ALLOWED = (XrResult)1000528000;
+typedef XrResult (XRAPI_PTR *PFN_gevrRequestBoundaryVisibility)(XrSession session, int32_t visibility);
+static bool g_boundaryVisSupported = false;    // XR_META_environment_depth: the room's depth each frame (Quest 3/3S)
 static bool g_sceneSupported = false;
 static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
+static bool g_sceneCaptureSupported = false;   // XR_FB_scene_capture: Space Setup started from the game (the house's re-scan)
 static bool g_sceneMeshSupported = false;   // XR_META_spatial_entity_mesh: the room's scanned mesh (Quest 3)
 // Application SpaceWarp (XR_FB_space_warp): the runtime synthesizes every
 // other displayed frame from the app's motion vectors and depth, so the app
@@ -508,7 +522,7 @@ static float g_sessionRefreshPreference = 0.0f;
  */
 extern int VrRefreshRate;
 static void vr_request_refresh_rate(void);
-/* the launcher's Start (vr_launcher.cpp): the session began before it was shown */
+/* the launcher's Start (vr_menus.cpp): the session began before it was shown */
 extern "C" void vr_apply_refresh_rate(void) { vr_request_refresh_rate(); }
 static bool vr_cache_refresh_rates(void)
 {
@@ -773,6 +787,16 @@ static std::vector<const char*> vr_enumerate_extensions()
             g_passthroughSupported = true;
             LOGI("Extension enabled: %s", XR_FB_PASSTHROUGH_EXTENSION_NAME);
         }
+        if (std::strcmp(ext.extensionName, GEVR_XR_BOUNDARY_VISIBILITY_NAME) == 0) {
+            enabledExts.push_back(GEVR_XR_BOUNDARY_VISIBILITY_NAME);
+            g_boundaryVisSupported = true;
+            LOGI("Extension enabled: %s", GEVR_XR_BOUNDARY_VISIBILITY_NAME);
+        }
+        if (std::strcmp(ext.extensionName, XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME) == 0) {
+            enabledExts.push_back(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
+            g_envDepthSupported = true;
+            LOGI("Extension enabled: %s", XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
+        }
     }
     {
         bool hasSpEnt = false, hasSpQuery = false, hasSpCont = false, hasScene = false, hasMesh = false, hasStorage = false;
@@ -783,6 +807,7 @@ static std::vector<const char*> vr_enumerate_extensions()
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME) == 0) hasSpQuery = true;
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME) == 0) hasSpCont = true;
             if (std::strcmp(ext.extensionName, XR_FB_SCENE_EXTENSION_NAME) == 0) hasScene = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SCENE_CAPTURE_EXTENSION_NAME) == 0) g_sceneCaptureSupported = true;
         }
         if (hasSpEnt && hasSpQuery && hasSpCont && hasScene) {
             enabledExts.push_back(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME);
@@ -791,6 +816,10 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_SCENE_EXTENSION_NAME);
             g_sceneSupported = true;
             LOGI("Extensions enabled: XR_FB_scene + spatial entity query/container");
+            if (g_sceneCaptureSupported) {
+                enabledExts.push_back(XR_FB_SCENE_CAPTURE_EXTENSION_NAME);
+                LOGI("Extension enabled: %s", XR_FB_SCENE_CAPTURE_EXTENSION_NAME);
+            }
             if (hasStorage) {
                 enabledExts.push_back(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
                 g_sceneStorageSupported = true;
@@ -801,6 +830,8 @@ static std::vector<const char*> vr_enumerate_extensions()
                 g_sceneMeshSupported = true;
                 LOGI("Extension enabled: %s", XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
             }
+        } else {
+            g_sceneCaptureSupported = false;
         }
     }
 
@@ -869,6 +900,9 @@ static bool vr_create_instance(const std::vector<const char*>& extensions)
     }
 
     LOGI("OpenXR instance created successfully");
+    // the house's re-scan row (gevr_settings.c "Scan now") reads this before any scene query
+    // runs, which is only once a Diorama or a house wants the rooms (review, 2026-12-05)
+    gevrHouseSetRescanSupported(g_sceneCaptureSupported ? 1 : 0);
 #if !defined(ANDROID) && !defined(GEVR_VISIONOS)
     {
         // PC VR: every exit() ends the session first, also the launcher's (its
@@ -1412,8 +1446,147 @@ static void vr_passthrough_create()
 
 static void vr_scene_destroy();
 
+// ============================================================================
+// ENVIRONMENT DEPTH - the room's depth hides the game behind real things
+// (XR_META_environment_depth, docs/house-mixed-reality.md step 4, gevr_envdepth.h)
+// ============================================================================
+
+static PFN_xrCreateEnvironmentDepthProviderMETA pfnCreateEnvDepthProvider = nullptr;
+static PFN_xrDestroyEnvironmentDepthProviderMETA pfnDestroyEnvDepthProvider = nullptr;
+static PFN_xrStartEnvironmentDepthProviderMETA pfnStartEnvDepthProvider = nullptr;
+static PFN_xrStopEnvironmentDepthProviderMETA pfnStopEnvDepthProvider = nullptr;
+static PFN_xrCreateEnvironmentDepthSwapchainMETA pfnCreateEnvDepthSwapchain = nullptr;
+static PFN_xrDestroyEnvironmentDepthSwapchainMETA pfnDestroyEnvDepthSwapchain = nullptr;
+static PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA pfnEnumEnvDepthImages = nullptr;
+static PFN_xrGetEnvironmentDepthSwapchainStateMETA pfnGetEnvDepthState = nullptr;
+static PFN_xrAcquireEnvironmentDepthImageMETA pfnAcquireEnvDepthImage = nullptr;
+static XrEnvironmentDepthProviderMETA s_envDepthProvider = XR_NULL_HANDLE;
+static XrEnvironmentDepthSwapchainMETA s_envDepthSwapchain = XR_NULL_HANDLE;
+static std::vector<uint32_t> s_envDepthImages;
+static bool s_envDepthRunning, s_envDepthFailed;
+static XrTime s_envDepthTime;
+static unsigned s_envDepthFrames, s_envDepthMisses;
+extern "C" void gfx_opengl_set_env_depth(const GevrEnvDepthFrame* frame);   // gfx_opengl.cpp
+extern "C" void gfx_opengl_set_env_depth_running(int on);                   // ... its shaders' variants
+extern "C" int vr_mr_house_holes(void);                                     // vr_mr.cpp
+
+static void vr_envdepth_stop()
+{
+    gfx_opengl_set_env_depth(nullptr);
+    gfx_opengl_set_env_depth_running(0);   // the shaders without the test again
+    if (s_envDepthRunning && pfnStopEnvDepthProvider) pfnStopEnvDepthProvider(s_envDepthProvider);
+    s_envDepthRunning = false;
+    if (s_envDepthSwapchain != XR_NULL_HANDLE && pfnDestroyEnvDepthSwapchain) pfnDestroyEnvDepthSwapchain(s_envDepthSwapchain);
+    s_envDepthSwapchain = XR_NULL_HANDLE;
+    if (s_envDepthProvider != XR_NULL_HANDLE && pfnDestroyEnvDepthProvider) pfnDestroyEnvDepthProvider(s_envDepthProvider);
+    s_envDepthProvider = XR_NULL_HANDLE;
+    s_envDepthImages.clear();
+    s_envDepthTime = 0;
+}
+
+static bool vr_envdepth_start()
+{
+    auto load = [](const char* name) -> PFN_xrVoidFunction {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, name, &fn);
+        return fn;
+    };
+    pfnCreateEnvDepthProvider = (PFN_xrCreateEnvironmentDepthProviderMETA)load("xrCreateEnvironmentDepthProviderMETA");
+    pfnDestroyEnvDepthProvider = (PFN_xrDestroyEnvironmentDepthProviderMETA)load("xrDestroyEnvironmentDepthProviderMETA");
+    pfnStartEnvDepthProvider = (PFN_xrStartEnvironmentDepthProviderMETA)load("xrStartEnvironmentDepthProviderMETA");
+    pfnStopEnvDepthProvider = (PFN_xrStopEnvironmentDepthProviderMETA)load("xrStopEnvironmentDepthProviderMETA");
+    pfnCreateEnvDepthSwapchain = (PFN_xrCreateEnvironmentDepthSwapchainMETA)load("xrCreateEnvironmentDepthSwapchainMETA");
+    pfnDestroyEnvDepthSwapchain = (PFN_xrDestroyEnvironmentDepthSwapchainMETA)load("xrDestroyEnvironmentDepthSwapchainMETA");
+    pfnEnumEnvDepthImages = (PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA)load("xrEnumerateEnvironmentDepthSwapchainImagesMETA");
+    pfnGetEnvDepthState = (PFN_xrGetEnvironmentDepthSwapchainStateMETA)load("xrGetEnvironmentDepthSwapchainStateMETA");
+    pfnAcquireEnvDepthImage = (PFN_xrAcquireEnvironmentDepthImageMETA)load("xrAcquireEnvironmentDepthImageMETA");
+    if (!pfnCreateEnvDepthProvider || !pfnDestroyEnvDepthProvider || !pfnStartEnvDepthProvider || !pfnStopEnvDepthProvider ||
+        !pfnCreateEnvDepthSwapchain || !pfnDestroyEnvDepthSwapchain || !pfnEnumEnvDepthImages || !pfnGetEnvDepthState ||
+        !pfnAcquireEnvDepthImage) {
+        LOGE("envdepth: entry points missing");
+        return false;
+    }
+    XrEnvironmentDepthProviderCreateInfoMETA pci{XR_TYPE_ENVIRONMENT_DEPTH_PROVIDER_CREATE_INFO_META};
+    XrResult r = pfnCreateEnvDepthProvider(g_vrState.session, &pci, &s_envDepthProvider);
+    if (XR_FAILED(r)) { LOGE("envdepth: provider %d", (int)r); s_envDepthProvider = XR_NULL_HANDLE; return false; }
+    XrEnvironmentDepthSwapchainCreateInfoMETA sci{XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_CREATE_INFO_META};
+    r = pfnCreateEnvDepthSwapchain(s_envDepthProvider, &sci, &s_envDepthSwapchain);
+    if (XR_FAILED(r)) { LOGE("envdepth: swapchain %d", (int)r); s_envDepthSwapchain = XR_NULL_HANDLE; vr_envdepth_stop(); return false; }
+    XrEnvironmentDepthSwapchainStateMETA state{XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_STATE_META};
+    pfnGetEnvDepthState(s_envDepthSwapchain, &state);
+    uint32_t n = 0;
+    pfnEnumEnvDepthImages(s_envDepthSwapchain, 0, &n, nullptr);
+#ifdef GEVR_XR_ES
+    std::vector<XrSwapchainImageOpenGLESKHR> images(n, XrSwapchainImageOpenGLESKHR{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+#else
+    std::vector<XrSwapchainImageOpenGLKHR> images(n, XrSwapchainImageOpenGLKHR{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+#endif
+    r = n ? pfnEnumEnvDepthImages(s_envDepthSwapchain, n, &n, (XrSwapchainImageBaseHeader*)images.data()) : XR_ERROR_RUNTIME_FAILURE;
+    if (XR_FAILED(r)) { LOGE("envdepth: images %d", (int)r); vr_envdepth_stop(); return false; }
+    for (const auto& im : images) s_envDepthImages.push_back(im.image);
+    r = pfnStartEnvDepthProvider(s_envDepthProvider);
+    if (XR_FAILED(r)) { LOGE("envdepth: start %d", (int)r); vr_envdepth_stop(); return false; }
+    s_envDepthRunning = true;
+    gfx_opengl_set_env_depth_running(1);   // world draws take the shaders with the room depth test
+    s_envDepthFrames = s_envDepthMisses = 0;
+    LOGI("envdepth: running, %ux%u, %u images", state.width, state.height, n);
+    return true;
+}
+
+/* each frame's poses (vr_locate_frame_poses): on in a house round over passthrough with the
+ * setting on, off otherwise; the depth for the frame's display time to the renderer */
+static void vr_envdepth_frame(XrTime t)
+{
+    const bool want = g_envDepthSupported && VrHouseDepth && g_vrState.session != XR_NULL_HANDLE && vr_mr_house_holes();
+    if (!want) {
+        if (s_envDepthRunning || s_envDepthProvider != XR_NULL_HANDLE) {
+            LOGI("envdepth: stopped (%u frames, %u without depth)", s_envDepthFrames, s_envDepthMisses);
+            vr_envdepth_stop();
+        }
+        s_envDepthFailed = false;   /* the next round may try again */
+        return;
+    }
+    if (!s_envDepthRunning) {
+        if (s_envDepthFailed) return;
+        if (!vr_envdepth_start()) { s_envDepthFailed = true; return; }
+    }
+    if (t == s_envDepthTime) return;   /* once a display time */
+    s_envDepthTime = t;
+    XrEnvironmentDepthImageAcquireInfoMETA ai{XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_ACQUIRE_INFO_META};
+    ai.space = g_vrState.playSpace;
+    ai.displayTime = t;
+    XrEnvironmentDepthImageMETA image{XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_META};
+    image.views[0].type = image.views[1].type = XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_VIEW_META;
+    const XrResult r = pfnAcquireEnvDepthImage(s_envDepthProvider, &ai, &image);
+    GevrEnvDepthFrame frame{};
+    if (XR_FAILED(r) || image.swapchainIndex >= s_envDepthImages.size()) {
+        if (r != XR_ENVIRONMENT_DEPTH_NOT_AVAILABLE_META && (s_envDepthMisses % 300) == 0) LOGE("envdepth: acquire %d", (int)r);
+        s_envDepthMisses++;
+        gfx_opengl_set_env_depth(nullptr);
+        return;
+    }
+    frame.texture = s_envDepthImages[image.swapchainIndex];
+    frame.nearZ = image.nearZ;
+    frame.farZ = std::isfinite(image.farZ) ? image.farZ : 0.0f;
+    for (int i = 0; i < 2; i++) {
+        const XrPosef& e = g_frameViews[i].pose;
+        const XrPosef& d = image.views[i].pose;
+        const XrFovf& f = image.views[i].fov;
+        const float eq[4] = { e.orientation.x, e.orientation.y, e.orientation.z, e.orientation.w };
+        const float ep[3] = { e.position.x, e.position.y, e.position.z };
+        const float dq[4] = { d.orientation.x, d.orientation.y, d.orientation.z, d.orientation.w };
+        const float dp[3] = { d.position.x, d.position.y, d.position.z };
+        const float tan[4] = { std::tan(f.angleLeft), std::tan(f.angleRight), std::tan(f.angleDown), std::tan(f.angleUp) };
+        gevrEnvDepthViewMake(eq, ep, dq, dp, tan, &frame.view[i]);
+    }
+    frame.valid = 1;
+    s_envDepthFrames++;
+    gfx_opengl_set_env_depth(&frame);
+}
+
 static void vr_passthrough_destroy()
 {
+    vr_envdepth_stop();
     vr_scene_destroy();
     if (g_passthroughLayer != XR_NULL_HANDLE) {
         if (pfnDestroyPassthroughLayerFB) pfnDestroyPassthroughLayerFB(g_passthroughLayer);
@@ -1424,6 +1597,51 @@ static void vr_passthrough_destroy()
         g_passthrough = XR_NULL_HANDLE;
     }
     g_passthroughRunning = false;
+}
+
+/*
+ * The Guardian boundary off in a Your House round (owner 2026-12-07: "force the boundary off in
+ * horde MR mode"): the room itself shows, so its lines only get in the way.
+ * XR_META_boundary_visibility asks the runtime; it allows it only while passthrough is drawn
+ * (XR_BOUNDARY_VISIBILITY_SUPPRESSION_NOT_ALLOWED_META until then: asked again a little later),
+ * and only for this app. Out of the round, or passthrough paused, the boundary is back. A runtime
+ * without the extension keeps its boundary (the headset's own setting turns it off).
+ */
+static void vr_boundary_tick(bool hide)
+{
+    static PFN_gevrRequestBoundaryVisibility request = nullptr;
+    static int asked = GEVR_BOUNDARY_NOT_SUPPRESSED;   // the runtime's default
+    static bool settled = true;
+    static int wait = 0;
+    static bool refusedSaid = false;
+    const int want = hide ? GEVR_BOUNDARY_SUPPRESSED : GEVR_BOUNDARY_NOT_SUPPRESSED;
+
+    if (!g_boundaryVisSupported || g_vrState.session == XR_NULL_HANDLE) return;
+    if (want != asked) { asked = want; settled = false; wait = 0; refusedSaid = false; }
+    if (settled) return;
+    if (wait > 0) { wait--; return; }
+    if (!request) {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, "xrRequestBoundaryVisibilityMETA", &fn);
+        request = (PFN_gevrRequestBoundaryVisibility)fn;
+        if (!request) {
+            LOGE("boundary: xrRequestBoundaryVisibilityMETA missing; the boundary stays");
+            g_boundaryVisSupported = false;
+            return;
+        }
+    }
+    const XrResult r = request(g_vrState.session, want);
+    if (r == GEVR_XR_BOUNDARY_SUPPRESSION_NOT_ALLOWED) {
+        if (!refusedSaid) LOGI("boundary: not allowed off yet (passthrough not shown); asking again");
+        refusedSaid = true;
+        wait = 30;
+    } else if (XR_FAILED(r)) {
+        LOGE("boundary: request %d failed: %d", want, (int)r);
+        settled = true;
+    } else {
+        LOGI("boundary: %s", hide ? "off for the house round" : "back on");
+        settled = true;
+    }
 }
 
 static void vr_passthrough_set_active(bool active)
@@ -1449,6 +1667,7 @@ static void vr_passthrough_set_active(bool active)
 // META QUEST SCENE API (XR_FB_scene) - Real Furniture, Tables & Walls
 // ============================================================================
 static PFN_xrQuerySpacesFB                 pfnQuerySpacesFB                 = nullptr;
+static PFN_xrRequestSceneCaptureFB         pfnRequestSceneCaptureFB         = nullptr;
 static PFN_xrRetrieveSpaceQueryResultsFB   pfnRetrieveSpaceQueryResultsFB   = nullptr;
 static PFN_xrSetSpaceComponentStatusFB     pfnSetSpaceComponentStatusFB     = nullptr;
 static PFN_xrGetSpaceComponentStatusFB     pfnGetSpaceComponentStatusFB     = nullptr;
@@ -1457,6 +1676,8 @@ static PFN_xrGetSpaceBoundingBox2DFB       pfnGetSpaceBoundingBox2DFB       = nu
 static PFN_xrGetSpaceBoundingBox3DFB       pfnGetSpaceBoundingBox3DFB       = nullptr;
 static PFN_xrGetSpaceSemanticLabelsFB      pfnGetSpaceSemanticLabelsFB      = nullptr;
 static PFN_xrGetSpaceTriangleMeshMETA      pfnGetSpaceTriangleMeshMETA      = nullptr;
+static PFN_xrGetSpaceRoomLayoutFB          pfnGetSpaceRoomLayoutFB          = nullptr;
+static PFN_xrGetSpaceBoundary2DFB          pfnGetSpaceBoundary2DFB          = nullptr;
 
 enum VrSceneState { SCENE_IDLE, SCENE_QUERY_ROOM, SCENE_QUERY_CHILDREN, SCENE_LOCATE, SCENE_DONE };
 static VrSceneState         g_sceneState = SCENE_IDLE;
@@ -1464,14 +1685,50 @@ static XrAsyncRequestIdFB   g_sceneReqId = 0;
 static std::vector<XrSpace> g_sceneRoomSpaces;
 static std::vector<XrSpace> g_sceneChildSpaces;
 static int                  g_sceneRetryFrames = 0;
+// Your House: some of the scan's own entities, located again each frame (vr_house_anchor_tick).
+// They stay in the room while a recenter moves the play space, so they say where it went,
+// whether or not the runtime's event came and whatever its pose meant (owner 2026-12-07: a
+// recenter still threw the house off the room with each event taken once). Not owned: the
+// spaces are g_sceneChildSpaces'.
+struct HouseAnchor { XrSpace space; float pos[3]; float yaw; int axis; };
+static std::vector<HouseAnchor> g_houseAnchors;
+static GevrHouseFrame g_houseAnchorFrame;   // the play frame they were read in
 static int                  g_sceneLocateFrames = 0;
+// The house (gevr_house.h): each child's uuid, which room's container listed it, and each
+// room's floor and ceiling (XrRoomLayoutFB), so the rooms stay apart.
+static std::vector<XrUuidEXT> g_sceneChildUuids;
+static std::vector<std::pair<XrUuidEXT, int>> g_sceneUuidRoom;
+static std::vector<XrUuidEXT> g_sceneRoomFloor, g_sceneRoomCeiling;
+// Every room's entities, loaded a batch at a time: one XrSpaceQueryInfoFB returns at most
+// its maxResultCount, so a whole house of them in one query lost rooms (review, 2026-12-05)
+static std::vector<XrUuidEXT> g_sceneChildPending;
+static size_t                g_sceneChildNext = 0;
+static const uint32_t        kSceneQueryBatch = 64;
+
+static bool vr_scene_uuid_eq(const XrUuidEXT& a, const XrUuidEXT& b)
+{
+    return std::memcmp(a.data, b.data, XR_UUID_SIZE_EXT) == 0;
+}
+
+static int vr_scene_room_of(const XrUuidEXT& id)
+{
+    for (const auto& ur : g_sceneUuidRoom) if (vr_scene_uuid_eq(ur.first, id)) return ur.second;
+    return -1;
+}
 
 static void vr_scene_clear_spaces()
 {
+    g_houseAnchors.clear();   // they are these spaces
     for (XrSpace sp : g_sceneRoomSpaces)  if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
     for (XrSpace sp : g_sceneChildSpaces) if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
     g_sceneRoomSpaces.clear();
     g_sceneChildSpaces.clear();
+    g_sceneChildUuids.clear();
+    g_sceneUuidRoom.clear();
+    g_sceneRoomFloor.clear();
+    g_sceneRoomCeiling.clear();
+    g_sceneChildPending.clear();
+    g_sceneChildNext = 0;
 }
 
 static void vr_scene_destroy()
@@ -1500,9 +1757,15 @@ static void vr_scene_init_procs()
     pfnGetSpaceBoundingBox2DFB     = (PFN_xrGetSpaceBoundingBox2DFB)load("xrGetSpaceBoundingBox2DFB");
     pfnGetSpaceBoundingBox3DFB     = (PFN_xrGetSpaceBoundingBox3DFB)load("xrGetSpaceBoundingBox3DFB");
     pfnGetSpaceSemanticLabelsFB    = (PFN_xrGetSpaceSemanticLabelsFB)load("xrGetSpaceSemanticLabelsFB");
+    pfnGetSpaceRoomLayoutFB        = (PFN_xrGetSpaceRoomLayoutFB)load("xrGetSpaceRoomLayoutFB");
+    pfnGetSpaceBoundary2DFB        = (PFN_xrGetSpaceBoundary2DFB)load("xrGetSpaceBoundary2DFB");
     if (g_sceneMeshSupported) {
         pfnGetSpaceTriangleMeshMETA = (PFN_xrGetSpaceTriangleMeshMETA)load("xrGetSpaceTriangleMeshMETA");
     }
+    if (g_sceneCaptureSupported) {
+        pfnRequestSceneCaptureFB = (PFN_xrRequestSceneCaptureFB)load("xrRequestSceneCaptureFB");
+    }
+    gevrHouseSetRescanSupported(pfnRequestSceneCaptureFB != nullptr);
     if (!pfnQuerySpacesFB || !pfnRetrieveSpaceQueryResultsFB || !pfnGetSpaceSemanticLabelsFB) {
         g_sceneSupported = false;
     }
@@ -1538,27 +1801,53 @@ static void vr_scene_start_query()
     }
 }
 
-static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+// The next batch of the rooms' entities (g_sceneChildPending): false when none is left, or
+// the query failed
+static bool vr_scene_children_next()
 {
-    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    if (g_sceneChildNext >= g_sceneChildPending.size() || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return false;
+    const size_t left = g_sceneChildPending.size() - g_sceneChildNext;
+    const uint32_t count = left < kSceneQueryBatch ? (uint32_t)left : kSceneQueryBatch;
     XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
     query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
-    query.maxResultCount = 64;
+    query.maxResultCount = count;
     query.timeout = 0;
     XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
     local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
     XrSpaceUuidFilterInfoFB uuidFilter{ XR_TYPE_SPACE_UUID_FILTER_INFO_FB };
-    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
     uuidFilter.next = g_sceneStorageSupported ? &local : nullptr;
-    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
-    if (!uuids.empty()) {
-        uuidFilter.uuidCount = (uint32_t)uuids.size();
-        uuidFilter.uuids = const_cast<XrUuidEXT*>(uuids.data());
-        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
-    } else {
-        compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
-        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
+    uuidFilter.uuidCount = count;
+    uuidFilter.uuids = g_sceneChildPending.data() + g_sceneChildNext;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
+    const XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_FAILED(r)) {
+        LOGI("scene: room entities %zu..%zu query failed (%d)", g_sceneChildNext, g_sceneChildNext + count, (int)r);
+        return false;
     }
+    g_sceneChildNext += count;
+    g_sceneState = SCENE_QUERY_CHILDREN;
+    return true;
+}
+
+static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+{
+    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    g_sceneChildPending = uuids;
+    g_sceneChildNext = 0;
+    if (!uuids.empty()) {
+        if (!vr_scene_children_next()) g_sceneState = SCENE_DONE;
+        return;
+    }
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = kSceneQueryBatch;
+    query.timeout = 0;
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
+    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
+    compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
     XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
     if (XR_SUCCEEDED(r)) {
         g_sceneState = SCENE_QUERY_CHILDREN;
@@ -1584,6 +1873,14 @@ static void vr_scene_enable_locatable(XrSpace sp)
 static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
 {
     if (!g_sceneSupported || !baseEvent) return;
+    if (baseEvent->type == XR_TYPE_EVENT_DATA_SCENE_CAPTURE_COMPLETE_FB) {
+        // Space Setup closed (the house's re-scan): the rooms are read again, as at the start
+        const auto* ev = reinterpret_cast<const XrEventDataSceneCaptureCompleteFB*>(baseEvent);
+        LOGI("house: Space Setup done (%d); reading the rooms again", (int)ev->result);
+        vr_scene_destroy();
+        gevrHouseRequestScan();
+        return;
+    }
     if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB) {
         const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryResultsAvailableFB*>(baseEvent);
         if (ev->requestId != g_sceneReqId || !pfnRetrieveSpaceQueryResultsFB) return;
@@ -1598,6 +1895,7 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
             else if (g_sceneState == SCENE_QUERY_CHILDREN) {
                 vr_scene_enable_locatable(items[i].space);
                 g_sceneChildSpaces.push_back(items[i].space);
+                g_sceneChildUuids.push_back(items[i].uuid);
             }
         }
     } else if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
@@ -1606,7 +1904,8 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
         if (g_sceneState == SCENE_QUERY_ROOM) {
             std::vector<XrUuidEXT> childUuids;
             if (pfnGetSpaceContainerFB) {
-                for (XrSpace sp : g_sceneRoomSpaces) {
+                for (size_t ri = 0; ri < g_sceneRoomSpaces.size(); ri++) {
+                    XrSpace sp = g_sceneRoomSpaces[ri];
                     XrSpaceContainerFB cont{ XR_TYPE_SPACE_CONTAINER_FB };
                     if (XR_SUCCEEDED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont)) && cont.uuidCountOutput > 0) {
                         const size_t base = childUuids.size();
@@ -1614,14 +1913,36 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
                         cont.uuidCapacityInput = cont.uuidCountOutput;
                         cont.uuids = childUuids.data() + base;
                         if (XR_FAILED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont))) childUuids.resize(base);
+                        // the house: what this room holds
+                        for (size_t k = base; k < childUuids.size(); k++) g_sceneUuidRoom.push_back({ childUuids[k], (int)ri });
                     }
+                    // its floor and ceiling (a zero uuid: not known)
+                    XrUuidEXT floorId{}, ceilId{};
+                    if (pfnGetSpaceRoomLayoutFB) {
+                        // two calls, as the spec's buffers go: the walls' count, then all of it
+                        XrRoomLayoutFB layout{ XR_TYPE_ROOM_LAYOUT_FB };
+                        std::vector<XrUuidEXT> wallIds;
+                        if (XR_SUCCEEDED(pfnGetSpaceRoomLayoutFB(g_vrState.session, sp, &layout)) && layout.wallUuidCountOutput > 0) {
+                            wallIds.resize(layout.wallUuidCountOutput);
+                            layout.wallUuidCapacityInput = (uint32_t)wallIds.size();
+                            layout.wallUuids = wallIds.data();
+                        }
+                        if (XR_SUCCEEDED(pfnGetSpaceRoomLayoutFB(g_vrState.session, sp, &layout))) {
+                            floorId = layout.floorUuid;
+                            ceilId = layout.ceilingUuid;
+                        }
+                    }
+                    g_sceneRoomFloor.push_back(floorId);
+                    g_sceneRoomCeiling.push_back(ceilId);
                 }
             }
+            LOGI("scene: %zu rooms hold %zu entities", g_sceneRoomSpaces.size(), childUuids.size());
             vr_scene_query_children_or_volumes(childUuids);
         } else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+            if (vr_scene_children_next()) return;   // the next batch, then the rest
             g_sceneState = SCENE_LOCATE;
             g_sceneLocateFrames = 0;
-            LOGI("scene: retrieved %zu room entities", g_sceneChildSpaces.size());
+            LOGI("scene: retrieved %zu room entities (of %zu listed)", g_sceneChildSpaces.size(), g_sceneChildPending.size());
         }
     }
 }
@@ -1629,7 +1950,7 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
 // The room's scanned mesh (the GLOBAL_MESH entity) into play space, for the Diorama's
 // figures (docs/mixed-reality.md): 1 loaded, 0 not ready yet (its component is being
 // switched on), -1 none.
-static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
+static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose, GevrHouse* house)
 {
     if (!pfnGetSpaceTriangleMeshMETA) return -1;
     if (pfnGetSpaceComponentStatusFB) {
@@ -1670,13 +1991,92 @@ static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
         play[i * 3 + 2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
     }
     vr_mr_scene_set_mesh(play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
+    if (house) gevrHouseAddMesh(house, play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
     LOGI("scene: room mesh, %u vertices, %u triangles", mesh.vertexCountOutput, mesh.indexCountOutput / 3);
     return 1;
 }
 
+// An anchor in the play space: where it is, and the yaw of its more level axis (X or Z;
+// axis -1 picks one, kept after so every read uses the same). A plane's normal is its Z: a
+// floor's stands up, a wall's lies level.
+static bool vr_house_anchor_locate(XrSpace sp, XrTime time, float pos[3], float* yaw, int* axis)
+{
+    XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc)) || (loc.locationFlags & need) != need) return false;
+    const XrQuaternionf q = loc.pose.orientation;
+    const float ax[3] = { 1.0f - 2.0f * (q.y * q.y + q.z * q.z), 2.0f * (q.x * q.y + q.w * q.z), 2.0f * (q.x * q.z - q.w * q.y) };
+    const float az[3] = { 2.0f * (q.x * q.z + q.w * q.y), 2.0f * (q.y * q.z - q.w * q.x), 1.0f - 2.0f * (q.x * q.x + q.y * q.y) };
+    if (*axis < 0) *axis = std::fabs(ax[1]) <= std::fabs(az[1]) ? 0 : 2;
+    const float* v = *axis == 0 ? ax : az;
+    if (v[0] * v[0] + v[2] * v[2] < 0.25f) return false;   // standing up: no yaw to read
+    pos[0] = loc.pose.position.x;
+    pos[1] = loc.pose.position.y;
+    pos[2] = loc.pose.position.z;
+    *yaw = gevrHouseYawOf(v[0], v[2]);
+    return true;
+}
+
+// The scan was read at `time`, in the play frame of now: its first located entities anchor it
+static void vr_house_anchor_take(XrTime time)
+{
+    g_houseAnchors.clear();
+    g_houseAnchorFrame = *gevrHousePlayFrame();
+    for (XrSpace sp : g_sceneChildSpaces) {
+        HouseAnchor a{ sp, { 0.0f, 0.0f, 0.0f }, 0.0f, -1 };
+        if (vr_house_anchor_locate(sp, time, a.pos, &a.yaw, &a.axis)) g_houseAnchors.push_back(a);
+        if (g_houseAnchors.size() >= 4) break;
+    }
+    LOGI("house: %d of the scan's entities anchor it to the room through a recenter", (int)g_houseAnchors.size());
+}
+
+// Each frame: the first anchor that locates gives the play frame (gevrHouseFrameFromAnchor);
+// a change past tracking's own corrections moves the house. True when an anchor decided this
+// frame: the runtime's recenter events are then only logged (vr_begin_frame_and_update_poses).
+static bool vr_house_anchor_tick(XrTime time)
+{
+    for (HouseAnchor& a : g_houseAnchors) {
+        float pos[3], yaw;
+        if (!vr_house_anchor_locate(a.space, time, pos, &yaw, &a.axis)) continue;
+        GevrHouseFrame now;
+        gevrHouseFrameFromAnchor(&g_houseAnchorFrame, a.pos, a.yaw, pos, yaw, &now);
+        const GevrHouseFrame was = *gevrHousePlayFrame();
+        if (gevrHouseFrameDiffers(&now, &was)) {
+            gevrHouseSetPlayFrame(&now);
+            LOGI("house: the room's anchor says the play space moved: frame %.1f deg %.2f %.2f %.2f m, was %.1f deg %.2f %.2f %.2f m; the house follows the room",
+                 now.yaw, now.x, now.y, now.z, was.yaw, was.x, was.y, was.z);
+        }
+        return true;
+    }
+    return false;
+}
+
+// A headset just woken has not found its room yet: the query lists no rooms for the first
+// moments (seen 2026-12-07: woken and launched at once, "0 rooms hold 0 entities", and the
+// Your House round played the bare level). The query is asked again, every 3 s, 10 times.
+// True when there is nothing to read (the state then says what comes next).
+static int g_sceneEmptyTries = 0;
+#define VR_SCENE_EMPTY_TRIES 10
+static bool vr_scene_no_rooms_yet()
+{
+    if (g_vrState.playSpace == XR_NULL_HANDLE) { g_sceneState = SCENE_DONE; return true; }
+    if (!g_sceneChildSpaces.empty()) { g_sceneEmptyTries = 0; return false; }
+    if (g_sceneEmptyTries < VR_SCENE_EMPTY_TRIES) {
+        g_sceneEmptyTries++;
+        LOGI("scene: no rooms yet (a headset just woken may still be finding its room); asking again in 3 s (%d of %d)",
+             g_sceneEmptyTries, VR_SCENE_EMPTY_TRIES);
+        g_sceneState = SCENE_IDLE;
+        g_sceneRetryFrames = 360;
+        return true;
+    }
+    LOGI("scene: no rooms after %d tries: no Space Setup here; Your House plays the level", g_sceneEmptyTries);
+    g_sceneState = SCENE_DONE;
+    return true;
+}
+
 static void vr_scene_extract_surfaces(XrTime time)
 {
-    if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
+    if (vr_scene_no_rooms_yet()) return;
     // Wait for every entity to locate first: their locatable components switch on a
     // moment after the query (vr_scene_enable_locatable), and taking the room at the
     // first one found left out the rest (1 of 114 on a Quest 3). Up to 2 s.
@@ -1694,6 +2094,13 @@ static void vr_scene_extract_surfaces(XrTime time)
     int located = 0;
     bool meshPending = false;
     std::string labelTally;   // for the log: each kind of thing once, in the order found
+    // The whole house, room by room (gevr_house.h): one room per Space Setup room, its floor
+    // outline from the floor's 2D boundary; the Diorama's surfaces above are unchanged.
+    static GevrHouse s_house;
+    gevrHouseFree(&s_house);
+    for (size_t ri = 0; ri < g_sceneRoomSpaces.size() && ri < GEVR_HOUSE_MAX_ROOMS; ri++)
+        gevrHouseAddRoom(&s_house, 0.0f, 0.0f, nullptr, 0);   // its floor and outline filled below
+    std::vector<bool> roomHasFloor(s_house.roomCount, false), roomHasCeil(s_house.roomCount, false);
     auto xformPt = [](const XrPosef& pose, float lx, float ly, float lz, float out[3]) {
         const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
         const float tx = 2.0f * (y * lz - z * ly);
@@ -1703,7 +2110,9 @@ static void vr_scene_extract_surfaces(XrTime time)
         out[1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
         out[2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
     };
+    size_t childIdx = (size_t)-1;   // the house: this child's place in g_sceneChildUuids
     for (XrSpace sp : g_sceneChildSpaces) {
+        childIdx++;
         XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
         if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))) continue;
         const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
@@ -1712,23 +2121,76 @@ static void vr_scene_extract_surfaces(XrTime time)
 
         char labelBuf[128] = "";
         if (pfnGetSpaceSemanticLabelsFB) {
+            // The whole label set (house mode tells a bed from a table, a lamp from a shelf, an
+            // open side from a wall); without it Horizon OS gives only spec 1's eight. A runtime
+            // that refuses the list is asked again without it.
+            static bool s_fullLabels = true;
+            XrSemanticLabelsSupportInfoFB support{ XR_TYPE_SEMANTIC_LABELS_SUPPORT_INFO_FB };
+            support.flags = XR_SEMANTIC_LABELS_SUPPORT_ACCEPT_DESK_TO_TABLE_MIGRATION_BIT_FB
+                          | XR_SEMANTIC_LABELS_SUPPORT_ACCEPT_INVISIBLE_WALL_FACE_BIT_FB;
+            support.recognizedLabels = "TABLE,COUCH,FLOOR,CEILING,WALL_FACE,WINDOW_FRAME,DOOR_FRAME,STORAGE,BED,"
+                                       "SCREEN,LAMP,PLANT,WALL_ART,INVISIBLE_WALL_FACE,GLOBAL_MESH,OTHER";
             XrSemanticLabelsFB sem{ XR_TYPE_SEMANTIC_LABELS_FB };
+            sem.next = s_fullLabels ? &support : nullptr;
             sem.bufferCapacityInput = sizeof(labelBuf) - 1;
             sem.buffer = labelBuf;
-            if (XR_SUCCEEDED(pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem)) && sem.bufferCountOutput < sizeof(labelBuf)) {
+            XrResult lr = pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem);
+            if (XR_FAILED(lr) && s_fullLabels) {
+                LOGI("scene: the full label list was refused (%d); spec 1's labels", (int)lr);
+                s_fullLabels = false;
+                sem.next = nullptr;
+                lr = pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem);
+            }
+            if (XR_SUCCEEDED(lr) && sem.bufferCountOutput < sizeof(labelBuf)) {
                 labelBuf[sem.bufferCountOutput] = '\0';
             }
         }
         const bool isWall = std::strstr(labelBuf, "WALL") != nullptr || std::strstr(labelBuf, "DOOR") != nullptr || std::strstr(labelBuf, "WINDOW") != nullptr;
         const bool isFloor = std::strstr(labelBuf, "FLOOR") != nullptr;
         const bool isCeiling = std::strstr(labelBuf, "CEILING") != nullptr;
+        // the house: which room it is in (as its room's container listed it)
+        int room = childIdx < g_sceneChildUuids.size() ? vr_scene_room_of(g_sceneChildUuids[childIdx]) : -1;
+        if (room >= s_house.roomCount) room = -1;
+        if ((isFloor || isCeiling) && room >= 0) {
+            if (isCeiling) {
+                s_house.rooms[room].ceilY = loc.pose.position.y;
+                roomHasCeil[room] = true;
+            } else {
+                // the floor's outline: its 2D boundary, in the plane (z = 0)
+                GevrHouseRoom& hr = s_house.rooms[room];
+                hr.floorY = loc.pose.position.y;
+                roomHasFloor[room] = true;
+                if (pfnGetSpaceBoundary2DFB) {
+                    XrBoundary2DFB bnd{ XR_TYPE_BOUNDARY_2D_FB };
+                    if (XR_SUCCEEDED(pfnGetSpaceBoundary2DFB(g_vrState.session, sp, &bnd)) && bnd.vertexCountOutput >= 3) {
+                        std::vector<XrVector2f> pts(bnd.vertexCountOutput);
+                        bnd.vertexCapacityInput = (uint32_t)pts.size();
+                        bnd.vertices = pts.data();
+                        if (XR_SUCCEEDED(pfnGetSpaceBoundary2DFB(g_vrState.session, sp, &bnd))) {
+                            // more corners than we keep: every n-th (an outline that size is a scan's noise)
+                            const uint32_t n = bnd.vertexCountOutput;
+                            const uint32_t step = (n + GEVR_HOUSE_MAX_POLY - 1) / GEVR_HOUSE_MAX_POLY;
+                            int k = 0;
+                            for (uint32_t i = 0; i < n && k < GEVR_HOUSE_MAX_POLY; i += step) {
+                                float p[3];
+                                xformPt(loc.pose, pts[i].x, pts[i].y, 0.0f, p);
+                                hr.poly[k][0] = p[0];
+                                hr.poly[k][1] = p[2];
+                                k++;
+                            }
+                            hr.polyCount = k;
+                        }
+                    }
+                }
+            }
+        }
         if (isCeiling) continue;
         if (labelBuf[0] && labelTally.find(labelBuf) == std::string::npos && labelTally.size() < 400) {
             labelTally += labelTally.empty() ? "" : " ";
             labelTally += labelBuf;
         }
         if (std::strstr(labelBuf, "GLOBAL_MESH") != nullptr) {
-            const int got = vr_scene_load_mesh(sp, loc.pose);
+            const int got = vr_scene_load_mesh(sp, loc.pose, &s_house);
             if (got == 0) meshPending = true;
             if (got < 0 && g_sceneLocateFrames % 60 == 0) LOGI("scene: the room mesh could not be read");
             continue;
@@ -1757,6 +2219,7 @@ static void vr_scene_extract_surfaces(XrTime time)
             }
             (void)ez;
             vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, maxY - minY, 0);
+            gevrHouseAddBox(&s_house, room, labelBuf[0] ? labelBuf : "OTHER", cx, cz, yaw, hx, hz, minY, maxY);
             if (g_sceneLocateFrames < 1000)   // (once a scene) what the Diorama's tables are
                 LOGI("scene:   %s top %.2f m at (%.2f, %.2f), %.2f x %.2f m", labelBuf[0] ? labelBuf : "?", maxY, cx, cz, 2.0f * hx, 2.0f * hz);
             continue;
@@ -1775,10 +2238,18 @@ static void vr_scene_extract_surfaces(XrTime time)
             if (isWall || (maxY - minY) > 0.35f) {
                 const float dx01 = c1[0] - c0[0], dz01 = c1[2] - c0[2];
                 const float dx03 = c3[0] - c0[0], dz03 = c3[2] - c0[2];
-                if (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) {
-                    vr_mr_scene_add_wall(c0[0], c0[2], c1[0], c1[2], minY, maxY);
-                } else {
-                    vr_mr_scene_add_wall(c0[0], c0[2], c3[0], c3[2], minY, maxY);
+                const float* end = (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) ? c1 : c3;
+                vr_mr_scene_add_wall(c0[0], c0[2], end[0], end[2], minY, maxY);
+                // the house: a wall face, or an opening in one
+                if (std::strstr(labelBuf, "DOOR_FRAME")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_DOOR, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (std::strstr(labelBuf, "WINDOW_FRAME")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_WINDOW, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (std::strstr(labelBuf, "OPENING")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_GAP, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (!std::strstr(labelBuf, "WALL_ART")) {   // a picture on a wall: its wall is there
+                    gevrHouseAddWall(&s_house, room, c0[0], c0[2], end[0], end[2], minY, maxY,
+                                     std::strstr(labelBuf, "INVISIBLE") != nullptr ? 1 : 0);
                 }
             } else {
                 const float cx = 0.25f * (c0[0] + c1[0] + c2[0] + c3[0]);
@@ -1801,16 +2272,85 @@ static void vr_scene_extract_surfaces(XrTime time)
     if (!meshPending || g_sceneLocateFrames > 360) {
         LOGI("scene: located %d entities -> %d platforms, %d walls, %d mesh triangles (%s)", located,
              vr_mr_scene_platform_count(), vr_mr_scene_wall_count(), vr_mr_scene_mesh_tri_count(), labelTally.c_str());
+        // the house: a room with no floor found keeps no outline (and says so)
+        for (int ri = 0; ri < s_house.roomCount; ri++) {
+            GevrHouseRoom& hr = s_house.rooms[ri];
+            if (!roomHasFloor[ri]) hr.polyCount = 0;
+            if (!roomHasCeil[ri] || hr.ceilY < hr.floorY + 0.5f) hr.ceilY = hr.floorY + 2.4f;
+            LOGI("house: room %d floor %.2f m, ceiling %.2f m, %d corners, %.1f m2%s", ri, hr.floorY, hr.ceilY,
+                 hr.polyCount, gevrHouseRoomArea(&s_house, ri), roomHasFloor[ri] ? "" : " (no floor found)");
+        }
+        // squared with the play space's axes first: the stair grid runs along them, and the
+        // house came at another angle each launch (gevrHouseSquare); the turn goes into the
+        // live frame, so the house still sits on the room
+        const float squared = gevrHouseSquare(&s_house);
+        LOGI("house: turned %.1f deg to square with the play space's axes", squared);
+        // stairs: Space Setup labels none; the mesh shows them (gevr_house_stairs.h), and the
+        // house carries them to the PC build and to peers
+        gevrHouseFindStairs(&s_house);
+        for (int si = 0; si < s_house.stairCount; si++)
+            LOGI("house: stair %d from %.2f m up to %.2f m, %d x %d cells at %.2f %.2f", si, s_house.stairs[si].lo,
+                 s_house.stairs[si].hi, s_house.stairs[si].nx, s_house.stairs[si].nz, s_house.stairs[si].x0, s_house.stairs[si].z0);
+        char desc[256];
+        gevrHouseDescribe(&s_house, desc, (int)sizeof(desc));
+        gevrHouseSetLiveTurned(&s_house, squared);
+        vr_house_anchor_take(time);
+        const int saved = gevrHouseSave(&s_house, "gevr_house.txt");
+        LOGI("house: %s%s", desc, saved == 0 ? "; saved gevr_house.txt" : "; could not save gevr_house.txt");
         g_sceneState = SCENE_DONE;
     }
 }
 
+extern "C" int VrHordeHouse;   // vr_settings: Horde's YOUR HOUSE (docs/house-mixed-reality.md)
+
 static void vr_scene_tick(XrTime time)
 {
     if (!g_sceneSupported || !g_vrState.sessionRunning) return;
+    // the headset test hook: data/gevr_house_scan.txt saying "setup" asks for Space Setup as
+    // Options' Scan now does (checked every 2 s; the file goes once read)
+    {
+        static int s_setupHookFrames = 0;
+        if (++s_setupHookFrames >= 144) {
+            s_setupHookFrames = 0;
+            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+                char word[5] = { 0 };
+                const size_t n = std::fread(word, 1, sizeof(word), f);
+                std::fclose(f);
+                if (n == sizeof(word) && std::memcmp(word, "setup", sizeof(word)) == 0) {
+                    std::remove("gevr_house_scan.txt");
+                    LOGI("house: gevr_house_scan.txt asks for Space Setup");
+                    gevrHouseRequestRescan(1);
+                }
+            }
+        }
+    }
+    // Options > Mixed reality's Scan the house again: Meta's Space Setup, over the game
+    if (gevrHouseTakeRescan()) {
+        vr_scene_init_procs();
+        XrSceneCaptureRequestInfoFB info{ XR_TYPE_SCENE_CAPTURE_REQUEST_INFO_FB };
+        XrAsyncRequestIdFB req = 0;
+        const XrResult r = pfnRequestSceneCaptureFB ? pfnRequestSceneCaptureFB(g_vrState.session, &info, &req)
+                                                    : XR_ERROR_FUNCTION_UNSUPPORTED;
+        LOGI("house: Space Setup asked for (%d)", (int)r);
+    }
     if (g_sceneState == SCENE_IDLE) {
         if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
-        if (vr_mr_mode() != GEVR_MR_OFF) vr_scene_start_query();
+        // house mode asks for the room too; so does the dump switch (data/gevr_house_scan.txt, checked every 2 s)
+        static int s_houseSwitchFrames = 0;
+        // YOUR HOUSE left on: the rooms now, before a Horde host reads them (gevr_house_level.c)
+        if (VrHordeHouse && !gevrHouseScanRequested()) {
+            LOGI("house: Your House is on; asking for the room");
+            gevrHouseRequestScan();
+        }
+        if (!gevrHouseScanRequested() && ++s_houseSwitchFrames >= 144) {
+            s_houseSwitchFrames = 0;
+            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+                std::fclose(f);
+                LOGI("house: gevr_house_scan.txt asks for the room");
+                gevrHouseRequestScan();
+            }
+        }
+        if (vr_mr_mode() != GEVR_MR_OFF || gevrHouseScanRequested()) vr_scene_start_query();
     } else if (g_sceneState == SCENE_LOCATE) {
         vr_scene_extract_surfaces(time);
     }
@@ -2240,7 +2780,7 @@ static void vr_spacewarp_create(void)
     if (wanted) vr_spacewarp_make();
 }
 
-/* vr_launcher.cpp: the toggle is offered where the runtime has the extension. */
+/* vr_menus.cpp: the toggle is offered where the runtime has the extension. */
 extern "C" int vr_spacewarp_supported(void)
 {
     return g_spaceWarpSupported && use_multiview && g_spaceWarpWidth >= 16 && g_spaceWarpHeight >= 16;
@@ -2799,8 +3339,16 @@ float VrScreenCurve    = 0.0f;  // 0 flat quad .. 1 a cylinder centred on the vi
 int   VrScreenPassthrough = 0;  // 1 = room passthrough feed behind the 2D screen, 0 = black void
 float VrScreenHeight   = 0.0f;  // metres above (+) or below eye level when (re)centred
 
+/* Meta's passthrough layer (XR_FB_passthrough), live. vr_mr_backend asks this,
+ * never vr_passthrough_supported: that asks vr_mr_backend back, and the two
+ * called each other until the stack ran out on every runtime without Meta's
+ * layer (report ce009aee: the Frame APK on a Quest 3S; SteamVR on PC). */
+extern "C" int vr_fb_passthrough_live(void) {
+    return g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE ? 1 : 0;
+}
+
 extern "C" int vr_passthrough_supported(void) {
-    if (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) return 1;
+    if (vr_fb_passthrough_live()) return 1;
     return vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND ? 1 : 0;
 }
 
@@ -2815,6 +3363,15 @@ static uint32_t g_screenCapW = 0, g_screenCapH = 0;    // the swapchain's images
 static bool     g_screenPending = false;
 static bool     g_screenPlaced  = false;
 static std::vector<XrTime> g_screenRecenterTimes;
+// the play space's moves under a house scan (gevr_house.h gevrHousePlaySpaceMoved), applied
+// from their changeTime like the screen's: poses located before it are in the old space
+// One recenter changes LOCAL and LOCAL_FLOOR together and the runtime says so twice, once for
+// each (owner 2026-12-07: a recenter threw every window, door and guard off the room). The
+// play space's own event moves the house; LOCAL's only when no LOCAL_FLOOR event came for
+// the same change (its height is the head's, not the floor's: dropped).
+struct HousePlayMove { XrTime time; XrPosef pose; bool valid; bool other; };
+static std::vector<HousePlayMove> g_housePlayMoves;
+static XrTime g_housePlayMovedAt = 0;   // the last change the play space's own event moved the house for
 // Placed from a head below the floor (vr_screen_recenter stopped waiting): placed
 // again once the head reads up (vr_begin_frame_and_update_poses)
 static bool g_screenProvisional;
@@ -2964,9 +3521,12 @@ extern "C" void vr_screen_recenter(void)
     const float upx = 2.0f * (q.x * q.y - q.w * q.z);
     const float upy = 1.0f - 2.0f * (q.x * q.x + q.z * q.z);
     const float upz = 2.0f * (q.y * q.z + q.w * q.x);
-    LOGI("screen: placed at (%.2f, %.2f, %.2f), yaw %.0f deg; head at y %.2f, its up (%.2f %.2f %.2f)%s",
+    LOGI("screen: placed at (%.2f, %.2f, %.2f), yaw %.0f deg; head at (%.2f, %.2f, %.2f), its up (%.2f %.2f %.2f), "
+         "located %llu locates ago%s",
          g_screenPose.position.x, g_screenPose.position.y, g_screenPose.position.z,
-         yaw * 180.0f / 3.14159265f, (l.position.y + r.position.y) * 0.5f, upx, upy, upz,
+         yaw * 180.0f / 3.14159265f, (l.position.x + r.position.x) * 0.5f, (l.position.y + r.position.y) * 0.5f,
+         (l.position.z + r.position.z) * 0.5f, upx, upy, upz,
+         (unsigned long long)(g_viewsLocates - g_viewsLocatedAt),
          g_screenProvisional ? "; again once the head is up" : "");
 }
 
@@ -4109,7 +4669,7 @@ extern "C" bool vr_screen_present(unsigned int srcArrayTex, int w, int h)
     return vr_screen_present_common(srcArrayTex, false, w, h);
 }
 
-// The same from a plain 2D texture (the in-VR launcher, vr_launcher.cpp).
+// The same from a plain 2D texture (the in-VR launcher, vr_menus.cpp).
 extern "C" bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h)
 {
     return vr_screen_present_common(srcTex, true, w, h);
@@ -4854,12 +5414,15 @@ extern "C" void gevrVrHeadPosCm(float out[3])
     out[1] = gHeadPos.y;
     out[2] = gHeadPos.z;
 }
+/* the yaw vr_align_with_game_angle adds to the play space: "Your House" keeps the body
+ * yaw 180 degrees from it, so the house lines up with the room (bondview2.c) */
+extern "C" float gevrVrYawOffset(void) { return g_yawOffsetDegrees; }
 extern "C" float gevrVrAspect(void) { return XrAspect; }
 
 // Game units per metre: scales the eye separation (vr_get_eye_view_offset).
 extern "C" void gevrVrSetWorldScale(float unitsPerMetre) { vr_world_scale = unitsPerMetre; }
 
-/* vr_launcher.cpp: Anti-aliasing is offered where the driver can multisample
+/* vr_menus.cpp: Anti-aliasing is offered where the driver can multisample
  * the multiview eye images. */
 #ifdef GEVR_XR_ES
 extern "C" int vr_eye_msaa_supported(void) { return use_multiview && pfnFramebufferTextureMultisampleMultiviewOVR != nullptr; }
@@ -6570,6 +7133,8 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     const bool useAlphaBlendEnv = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid)) && !usePassthrough
                                   && vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND;
     vr_passthrough_set_active(usePassthrough);
+    vr_boundary_tick(usePassthrough && g_passthroughRunning && vr_mr_house_round());
+    gevrHouseFadeNoDepth = vr_mr_house_round();
 
     XrCompositionLayerPassthroughFB passLayer{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
     if (usePassthrough) {
@@ -6820,6 +7385,8 @@ extern "C" void vr_poll_events(void)
                     g_screenRecenterTimes.push_back(change->changeTime);
                     LOGI("screen: reference change queued type=%d time=%lld",
                         (int)change->referenceSpaceType, (long long)change->changeTime);
+                    g_housePlayMoves.push_back({ change->changeTime, change->poseInPreviousSpace, change->poseValid != XR_FALSE,
+                                                 change->referenceSpaceType != gPlaySpaceType });
                 }
                 break;
             }
@@ -7192,6 +7759,75 @@ extern "C" bool vr_begin_frame_and_update_poses()
  * run in the time the pump would otherwise spend waiting. xrLocate* take any
  * display time; xrSyncActions needs no open frame. 0: take the ordinary path.
  */
+// The headset test for a recenter (adb cannot hold the Meta button): data/gevr_recenter.txt
+// "yaw x z [event]" moves the play space as a recenter does, its new origin at that pose
+// (degrees, metres) in the old one, by making the play space again there; "event" also queues
+// the runtime's event for it, as the specification has it. Read every 2 s, removed once read.
+// It logs the head in the house and the game camera's look before and a second after: the
+// same spot and the same heading while the headset keeps still, whatever the play space did.
+extern "C" void gevrHouseLevelFromPlay(const float play[3], float house[3]);   // gevr_house_level.c
+extern "C" void gevrVoiceListenerBasis(float forward[3], float up[3]);         // bondview2.c: the camera's
+static void vr_recenter_test_head(const char* when)
+{
+    const float play[3] = { (g_frameViews[0].pose.position.x + g_frameViews[1].pose.position.x) * 0.5f,
+                            (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f,
+                            (g_frameViews[0].pose.position.z + g_frameViews[1].pose.position.z) * 0.5f };
+    float house[3];
+    gevrHouseLevelFromPlay(play, house);
+    float look[3], up[3];
+    gevrVoiceListenerBasis(look, up);
+    LOGI("house: recenter test %s: head in the play space %.3f %.3f %.3f, in the house %.3f %.3f %.3f; the camera looks %.3f %.3f %.3f",
+         when, play[0], play[1], play[2], house[0], house[1], house[2], look[0], look[1], look[2]);
+}
+static void vr_recenter_test_hook(XrTime t)
+{
+    static int s_frames = 0, s_reportIn = 0;
+    static float s_yaw = 0.0f, s_pos[3] = { 0.0f, 0.0f, 0.0f };   // the test's moves so far, in the natural space
+    if (s_reportIn > 0 && --s_reportIn == 0) vr_recenter_test_head("after");
+    if (++s_frames < 144) return;
+    s_frames = 0;
+    FILE* f = std::fopen("gevr_recenter.txt", "rb");
+    if (!f) return;
+    char line[96] = { 0 };
+    const size_t n = std::fread(line, 1, sizeof(line) - 1, f);
+    std::fclose(f);
+    std::remove("gevr_recenter.txt");
+    line[n] = 0;
+    float yaw = 0.0f, x = 0.0f, z = 0.0f;
+    char word[16] = { 0 };
+    if (std::sscanf(line, "%f %f %f %15s", &yaw, &x, &z, word) < 3) {
+        LOGE("house: gevr_recenter.txt wants \"yaw x z [event]\"");
+        return;
+    }
+    vr_recenter_test_head("before");
+    const XrVector3f step = RotateVectorY({ x, 0.0f, z }, s_yaw);
+    s_pos[0] += step.x;
+    s_pos[2] += step.z;
+    s_yaw += yaw;
+    XrReferenceSpaceCreateInfo info{ XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
+    info.referenceSpaceType = gPlaySpaceType;
+    info.poseInReferenceSpace.orientation = YawToQuaternion(s_yaw);
+    info.poseInReferenceSpace.position = { s_pos[0], s_pos[1], s_pos[2] };
+    XrSpace moved = XR_NULL_HANDLE;
+    const XrResult r = xrCreateReferenceSpace(g_vrState.session, &info, &moved);
+    if (XR_FAILED(r)) {
+        LOGE("house: recenter test: the moved play space could not be made (%d)", (int)r);
+        return;
+    }
+    // the old space is left as it is: this frame's layers may still name it (a test's leak)
+    g_vrState.playSpace = moved;
+    if (std::strcmp(word, "event") == 0) {
+        XrPosef pose{};
+        pose.orientation = YawToQuaternion(yaw);
+        pose.position = { x, 0.0f, z };
+        g_housePlayMoves.push_back({ t, pose, true, false });
+        g_screenRecenterTimes.push_back(t);
+    }
+    LOGI("house: recenter test: the play space moved %.2f 0 %.2f m and turned %.1f deg%s",
+         x, z, yaw, word[0] ? " (with its event)" : " (no event)");
+    s_reportIn = 72;
+}
+
 extern "C" int vr_prepare_next_frame(void)
 {
     g_posesEarly = false;
@@ -7244,7 +7880,12 @@ extern "C" unsigned vr_early_poses_missed(void)
 static bool vr_locate_frame_poses(XrTime t, bool outside)
 {
     uint64_t timingStart = gevrFrameTimingNow();
-    for (auto& v : g_frameViews) { v.type = XR_TYPE_VIEW; v.next = nullptr; }
+    // Located aside and kept only when the head is known: a locate without a position (the
+    // headset put back on, tracking lost a moment) wrote its blank poses into the views, and
+    // whatever read them next - the screen placed when the pause opens (vr_screen_recenter) -
+    // took the play space's origin for the head (owner 2026-12-09, Your House: the pause after
+    // he died came up where he had stood at the start, not in front of him).
+    std::array<XrView, 2> located = { XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW} };
 
     XrViewLocateInfo viewLocate{ XR_TYPE_VIEW_LOCATE_INFO };
     viewLocate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -7253,7 +7894,8 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
 
     XrViewState viewState{ XR_TYPE_VIEW_STATE };
     uint32_t viewCount = 2;
-    XrResult r = xrLocateViews(g_vrState.session, &viewLocate, &viewState, 2, &viewCount, g_frameViews.data());
+    g_viewsLocates++;
+    XrResult r = xrLocateViews(g_vrState.session, &viewLocate, &viewState, 2, &viewCount, located.data());
     if (XR_FAILED(r) || viewCount < 2) {
         gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TRACKING);
         LOGE("xrLocateViews failed: %d", (int)r);
@@ -7266,6 +7908,8 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         LOGE("viewStateFlags missing position/orientation");
         return false;
     }
+    g_frameViews = located;
+    g_viewsLocatedAt = g_viewsLocates;
 
     {
         const float lp[3] = { g_frameViews[0].pose.position.x, g_frameViews[0].pose.position.y, g_frameViews[0].pose.position.z };
@@ -7282,6 +7926,37 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         g_screenPlaced = false;   // vr_screen_recenter, in front of the head now
         LOGI("screen: the head is up now; placing it again");
     }
+    const bool houseAnchored = vr_house_anchor_tick(t);
+    for (auto it = g_housePlayMoves.begin(); it != g_housePlayMoves.end();) {
+        if (t < it->time) { ++it; continue; }
+        if (houseAnchored) {
+            // the scan's anchors moved the house already (vr_house_anchor_tick): the event's
+            // pose is logged only, to compare
+            LOGI("house: the runtime's recenter event (%s, %s) %.2f %.2f %.2f m, %.1f deg; the anchors place the house",
+                 it->other ? "LOCAL" : "the play space", it->valid ? "pose valid" : "no pose",
+                 it->pose.position.x, it->pose.position.y, it->pose.position.z, GetYawDegreesFromQuaternion(it->pose.orientation));
+            it = g_housePlayMoves.erase(it);
+            continue;
+        }
+        long long ownAt[17];
+        int nOwn = 0;
+        ownAt[nOwn++] = (long long)g_housePlayMovedAt;
+        for (const HousePlayMove& m : g_housePlayMoves) if (!m.other && nOwn < 17) ownAt[nOwn++] = (long long)m.time;
+        if (!gevrHouseMoveTaken(!it->other, (long long)it->time, ownAt, nOwn)) {
+            LOGI("house: LOCAL's move for the same recenter left out (the floor space's moved the house)");
+        } else if (it->valid) {
+            XrPosef p = it->pose;
+            if (it->other) p.position.y = 0.0f;   // LOCAL's height is the head's
+            else g_housePlayMovedAt = it->time;
+            const float yaw = GetYawDegreesFromQuaternion(p.orientation);
+            gevrHousePlaySpaceMoved(yaw, p.position.x, p.position.y, p.position.z);
+            LOGI("house: the play space moved %.2f %.2f %.2f m and turned %.1f deg; the house follows the room",
+                 p.position.x, p.position.y, p.position.z, yaw);
+        } else {
+            LOGE("house: the play space moved, but the runtime did not say where; a scanned house is out of line until the next scan");
+        }
+        it = g_housePlayMoves.erase(it);
+    }
     for (auto it = g_screenRecenterTimes.begin(); it != g_screenRecenterTimes.end();) {
         if (t >= *it) {
             g_screenProvisional = false;
@@ -7293,6 +7968,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
             ++it;
         }
     }
+    vr_recenter_test_hook(t);
 
     // Build the symmetric projection used by the original game from the
     // average OpenXR tangent extents.  Using the angular span directly is
@@ -7379,6 +8055,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
     gevrVrSteadyControllers(t, g_sessionFocused ? 1 : 0);
     controller_pose();
     vr_pointer_update();
+    if (!outside) vr_envdepth_frame(t);   /* the frame's own display time: an early one goes back in time */
     if (outside) {
         if (timingStart) gevrFrameTimingOutside(GEVR_TIME_POSES, gevrFrameTimingNow() - timingStart);
     } else {
@@ -7508,6 +8185,72 @@ bool vr_begin_eye_render()
 static void vr_pc_eye_dump(void);   // below: the test dump of the eyes
 #endif
 
+#ifdef ANDROID
+/*
+ * Diagnosis on the headset (a house round's see-through hands, 2026-12-07): files/gevr_eyedump.txt
+ * asks for the eye images this frame submits, as the PC's vr_pc_eye_dump does: eye0.bmp and
+ * eye1.bmp (colour) and eye0a.bmp and eye1a.bmp (alpha: white is the game, black is what the
+ * compositor shows of the room through it), half size, read back before the image goes to the
+ * runtime. Looked for twice a second.
+ */
+static void vr_quest_eye_dump(void)
+{
+    static unsigned frames;
+    if (++frames % 36) return;
+    FILE *trigger = fopen("gevr_eyedump.txt", "rb");
+    if (!trigger) return;
+    fclose(trigger);
+    remove("gevr_eyedump.txt");
+    const GLuint tex = g_currentMultiviewSwapchainTex;
+    if (!tex) return;
+    // the eye swapchain's size (vr_create_swapchains): ES 3.0 has no texture level queries
+    GLint prevRead = 0;
+    const int w = g_internalRenderWidth, h = g_internalRenderHeight, layers = use_multiview ? 2 : 1;
+    if (w <= 0 || h <= 0) return;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    const int ow = w / 2, oh = h / 2, stride = (ow * 3 + 3) & ~3;
+    size_t clear = 0, part = 0, total = 0;
+    for (int layer = 0; layer < layers && layer < 2; layer++) {
+        glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex, 0, layer);
+        if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) continue;
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (int pass = 0; pass < 2; pass++) {
+            char name[32];
+            snprintf(name, sizeof(name), pass ? "eye%da.bmp" : "eye%d.bmp", layer);
+            FILE *f = fopen(name, "wb");
+            if (!f) continue;
+            const uint32_t size = 54u + (uint32_t)stride * oh;
+            uint8_t hdr[54] = {'B', 'M'};
+            auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) hdr[at + i] = (uint8_t)(v >> (8 * i)); };
+            put32(2, size); put32(10, 54); put32(14, 40); put32(18, (uint32_t)ow); put32(22, (uint32_t)oh);
+            hdr[26] = 1; hdr[28] = 24;
+            fwrite(hdr, 1, 54, f);
+            std::vector<uint8_t> row(stride, 0);
+            for (int y = 0; y < oh; y++) {   // GL rows run bottom-up, as BMP's
+                const uint8_t *src = px.data() + (size_t)(y * 2) * w * 4;
+                for (int x = 0; x < ow; x++) {
+                    const uint8_t *q = src + (size_t)(x * 2) * 4;
+                    row[x * 3 + 0] = pass ? q[3] : q[2];
+                    row[x * 3 + 1] = pass ? q[3] : q[1];
+                    row[x * 3 + 2] = pass ? q[3] : q[0];
+                    if (pass && layer == 0) { total++; clear += q[3] == 0; part += q[3] != 0 && q[3] != 255; }
+                }
+                fwrite(row.data(), 1, stride, f);
+            }
+            fclose(f);
+        }
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevRead);
+    glDeleteFramebuffers(1, &fbo);
+    LOGI("eye dump: %dx%d, %d layers; eye 0 alpha: %zu of %zu pixels clear, %zu partly", w, h, layers, clear, total, part);
+}
+#endif
+
 // End OpenGL rendering for the current eye and release swapchain image
 void vr_end_eye_render()
 {
@@ -7544,6 +8287,9 @@ void vr_end_eye_render()
 #endif
 #ifdef GEVR_XR_PC
     vr_pc_eye_dump();
+#endif
+#ifdef ANDROID
+    vr_quest_eye_dump();   // files/gevr_eyedump.txt: the eyes and their alpha, for a diagnosis
 #endif
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -7799,6 +8545,7 @@ extern "C" void vr_shutdown()
     vr_beam_quad_destroy();
     vr_hud_layer_destroy();
     g_screenRecenterTimes.clear();
+    g_housePlayMoves.clear();
     vr_mr_gl_shutdown();
     vr_passthrough_destroy();
 

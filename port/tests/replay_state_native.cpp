@@ -43,6 +43,7 @@ static void gevr_vol_draw_recorded(const GevrVolRecordedBatch*, const float*, co
 struct GevrDlightSet;
 static const GevrDlightSet* gevr_dl_set(int, uint32_t) { return nullptr; }
 static void gevr_dl_apply(ShaderProgram*, const GevrDlightSet*, uint8_t) {}
+static void gevr_env_apply(ShaderProgram*, bool) {}   // the house's room depth: none here
 static bool s_drawElements,clip;
 static GLuint boundVao; static int cull,vaoCalls,attribCalls;
 static std::map<GLuint,std::vector<bool>> attributes;
@@ -55,6 +56,7 @@ static GLfloat s_eyeHeadP[2];
 static ShaderProgram *s_curPrg;
 static bool s_depthArgs[4], s_alphaArgs[2], current_depth_mask, s_isDecal, s_decalZ, s_opaqueDepthWrite;
 static uint8_t gevrFadeDepthAlpha = 255;   /* gfx_opengl.cpp: VR_FADE_DEPTH */
+static uint8_t s_portalMode;   /* gfx_opengl.cpp: a house breach's stencil mode, kept with each draw */
 static bool s_issueGunDecal; /* gfx_opengl.cpp: a hand-held model's decal band */
 static uint16_t s_depthZmode;
 static GLint s_curViewport[4],s_curScissor[4];

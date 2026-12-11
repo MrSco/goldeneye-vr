@@ -21,6 +21,10 @@ extern "C" {
  * LEVELID | NET_STAGE_FULL (tester, 2026-10-27: Facility and Archives
  * stayed shut in Deathmatch while Horde had them open). */
 #define NET_STAGE_FULL 0x40 /* every LEVELID the list names is below it */
+/* Horde in the player's scanned home (docs/house-mixed-reality.md): the theme
+ * level's LEVELID | NET_STAGE_HOUSE. The level loads (its guards, guns, music);
+ * the house's tiles and pads are where the run is played. */
+#define NET_STAGE_HOUSE 0x80
 typedef struct { const char *name; uint8_t level_id; } NetMatchStage;
 int netStageCount(void);
 const NetMatchStage *netStage(int idx);
@@ -28,6 +32,7 @@ const char *netStageName(int idx);
 int netStageIndexOf(uint8_t level_id);      /* -1 unknown */
 int netStageIsFull(unsigned code);          /* a listed "(Full)" stage code */
 unsigned netStageLevelId(unsigned code);    /* the LEVELID a stage code loads */
+int netStageIsHouse(unsigned code);         /* a Horde stage code played in the house */
 int netStageHasMpSetup(unsigned level_id); /* a retail Ump_setup file exists */
 int netStageUsesMpSetup(unsigned level_id, int mode);
 /* net_core.c: the Deathmatch round being played is a "(Full)" stage */
@@ -79,9 +84,14 @@ int netWeaponSetCount(void);
 const char *netWeaponSetName(int idx);
 
 /* Scenarios: the five for any party size, SCENARIO_NORMAL..SCENARIO_LTK, then
- * the team ones: the game's 2v2, 3v1 and 2v1 and online 3v3 and 4v4 (net_rules.h) */
+ * the team ones: the game's 2v2, 3v1 and 2v1 and online 3v3 and 4v4, then Gun
+ * Game and Oddjob Hats (net_rules.h) */
 int netScenarioCount(void);
 const char *netScenarioName(int idx);
+const char *netScenarioShortName(int idx);   /* "CTF", "DM": a games list's row */
+/* What a player who came into a running match is told (net_player_sync.c): how long is left
+ * (clock: the pause menu's "3:20 left", "" untimed), that the next round is theirs, Horde's wave */
+void netLateJoinText(char *out, int size, int mode, int watching, int over, const char *clock, unsigned wave);
 
 /* Game lengths: front.c multi_game_lengths, 0 unlimited .. 7 last one standing */
 int netGameLengthCount(void);
@@ -101,6 +111,9 @@ int netItemCount(void);
 const NetMatchItem *netItem(int idx);
 int netItemIndexOf(int item);              /* -1 not offered */
 const char *netItemName(int item);         /* by item id; "" when not offered */
+/* Gun Game's ladder: its length, and a rung's gun (clamped to the ladder) */
+int netGunGameRungs(void);
+int netGunGameItem(int rung);
 
 /* The modes of the lobby's DUAL WIELD and NEXT ROUND rows */
 enum { NET_DUAL_OFF = 0, NET_DUAL_DOUBLES = 1, NET_DUAL_ANY = 2 };

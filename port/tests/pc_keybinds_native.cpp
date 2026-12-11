@@ -26,7 +26,7 @@ static void check(bool ok, const char *what) {
 namespace {
 
 struct FakeBackend {
-    unsigned binds[41][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH and the spectator's 7 */
+    unsigned binds[42][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH, the spectator's 7 and CK_TALK */
     int lastKey = 0;
     bool capture = false;
     int saveCount = 0;
@@ -70,10 +70,11 @@ struct FakeBackend {
         binds[GEVR_CK_ACCEPT][0] = GEVR_VK_JOY_BEGIN + 0;
         binds[GEVR_CK_RESTART][0] = GEVR_VK_BACKSPACE;
         binds[GEVR_CK_CROUCH][0] = 6; /* C */ binds[GEVR_CK_CROUCH][1] = 224; /* Left Ctrl */
+        binds[GEVR_CK_TALK][0] = 23; /* T */ binds[GEVR_CK_TALK][2] = GEVR_VK_JOY_BEGIN + 7; /* L-Stick */
     }
 
     unsigned getClassBind(unsigned ck, bool pad, int slot) const {
-        if (ck >= 41 || slot < 0 || slot >= 2) return 0;
+        if (ck >= 42 || slot < 0 || slot >= 2) return 0;
         int seen = 0;
         for (int i = 0; i < 4; i++) {
             const unsigned vk = binds[ck][i];
@@ -86,7 +87,7 @@ struct FakeBackend {
     }
 
     void setClassBind(unsigned ck, bool pad, int slot, unsigned vk) {
-        if (ck >= 41 || slot < 0 || slot >= 2) return;
+        if (ck >= 42 || slot < 0 || slot >= 2) return;
         unsigned mine[2] = {0, 0}; int nm = 0;
         unsigned other[4] = {0}; int no = 0;
         for (int i = 0; i < 4; i++) {
@@ -122,7 +123,7 @@ struct FakeBackend {
     // Serialize/deserialize like inputSaveBinds/inputLoadBinds
     std::map<unsigned, std::string> saveStrings() const {
         std::map<unsigned, std::string> out;
-        for (unsigned ck = 0; ck < 41; ck++) {
+        for (unsigned ck = 0; ck < 42; ck++) {
             std::string s;
             for (int b = 0; b < 4; b++) {
                 if (binds[ck][b]) {
@@ -190,7 +191,7 @@ static GevrKeybindApi makeApi() {
     a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) { g_b.setClassBind(ck, pad, slot, vk); };
     a.resetBinds = [](bool pad) {
         FakeBackend def; def.setDefaults();
-        for (unsigned ck = 0; ck < 41; ck++) {
+        for (unsigned ck = 0; ck < 42; ck++) {
             g_b.setClassBind(ck, pad, 0, 0); g_b.setClassBind(ck, pad, 0, 0);
             if (unsigned v0 = def.getClassBind(ck, pad, 0)) g_b.setClassBind(ck, pad, 0, v0);
             if (unsigned v1 = def.getClassBind(ck, pad, 1)) g_b.setClassBind(ck, pad, 1, v1);
@@ -279,6 +280,19 @@ static void checkLayout(const char *label, float winW, float winH, float scale, 
     ImGui::DestroyContext();
 }
 
+/* one frame of the window that owns ui: its binds page drawn or not (another tab, closed),
+ * then the owner's gevrKeybindFrameEnd */
+static void bindsFrame(const GevrKeybindApi &api, GevrKeybindUiState &ui, bool pageShown) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(1280, 960));
+    ImGui::Begin("##owner", nullptr, ImGuiWindowFlags_NoTitleBar);
+    if (pageShown) gevrDrawKbmPage(api, ui, 0);
+    ImGui::End();
+    gevrKeybindFrameEnd(api, ui);
+    ImGui::Render();
+}
+
 } // namespace
 
 int main() {
@@ -347,7 +361,21 @@ int main() {
     // Restart sits outside the table (on the mouse row): its duplicates count across every bind
     int allCount = 0;
     const unsigned *allActs = gevrKbmBindActions(allCount);
-    check(allCount == kbmCount + 1 && allActs[allCount - 1] == GEVR_CK_RESTART, "every K&M bind: the table and Restart");
+    check(allCount == kbmCount + 2 && allActs[allCount - 2] == GEVR_CK_RESTART && allActs[allCount - 1] == GEVR_CK_TALK,
+          "every K&M bind: the table, Restart and Talk");
+    /* Talk (voice chat's push to talk): T and the left stick click, each its only bind, and on both pages */
+    check(api.getBind(GEVR_CK_TALK, false, 0) == 23 && api.getBind(GEVR_CK_TALK, true, 0) == GEVR_VK_JOY_BEGIN + 7,
+          "Talk defaults to T and L-Stick");
+    check(api.countBinds(23, false, allActs, allCount) == 1, "T is bound to Talk alone");
+    {
+        int padAll = 0;
+        const unsigned *padActs = gevrGamepadBindActions(padAll);
+        check(api.countBinds(GEVR_VK_JOY_BEGIN + 7, true, padActs, padAll) == 1, "L-Stick is bound to Talk alone");
+        bool listed = false;
+        for (int i = 0; i < padAll; i++) listed = listed || padActs[i] == GEVR_CK_TALK;
+        check(listed, "the gamepad page binds Talk");
+    }
+    check(std::strcmp(gevrActionLabel(0, GEVR_CK_TALK), "Talk") == 0, "Talk label");
     api.setBind(GEVR_CK_RESTART, false, 0, 20 /* Q */);
     check(api.countBinds(20 /* Q */, false, allActs, allCount) == 2, "Restart on Q is a duplicate of Next weapon");
     api.setBind(GEVR_CK_RESTART, false, 0, GEVR_VK_BACKSPACE);
@@ -394,6 +422,39 @@ int main() {
         checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true, tables);
         checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false, tables);
         checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true, tables);
+    }
+
+    // 7. A capture ends with its page (found in review: title Options closed with F10 mid-capture
+    // kept the capture, which ate the input or bound the next key to the unfinished edit)
+    {
+        ImGui::CreateContext();
+        auto &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1280, 960);
+        io.DeltaTime = 1.f / 60.f;
+        unsigned char *px; int tw, th;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+        GevrKeybindUiState page;
+        bindsFrame(api, page, true);
+        page.capturing = true; page.captureGamepad = false; page.captureAction = GEVR_CK_PREV_WEAPON; page.captureSlot = 1;
+        api.setCapture(true);
+        bindsFrame(api, page, true);
+        bindsFrame(api, page, true);
+        check(page.capturing && g_b.capture, "a capture lasts while its page draws");
+        bindsFrame(api, page, false);   // the window closed, or another tab
+        check(!page.capturing && !g_b.capture, "a frame without its page ends the capture");
+        g_b.lastKey = 23;   // the next key: bound to nothing
+        const unsigned before = api.getBind(GEVR_CK_PREV_WEAPON, false, 1);
+        bindsFrame(api, page, true);
+        check(!gevrKeybindPollCapture(api, page) && api.getBind(GEVR_CK_PREV_WEAPON, false, 1) == before,
+              "the page back: the next key binds nothing");
+        g_b.lastKey = 0;
+        // closed: the owner's frame end runs without a frame of the page (vr_pause_menu.cpp's close path)
+        page.capturing = true; api.setCapture(true);
+        bindsFrame(api, page, true);
+        gevrKeybindFrameEnd(api, page);
+        check(!page.capturing && !g_b.capture, "the window closed: the capture ends");
+        ImGui::DestroyContext();
     }
 
     std::printf("PASS: PC keybinds (capture, Esc cancel, Del clear, duplicates, wheel up/down defaults, "

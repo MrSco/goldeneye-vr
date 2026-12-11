@@ -24,6 +24,37 @@
 
 #define SKYABS(val) (val >= 0.0f ? (val) : -(val))
 
+#ifdef GEVR_FLAT
+/*
+ * Issue #401: a flat game on a screen faster than the game (flat_headset.c
+ * flatRedrawFrame) draws the refreshes between game frames from this frame's
+ * draws, the camera turned on by the mouse since. The sky was built to the
+ * screen's edges, so every turn showed the clear colour, black, in a wedge past
+ * them. skyRender builds it over a screen widened by GEVR_SKY_OVERSCAN of its
+ * size each way instead, as the portal test is (bg.c): the player's screen
+ * fields are widened for the pass, with the same centre and the same pixels a
+ * degree, so the corner rays, the clamps and the fill all reach past the edges.
+ * What turns pixels into clip space keeps the real screen (SKY_REAL_*).
+ */
+#define GEVR_SKY_OVERSCAN 0.125f
+static s32 s_skyOverscan;
+static f32 s_skyRealLeft, s_skyRealTop, s_skyRealWidth, s_skyRealHeight;
+#define SKY_REAL_LEFT()   (s_skyOverscan ? s_skyRealLeft : getPlayer_c_screenleft())
+#define SKY_REAL_TOP()    (s_skyOverscan ? s_skyRealTop : getPlayer_c_screentop())
+#define SKY_REAL_WIDTH()  (s_skyOverscan ? s_skyRealWidth : getPlayer_c_screenwidth())
+#define SKY_REAL_HEIGHT() (s_skyOverscan ? s_skyRealHeight : getPlayer_c_screenheight())
+/* the furthest a clamped vertex lies from the centre, in the real screen's NDC */
+#define SKY_NDC_MAX()     (s_skyOverscan ? 1.0f + 2.0f * GEVR_SKY_OVERSCAN : 1.0f)
+#define SKY_OVERSCANNING() s_skyOverscan
+#else
+#define SKY_REAL_LEFT()   getPlayer_c_screenleft()
+#define SKY_REAL_TOP()    getPlayer_c_screentop()
+#define SKY_REAL_WIDTH()  getPlayer_c_screenwidth()
+#define SKY_REAL_HEIGHT() getPlayer_c_screenheight()
+#define SKY_NDC_MAX()     1.0f
+#define SKY_OVERSCANNING() 0
+#endif
+
 #ifdef GEVR
 /* D227 (M-95): forward decls -- the two fan-drawing blocks that call these
  * (further down this file) come before the static definitions themselves.
@@ -319,7 +350,49 @@ static s32 gevrSkyProbe(const char *name, s32 *cached)
 }
 #endif
 
+static Gfx *skyRenderView(Gfx *gdl);
+
 Gfx *skyRender(Gfx *gdl)
+{
+#ifdef GEVR_FLAT
+    extern s32 g_gevrStereo;
+    extern int flatHighRefreshWanted(void);
+
+    if (!g_gevrStereo && flatHighRefreshWanted())
+    {
+        struct player *p = g_CurrentPlayer;
+        const f32 left = p->c_screenleft, top = p->c_screentop;
+        const f32 width = p->c_screenwidth, height = p->c_screenheight;
+        const f32 halfwidth = p->c_halfwidth, halfheight = p->c_halfheight;
+        const f32 mx = width * GEVR_SKY_OVERSCAN;
+        const f32 my = height * GEVR_SKY_OVERSCAN;
+
+        s_skyRealLeft = left;
+        s_skyRealTop = top;
+        s_skyRealWidth = width;
+        s_skyRealHeight = height;
+        p->c_screenleft = left - mx;
+        p->c_screentop = top - my;
+        p->c_screenwidth = width + 2.0f * mx;
+        p->c_screenheight = height + 2.0f * my;
+        p->c_halfwidth = halfwidth + mx;
+        p->c_halfheight = halfheight + my;
+        s_skyOverscan = 1;
+        gdl = skyRenderView(gdl);
+        s_skyOverscan = 0;
+        p->c_screenleft = left;
+        p->c_screentop = top;
+        p->c_screenwidth = width;
+        p->c_screenheight = height;
+        p->c_halfwidth = halfwidth;
+        p->c_halfheight = halfheight;
+        return gdl;
+    }
+#endif
+    return skyRenderView(gdl);
+}
+
+static Gfx *skyRenderView(Gfx *gdl)
 {
     coord3d sp6a4;
     coord3d sp698;
@@ -964,7 +1037,7 @@ Gfx *skyRender(Gfx *gdl)
             {
                 extern s32 g_gevrStereo;
 
-                if (g_gevrStereo)
+                if (g_gevrStereo || SKY_OVERSCANNING())   /* #401: a flat refresh turns it too */
                 {
                     gdl = skyPortRenderFill(gdl, f14, f16, f2, f12);   /* issue #49 */
                 }
@@ -1620,8 +1693,8 @@ void sub_GAME_7F097388(SkyRelated18 *arg0, Mtxf *arg1, u16 arg2, f32 arg3, f32 a
     sp48[2] = sp68[2] * f0 * mult;
     sp48[3] = sp68[3] * f0 * mult;
 
-    sp38[0] = sp48[0] * (getPlayer_c_screenwidth() * 2) + (getPlayer_c_screenwidth() * 2 + getPlayer_c_screenleft() * 4);
-    sp38[1] = -sp48[1] * (getPlayer_c_screenheight() * 2) + (getPlayer_c_screenheight() * 2 + getPlayer_c_screentop() * 4);
+    sp38[0] = sp48[0] * (SKY_REAL_WIDTH() * 2) + (SKY_REAL_WIDTH() * 2 + SKY_REAL_LEFT() * 4);
+    sp38[1] = -sp48[1] * (SKY_REAL_HEIGHT() * 2) + (SKY_REAL_HEIGHT() * 2 + SKY_REAL_TOP() * 4);
 
     sp38[2] = sp48[2] * 511.0f + 511.0f;
     sp38[3] = sp48[3] * 0 + 0;
@@ -1894,7 +1967,7 @@ static void skyPortBeginFan(SkyRelated38 *v, s32 n, bool allowShift)
         f32 aw = SKYABS(v[i].unk0c);
         if (aw > maxAbsW) maxAbsW = aw;
     }
-    s_skyFanWScale = (maxAbsW > 30000.0f) ? (maxAbsW / 30000.0f) : 1.0f;
+    s_skyFanWScale = (maxAbsW > 30000.0f / SKY_NDC_MAX()) ? (maxAbsW * SKY_NDC_MAX() / 30000.0f) : 1.0f;
 
     minS = maxS = v[0].unk20;
     minT = maxT = v[0].unk24;
@@ -1937,8 +2010,8 @@ static void skyPortProbeWater(SkyRelated38 *v, s32 n)
         sysLogPrintf(LOG_NOTE, "surface30: water-v us=%llu i=%d st=%.6g,%.6g w=%.6g xy=%.3f,%.3f packed=%.3f,%.3f,%.3f tc=%.3f,%.3f",
             (unsigned long long) now, i, v[i].unk20, v[i].unk24, v[i].unk0c,
             v[i].unk28 * 0.25f, v[i].unk2c * 0.25f,
-            (2.0f * ((v[i].unk28 * 0.25f - getPlayer_c_screenleft()) / getPlayer_c_screenwidth()) - 1.0f) * v[i].unk0c / s_skyFanWScale,
-            (1.0f - 2.0f * ((v[i].unk2c * 0.25f - getPlayer_c_screentop()) / getPlayer_c_screenheight())) * v[i].unk0c / s_skyFanWScale,
+            (2.0f * ((v[i].unk28 * 0.25f - SKY_REAL_LEFT()) / SKY_REAL_WIDTH()) - 1.0f) * v[i].unk0c / s_skyFanWScale,
+            (1.0f - 2.0f * ((v[i].unk2c * 0.25f - SKY_REAL_TOP()) / SKY_REAL_HEIGHT())) * v[i].unk0c / s_skyFanWScale,
             v[i].unk0c / s_skyFanWScale,
             (v[i].unk20 - s_skyFanFoldS) / (1 << s_skyFanShiftS),
             (v[i].unk24 - s_skyFanFoldT) / (1 << s_skyFanShiftT));
@@ -2012,8 +2085,8 @@ static Gfx *skyPortRenderWaterPoly(Gfx *gdl, SkyRelated38 **v, s32 nverts)
     for (i = 0; i < nverts; ++i) {
         gevrSkyVertexPosition(&vertices[i], v[i]->unk28 * 0.25f, v[i]->unk2c * 0.25f,
             v[i]->unk0c, v[i]->unk20, v[i]->unk24,
-            getPlayer_c_screenleft(), getPlayer_c_screentop(),
-            getPlayer_c_screenwidth(), getPlayer_c_screenheight());
+            SKY_REAL_LEFT(), SKY_REAL_TOP(),
+            SKY_REAL_WIDTH(), SKY_REAL_HEIGHT());
         vertices[i].rgba[0] = (u8) v[i]->r;
         vertices[i].rgba[1] = (u8) v[i]->g;
         vertices[i].rgba[2] = (u8) v[i]->b;
@@ -2041,10 +2114,10 @@ static Gfx *skyPortRenderPoly(Gfx *gdl, SkyRelated38 **v, s32 nverts)
     Mtxf projf;
     Mtx *proj = dynAllocateMatrix();
     Mtx *mv = dynAllocateMatrix();
-    f32 l = getPlayer_c_screenleft();
-    f32 t = getPlayer_c_screentop();
-    f32 r = l + getPlayer_c_screenwidth();
-    f32 b = t + getPlayer_c_screenheight();
+    f32 l = SKY_REAL_LEFT();
+    f32 t = SKY_REAL_TOP();
+    f32 r = l + SKY_REAL_WIDTH();
+    f32 b = t + SKY_REAL_HEIGHT();
     f32 maxAbsW, wScale;
     s32 i;
     /* D227 (M-100). Fan-wide when skyPortBeginFan() ran (the only callers
@@ -2139,7 +2212,7 @@ static Gfx *skyPortRenderPoly(Gfx *gdl, SkyRelated38 **v, s32 nverts)
             f32 aw = SKYABS(v[i]->unk0c);
             if (aw > maxAbsW) maxAbsW = aw;
         }
-        wScale = (maxAbsW > 30000.0f) ? (maxAbsW / 30000.0f) : 1.0f;
+        wScale = (maxAbsW > 30000.0f / SKY_NDC_MAX()) ? (maxAbsW * SKY_NDC_MAX() / 30000.0f) : 1.0f;
     }
 
     guMtxIdentF(projf.m);
@@ -2242,15 +2315,20 @@ static Gfx *skyPortRenderFill(Gfx *gdl, f32 x1, f32 y1, f32 x2, f32 y2)
     f32 t = getPlayer_c_screentop() * 4.0f;
     f32 w = getPlayer_c_screenwidth() * 4.0f;
     f32 h = getPlayer_c_screenheight() * 4.0f;
+    /* the real screen's (#401: the edges above are the overscan's) */
+    f32 rl = SKY_REAL_LEFT() * 4.0f;
+    f32 rt = SKY_REAL_TOP() * 4.0f;
+    f32 rw = SKY_REAL_WIDTH() * 4.0f;
+    f32 rh = SKY_REAL_HEIGHT() * 4.0f;
     SkyRelated38 v[4];
     SkyRelated38 *pv[4];
     s32 i;
 
     /* out to NDC -3..3: |ndc| x w (10000) stays inside Vtx.ob's s16 */
-    if (x1 <= l)            x1 = l - w;
-    if (x2 >= l + w - 1.0f) x2 = l + w + w;
-    if (y1 <= t)            y1 = t - h;      /* the horizon above the view: all of it */
-    if (y2 >= t + h - 1.0f) y2 = t + h + h;
+    if (x1 <= l)            x1 = rl - rw;
+    if (x2 >= l + w - 1.0f) x2 = rl + rw + rw;
+    if (y1 <= t)            y1 = rt - rh;    /* the horizon above the view: all of it */
+    if (y2 >= t + h - 1.0f) y2 = rt + rh + rh;
 
     for (i = 0; i < 4; i++)                  /* TL, TR, BL, BR, as skyRenderFull's quads */
     {

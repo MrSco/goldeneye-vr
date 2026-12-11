@@ -48,7 +48,8 @@ enum {
     GEVR_CK_SPEC_PREV = 37,
     GEVR_CK_SPEC_BACK = 38,
     GEVR_CK_SPEC_HUD = 39,
-    GEVR_CK_SPEC_FLOOR = 40
+    GEVR_CK_SPEC_FLOOR = 40,
+    GEVR_CK_TALK = 41          // input.h CK_TALK: voice chat's push to talk, read playing and watching
 };
 
 enum {
@@ -116,6 +117,7 @@ struct GevrKeybindUiState {
      * table); the in-game pause, which has room for one, the one for what is being done
      * (gevrKeybindSpectatorOnly: watching a match) */
     int tables = GEVR_KEYBIND_TABLES_BOTH;
+    bool drawn = false;   // its page drew this frame (gevrKeybindFrameEnd)
 };
 
 // Campaign-aware game action labels (GE, Goldfinger 64, TND, Mirror, Mario).
@@ -164,6 +166,7 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
         case GEVR_CK_SPEC_HUD:    label = "Clean HUD";    tip = "Watching a match: the names, scoreboard and prompts away, for recording."; break;
         case GEVR_CK_SPEC_FLOOR:  label = "Next floor";   tip = "Watching a match: the whole arena cut at the next floor up the players have stood on, past the top the lowest. Backing out at the arena gives it the players' floor again."; break;
         case GEVR_CK_CANCEL:      label = "Menu back";    tip = "Go back in menus."; break;
+        case GEVR_CK_TALK:        label = "Talk";         tip = "Voice chat with Push to talk (hold) or Toggle (press) in Options > Voice, Talk (default: T / L-Stick). Playing and watching."; break;
         default: break;
     }
     if (campaign == 1 && ck == GEVR_CK_B) tip = "Goldfinger 64: open doors, use gadgets, or reload.";
@@ -184,8 +187,9 @@ inline const unsigned *gevrKbmActions(int &count) {
     return kActions;
 }
 
-// Every keyboard and mouse bind, for duplicates: the table's and Restart, which the page
-// draws on the mouse settings' second row (a 17th table row scrolls the pause page).
+// Every keyboard and mouse bind, for duplicates: the table's, Restart, which the page
+// draws on the mouse settings' second row (a 17th table row scrolls the pause page), and
+// Talk, beside the table's Reset.
 // Crouch has the table row D-pad down had: unbound by default on a keyboard, it only
 // crouched while aiming, as Back (C-Down) does.
 inline const unsigned *gevrKbmBindActions(int &count) {
@@ -194,7 +198,7 @@ inline const unsigned *gevrKbmBindActions(int &count) {
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG, GEVR_CK_START, GEVR_CK_CROUCH,
         GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L, GEVR_CK_C_R,
         GEVR_CK_STICK_YPOS, GEVR_CK_STICK_YNEG, GEVR_CK_STICK_XNEG, GEVR_CK_STICK_XPOS,
-        GEVR_CK_RESTART
+        GEVR_CK_RESTART, GEVR_CK_TALK
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -217,7 +221,7 @@ inline const unsigned *gevrGamepadActions(int &count) {
         GEVR_CK_ZTRIG, GEVR_CK_RTRIG, GEVR_CK_B, GEVR_CK_A,
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG,
         GEVR_CK_START, GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L,
-        GEVR_CK_C_R, GEVR_CK_ACCEPT
+        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_TALK
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -229,7 +233,7 @@ inline const unsigned *gevrGamepadBindActions(int &count) {
         GEVR_CK_ZTRIG, GEVR_CK_RTRIG, GEVR_CK_B, GEVR_CK_A,
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG,
         GEVR_CK_START, GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L,
-        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_RESTART, GEVR_CK_CROUCH
+        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_RESTART, GEVR_CK_CROUCH, GEVR_CK_TALK
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -241,6 +245,16 @@ inline void gevrKeybindCancelCapture(const GevrKeybindApi &api, GevrKeybindUiSta
         if (api.setCapture) api.setCapture(false);
         if (api.clearLastKey) api.clearLastKey();
     }
+}
+
+// A capture belongs to the page that started it: the page marks its state drawn each
+// frame (gevrDrawKbmPage, gevrDrawGamepadPage) and the state's owner calls this once a
+// frame after drawing, and every frame its window is closed. A frame without the page
+// (the window closed, another tab or page) ends the capture, which would otherwise eat
+// the input or bind the next key to the unfinished edit.
+inline void gevrKeybindFrameEnd(const GevrKeybindApi &api, GevrKeybindUiState &ui) {
+    if (!ui.drawn) gevrKeybindCancelCapture(api, ui);
+    ui.drawn = false;
 }
 
 // Poll for a captured key/button/wheel while capture mode is active.
@@ -366,7 +380,7 @@ inline void gevrDrawExtraBind(const GevrKeybindApi &api, GevrKeybindUiState &ui,
 // for touch/pad users, and duplicate-bind highlighting.
 inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKeybindUiState &ui,
                               int campaign, bool isGamepad, const unsigned *actions, int count,
-                              const unsigned *dupActions = nullptr, int dupCount = 0) {
+                              const unsigned *dupActions = nullptr, int dupCount = 0, unsigned extraCk = 0) {
     if (!dupActions) {
         dupActions = actions;
         dupCount = count;
@@ -397,8 +411,11 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
 
     bool anyDuplicate = false;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, 2.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x * 0.7f, 2.5f));
+    /* the pad page's settings take four rows, the keyboard's two: its table's seventh row
+     * (Talk) fits the pause page in the height six had, the rows a little tighter */
+    const bool tight = isGamepad && rows > 6;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, tight ? 1.0f : 2.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x * 0.7f, tight ? 1.0f : 2.5f));
     if (ImGui::BeginTable(id, cols * 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
         for (int c = 0; c < cols; c++) {
             ImGui::TableSetupColumn(c == 0 ? "Action" : "Action##2", ImGuiTableColumnFlags_WidthFixed, labelW);
@@ -445,7 +462,12 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
         if (api.save) api.save();
         snprintf(ui.status, sizeof(ui.status), "Defaults restored.");
     }
-    ImGui::SameLine();
+    if (extraCk) {   // a bind beside Reset (the keyboard's Talk: a 17th table row scrolls the pause page)
+        gevrDrawExtraBind(api, ui, campaign, isGamepad, extraCk);
+        ImGui::SameLine(0.0f, style.ItemSpacing.x * 4.0f);
+    } else {
+        ImGui::SameLine();
+    }
     if (ui.capturing) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(gold, "%s", ui.status);
@@ -460,6 +482,7 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
 
 // Keyboard & mouse page: mouse settings (and Restart) + 16-action bind table (no scrolling).
 inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign) {
+    ui.drawn = true;
     float mx = 2.5f, my = 2.5f;
     if (api.getMouseSpeed) api.getMouseSpeed(&mx, &my);
     bool invertY = my < 0.0f;
@@ -573,7 +596,7 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
     int n = 0, nAll = 0;
     const unsigned *actions = gevrKbmActions(n);
     const unsigned *all = gevrKbmBindActions(nAll);
-    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll);
+    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll, GEVR_CK_TALK);
     if (ui.tables != GEVR_KEYBIND_TABLES_PLAY) gevrDrawSpectatorBinds(api, ui, campaign, false);
 }
 
@@ -596,6 +619,7 @@ inline void gevrDrawSpectatorBinds(const GevrKeybindApi &api, GevrKeybindUiState
 
 // Gamepad page: stick deadzones/scales, swap sticks, vibration, look & trigger feedback + pad bind table.
 inline void gevrDrawGamepadPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign) {
+    ui.drawn = true;
     const ImGuiStyle &style = ImGui::GetStyle();
     bool swapped = api.getSwapSticks ? (api.getSwapSticks() == 0) : false;   // default 1 = L move / R look
     float moveDz = api.getMoveDeadzone ? api.getMoveDeadzone() : 0.125f;

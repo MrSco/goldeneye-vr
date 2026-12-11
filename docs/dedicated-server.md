@@ -189,7 +189,7 @@ one 30 MB executable, from the APK's own source globs.
 - SDL 2.32.8 is built static and runs its dummy video and audio drivers, so
   `input.c`, `audio.c` and `system.c` compile unchanged. The game mixes its
   sound as on the headset, so parity includes the audio code.
-- The Host page's settings-to-config code moved from `vr_launcher.cpp` to
+- The Host page's settings-to-config code moved from `vr_menus.cpp` to
   `net_core.c` `netMatchConfigFromSettings`, which the launcher and the
   server both call.
 - Compiler: clang 18, from Ubuntu's packages unpacked into the home folder

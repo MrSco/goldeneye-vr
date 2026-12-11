@@ -51,6 +51,12 @@ to view space before fast3d's inverse-modelview transform. Screen mode keeps
 the original camera-driven reflection behavior; this change targets the
 stereo adjustment, not a new physical reflection model.
 
+2026-12-10: that conversion held for props only. The level's rooms are drawn with the
+camera folded into the projection (bg.c field_10E0) and the room's matrix alone in the
+modelview, so a room's glass (Facility's windows) still turned with the head. fast3d
+now takes the camera back out of such a projection (P_cam P_plain^-1) and figures the
+reflection through modelview x camera (gfx_pc.cpp gevr_reflect_mv, test_room_reflections).
+
 `python port/tests/test_surfaces.py` passes the production water loader's
 full-range position/UV, perspective, texture scale, color, cache bounds and
 aspect checks, plus 2,457 reflection yaw/pitch/roll poses (including vertical views). Maximum residual

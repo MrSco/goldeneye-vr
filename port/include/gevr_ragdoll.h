@@ -28,12 +28,9 @@ struct coord3d;
 void gevrRagdollExplosionChr(struct ChrRecord *chr, const struct coord3d *centre, float radius, float damage);
 void gevrRagdollBlast(const struct coord3d *centre, float radius, float damage);
 Gfx *gevrRagdollRender(Gfx *gdl);
-/* Mixed Reality room-space ragdolls: full Jolt ragdolls colliding with scanned room furniture/floor/walls */
-int gevrRagdollCaptureMrRoom(struct ChrRecord *chr, const float posPlay[3], float yawRad,
-                             float heightM, const float shotDirPlay[3], int weapon, int hitpart);
-int gevrRagdollMrRoomRestPos(int index, float outPosPlay[3], unsigned int *outSerial);
-void gevrRagdollClearMrRoom(void);
-Gfx *gevrRagdollRenderMrRoom(Gfx *gdl);
+/* the bodies in the Diorama's figures' house, for chr.c's room pass: through worldToView
+ * (a Mtxf, row vectors); *drawn how many */
+Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
 
 /* Bean's cut triangles are posed on the CPU. Map cross-cut influences into
  * their triangle's chosen piece at the captured pose, so skin cannot stretch. */

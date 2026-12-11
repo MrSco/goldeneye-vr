@@ -2570,6 +2570,12 @@ typedef union
         BeamRecord beams[2];
 
         PropRecord    *handle_positiondata_hat;
+#ifdef GEVR
+        /* #410: each hand's gun and where it aims from, in the world, as the
+         * last view that placed it worked it out (chraction.c gevrChrNoteGunAim) */
+        PropRecord    *gevraimgun[2];
+        coord3d        gevraimgunpos[2];
+#endif
     } ChrRecord;
     // ChrRecord *pChrData; //not Global, local to Object or function
 

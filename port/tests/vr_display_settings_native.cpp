@@ -22,6 +22,8 @@ float VrScreenCurve = 1.0f;
 int VrScreenPassthrough = 0;
 int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
+int VrMrSpectatorBoardPlaced = 0;   /* the spectator's board where a grip put it (vr_mr.cpp) */
+float VrMrSpectatorBoard[3] = { 0.0f, 0.0f, 0.0f };
 int vr_passthrough_supported(void) { return 1; }
 float inputRumbleGetStrength(int) { return 1; }
 void inputRumbleSetStrength(int, float) {}
@@ -296,6 +298,19 @@ int main(int argc, char **argv) {
         assert(close(VrMrDioramaScale, (float)std::atof(argv[3]), 0.2f));
         assert(close(VrMrDioramaRadius, (float)std::atof(argv[4]), 0.02f));
         assert(VrMrDioramaRoofCut == std::atoi(argv[5]));
+        return 0;
+    }
+    /* the spectator's board where a grip put it (vr_mr.cpp vr_mr_spectator_board_hold) */
+    if (argc > 1 && std::strcmp(argv[1], "board_write") == 0) {
+        VrMrSpectatorBoardPlaced = std::atoi(argv[2]);
+        for (int i = 0; i < 3; i++) VrMrSpectatorBoard[i] = (float)std::atof(argv[3 + i]);
+        vrSettingsSave();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "board_read") == 0) {
+        auto close = [](float a, float b) { float d = a - b; return d < 0.002f && d > -0.002f; };
+        assert(VrMrSpectatorBoardPlaced == std::atoi(argv[2]));
+        for (int i = 0; i < 3; i++) assert(close(VrMrSpectatorBoard[i], (float)std::atof(argv[3 + i])));
         return 0;
     }
     if (argc == 1) {

@@ -97,7 +97,7 @@ asks for a second. Co-op opens the join page headed CO-OP, where one
 player is enough: START plays; B goes back to Versus or Co-op. That starts this party on this machine only
 (net_core.c `netCouchCoopStart`): the ENet host listens on the loopback at a
 port the system picks, and nothing lists it (no LAN beacon, lobby service,
-ICE; friends presence says "local", never joinable; vr_launcher.cpp skips the
+ICE; friends presence says "local", never joinable; vr_menus.cpp skips the
 lobby keepalive). The joined players become its local seats with the devices
 they joined with (input.c `inputCouchCoopAdopt`), and the party's menus open
 at mission select with player 1 driving. Everything after is online co-op's
@@ -595,6 +595,39 @@ and `objdone`. Every run passed after the two fixes above:
   as solo does. On Facility (`pad 309`) both screens showed the same ending
   scene (shots `outro*_host/client`). The client's B ended it for both. A
   client's own black was not seen.
+
+## A list's guard takes a setup object (2026-12-10)
+
+The release gate's `keydrop` scenario on Facility failed every time: "the same
+things lying on both screens: host 4, client 5". The warp to the key's guard
+(2e30067f made the warp land there) sets off Dr. Doak's spawn, and his list's
+first command, `chr_equip_object(0x00, 0xfd)`, gives him the door decoder
+(setup object 376). Only the host runs the lists, so the client's decoder
+stayed on the floor. v0.5.34 has the same gap.
+
+Every list command that changes a setup object's place or owner now reaches the
+others (`test_coop_equip.py` audits the class in chrai.c):
+
+| Command | Retail uses | How the others hear of it |
+| --- | --- | --- |
+| `AI_ChrEquipObject` | Facility | new: `NET_COOP_GUN_EQUIP` (setup index; the guard's host slot, body, head); the teammate's guard takes its copy through the same code (`chraiEquipObject`), waits up to 10 s for a guard not made there yet, and a joiner's roster says it again |
+| `AI_BondCollectObject` | Facility (Doak hands the decoder over) | new: the host's `NET_OBJECT_PICKUP` frees or hides the others' copy, taking it out of their guard's hands first; the gadget is the grant's (#128) |
+| `AI_DropObject`, `AI_ChrDropAllConcealedItems`, `AI_ChrDropAllHeldItems` | Silo, Frigate, Caverns, Facility, Control | the guard's tick drops it through `objDrop`, which tells the party (`gevrCoopGuardDropped`, #377/#379) |
+| `AI_DestroyObject`, `AI_MoveObject` | 12 missions | `NET_MSG_COOP_SCRIPT` (#216) |
+| `AI_TRYDroppingItem` | Cradle (a grenade) | not a setup object: the item is made for the drop (known limit below) |
+
+The keydrop scenario now also checks that the guards carry the same setup
+objects on both screens.
+
+A review found two holes, fixed the same day. The decoder Doak hands over is
+tagged, so the host's pickup is `TICKOP_GIVETOPLAYER`, and a teammate only hid
+an enabled copy: its Doak kept his (held, disabled), and his death dropped a
+second decoder. A pickup that reaches a screen where a guard holds the object
+now takes it out of his hands first (`objDetach`, as the host's own pickup
+does). And an equip still waiting for its guard came before the pickup on the
+host (one reliable channel, the host's order), so a pickup, received or the
+local player's own, voids it (`gevrCoopObjectCollected`); an equip never takes
+an object a player there holds.
 
 ## Known limits (best effort)
 

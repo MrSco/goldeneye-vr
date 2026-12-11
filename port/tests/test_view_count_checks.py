@@ -24,10 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 REVIEWED = {
     "port/src/input.c": 6,               # offline couch pads; the gun-fit chord; trigger feel (offline seats); MR offline (net-paired)
+    "port/src/gevr_house_level.c": 1,    # the Diorama's figures' room: solo only, by design
     "port/src/net/net_objects.c": 1,     # ammo crates are networked when the match has players
     "src/game/bondinv.c": 5,             # All Guns' doubling: multiplayer rules
     "src/game/bondview.c": 2,
-    "src/game/bondview2.c": 56,          # rules, loops, VR HUD (net-paired); the redraw gates use views; a mod page waits for the solo intro (net-paired)
+    "src/game/bondview2.c": 57,          # rules, loops, VR HUD (net-paired; the bottom line's wrap re-centres by the same panel rule); the redraw gates use views; a mod page waits for the solo intro (net-paired)
     "src/game/bondview_r.c": 3,
     "src/game/cheat.c": 1,
     "src/game/chraction.c": 5,

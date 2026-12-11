@@ -47,7 +47,7 @@ int main(void) {
         const s32 views[][2] = { { 304, 210 }, { 304, 100 }, { 152, 100 }, { 320, 240 }, { 160, 110 } };
         const s32 count = netStageCount() + 1;
         for (unsigned v = 0; v < sizeof(views) / sizeof(views[0]); v++) {
-            const s32 vw = views[v][0], gridh = views[v][1] - 2 * 16 - 6;
+            const s32 vw = views[v][0], gridh = views[v][1] - 2 * 16 - 6 - 2 * STAGESEL_DOTS_ROOM;
             f32 s; s32 cols, rows;
             frontStageSelectLayout(vw, gridh, count, &s, &cols, &rows);
             CHECK(cols >= 4 && cols <= 8, "%dx%d: %d columns", vw, views[v][1], cols);
@@ -57,11 +57,11 @@ int main(void) {
                   "%dx%d: %d rows of %.2f overrun the height", vw, views[v][1], rows, s);
             CHECK(s >= 0.4f && s <= 2.0f, "%dx%d: scale %.2f", vw, views[v][1], s);
         }
-        /* a full view: the screen's own size, names on the photos */
+        /* a full view: near the screen's own size (menu 12's 85 apart: 0.87 in 304), names on the photos */
         {
             f32 s; s32 cols, rows;
             frontStageSelectLayout(304, 210 - 38, count, &s, &cols, &rows);
-            CHECK(cols == 4 && s >= 0.9f, "one view: four across at the screen's size (%d, %.2f)", cols, s);
+            CHECK(cols == 4 && s >= 0.85f, "one view: four across at the screen's size (%d, %.2f)", cols, s);
         }
         /* a short list takes no more columns or rows than it has */
         {

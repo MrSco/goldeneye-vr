@@ -113,6 +113,7 @@ struct netbuf;
 static void coopHeader(struct netbuf *b, u8 type);
 static void coopHeaderSlot(struct netbuf *b, u8 type, int slot);
 static void coopGunReset(void);
+static void coopEquipReset(void);
 static void coopGunHostTick(void);
 static void coopGunClientTick(void);
 static void coopSendEvent(u8 kind, s32 a, s32 b2, int nargs);
@@ -895,6 +896,7 @@ void netCoopStageLoaded(void)
     coopGadgetReset();
     coopPressReset();
     coopGunReset();
+    coopEquipReset();
     gevrHordeStageLoaded();
     s_last_send_us = 0;
     g_gevrCoopGuardTick = FALSE;
@@ -963,7 +965,30 @@ typedef struct {
 static CoopSpawn s_pending_spawn[COOP_PENDING_SPAWNS];
 static int s_pending_spawns;
 
-/* 1 made (or here already), 0 no free slot yet, -1 cannot be made here */
+/*
+ * The tile under a host's spot, as this client's stan has it. GoldenEye's search takes only
+ * floors at or under the spot, and a guard set on a house floor stands on it exactly, a
+ * rounding under its tile (owner, 2026-12-08: his PC made 1 of his Quest's first 9 guards,
+ * "spawn rx: ... could not be made here", so it drew none and its radar showed none while
+ * they shot it). Looked for at the spot, then a step above it, then a metre (the puppets'
+ * move below): the nearest floor over the lowest lift wins.
+ */
+static StandTile *coopTileUnder(const coord3d *pos, f32 *y)
+{
+    static const f32 lift[3] = { 0.0f, 30.0f, 100.0f };
+    for (int i = 0; i < 3; i++) {
+        coord3d probe = *pos;
+        probe.y += lift[i];
+        StandTile *tile = stanFindTileBelowPos(&probe, NULL, y);
+        if (tile) return tile;
+    }
+    return NULL;
+}
+
+/* why the last spawn could not be made here, for its log line */
+static const char *s_make_why = "";
+
+/* 1 made (or here already), 0 no free slot yet, -1 cannot be made here (s_make_why) */
 static int coopMakeSpawn(const CoopSpawn *sp)
 {
     u16 hostslot = sp->hostslot;
@@ -982,12 +1007,12 @@ static int coopMakeSpawn(const CoopSpawn *sp)
     if (chrGetNumFree() < 1) return 0;
     coord3d at = sp->pos, pos = sp->pos;
     f32 y;
-    StandTile *stan = stanFindTileBelowPos(&at, NULL, &y);
-    if (!stan) return -1;
+    StandTile *stan = coopTileUnder(&at, &y);
+    if (!stan) { s_make_why = "no floor under it"; return -1; }
     Model *header = retrieve_header_for_body_and_head(sp->body, sp->head, sp->flags);
     AIRecord *ailist = sp->listid >= 0 ? ailistFindById(sp->listid) : NULL;
     PropRecord *prop = header ? chrAllocate(header, &pos, sp->angle, stan, ailist) : NULL;
-    if (!prop || !prop->chr) return -1;
+    if (!prop || !prop->chr) { s_make_why = header ? "no guard allocated" : "no model"; return -1; }
     chrpropActivateThisFrame(prop);
     chrpropEnable(prop);
     prop->chr->headnum = sp->head;
@@ -1033,8 +1058,10 @@ static void coopRetrySpawns(void)
         int made = coopMakeSpawn(&s_pending_spawn[i]);
         if (made == 0 && now < s_pending_spawn[i].until_us) continue;
         if (made <= 0)
-            COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here",
-                     s_pending_spawn[i].hostslot, s_pending_spawn[i].body, s_pending_spawn[i].head);
+            COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here (%s at %.0f %.0f %.0f)",
+                     s_pending_spawn[i].hostslot, s_pending_spawn[i].body, s_pending_spawn[i].head,
+                     made < 0 ? s_make_why : "no free slot in 10 s", s_pending_spawn[i].pos.x, s_pending_spawn[i].pos.y,
+                     s_pending_spawn[i].pos.z);
         s_pending_spawn[i--] = s_pending_spawn[--s_pending_spawns];
     }
 }
@@ -1066,7 +1093,8 @@ static void coopReceiveSpawn(struct netbuf *b)
         sp.until_us = sysGetMicroseconds() + 10000000ull;
         s_pending_spawn[s_pending_spawns++] = sp;
     } else if (made <= 0) {
-        COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here", sp.hostslot, sp.body, sp.head);
+        COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here (%s at %.0f %.0f %.0f)", sp.hostslot,
+                 sp.body, sp.head, s_make_why, sp.pos.x, sp.pos.y, sp.pos.z);
     }
 }
 
@@ -1917,6 +1945,171 @@ static void coopSyncHand(ChrRecord *chr, s32 hand, u8 want, bool dying)
 }
 
 /*
+ * A list gives a guard a setup object (AI_ChrEquipObject). Only the host runs the
+ * lists: Facility's Dr. Doak takes the door decoder as he spawns (chr_equip_object
+ * on himself), and a teammate's decoder stayed on the floor where the setup put
+ * it, a different world on that screen. The host names the object by its setup
+ * index and the guard by its host slot, body and head (as its spawn did); each
+ * other copy of that guard takes its copy of the object, through the same code
+ * (chrai.c chraiEquipObject). A guard not made here yet (its spawn waits for a
+ * slot) takes it when it is. A joiner's roster says it again for each such object
+ * its guard still holds. What comes after has its own words: the guard's drop and
+ * death drop (gevrCoopGuardDropped), the list's Bond collecting it
+ * (netSendHostObjectPickup), a script moving or destroying it (NET_MSG_COOP_SCRIPT).
+ */
+#define COOP_EQUIPS 16
+#define COOP_EQUIP_WAIT_US 10000000ull
+typedef struct { s16 index; u8 type; s16 guard; s8 body, head; u64 until_us; } CoopEquip;
+static CoopEquip s_equip_wait[COOP_EQUIPS];   /* a client: guards not made here yet */
+static int s_equip_waits;
+static s16 s_equipped[COOP_EQUIPS];           /* every machine: what lists gave guards, for a roster */
+static int s_equipped_count;
+
+static void coopEquipReset(void)
+{
+    s_equip_waits = 0;
+    s_equipped_count = 0;
+}
+
+static void coopEquipRemember(s16 index)
+{
+    for (int i = 0; i < s_equipped_count; i++)
+        if (s_equipped[i] == index) return;
+    if (s_equipped_count == COOP_EQUIPS) {
+        memmove(&s_equipped[0], &s_equipped[1], (COOP_EQUIPS - 1) * sizeof(s_equipped[0]));
+        s_equipped_count--;
+    }
+    s_equipped[s_equipped_count++] = index;
+}
+
+static void coopWriteEquip(struct netbuf *b, s16 index, u8 type, s16 guard, const ChrRecord *chr)
+{
+    coopHeaderSlot(b, NET_MSG_COOP_GUN, netGetLocalSlot());
+    netbufWriteU8(b, (u8)(NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM));
+    netbufWriteS16(b, index);
+    netbufWriteU8(b, type);
+    netbufWriteS16(b, guard);
+    netbufWriteS8(b, (s8)chr->bodynum);
+    netbufWriteS8(b, (s8)chr->headnum);
+}
+
+/* chrai.c AI_ChrEquipObject on the host, after the guard took it */
+void gevrCoopChrEquippedObject(ObjectRecord *obj, ChrRecord *chr)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    s32 index, guard;
+
+    if (!netCoopActive() || !netIsHost() || !obj || !coopChrLive(chr)) return;
+    index = netSetupObjectIndex(obj);
+    guard = netCoopGuardHostSlot(chr);
+    if (index < 0 || guard < 0) return;
+    coopEquipRemember((s16)index);
+    coopWriteEquip(&b, (s16)index, (u8)obj->type, (s16)guard, chr);
+    netCoopBroadcast(b.data, b.wp, true);
+    COOP_LOG("a list gave setup object %d (type %d) to guard %d (chrnum %d)", index, obj->type, guard, chr->chrnum);
+}
+
+/* 1 done (or nothing left to do), 0 its guard is not here yet */
+static int coopEquipApply(const CoopEquip *e)
+{
+    ObjectRecord *obj = setupGetPtrToCommandByIndex(e->index);
+    ChrRecord *chr = netCoopGuardOfHostSlot(e->guard);
+
+    if (!obj || obj->type != e->type || !obj->prop) return 1;   /* gone here (taken, destroyed) */
+    if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_VIEWER) {
+        /* a player here took it first (the pickup hangs it on the player: TICKOP_GIVETOPLAYER); the
+         * host frees its guard's copy when that pickup reaches it, so pulling it back here would take it
+         * out of the player's inventory */
+        COOP_LOG("setup object %d: a player here holds it, not guard %d", e->index, e->guard);
+        return 1;
+    }
+    if (!chr || chr->bodynum != e->body || chr->headnum != e->head || (chr->hidden & CHRHIDDEN_REMOVE)) return 0;
+    if (obj->prop->parent != chr->prop) {
+        if (obj->type == PROPDEF_COLLECTABLE && !(obj->flags & PROPFLAG_CONCEAL_GUN)) {
+            /* a gun in its hand: the copy the guard's state made here (coopSyncHand) gives way */
+            PropRecord *held = chr->weapons_held[(obj->flags & PROPFLAG_WEAPON_LEFTHANDED) ? GUNLEFT : GUNRIGHT];
+            if (held && held->obj && held->obj != obj && held->type == PROP_TYPE_WEAPON && held->weapon &&
+                held->weapon->weaponnum == ((WeaponObjRecord *)obj)->weaponnum)
+                objFreePermanently(held->obj, 1);
+        }
+        chraiEquipObject(obj, chr);
+    }
+    coopEquipRemember(e->index);
+    COOP_LOG("guard %d (chrnum %d) holds setup object %d, as on the host", e->guard, chr->chrnum, e->index);
+    return 1;
+}
+
+static void coopReceiveEquip(struct netbuf *b)
+{
+    CoopEquip e;
+    u8 op = netbufReadU8(b);
+
+    e.index = netbufReadS16(b);
+    e.type = netbufReadU8(b);
+    e.guard = netbufReadS16(b);
+    e.body = netbufReadS8(b);
+    e.head = netbufReadS8(b);
+    if (b->error || netbufReadLeft(b) || op != (NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM) || e.index < 0 ||
+        e.guard < 0 || e.guard >= COOP_MAX_SLOTS || !g_CurrentSetup.propDefs) return;
+    for (int i = 0; i < s_equip_waits; i++)
+        if (s_equip_wait[i].index == e.index) s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    if (coopEquipApply(&e)) return;
+    if (s_equip_waits == COOP_EQUIPS) s_equip_wait[0] = s_equip_wait[--s_equip_waits];
+    e.until_us = sysGetMicroseconds() + COOP_EQUIP_WAIT_US;
+    s_equip_wait[s_equip_waits++] = e;
+    COOP_LOG("setup object %d waits for guard %d to be made here", e.index, e.guard);
+}
+
+/* a client, each frame: objects waiting for their guard */
+static void coopRetryEquips(void)
+{
+    u64 now = sysGetMicroseconds();
+    for (int i = 0; i < s_equip_waits; i++) {
+        if (!coopEquipApply(&s_equip_wait[i]) && now < s_equip_wait[i].until_us) continue;
+        if (now >= s_equip_wait[i].until_us)
+            COOP_LOG("setup object %d: guard %d was not made here in 10 s", s_equip_wait[i].index, s_equip_wait[i].guard);
+        s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    }
+}
+
+/*
+ * net_core.c: a player collected this setup object, here (netSendObjectPickup) or on
+ * another screen (NET_OBJECT_PICKUP; the list's Bond on the host's, AI_BondCollectObject).
+ * The host sends a list's equip and its pickups in its own order on one reliable channel,
+ * so an equip still waiting here for its guard came before the pickup there: it is void.
+ * Run late, it would pull the collected object back into the guard's hands (and his
+ * death would drop a second one).
+ */
+void gevrCoopObjectCollected(ObjectRecord *obj)
+{
+    s32 index = s_equip_waits && obj ? netSetupObjectIndex(obj) : -1;
+    if (index < 0) return;
+    for (int i = 0; i < s_equip_waits; i++) {
+        if (s_equip_wait[i].index != index) continue;
+        COOP_LOG("setup object %d was collected: guard %d does not take it here", index, s_equip_wait[i].guard);
+        s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    }
+}
+
+/* the host, in a player's roster, after its spawns: what lists gave guards that still hold it */
+static void coopEquipSendRoster(int to)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+
+    for (int i = 0; i < s_equipped_count; i++) {
+        ObjectRecord *obj = setupGetPtrToCommandByIndex(s_equipped[i]);
+        PropRecord *parent = obj && obj->prop ? obj->prop->parent : NULL;
+        ChrRecord *chr = parent && parent->type == PROP_TYPE_CHR ? parent->chr : NULL;
+        s32 guard = coopChrLive(chr) ? netCoopGuardHostSlot(chr) : -1;
+        if (guard < 0) continue;
+        coopWriteEquip(&b, s_equipped[i], (u8)obj->type, (s16)guard, chr);
+        netCoopSendTo(to, b.data, b.wp);
+    }
+}
+
+/*
  * chr.c chrTick, on a client, for a guard: in place of its AI, animation
  * and fire. The host's latest state for it: its animation, frame and speed,
  * its facing and aim, its guns and its fire, then the game's own animation
@@ -2177,6 +2370,8 @@ static void coopReceiveMission(struct netbuf *b)
         bool down = (downed & (1 << i)) != 0;
         if (netSlotIsLocalHuman(i)) { s_host_sees_me_down[i] = down; continue; }
         if (down == s_downed[i]) continue;
+        /* a downed player who went to watch: down no more, without a BACK UP (netCoopReviveTick) */
+        if (!down && netSlotIsSpectator(i)) { s_downed[i] = false; continue; }
         s_downed[i] = down;
         coopAnnounceDowned(i, down);
     }
@@ -3268,7 +3463,7 @@ void netCoopClientTick(void)
     for (int me = 0; me < 4; me++) {
         if (!netSlotIsLocalHuman(me)) continue;
         /* the host has this local player down or up wrongly (a lost event, a rejoin): say again */
-        if (s_host_sees_me_down[me] >= 0 && s_host_sees_me_down[me] != (int)s_downed[me] &&
+        if (s_host_sees_me_down[me] >= 0 && s_host_sees_me_down[me] != (int)s_downed[me] && !netSlotIsSpectator(me) &&
             now - s_down_sent_us[me] > 1000000ull) {
             s_down_sent_us[me] = now;
             coopSendEventFor(me, NET_COOP_EVENT_DOWNED, s_downed[me] ? 1 : 0, 0, 1);
@@ -3374,6 +3569,7 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
         case NET_COOP_EVENT_DOWNED: {
             s32 down = netbufReadS32(b);
             if (b->error || netbufReadLeft(b) || (down != 0 && down != 1) || s_downed[slot] == (down != 0)) break;
+            if (down && netSlotIsSpectator(slot)) break;   /* it watches now: out of the fight (netCoopReviveTick) */
             s_downed[slot] = down != 0;
             s_mission_check_us = 0;   /* to the others at once */
             coopAnnounceDowned(slot, down != 0);
@@ -3427,12 +3623,17 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
 #define COOP_REVIVED_HEALTH 0.5f
 
 static u64 s_revive_since_us[4];            /* per local player down: a teammate beside it since */
+static bool s_left_down[4];                 /* went to watch in a wave, down or up: back only at its end */
+static bool s_fighting[4];                  /* last tick: a player in the run, not watching */
 static bool s_reviving_shown[4][4];         /* [local_slot][downed_slot]: said so */
 static bool s_all_down_ended;               /* the host: the mission failed for it */
+static bool s_wave_fought;                  /* the host: a player has fought in this wave */
 
 static void coopReviveReset(void)
 {
     memset(s_downed, 0, sizeof(s_downed));
+    memset(s_left_down, 0, sizeof(s_left_down));
+    memset(s_fighting, 0, sizeof(s_fighting));
     memset(s_reviving_shown, 0, sizeof(s_reviving_shown));
     for (int i = 0; i < 4; i++) {
         s_host_sees_me_down[i] = -1;
@@ -3440,11 +3641,18 @@ static void coopReviveReset(void)
         s_revive_since_us[i] = 0;
     }
     s_all_down_ended = false;
+    s_wave_fought = false;
 }
 
 s32 gevrCoopDowned(s32 player)
 {
     return player >= 0 && player < 4 && s_downed[player] && netCoopActive();
+}
+
+/* went to watch while down, this wave (netCoopReviveTick): its READY waits for the wave's end */
+int netCoopLeftDown(int slot)
+{
+    return slot >= 0 && slot < 4 && s_left_down[slot] && netCoopActive();
 }
 
 int gevrCoopLocalDowned(void)
@@ -3508,6 +3716,8 @@ void netCoopSlotLeft(int slot)
 {
     if (slot < 0 || slot >= 4) return;
     s_downed[slot] = false;
+    s_left_down[slot] = false;
+    s_fighting[slot] = false;
     s_held_count[slot] = 0;
     s_host_sees_me_down[slot] = -1;
     s_revive_since_us[slot] = 0;
@@ -3522,9 +3732,15 @@ int gevrCoopGoDown(void)
     if (!netCoopActive() || !netSlotIsLocalHuman(me) || !pl) return FALSE;
     pl->bondhealth = COOP_DOWNED_HEALTH;
     if (!gevrCoopDowned(me)) {
+        int others = 0;   /* teammates still up who could come to revive */
+        for (int i = 0; i < 4; i++)
+            if (i != me && netSlotOccupied(i) && !netSlotIsSpectator(i) && g_playerPointers[i]
+                && g_playerPointers[i]->prop && !s_downed[i]) others++;
         coopSetLocalDownedFor(me, true);
         coopShowSlot(me, 1, "YOU ARE DOWN");
-        coopShowSlot(me, 0, "A TEAMMATE BESIDE YOU REVIVES YOU");
+        /* alone (solo Horde, or the last one up): no one comes; the run ends and its pause
+         * window opens (mpmenu.c gevrMpOptionsHordeAutoTick) */
+        if (others > 0) coopShowSlot(me, 0, "A TEAMMATE BESIDE YOU REVIVES YOU");
     }
     return TRUE;
 }
@@ -3563,8 +3779,41 @@ void netCoopReviveTick(void)
 
     if (!netCoopActive() || gevrHordeDefeated()) return;
     coopRecordSetup();
+    /*
+     * A player who watches is out of the fight, down or not (owner, 2026-12-08: "if the
+     * player goes down. They don't have to wait to get brought back up or for the round to
+     * end, to become a spectator"; net_core.c netHordeMaySwitch). Its down ends here on
+     * every machine without a word (no BACK UP, no revive counted), so the run's "every
+     * player is down" counts only those fighting; its own machine gives it a revive's
+     * health, for when its READY brings it back beside a teammate (it left at 0.1%).
+     *
+     * Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't
+     * exploit it by leaving as a spectator and then rejoining. If you're down"): one that
+     * left down is back only once the wave is over (net_core.c netHordeHeldOut, the host's
+     * rule); with no wave on, the hold ends. Nor a way out of a tight spot (owner,
+     * 2026-12-09: a player still up came back at once, beside a teammate): one that went to
+     * watch up in a wave waits for its end too.
+     */
+    const bool wave = netHordeActive() && gevrHordeState()->phase == HORDE_WAVE;
+    if (!wave) memset(s_left_down, 0, sizeof(s_left_down));
+    for (int i = 0; i < 4; i++) {
+        /* (a remote watcher is no occupied slot to the host: its flag alone, after a fight) */
+        if (wave && s_fighting[i] && netSlotIsSpectator(i) && !s_left_down[i]) {
+            s_left_down[i] = true;
+            COOP_LOG("slot %d watches mid-wave: it plays again at the wave's end", i);
+        }
+        s_fighting[i] = netSlotOccupied(i) && !netSlotIsSpectator(i);
+        if (!s_downed[i] || !netSlotIsSpectator(i)) continue;
+        s_downed[i] = false;
+        s_left_down[i] = netHordeActive() && gevrHordeState()->phase == HORDE_WAVE;
+        s_revive_since_us[i] = 0;
+        if (netSlotIsLocalHuman(i) && g_playerPointers[i]) g_playerPointers[i]->bondhealth = COOP_REVIVED_HEALTH;
+        if (netIsHost()) s_mission_check_us = 0;
+        COOP_LOG("slot %d watches: down no more%s", i, s_left_down[i] ? " (it plays again at the wave's end)" : "");
+    }
     if (gevrCoopPuppets()) {
         coopRetrySpawns();
+        coopRetryEquips();
         if (s_await_remap && now - s_await_since_us > 15000000ull) {
             /* no remap came (the new host never took over this mission?): its slots as ours */
             s_await_remap = false;
@@ -3618,7 +3867,19 @@ void netCoopReviveTick(void)
             s_all_down_ended = true;
             COOP_LOG("every player is down: the mission has failed");
             netCoopMissionEnded(NET_COOP_RESULT_ALL_DOWN);
+        } else if (wave && playing == 0 && s_wave_fought) {
+            /*
+             * Nobody left fighting a wave: every player watches (the last one standing went to
+             * watch, or the rest were down and watched). The run is lost, as when every player
+             * is down (owner, 2026-12-09: the Quest host watched mid-wave alone, "now there's
+             * nobody playing the game, but the game is still going on... the next wave never
+             * starts"; the owner's pick: "Nobody fighting = run lost").
+             */
+            s_all_down_ended = true;
+            COOP_LOG("nobody is left fighting the wave: the run is lost");
+            netCoopMissionEnded(NET_COOP_RESULT_ALL_DOWN);
         }
+        s_wave_fought = wave && (s_wave_fought || playing > 0);
     }
 }
 
@@ -3767,6 +4028,7 @@ static void coopSendRoster(int slot)
             spawns++;
         }
     }
+    coopEquipSendRoster(slot);
     if (s_roster_join[slot] && !netSlotIsSpectator(slot) && sysGetMicroseconds() - s_stage_loaded_us > COOP_PLACE_AFTER_US) {
         int beside = coopBesideWhom(slot);
         if (beside >= 0) {
@@ -4065,7 +4327,12 @@ void netCoopReceive(int type, int slot, int from_host, struct netbuf *b)
         case NET_MSG_COOP_DAMAGE: if (from_host && !netIsHost()) coopApplyDamage(b); break;
         case NET_MSG_COOP_HIT: if (netIsHost()) coopApplyHit(slot, b); break;
         case NET_MSG_COOP_TANK: coopReceiveTank(slot, b); break;
-        case NET_MSG_COOP_GUN: coopReceiveGun(slot, from_host, b); break;
+        case NET_MSG_COOP_GUN:
+            /* a list's guard took a setup object (the host's word only); else a gun's or an item's drop */
+            if (b->rp < b->size && b->data[b->rp] == (NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM)) {
+                if (from_host && !netIsHost()) coopReceiveEquip(b);
+            } else coopReceiveGun(slot, from_host, b);
+            break;
         default: break;
     }
 }

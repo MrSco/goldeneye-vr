@@ -81,6 +81,16 @@ void bossNetSessionForget(void)
     s_net_session_started = FALSE;
 }
 static bool s_net_config_on_load;   /* a round reset's settings wait for its stage's load */
+
+/* A match joined or hosted from the front end (vr_menus.cpp gevrMpLoadMatch): its
+ * stage, and its settings with it, as a round reset loads one (below): the title's
+ * frame never runs on the match's globals */
+void bossNetLoadRound(void)
+{
+    extern int netRoundLoadStage(void);
+    s_net_config_on_load = TRUE;
+    bossSetLoadedStage(netRoundLoadStage());
+}
 #endif
 
 /**
@@ -608,6 +618,15 @@ void bossMainloop(void)
          * A real stage sets it again in load_bg_file.
          */
         g_BgPortals = NULL;
+        {
+            /* the Diorama's plucked figures belong to the stage just freed, a restart of the
+             * same one too (gevrMrRoomTick only sees a stage number change) */
+            extern void gevrMrStageReset(void);
+            gevrMrStageReset();
+            /* the new stage loads its own fog and near and far planes (bgfog.c) */
+            extern void gevrFogStageReset(void);
+            gevrFogStageReset();
+        }
 #endif
         obBlankResourcesLoadedInBank(MEMPOOL_STAGE);
         if (tokenFind(1, "-ma"))

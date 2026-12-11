@@ -127,6 +127,16 @@
         }
     }
 
+    // The browser host takes the DTLS server's side (a=setup:passive). Chrome answers
+    // "active" by default, making it the DTLS client, and the game's libdatachannel
+    // (mbedtls) never answered Chrome 158's ClientHello: a Quest or PC joining a browser
+    // host saw "Internet connection failed" (ICE connected, DTLS stuck, 2026-12-03). As
+    // the server, the browser gets the game's small ClientHello, as when it joins a
+    // native host, which always worked. A browser joiner offers actpass, so either way works.
+    function preferDtlsServer(sdp) {
+        return String(sdp || '').replace(/^a=setup:active\r?$/gm, (line) => line.replace('active', 'passive'));
+    }
+
     function addHostPeer(id, offerSdp, turnUser, turnPass) {
         try {
             const entry = createPeerEntry(id, turnUser, turnPass);
@@ -136,7 +146,7 @@
             waitIceGathering(entry.pc, id, entry);
             entry.pc.setRemoteDescription({ type: 'offer', sdp: offerSdp })
                 .then(() => entry.pc.createAnswer())
-                .then((answer) => entry.pc.setLocalDescription(answer))
+                .then((answer) => entry.pc.setLocalDescription({ type: 'answer', sdp: preferDtlsServer(answer.sdp) }))
                 .catch(() => pushState(id, 2));
             return true;
         } catch (e) {

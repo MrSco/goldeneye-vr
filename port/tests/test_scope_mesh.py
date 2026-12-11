@@ -53,6 +53,7 @@ static ShaderProgram *s_curPrg; static GLuint s_boundTex[2]; static bool current
 static bool s_depthArgs[4],s_alphaArgs[2]; static uint16_t s_depthZmode;
 static float s_drawDecalPull; static bool current_depth_mask,s_isDecal,s_decalZ,s_opaqueDepthWrite,s_uniCacheValid;
 static uint8_t gevrFadeDepthAlpha=255;   // gfx_opengl.cpp: VR_FADE_DEPTH
+static uint8_t s_portalMode;   // gfx_opengl.cpp: a house breach's stencil mode, kept with each draw
 static GLuint opengl_vao=7, opengl_vbo=8; static int s_activeTexUnit,gevrZDebugMode;
 // gfx_opengl.cpp: the mapped ring here, so replays draw from fast3d's own buffer
 using GLsizeiptr=long; static int s_pmSeg,s_scopeSeg=-1; static GLsizeiptr s_pmOff,s_scopeNeed;
@@ -88,6 +89,7 @@ struct GevrDlightSet;
 static uint32_t gevr_dl_live_gen(void) {return 0;}
 static const GevrDlightSet* gevr_dl_set(int,uint32_t) {return nullptr;}
 static void gevr_dl_apply(ShaderProgram*,const GevrDlightSet*,uint8_t) {}
+static void gevr_env_apply(ShaderProgram*,bool) {}   // the house's room depth: none here
 static void sysLogPrintf(int,const char*,...) {}
 static void gevr_issue_draw(int f,int n,bool,bool,float,bool) {verify_draw();issued.push_back({boundVao,f,n,cull,s_drawElements,savedParams});}
 static void glBindVertexArray(GLuint v) {boundVao=v;vaoCalls++;}

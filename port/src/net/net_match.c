@@ -1,5 +1,6 @@
 #include "net_match.h"
 #include "net_rules.h"
+#include <stdio.h>
 #include <ultra64.h>
 #include <bondtypes.h>
 #include "bondconstants.h"
@@ -51,6 +52,11 @@ static const char *const s_weapon_sets[] = {
 static const char *const s_scenarios[] = {
     "Normal", "You Only Live Twice", "The Living Daylights", "The Man With The Golden Gun", "Licence To Kill", "Team 2v2", "Team 3v1", "Team 2v1",
     "Team 3v3", "Team 4v4",   /* net_rules.h: online only, by the game's 2v2 rules */
+    "Gun Game",               /* GE32's: each kill, the ladder's next gun (below) */
+    "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
+    "Catch Oddjob",           /* GE32's: rounds, one player Oddjob, the rest after him */
+    "Capture the Flag",       /* GE32's: two sides, a flag each (net_ctf.h) */
+    "Search and Destroy",     /* GE32's: rounds, red plants a bomb at A or B, blue defuses it (net_snd.h) */
 };
 
 /* front.c multi_game_lengths */
@@ -109,6 +115,15 @@ static const NetMatchItem s_items[] = {
     { "Proximity Mine",     ITEM_PROXIMITYMINE },
 };
 
+/* Gun Game's ladder: a player holds the gun of their points (each kill one, a
+ * suicide one back), the last one's kill wins. GE32's own ladder cannot be read
+ * from its game, so this one is ours: the automatics down to the pistols, the
+ * Golden Gun last. */
+static const uint8_t s_gun_game[] = {
+    ITEM_FNP90, ITEM_M16, ITEM_AK47, ITEM_UZI, ITEM_MP5K, ITEM_SKORPION,
+    ITEM_AUTOSHOT, ITEM_GRENADELAUNCH, ITEM_SNIPERRIFLE, ITEM_RUGER, ITEM_WPPK, ITEM_GOLDENGUN,
+};
+
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 _Static_assert(COUNT(s_stages) <= 64, "stage favourites and ballots hold 64 maps");
 
@@ -124,7 +139,11 @@ int netStageIsFull(unsigned code) {
     return code <= UINT8_MAX && (code & NET_STAGE_FULL) && netStageIndexOf((uint8_t)code) >= HORDE_STAGES;
 }
 unsigned netStageLevelId(unsigned code) {
+    if (netStageIsHouse(code)) return code & ~(unsigned)NET_STAGE_HOUSE;
     return netStageIsFull(code) ? code & ~(unsigned)NET_STAGE_FULL : code;
+}
+int netStageIsHouse(unsigned code) {
+    return code <= UINT8_MAX && (code & NET_STAGE_HOUSE) != 0;
 }
 
 int netStageHasMpSetup(unsigned level_id) {
@@ -138,11 +157,13 @@ int netStageUsesMpSetup(unsigned level_id, int mode) {
 }
 int netHordeStageCount(void) { return HORDE_STAGES; }
 int netHordeStageValid(unsigned stage) {
+    /* "Your House": any Horde map as its theme */
+    if (netStageIsHouse(stage)) stage &= ~(unsigned)NET_STAGE_HOUSE;
     int idx = stage <= UINT8_MAX ? netStageIndexOf((uint8_t)stage) : -1;
     return idx >= 0 && idx < HORDE_STAGES;
 }
 const char *netHordeStageName(unsigned stage) {
-    return netHordeStageValid(stage) ? netStageName(netStageIndexOf((uint8_t)stage)) : "";
+    return netHordeStageValid(stage) ? netStageName(netStageIndexOf((uint8_t)netStageLevelId(stage))) : "";
 }
 
 int netCoopMissionCount(void) { return COUNT(s_coop_missions); }
@@ -170,6 +191,34 @@ const char *netWeaponSetName(int idx) { return idx >= 0 && idx < COUNT(s_weapon_
 
 int netScenarioCount(void) { return COUNT(s_scenarios); }
 const char *netScenarioName(int idx) { return idx >= 0 && idx < COUNT(s_scenarios) ? s_scenarios[idx] : ""; }
+/* a scenario in a few letters, for a games list's row (GE32's "Ops CTF Streets 0/16") */
+const char *netScenarioShortName(int idx) {
+    static const char *const names[] = { "DM", "YOLT", "Flag Tag", "Golden Gun", "LTK", "2v2", "3v1", "2v1", "3v3", "4v4",
+                                         "Gun Game", "Hats", "Catch", "CTF", "S&D" };
+    _Static_assert(COUNT(names) == COUNT(s_scenarios), "a short name for every scenario");
+    return idx >= 0 && idx < COUNT(names) ? names[idx] : "";
+}
+
+void netLateJoinText(char *out, int size, int mode, int watching, int over, const char *clock, unsigned wave) {
+    char when[24];
+    int i = 0;
+    if (!out || size <= 0) return;
+    for (; clock && clock[i] && i < (int)sizeof(when) - 1; i++)
+        when[i] = clock[i] >= 'a' && clock[i] <= 'z' ? (char)(clock[i] - 'a' + 'A') : clock[i];
+    when[i] = '\0';
+    if (over)
+        snprintf(out, size, "MATCH OVER - YOU PLAY THE NEXT ONE");
+    else if (mode == NET_MODE_COOP)
+        snprintf(out, size, "JOINED THE MISSION IN PROGRESS");
+    else if (mode == NET_MODE_HORDE && watching)
+        snprintf(out, size, wave ? "WAVE %u UNDER WAY - YOU PLAY AFTER IT" : "WAVE UNDER WAY - YOU PLAY AFTER IT", wave);
+    else if (mode == NET_MODE_HORDE)
+        snprintf(out, size, wave ? "JOINED IN PROGRESS - WAVE %u" : "JOINED IN PROGRESS", wave);
+    else if (watching)
+        snprintf(out, size, "%s%sYOU PLAY NEXT ROUND", when[0] ? when : "MATCH UNDER WAY", " - ");
+    else
+        snprintf(out, size, "JOINED IN PROGRESS%s%s", when[0] ? ", " : "", when);
+}
 
 int netGameLengthCount(void) { return COUNT(s_lengths); }
 const char *netGameLengthName(int idx) { return idx >= 0 && idx < COUNT(s_lengths) ? s_lengths[idx] : ""; }
@@ -187,6 +236,8 @@ int netItemIndexOf(int item) {
         if (s_items[i].item == item) return i;
     return -1;
 }
+int netGunGameRungs(void) { return COUNT(s_gun_game); }
+int netGunGameItem(int rung) { return s_gun_game[rung < 0 ? 0 : rung >= COUNT(s_gun_game) ? COUNT(s_gun_game) - 1 : rung]; }
 const char *netItemName(int item) {
     int idx = netItemIndexOf(item);
     return idx >= 0 ? s_items[idx].name : "";

@@ -113,6 +113,10 @@ settles there when let go. Ours:
   untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to
   hold it; let go over the floor it stays in the air, let go 12 cm over the table it
   settles; a grip on the ring slides it 20 cm along the top and plucks nobody.
+- **A plucked figure keeps moving in the hand** (owner, 2026-12-10: "make sure all
+  characters you pluck stay animated"). In the hand it neither thinks nor walks, but its
+  animation plays on, Bond firing or a guard mid-stride: `chr.c` gevrHeldAnim,
+  `test_pluck_animates`. A spectator's plucked player already was a live copy.
 
 ### Standing on your palm
 
@@ -153,6 +157,16 @@ table snap above feels good on its own.
   hand to the sight's point, where the shot lands (no dot: the crosshair is there). Its first version
   came out of his eye and pointed one way whatever the aim: it read the sight's cached
   point, which is view space, as a world position (fixed in 4d96e971).
+- **Glass and chrome reflections** stay with the world in the Diorama (after 0.5.34).
+  Stereo play keys them to the body's facing (#30); the Diorama has none, and the
+  player's facing turned with Bond's stick, or with whoever a spectator rides along
+  with, so Facility's glass swept as on the Dam before #30 (owner, 2026-12-09).
+  `bondview2.c` gevrReflectYawDeg, `test_diorama_glass`.
+  The rooms' own glass still twisted with the head (owner, 2026-12-10: "just like the
+  truck and guardhouse on Dam were before"): a room takes the camera in its projection,
+  not its modelview, so the view-space axes landed as world ones. fast3d now figures a
+  room's reflection through its modelview x the camera, in every stereo view, not only the
+  Diorama: `gfx_pc.cpp` gevr_reflect_mv, `test_room_reflections`.
 
 ## What we took from Mario 64 MR
 

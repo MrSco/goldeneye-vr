@@ -701,6 +701,16 @@ s32 objGetShotsTaken(ObjectRecord *obj)
 {
     if (!(obj->state & PROPSTATE_DESTROYED))
     {
+#ifdef GEVR
+        /* #404: an object with no health (one the port makes, unset) is whole,
+         * not "inf" shots: INT_MIN on a PC wrapped its shade into a red fog
+         * colour in chrobjRenderProp. Setup files and the game's own presets
+         * always give one (gevr_arena.c gevrSetupObjectIntact). */
+        if (!(obj->damage > 0.0f))
+        {
+            return 0;
+        }
+#endif
         return (obj->maxdamage * 3.0f) / obj->damage;
     }
 
@@ -1927,6 +1937,11 @@ bool projectileFindCollidingProp(PropRecord *ignoreProp, coord3d *worldRayStart,
  * this function contains 
  * osSyncPrintf("stanLineObjGfx: %d rooms is more than %d\n",arg0+0x58,20);
  */
+#ifdef GEVR
+/* the last handles_projectile_motion stopped on the scanned house's surfaces (logged as it sticks) */
+static s32 s_gevrThrowOnHouse;
+#endif
+
 s32 handles_projectile_motion(struct ObjectRecord *arg0, coord3d *arg1, coord3d *arg2, coord3d *arg3, s32 arg4, s32 arg5)
 {
     PropRecord *prop;
@@ -2037,6 +2052,38 @@ bg_loop:
     }
 
 after_bg_loop:
+#ifdef GEVR
+    /*
+     * The scanned house (Your House) has no BG triangles: its rooms are stan tiles only, and
+     * the walk below lets a thrown thing cross a wall's edge and leave the stan, after which
+     * nothing holds it up (owner, 2026-12-07: a proximity mine thrown at a wall fell through
+     * it into the level far below). Its walls, floors, ceilings and furniture, as shots meet
+     * them (gevr_house_setup.c), are the BG here: a mine sticks to them, a grenade bounces.
+     */
+    s_gevrThrowOnHouse = 0;
+    {
+        extern s32 gevrHouseThrowHit(const f32 from[3], const f32 to[3], f32 hit[3], f32 normal[3]);
+        f32 hp[3], hn[3];
+
+        if (gevrHouseThrowHit(obj->runtime_pos.f, endpos.f, hp, hn))
+        {
+            const f32 hx = hp[0] - obj->runtime_pos.x, hy = hp[1] - obj->runtime_pos.y, hz = hp[2] - obj->runtime_pos.z;
+            const f32 bx = hitpos->x - obj->runtime_pos.x, by = hitpos->y - obj->runtime_pos.y, bz = hitpos->z - obj->runtime_pos.z;
+
+            if (result != 0 || hx * hx + hy * hy + hz * hz < bx * bx + by * by + bz * bz)
+            {
+                result = 0;
+                s_gevrThrowOnHouse = 1;
+                hitpos->x = hp[0];
+                hitpos->y = hp[1];
+                hitpos->z = hp[2];
+                arg3->x = hn[0];
+                arg3->y = hn[1];
+                arg3->z = hn[2];
+            }
+        }
+    }
+#endif
     if (result == 0)
     {
         diff.x = arg1->x - arg0->runtime_pos.x;
@@ -2512,6 +2559,14 @@ void objSettle(ObjectRecord *obj, coord3d *arg1)
     projectile->ownerprop = 0;
     projectile->flags &= ~PROJECTILEFLAG_AIRBORNE;
     projectile->flags &= ~PROJECTILEFLAG_STICKY;
+#ifdef GEVR
+    {
+        extern void gevrHouseThrownLog(s32 item, const f32 pos[3], const f32 normal[3], const char *how);
+
+        gevrHouseThrownLog(obj->type == PROPDEF_COLLECTABLE ? ((WeaponObjRecord *)obj)->weaponnum : -1,
+                           obj->runtime_pos.f, NULL, "settled");
+    }
+#endif
 
     matrix_4x4_get_rotation_around_xyz(&obj->mtx, &angles);
     matrix_4x4_set_rotation_around_xyz(&angles, &rotmtx);
@@ -5208,6 +5263,12 @@ s32 objTick(struct PropRecord *prop)
 						objectivestatusCheckDeposit(((struct WeaponObjRecord *) obj)->weaponnum, prop->stan->room);
 						sub_GAME_7F0439B8(obj, &collisionPoint, prop->stan, &collisionNormal);
 #ifdef GEVR
+						{
+							extern void gevrHouseThrownLog(s32 item, const f32 pos[3], const f32 normal[3], const char *how);
+
+							gevrHouseThrownLog(airborneWeapon->weaponnum, collisionPoint.f, collisionNormal.f,
+							                   D_80030B0C != NULL ? "stuck to a prop" : s_gevrThrowOnHouse ? "stuck to the house" : "stuck to the level");
+						}
 						if (gevrMineSticksToGuard(airborneWeapon, D_80030B0C))
 						{
 							gevrMineToBodySurface(obj, prop, &collisionNormal);
@@ -14880,7 +14941,15 @@ f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size)
      * or props by overhead camera depth. */
     {
         extern int vr_mr_diorama_active(void);
+        extern int gevrHouseRoundLive(void);   /* gevr_house_level.c */
         if (vr_mr_diorama_active())
+        {
+            return 1.0f;
+        }
+        /* Your House: no fade at range in the real room. Over passthrough a fading draw shows
+         * the room through it while its solid pixels still write depth: a pickup or a body
+         * across the room stood invisible and hid what was behind it (owner, 2026-12-07) */
+        if (gevrHouseRoundLive())
         {
             return 1.0f;
         }

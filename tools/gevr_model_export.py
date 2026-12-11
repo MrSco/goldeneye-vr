@@ -182,10 +182,13 @@ class Model:
                 n = (w0 & 0xFFFF) // VTX_SIZE
                 v0 = (w0 >> 16) & 0xF
                 seg, addr = w1 >> 24, w1 & 0xFFFFFF
-                if seg != 0x05 or part["vtxblock"] is None:
+                if seg not in (0x04, 0x05) or part["vtxblock"] is None:
                     for i in range(n):
                         cache[(v0 + i) & 15] = None
                     continue
+                if seg == 0x04:
+                    # characters' lists: segment 4 is the node's own vertex block
+                    addr += part["vtxblock"]
                 for i in range(n):
                     vo = addr + VTX_SIZE * i
                     idx = (vo - part["vtxblock"]) // VTX_SIZE

@@ -1,6 +1,9 @@
 #include <ultra64.h>
 #include "bondconstants.h"
 #include "random.h"
+#ifdef GEVR
+#include "gevr_mpmusic.h"
+#endif
 
 struct music_setup
 {
@@ -110,6 +113,14 @@ s32 getmusictrack_or_randomtrack(s32 arg0)
 {
     s32 index;
     
+#ifdef GEVR
+    {
+        /* an online deathmatch's music: the host's choice (gevr_mpmusic.c), else the level's own as below */
+        const s32 chosen = gevrMpMusicTrack(arg0);
+
+        if (chosen > 0) return chosen;
+    }
+#endif
     for (index = 0; music_setup_entries[index].stage_id != 0; index++)
     {
         if (music_setup_entries[index].stage_id == arg0)

@@ -20,6 +20,8 @@
 #include "game/ramromreplay.h"
 #include "game/stan.h"
 #include "game/gevr_bot.h"
+#include "game/gevr_ctf.h"
+#include "game/gevr_snd.h"
 #ifdef GEVR
 #include <stdlib.h>
 #include <string.h>
@@ -47,9 +49,10 @@ extern GunModelFileRecord gitem_structs[];
 extern void texInitPool(struct texpool *pool, u8 *start, s32 len);
 extern void load_object_fill_header(struct ModelFileHeader *objheader, u8 *name, u8 *dst, s32 size, struct texpool *buffer);
 extern void modelIterateDisplayLists(ModelFileHeader *fileheader, ModelNode **nodeptr, Gfx **gdlptr);
-extern int gevrTexpackWarmDl(const void *dl, const void *seg5);
+extern int gevrTexpackWarmDl(const void *dl, const void *seg5, const void *buf, int len);
+extern int gevrTexpackWarmOutside(void);
 extern int VrDetailedGuns;                              /* goldeneye-vr.ini DetailedGuns */
-extern ModelFileHeader *gevrHeldGunPreload(s32 item);   /* gevr_heldgun.c */
+extern ModelFileHeader *gevrHeldGunPreload(s32 item, u8 **buf, s32 *len);   /* gevr_heldgun.c */
 extern void gevrHeldGunReset(void);
 extern s32 g_gevrHandPatchSkip;                         /* gevr_handpatch.c */
 static u8 s_gevrStageGuns[(ITEM_IDS_MAX + 7) / 8];
@@ -65,7 +68,7 @@ static void gevrStageGunNote(ITEM_IDS item)
 void gevrStageGunsReset(void)
 {
     memset(s_gevrStageGuns, 0, sizeof(s_gevrStageGuns));
-    gevrTexpackWarmDl(NULL, NULL);
+    gevrTexpackWarmDl(NULL, NULL, NULL, 0);
     gevrHeldGunReset();
     {
         extern void gevrBodySlotsReset(void);   /* gevr_bodyslots.c: a new stage's slots start empty */
@@ -99,6 +102,8 @@ void gevrPreloadStageGuns(void)
     for (item = ITEM_UNARMED + 1; item < ITEM_IDS_MAX; item++)
     {
         ModelFileHeader *header = NULL;
+        u8 *buf = NULL;   /* the gun's model and textures: all the warm-up may read */
+        s32 len = 0;
         struct texpool pool;
         ModelNode *node = NULL;
         Gfx *gdl = NULL;
@@ -111,7 +116,7 @@ void gevrPreloadStageGuns(void)
 
         if (VrDetailedGuns)
         {
-            header = gevrHeldGunPreload(item);
+            header = gevrHeldGunPreload(item, &buf, &len);
         }
         else
         {
@@ -126,6 +131,8 @@ void gevrPreloadStageGuns(void)
             load_object_fill_header(&s_header, (u8 *)gitem_structs[item].item_file_name, s_buf, GEVR_SG_MODELSIZE, &pool);
             g_gevrHandPatchSkip = FALSE;
             header = s_header.RootNode != NULL ? &s_header : NULL;
+            buf = s_buf;
+            len = GEVR_SG_BUFSIZE;
         }
 
         if (header == NULL)
@@ -141,7 +148,7 @@ void gevrPreloadStageGuns(void)
 
             if (gdl != NULL)
             {
-                textures += gevrTexpackWarmDl((u8 *)header->Switches + ((uintptr_t)gdl & 0xffffff), header->Switches);
+                textures += gevrTexpackWarmDl((u8 *)header->Switches + ((uintptr_t)gdl & 0xffffff), header->Switches, buf, len);
             }
         }
         while (node != NULL);
@@ -149,8 +156,8 @@ void gevrPreloadStageGuns(void)
 
     if (guns > 0)
     {
-        sysLogPrintf(LOG_NOTE, "gunpreload: %d stage guns, %d pack textures queued (%u us)", guns, textures,
-                     (u32)(sysGetMicroseconds() - start));
+        sysLogPrintf(LOG_NOTE, "gunpreload: %d stage guns, %d pack textures queued, %d left unread past their gun's buffer (%u us)",
+                     guns, textures, gevrTexpackWarmOutside(), (u32)(sysGetMicroseconds() - start));
     }
 }
 #endif
@@ -1102,6 +1109,11 @@ void bondviewLoadSetupIntroSection(void)
 
 #ifdef GEVR
     gevrAddOnlineStartPads();
+    if (get_cur_playernum() == 0)
+    {
+        gevrCtfStageLoaded();   /* the last stage's flag objects are gone */
+        gevrSndStageLoaded();   /* and its bomb */
+    }
     sysLogPrintf(LOG_NOTE, "stage: intro cams=%d pads=%d swirl=%p cam0=%p spawnstan=%p",
         g_SetupIntroCameraCount, startpadcount, (void *)g_IntroSwirl,
         (void *)ptr_random06cam_entry,
@@ -1148,7 +1160,11 @@ void bondviewLoadSetupIntroSection(void)
 
             if (netIsActive())
             {
-                rand_pad_index = gevrCoopActive() ? 0 : netStartPad(get_cur_playernum(), startpadcount);
+                /* Capture the flag, Search and destroy: the side's own pads (gevr_ctf.c), the same on every headset */
+                s32 ctfshare;
+                s32 ctfpad = gevrCtfStartPad(get_cur_playernum(), &ctfshare);
+
+                rand_pad_index = gevrCoopActive() ? 0 : ctfpad >= 0 ? ctfpad : netStartPad(get_cur_playernum(), startpadcount);
             }
             else
 #endif
@@ -1178,6 +1194,12 @@ void bondviewLoadSetupIntroSection(void)
             extern bool netIsActive(void);
             extern int netStartPadShare(int slot, int padcount);
             s32 share = netIsActive() ? netStartPadShare(get_cur_playernum(), startpadcount) : 0;
+            s32 ctfshare;
+
+            if (netIsActive() && gevrCtfStartPad(get_cur_playernum(), &ctfshare) >= 0)
+            {
+                share = ctfshare;
+            }
 
             if (share > 0)
             {

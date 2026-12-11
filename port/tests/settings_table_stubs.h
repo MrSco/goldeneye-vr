@@ -1,6 +1,6 @@
 /* What the settings table (port/src/gevr_settings.c) reads, stubbed: the
  * goldeneye-vr.ini globals, the headset's answers and the net layer's. For
- * one test file each (settings_table_native.c, launcher_frame_native.cpp);
+ * one test file each (settings_table_native.c, options_fit_native.cpp);
  * port/tests/settings_stub_dir.py writes the net headers it includes. */
 #ifndef GEVR_SETTINGS_TABLE_STUBS_H
 #define GEVR_SETTINGS_TABLE_STUBS_H
@@ -19,10 +19,14 @@ int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, Vr
 int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab, VrThrowGuide;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
+int VrVoiceTalk, VrTalkGesture, VrMuteOthers;   /* Options > Voice, Talk; a headset's Talk gesture */
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
-int VrScreenShape, VrTouchHaptics = 1, VrGyroAim, VrTriggerFeedback = 100, VrAdaptiveTriggers = 1, VrHeadBob = 1, VrFrameRate;   /* flat games: the screen, a phone's touch controls */
+#ifdef GEVR_FLAT
+int flatScreenHz(void) { return 60; }   /* the flat table's build: a 60 Hz display */
+#endif
+int VrScreenShape, VrScreenFit, VrTouchHaptics = 1, VrGyroAim, VrTriggerFeedback = 100, VrAdaptiveTriggers = 1, VrHeadBob = 1, VrFrameRate;   /* flat games: the screen, a phone's touch controls */
 static float s_padRumble = 0.3f;   /* input.c's pad rumble scale (Pad vibration) */
 float inputRumbleGetStrength(int cidx) { (void)cidx; return s_padRumble; }
 void inputRumbleSetStrength(int cidx, float val) { (void)cidx; s_padRumble = val; }
@@ -57,7 +61,8 @@ float vr_render_scale_max(void) { return s_scaleMax; }
 int s_hmdClass;            /* vr_openxr.cpp vr_headset_class: gevr_settings.h GEVR_HMD_*, 0 other */
 int s_texpack = 1;         /* gfx_pc.cpp: the texture pack 1 on, 0 off, -1 none in use */
 int gevrTexpackToggleMsg;  /* input.c: bondview2.c says it in play */
-void gevrNotifyModeChange(const char *label) { (void)label; }
+const char *s_lastToast;   /* input.c: the toast the last row change put up */
+void gevrNotifyModeChange(const char *label) { s_lastToast = label; }
 int gevrTexpackState(void) { return s_texpack; }
 int gevrTexpackToggle(void) { if (s_texpack < 0) return -1; s_texpack ^= 1; return s_texpack; }
 int vr_headset_class(void) { return s_hmdClass; }
@@ -65,6 +70,11 @@ float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it r
 int VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
 float VrScreenCurve;
 int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+int VrHouseDepth = 1, VrHouseStairs = 1, VrHouseWarned;   /* Your House's rows */
+static int s_houseRescan;
+void gevrHouseRequestRescan(int on) { s_houseRescan = on; }
+int gevrHouseRescanPending(void) { return s_houseRescan; }
+int gevrHouseRescanSupported(void) { return 1; }
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;
@@ -104,6 +114,9 @@ int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }
 void netVoiceSetMuted(int muted) { s_muted = muted; }
+static int s_muteOthers;
+int netVoiceMuteOthers(void) { return s_muteOthers; }
+void netVoiceSetMuteOthers(int muted) { s_muteOthers = muted; }
 const char *netVoiceModeName(int mode) { return mode ? "Couch" : "Proximity"; }
 unsigned short get_mTrack2Vol(void) { return s_music; }
 void set_mTrack2Vol(unsigned short v) { s_music = v; }

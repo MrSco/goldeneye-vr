@@ -9,10 +9,13 @@
 #include "gevr_gexweapon.h"
 #include "gevr_bodyslot.h"
 #include "gevr_modpack.h"   /* a mod held to its play modes (the stick hold) */
+#include "gevr_companion.h"   /* the Apple Watch's Action Button (inputCompanionStart) */
 #endif
 #include "gevr_spectator.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <ctype.h>
 #include <SDL.h>
 #include <PR/ultratypes.h>
@@ -59,10 +62,13 @@ int gevrReloadOnlyHeld(void) { return gevrReloadOnly; }
 /* port/flat/window/flat_touch.cpp: the on-screen controls */
 enum { TOUCH_FIRE = 1, TOUCH_AIM = 2, TOUCH_USE = 4, TOUCH_RELOAD = 8, TOUCH_CROUCH = 16,
        TOUCH_WEAPON = 32, TOUCH_START = 64 };
-extern unsigned flatTouchPoll(int menu, float *sx, float *sy);
+extern unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy);
 extern int flatTouchTakeCrouch(void);
 extern int flatTouchTakePanel(void);
 extern int flatTouchTakeLookDeg(float *yaw, float *pitch);
+extern int flatTouchTalkHeld(void);
+extern void flatTouchScreen(int screen);
+extern MENU get_currentmenu(void);   /* front.c */
 #endif
 
 /*
@@ -75,6 +81,7 @@ extern s32 gevrMenuPanelCancel(s32 slot);   /* mpmenu.c: leaves a game screen in
 extern s32 gevrMpOptionsStartPressed(s32 slot);   /* mpmenu.c: a deathmatch warmup's START opens the Multiplayer Options folder */
 extern s32 gevrMpOptionsIsOpen(s32 slot);
 extern s32 gevrInMatchLobby(void);   /* mpmenu.c: the pre-match lobby on the title stage (docs/match-lobby.md) */
+extern s32 gevrPauseFaceUp(s32 slot);   /* mpmenu.c: GoldenEye's pause page, before the pause window (flat, one player online) */
 extern void gevrMpOptionsQueueStart(s32 slot);   /* mpmenu.c: the folder's START tab, for a START taken here */
 
 #ifdef GEVR_FLAT   /* a PC window, a phone: the pads' START (the headset's Menu: below) */
@@ -352,6 +359,26 @@ int s_gevrPanel;
 static int s_gevrPanelPaused;   /* it opened the watch to pause a solo mission */
 static u32 s_gevrStartUntil;    /* a START pulse until then (a Menu tap, or the panel's pause) */
 int gevrPanelIsOpen(void) { return s_gevrPanel; }
+/* The Apple Watch's Action Button (gevr_companion.c, docs/apple-watch.md):
+ * the in-game watch, as a Menu tap opens it, and the next press closes it;
+ * never in a cutscene, where START would skip it. The controls lock covers
+ * both a cutscene and the watch held up (bondview2.c), so a paused game
+ * (gevr_companion_game.c) lets the press through. */
+static void inputCompanionStart(u32 t)
+{
+    extern s32 lvlGetControlsLockedFlag(void);
+    extern int gevrCompanionGamePaused(void);
+    if (gevrCompanionTakeCommand() != GEVR_COMP_CMD_WATCH)
+        return;
+    const s32 locked = lvlGetControlsLockedFlag();
+    const int paused = gevrCompanionGamePaused();
+    const int take = bossGetStageNum() != LEVELID_TITLE && (!locked || paused);
+    /* the game's log on every platform (the phone's too, for a press that seems lost) */
+    sysLogPrintf(LOG_NOTE, "watch: press %s (controls locked %d, paused %d, watch %d)", take ? "-> START" : "refused",
+                 (int)locked, paused, g_CurrentPlayer ? (int)g_CurrentPlayer->watch_animation_state : -1);
+    if (take)
+        s_gevrStartUntil = t + 100;
+}
 void gevrPanelClose(void) { s_gevrPanel = 0; }
 /*
  * A mod's page (gevr_modapi.c mod.ui.open and close): the panel opened on it
@@ -428,10 +455,10 @@ extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left h
 extern s32 gevrLeftPanelAvailable(void);
 extern void gevrCycleHandWeapon(s32 hand, s32 dir);
 #define GEVR_WEAPON_PANEL_HOLD_MS 350
-extern void gevrRestartToLauncher(void);   /* vr_launcher.cpp */
+extern void gevrRestartToTitle(void);   /* vr_menus.cpp */
 /* src/game/gevr_speedrun.c (#280): restart this solo mission; 1 if it will */
 extern s32 gevrSpeedrunRestartRequest(void);
-extern void gevrLobbySessionStopped(void); /* vr_launcher.cpp: leave the online game */
+extern void gevrLobbySessionStopped(void); /* vr_menus.cpp: leave the online game */
 extern bool netIsActive(void);
 extern s32 gevrDualWielding(void);
 extern int VrMotionThrowing;
@@ -554,6 +581,16 @@ static s32 mouseX, mouseY;
 static s32 mouseDX, mouseDY;
 static u32 mouseButtons;
 static s32 mouseWheel = 0;
+/* the wheel's notches this frame (up positive), and the menus' share of them (inputMenuWheel) */
+static s32 s_wheelNotches;
+static s32 s_menuWheel;
+/* the wheel's notches over the menus this frame (up positive, 0 none): the front end's folders
+ * and the panels in a match scroll their lists with it (front.c frontPanelWheel); a flat
+ * window's mouse only (a headset's stick scrolls them) */
+s32 inputMenuWheel(void)
+{
+    return s_menuWheel > 3 ? 3 : s_menuWheel < -3 ? -3 : s_menuWheel;
+}
 /* the prompts' device (inputLastDevice): INPUT_DEVICE_*, and the pad that last
  * pressed (inputPadFamily names its buttons) */
 static s32 s_promptDevice = INPUT_DEVICE_KBM;
@@ -566,12 +603,16 @@ static u32 s_mousePressLatch;
 static u8 s_keyPressLatch[SDL_NUM_SCANCODES], s_keyPressSeen[SDL_NUM_SCANCODES];
 
 static s32 mouseLocked = 0;
-#ifdef GEVR_IOS
-/* iOS: SDL makes a mouse of every touch (the launcher and the panel read
- * those); in the game a finger is the touch controls' (flat_touch.cpp), so a
- * touch's mouse neither fires nor takes the pointer. An iPad's real mouse
- * still does both. */
+#ifdef GEVR_FLAT
+/* SDL makes a mouse of every touch (the launcher and the panel read those);
+ * in the game a finger is the touch controls' (flat_touch.cpp: the stick,
+ * the buttons, the menus' pointer), so a touch's mouse neither fires nor
+ * takes the pointer. A real mouse still does both. Every flat screen with
+ * touch: phones, iPads, the browser on a phone, a PC's touch screen. With
+ * TouchControls=0 a touch is the mouse again. */
 static s32 mouseFromTouch = 0;
+extern int VrTouchControls;   /* vr_settings.cpp */
+#define MOUSE_IS_FINGER() (mouseFromTouch && VrTouchControls)
 #endif
 static s32 mouseLockMode = MLOCK_AUTO;
 static u64 mouseCursorTime = 0;
@@ -591,7 +632,13 @@ static f32 mouseSensX = 2.5f;
 static f32 mouseSensY = 2.5f;
 
 static s32 lastKey = 0;
-static char lastChar = 0;
+/* typed text (SDL_TEXTINPUT) for inputTextHandler: a queue, as a phone's keyboard
+ * commits a whole word at once (or a paste, a whole address: the Online folder's takes
+ * 127 characters); on Android it arrives on the UI thread (one writer, the game the
+ * one reader) */
+#define INPUT_TEXT_QUEUE 256
+static char s_textQueue[INPUT_TEXT_QUEUE];
+static volatile u32 s_textHead, s_textTail;
 static s32 textInput = 0;
 
 static char *clipboardText = NULL;
@@ -637,7 +684,8 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "SPEC_PREV",
         "SPEC_BACK",
         "SPEC_HUD",
-        "SPEC_FLOOR"
+        "SPEC_FLOOR",
+        "TALK"
 };
 
 static const char *vkPunctNames[] = {
@@ -752,6 +800,9 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_BACK,     SDL_SCANCODE_BACKSPACE, VK_MOUSE_X1      },
             { CK_SPEC_HUD,      SDL_SCANCODE_H,      0                   },
             { CK_SPEC_FLOOR,    SDL_SCANCODE_F,      0                   },
+            /* voice chat: read playing and watching, so free in both tables (V is the spectator's;
+             * port/tests/test_talk_binds.py checks every platform's defaults) */
+            { CK_TALK,          SDL_SCANCODE_T,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -777,6 +828,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_BACK,   SDL_CONTROLLER_BUTTON_B        },
             { CK_SPEC_HUD,    SDL_CONTROLLER_BUTTON_BACK     },
             { CK_SPEC_FLOOR,  SDL_CONTROLLER_BUTTON_X        },
+            /* voice chat: the one button play and watching leave free (Back is the panel's) */
+            { CK_TALK,        SDL_CONTROLLER_BUTTON_LEFTSTICK },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -800,7 +853,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_STICK_YPOS,    SDL_SCANCODE_UP,     0                   },
             { CK_4000,          SDL_SCANCODE_LSHIFT, 0                   },
             { CK_2000,          SDL_SCANCODE_LCTRL,  0                   },
-            { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                }
+            { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
+            { CK_TALK,          SDL_SCANCODE_T,      0                   }
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -947,6 +1001,11 @@ static inline void inputInitController(const s32 cidx, const s32 jidx)
         SDL_JoystickGetGUIDString(guid, guidStr, sizeof(guidStr));
         sysLogPrintf(LOG_NOTE, "input: GUID for controller %d: %s", jidx, guidStr);
     }
+#ifdef GEVR_WEB
+    /* the page says "Controller ready: ..." (app.js gevrPadOpened) */
+    extern void gevrWebPadOpened(const char *name);
+    gevrWebPadOpened(joy ? SDL_JoystickName(joy) : "");
+#endif
 }
 
 static void inputTriggerRelease(s32 slot);   /* below, with the trigger feedback */
@@ -959,6 +1018,10 @@ static inline void inputCloseController(const s32 cidx)
     // reset player LEDs
     SDL_GameControllerSetPlayerIndex(pads[cidx], -1);
     inputTriggerRelease(cidx);
+#ifdef GEVR_WEB
+    extern void gevrWebPadClosed(const char *name);
+    gevrWebPadClosed(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[cidx])));
+#endif
 
     SDL_GameControllerClose(pads[cidx]);
 
@@ -1748,8 +1811,13 @@ static void inputOnlineTickDropIn(void)
     const s32 ownUsed = s_ownPresses != s_onlineOwnBase;
     s32 joined = 0;
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
-    if (stage == LEVELID_TITLE ? !gevrInMatchLobby() : gevrNativePauseOpen()) {   /* the lobby's window is always up */
+    if (stage == LEVELID_TITLE ? !gevrInMatchLobby()
+                               : gevrNativePauseOpen() || gevrPauseFaceUp(netGetLocalSlot())) {   /* the lobby's window is always up */
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
+        /* the menus' clicks and keys are not the keyboard playing: a pad player who
+         * clicked the pause window (Restart match) pauses with START again, not a
+         * second player joining (2026-12-03) */
+        s_onlineOwnBase = s_ownPresses;
     } else {
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
             SDL_GameController *pad = pads[k];
@@ -2008,6 +2076,42 @@ static inline void inputInitAllControllers(void)
     }
 }
 
+#ifdef GEVR_WEB
+/*
+ * The page's controller picker changed (app.js, web_host.c gevrWebPadRescan):
+ * a pad it no longer allows goes, one it allows now comes in. Which it allows
+ * is inputPadIgnored's question to the page (pcTestInputPadAllowed).
+ */
+void inputPadsRescan(void)
+{
+    SDL_GameControllerUpdate();
+    for (s32 i = 0; i < INPUT_MAX_CONTROLLERS; ++i) {
+        if (pads[i]) {
+            const s32 jidx = inputDeviceIndexFromId(inputControllerGetId(pads[i]));
+            if (jidx < 0 || inputPadIgnored(jidx)) {
+                inputCloseController(i);
+                padsCfg[i].deviceIndex = -1;
+            }
+        }
+    }
+    numJoysticks = SDL_NumJoysticks();
+    for (s32 jidx = 0; jidx < numJoysticks; ++jidx) {
+        if (!SDL_IsGameController(jidx) || inputPadIgnored(jidx)
+                || inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(jidx)) >= 0) {
+            continue;
+        }
+        for (s32 cidx = firstController; cidx < INPUT_MAX_CONTROLLERS; ++cidx) {
+            if (cidx == 0 && s_ownSeated) {
+                continue;   /* the own controls' slot in a split screen (inputSeatsCommit) */
+            }
+            if (inputTryController(cidx, jidx)) {
+                break;
+            }
+        }
+    }
+}
+#endif
+
 #ifdef GEVR_IOS
 /*
  * The iPad app on Vision Pro: visionOS also turns a connected pad into key
@@ -2143,7 +2247,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             }
             break;
 
-#ifdef GEVR_IOS
+#ifdef GEVR_FLAT
         case SDL_MOUSEMOTION:
             mouseFromTouch = event->motion.which == SDL_TOUCH_MOUSEID;
             break;
@@ -2154,9 +2258,9 @@ static int inputEventFilter(void *data, SDL_Event *event)
 #endif
 
         case SDL_MOUSEBUTTONDOWN:
-#ifdef GEVR_IOS
+#ifdef GEVR_FLAT
             mouseFromTouch = event->button.which == SDL_TOUCH_MOUSEID;
-            if (mouseFromTouch) break;
+            if (MOUSE_IS_FINGER()) break;
 #endif
             if (!lastKey) {
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
@@ -2232,8 +2336,11 @@ static int inputEventFilter(void *data, SDL_Event *event)
             break;
 
         case SDL_TEXTINPUT:
-            if (!lastChar && event->text.text[0] && (u8)event->text.text[0] < 0x80) {
-                lastChar = event->text.text[0];
+            for (const char *c = event->text.text; *c; c++) {
+                if ((u8)*c >= 0x20 && (u8)*c < 0x80 && s_textHead - s_textTail < INPUT_TEXT_QUEUE) {
+                    s_textQueue[s_textHead % INPUT_TEXT_QUEUE] = *c;
+                    s_textHead++;
+                }
             }
             break;
 
@@ -2465,8 +2572,14 @@ s32 inputInit(void)
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT_CORRELATE_XINPUT, "1");
     }
-    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC)) {
-        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC);
+    /* each on its own: the browser's SDL has no haptics, the pair failed, and SDL
+     * took the controllers back down with it: no pad ever opened in the web game
+     * (found 2026-12-05). A pad's rumble needs no haptics. */
+    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER) && SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+        sysLogPrintf(LOG_WARNING, "input: no game controllers: %s", SDL_GetError());
+    }
+    if (!SDL_WasInit(SDL_INIT_HAPTIC) && SDL_InitSubSystem(SDL_INIT_HAPTIC) != 0) {
+        sysLogPrintf(LOG_NOTE, "input: no haptics: %s", SDL_GetError());
     }
     // a controller db beside the game adds pads SDL doesn't know
     if (fsFileSize("$S/" CONTROLLERDB_FNAME) >= 0) {
@@ -2542,6 +2655,42 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
         }
     }
     return 0;
+}
+
+/*
+ * Talk (net_voice.c, Options > Voice): the binding held this frame, on any of this
+ * machine's devices (one mic for the couch): a key or pad button bound to Talk, the
+ * touch screen's TALK, a headset's hand at the mouth (s_talkVr, inputReadController).
+ * Not while a text box takes the keys or a binds page waits for one.
+ */
+static s32 s_talkVr;
+
+static void inputTalkTick(void)
+{
+    extern void netVoiceSetTalk(int held);
+    s32 held = 0;
+    if (!textInput && !inputIsBindingCapture()) {
+        for (s32 k = 0; k < INPUT_MAX_CONTROLLERS && !held; ++k) {
+            for (s32 b = 0; b < INPUT_MAX_BINDS && !held; ++b) {
+                const u32 vk = binds[k][CK_TALK][b];
+                if (!vk) continue;
+#if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: a pad there is the Touch pair (inputPadVrState) */
+                if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN) continue;
+#endif
+                held = inputKeyPressed(vk);
+            }
+        }
+    }
+#ifdef GEVR_FLAT
+    if (flatTouchTalkHeld()) held = 1;
+#endif
+    if (s_talkVr) held = 1;
+    {
+        static s32 was;
+        if (held != was) sysLogPrintf(LOG_NOTE, "input: talk %s", held ? "held" : "let go");
+        was = held;
+    }
+    netVoiceSetTalk(held);
 }
 
 static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
@@ -2655,8 +2804,15 @@ s32 inputConsumePrevWeapon(s32 player)
     return hit;
 }
 
+/* START's name on the device in hand, for a match's PRESS START (gevr_pressstart.c) */
+const char *gevrPressStartKey(void)
+{
+    return inputPromptName(CK_START);
+}
+
 s32 inputReadController(s32 idx, OSContPad *npad)
 {
+    const s32 gevrPlayerIdx = idx;   /* the game's player, before a split screen's device slot */
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
     extern int netLocalSeatOfSlot(int slot);
@@ -2933,7 +3089,14 @@ s32 inputReadController(s32 idx, OSContPad *npad)
          * except in menus, where it moves GoldenEye's cursor and FIRE selects. */
         {
             f32 tx, ty;
-            const unsigned touch = flatTouchPoll(menu, &tx, &ty);
+            /* the screens that take a pointer (the front end's folders, the
+             * match lobby and the online menus, front.c): a finger points
+             * and a tap chooses there, as the mouse and the VR laser do */
+            const bool pointMenu = bossGetStageNum() == LEVELID_TITLE || (netIsActive() && me && me->mpmenuon);
+            /* a tap chooses on the screen it was made on (the front end's menus change
+             * by themselves too: the logo goes on to the file select) */
+            flatTouchScreen(bossGetStageNum() == LEVELID_TITLE ? (int)get_currentmenu() : -1);
+            const unsigned touch = flatTouchPoll(menu, pointMenu, &tx, &ty);
             if (touch & TOUCH_FIRE) npad->button |= menu ? A_BUTTON : Z_TRIG;
             if (touch & TOUCH_AIM) npad->button |= R_TRIG;
             if (touch & (TOUCH_USE | TOUCH_RELOAD)) npad->button |= B_BUTTON;
@@ -3014,12 +3177,28 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
                 LOGI("input: panel opened%s\n", s_gevrPanelPaused ? " (mission paused)" : "");
             }
+#if defined(GEVR_PC_FLAT) && defined(GEVR_PC)
+            /* Escape in play is START too, beside Enter and Tab: it opens the pause and
+             * closes it, as a PC game's does (owner, 2026-12-08, a PC joiner of a Horde
+             * round looked there for a way to watch and found only the mouse given back).
+             * The front end keeps Escape as back (inputJoinKey, the folders). */
+            {
+                static bool escWas = false;
+                bool esc = keys && keys[SDL_SCANCODE_ESCAPE];
+                if (pcTestInputActive()) esc = pcTestInputKey(SDL_SCANCODE_ESCAPE) != 0;
+                esc = esc && bossGetStageNum() != LEVELID_TITLE;
+                if (esc) npad->button |= START_BUTTON;
+                if (esc && !escWas) LOGI("input: Escape is START in play (the pause)\n");
+                escWas = esc;
+            }
+#endif
             /* Horde online: this window's first player's START (inputHordeStart) */
             if (!s_gevrPanel) inputHordeStart(netGetLocalSlot(), npad);
             if (gevrNativePauseOpen()) {   /* the panel, or the online pause, has the input */
                 npad->button = 0;
                 npad->stick_x = npad->stick_y = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
     } else if ((isLocalOnline && localSeat >= 1 && devSlot >= 0 && devSlot < INPUT_MAX_CONTROLLERS)
@@ -3718,6 +3897,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (downat && !consumed) s_gevrStartUntil = t + 100;
                 downat = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
         const bool rightGrip = get_button_state(1, "grip");
@@ -3951,7 +4131,14 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             // watch laser or the detonator - aiming them raises the wrist too.
             // It re-arms only once the arm comes down, as after a press.
             const bool reading = gevrVrWatchGesture() != 0;
-            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
+            /* Talk: a hand held at the mouth (vr_input.cpp gevrVrTalkGesture, net_voice.c), never
+             * while the watch is read; the watch's raise waits while it talks */
+            {
+                extern int gevrVrTalkGesture(int which);
+                extern int VrTalkGesture;
+                s_talkVr = gevrVrTalkGesture(reading ? 3 : VrTalkGesture) != 0;
+            }
+            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip() || s_talkVr;
             if (!VrWatchGesturePause) g_gevrWatchGesturePending = 0;
             if (gevrWatchGestureTick(&gesture, now, VrWatchGesturePause, reading, blocked)) {
                 LOGI("input: watch gesture -> pause\n");
@@ -4141,14 +4328,20 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 static bool mrChanged = false;
                 static bool specViewKeyWas = false;
                 static bool specToggleCleanWas = false;
-                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                /* a spectator, or out of the round (docs/spectator.md): the Diorama's controls */
+                extern int gevrLocalWatches(void);
+                const bool permSpec = netIsActive() && gevrLocalWatches();
                 const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
                 vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */
                 const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
                     && vr_mr_diorama_active();
-                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
+                /* a spectator's hand holding the board beside the table (vr_mr.cpp
+                 * vr_mr_spectator_board_hold): the other grip does not take the table too */
+                extern int vr_mr_spectator_board_held(void);
+                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip")
+                    && vr_mr_spectator_board_held() < 0;
                 vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
                 if (mrAdjusting) {
                     vr_mr_grab_roof_height(left.y, dt);
@@ -4321,16 +4514,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (left.y >  0.25f) npad->button |= U_CBUTTONS;
             }
         }
-        /* Mixed Reality room-pluck raw controls (chr.c gevrMrRoomTick): when Bond is
-         * plucked out into the user's real room, route sticks & trigger to room-Bond
-         * and freeze level-Bond so he doesn't walk off a ledge inside the level. */
+        /* Mixed Reality pluck (chr.c gevrMrRoomTick): the off hand's grip plucks; while Bond is
+         * held or thrown his sticks rest, so he doesn't walk off a ledge in the level. */
         {
             extern int vr_mr_room_bond_active(void);
             extern int g_gevrMrRawGrips[2];
-            extern float g_gevrMrRawMove[2];
-            extern float g_gevrMrRawAim[2];
-            extern float g_gevrMrRawTurn;
-            extern int g_gevrMrRawFire;
             /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
              * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
              * plucked characters & Diorama spin without moving the tabletop. */
@@ -4348,16 +4536,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
                 offResetWas = offReset;
             }
-            g_gevrMrRawMove[0]  = (!menu && !adjusting) ? left.x : 0.0f;
-            g_gevrMrRawMove[1]  = (!menu && !adjusting) ? left.y : 0.0f;
-            g_gevrMrRawAim[0]   = (!menu && !adjusting && !panelOnTurnStick) ? right.x : 0.0f;
-            g_gevrMrRawAim[1]   = (!menu && !adjusting && !panelOnTurnStick) ? right.y : 0.0f;
-            g_gevrMrRawTurn     = (!menu && !adjusting) ? gevrTurnAxis : 0.0f;
-            g_gevrMrRawFire     = (!menu && !adjusting && (get_button_state(1, "trigger") || get_button_state(0, "trigger"))) ? 1 : 0;
             if (mrFlatCtrl && !menu && vr_mr_room_bond_active()) {
-                /* Freeze level-Bond movement while plucked into room space, but keep Z_TRIG
-                 * and weapon switching/reloading live so GoldenEye's REAL gun system drives
-                 * ammo, reloads, fire rate, SFX, and barrel muzzle flashes! */
                 npad->button &= ~(L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
                 gevrTurnAxis = 0.0f;
                 gevrMoveStickX = gevrMoveStickY = 0.0f;
@@ -4397,6 +4576,26 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         } else if(blockFire) {npad->button&=~(Z_TRIG|R_TRIG);gevrVrTriggerDown[0]=gevrVrTriggerDown[1]=0;}
     }
 #endif
+    /* PRESS START after a multiplayer stage's load (gevr_pressstart.c, GE32's): nothing
+     * moves or fires until a new press (START, A or the trigger; a headset's trigger),
+     * so a stick still held from the menus does not run the player off; that press is
+     * the prompt's alone (START opens no pause) */
+    {
+        extern s32 gevrPressStartWaiting(s32 slot);
+        extern s32 gevrPressStartInput(s32 slot, s32 pressed, s32 anyHeld);
+        const s32 waiting = gevrPressStartWaiting(gevrPlayerIdx);
+        const s32 trigger = gevrVrTriggerDown[0] || gevrVrTriggerDown[1];
+        const s32 pressed = (npad->button & (START_BUTTON | A_BUTTON | Z_TRIG)) != 0 || trigger;
+        if (gevrPressStartInput(gevrPlayerIdx, pressed, npad->button != 0 || trigger)) {
+            npad->button = 0;
+            gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+            if (waiting) {
+                npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
+                gevrTurnAxis = 0;
+                gevrMoveStickX = gevrMoveStickY = 0.0f;
+            }
+        }
+    }
     /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
     if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
         npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
@@ -4446,6 +4645,7 @@ static inline void inputUpdateMouse(void)
         mouseButtons |= WHEEL_DN_MASK;
     }
 
+    s_wheelNotches = mouseWheel;
     mouseWheel = 0;
 
     s32 mdx = 0;
@@ -4468,13 +4668,52 @@ static inline void inputUpdateMouse(void)
 
     mouseX = mx;
     mouseY = my;
-#ifdef GEVR_IOS
-    if (mouseFromTouch) {
+#ifdef GEVR_FLAT
+    if (MOUSE_IS_FINGER()) {
         mouseButtons &= ~(SDL_BUTTON_LMASK | SDL_BUTTON_MMASK | SDL_BUTTON_RMASK);
         mouseDX = mouseDY = 0;
     }
 #endif
 }
+
+#ifdef GEVR_FLAT
+/*
+ * A finger on a menu that takes a pointer (flat_touch.cpp): where it is on
+ * the game's picture, as inputMenuPointer's mouse (u, v 0..1, v down), and a
+ * move when it lands, so a tap takes the cursor at once (GE32's touch
+ * controls: the crosshair goes where the finger is). 0 when no finger points.
+ * The mouse's own setting doesn't matter: a phone has none. Android's phones
+ * ask here directly (flat_headset.c), the other flat builds through
+ * inputMenuPointer.
+ */
+s32 inputTouchMenuPointer(f32 *u, f32 *v)
+{
+    extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
+    extern int flatTouchMenuPointer(float *fx, float *fy);
+    static s32 had = 0;
+    static f32 lastU, lastV;
+    f32 fx, fy, px, py, pw, ph;
+
+    if (gevrNativePauseOpen() || !flatTouchMenuPointer(&fx, &fy)) {
+        had = 0;
+        return 0;
+    }
+    flatPictureRect(&px, &py, &pw, &ph);
+    if (pw > 0.0f && ph > 0.0f) {
+        fx = (fx - px) / pw;
+        fy = (fy - py) / ph;
+    }
+    *u = fx < 0.0f ? 0.0f : fx > 1.0f ? 1.0f : fx;
+    *v = fy < 0.0f ? 0.0f : fy > 1.0f ? 1.0f : fy;
+    if (!had || *u != lastU || *v != lastV) {
+        had = 1;
+        lastU = *u;
+        lastV = *v;
+        return 2;
+    }
+    return 1;
+}
+#endif
 
 #ifdef GEVR_PC_FLAT
 /*
@@ -4523,6 +4762,16 @@ s32 inputMenuPointer(f32 *u, f32 *v)
     static f32 lastU, lastV;
     f32 fx, fy, px, py, pw, ph;
 
+#ifdef GEVR_FLAT
+    {
+        const s32 touch = inputTouchMenuPointer(u, v);
+
+        if (touch) {
+            had = 0;   /* the mouse, when it moves next, is a new arrival */
+            return touch;
+        }
+    }
+#endif
     if (!mouseEnabled || mouseLocked || gevrNativePauseOpen()) {
         had = 0;
         return 0;
@@ -4535,8 +4784,8 @@ s32 inputMenuPointer(f32 *u, f32 *v)
     } else {
         SDL_Window *w = SDL_GetMouseFocus();
         s32 mx = 0, my = 0, ww = 0, wh = 0;
-#ifdef GEVR_IOS
-        if (mouseFromTouch) {   /* a finger is the touch controls' */
+#ifdef GEVR_FLAT
+        if (MOUSE_IS_FINGER()) {   /* a finger is the touch controls' */
             had = 0;
             return 0;
         }
@@ -4608,7 +4857,8 @@ void inputUpdate(void)
         /* the pause window, or one of the game's screens it opened (Select Character,
          * the photos, Handicap, Teams): the mouse is the pointer on either */
         extern s32 gevrMenuPanelIsOpen(s32 slot);
-        const s32 panel = gevrNativePauseOpen() || (netIsActive() && gevrMenuPanelIsOpen(netGetLocalSlot()));
+        const s32 panel = gevrNativePauseOpen() || (netIsActive() && (gevrMenuPanelIsOpen(netGetLocalSlot())
+                                                                      || gevrPauseFaceUp(netGetLocalSlot())));
         const s32 focused = scripted || SDL_GetKeyboardFocus() != NULL;
         if (scripted) {
             /* A test script drives the mouse (port/pc/pc_testinput.c). The real
@@ -4616,7 +4866,7 @@ void inputUpdate(void)
             s32 lock = -1;
             u32 b = 0;
             pcTestInputFrame(&mouseDX, &mouseDY, &b, &lock);
-            mouseButtons = b;
+            mouseButtons = b | (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK));   /* its wheel is an event (pc_testinput.c) */
             if (lock >= 0) mouseCaptureArmed = lock;
             if (pcTestInputKey(SDL_SCANCODE_ESCAPE)) mouseCaptureArmed = 0;
         } else if (focused && !panel) {
@@ -4652,8 +4902,13 @@ void inputUpdate(void)
             sysLogPrintf(LOG_NOTE, "input: mouse %s", hold ? "held for looking"
                     : frontEnd ? "free: the menus' pointer" : panel ? "free: the panel's pointer" : "free");
         }
-        if (frontEnd) {
-            /* the wheel changes weapon (A), which in the folders is "select" */
+        /* the wheel changes weapon (A), which in the folders and the panels is "select": there it
+         * scrolls their lists instead (owner, 2026-12-10: "the mouse wheel should let you scroll
+         * the list too"; front.c frontPanelWheel) */
+        s_menuWheel = 0;
+        if (frontEnd || panel) {
+            s_menuWheel = (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK)) ? (s_wheelNotches != 0 ? s_wheelNotches
+                          : (mouseButtons & WHEEL_UP_MASK) ? 1 : -1) : 0;
             mouseButtons &= ~(WHEEL_UP_MASK | WHEEL_DN_MASK);
         }
         if (mouseButtonsWait) {
@@ -4674,6 +4929,16 @@ void inputUpdate(void)
 #endif
         // inputUpdateMouse(); Removed for VR
     }
+#if defined(GEVR_PC) && !defined(GEVR_PC_FLAT)
+    /* a headset build (PC VR, Vision Pro) has no flat window's mouse to give
+     * a test script: its clock, keys, pads and text run here */
+    if (pcTestInputActive()) {
+        s32 dx = 0, dy = 0, lock = -1;
+        u32 b = 0;
+        pcTestInputFrame(&dx, &dy, &b, &lock);
+    }
+#endif
+    inputTalkTick();
 }
 
 s32 inputControllerConnected(s32 idx)
@@ -4727,8 +4992,11 @@ s32 inputRumbleSupported(s32 idx) {
 static void inputPadRumble(s32 idx, f32 amp, f32 seconds)
 {
 #ifdef GEVR_WEB
-    extern void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
-    gevrWebPadRumble((int)idx, (float)amp, (unsigned int)(seconds * 1000.f));
+    extern void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs);
+    /* by the pad's name: the page's list of pads is not the game's slots (app.js) */
+    if (pads[idx]) {
+        gevrWebPadRumble(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[idx])), (float)amp, (unsigned int)(seconds * 1000.f));
+    }
     return;
 #endif
     static SDL_GameController *refused[INPUT_MAX_CONTROLLERS];
@@ -6363,6 +6631,116 @@ const char *inputPromptName(u32 ck)
     return "";
 }
 
+/*
+ * A hint line's keys, named for the input in use (docs/in-game-launcher.md, step 9;
+ * GE32 writes "{A}/Enter: Select   Left/Right: Change" in a pad's and a keyboard's
+ * words). fmt's tokens:
+ *   {A}      choose (a menu: the mouse's click, a finger's tap; in a match, slot >= 0,
+ *            the key bound to A)
+ *   {B}      back (PREVIOUS)
+ *   {START}  START (the folder's START tab: the keyboard's Enter, a finger's tap on it)
+ *   {LR}     L and R held (turn a figure, zoom a picture)
+ *   {STICK}  move a picture
+ *   {ROW}    a watch page's rows up and down, {VAL} its value stepped (mpmenu.c
+ *            gevrMenuPagesTick: a headset's sticks, a pad's d-pad and stick, W/S and
+ *            the arrows on a keyboard)
+ * slot: a match's player (their screen's device: a split screen's are pads), or -1 for
+ * the menus at the title (player 1's last device). A headset is its controllers'
+ * words. Eight results can be in use at once.
+ */
+static const char *inputHintWord(const char *token, s32 slot)
+{
+    static char lr[48];
+#if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
+    s32 device = g_gevrStereo ? -1 : s_promptDevice;
+    /* a split screen's other players play with pads; this one's keyboard is player 1's */
+    if (device >= 0 && slot > 0) device = INPUT_DEVICE_PAD;
+#else
+    const s32 device = -1;   /* a headset: its controllers */
+#endif
+    const s32 family = inputPadFamily();
+
+    if (device == INPUT_DEVICE_KBM) {
+        if (!strcmp(token, "A")) {
+            const char *k = inputPromptName(CK_A);
+            return slot < 0 ? "Click" : k[0] ? k : "Q";
+        }
+        if (!strcmp(token, "B")) {
+            const char *k = inputPromptName(CK_B);
+            return k[0] ? k : "E";
+        }
+        if (!strcmp(token, "START")) return "Enter";
+        if (!strcmp(token, "LR")) {
+            const char *l = inputPromptName(CK_LTRIG);
+            const char *r = inputPromptName(CK_RTRIG);
+            snprintf(lr, sizeof(lr), "%s, %s", l[0] ? l : "F", r[0] ? r : "R-Click");
+            return lr;
+        }
+        if (!strcmp(token, "STICK")) return "Arrows";
+        if (!strcmp(token, "ROW")) return "W/S";
+        if (!strcmp(token, "VAL")) return "Up/Down";
+    } else if (device == INPUT_DEVICE_TOUCH) {
+        if (!strcmp(token, "A")) return "Tap";
+        if (!strcmp(token, "B")) return slot < 0 ? "PREVIOUS" : "B";
+        if (!strcmp(token, "START")) return "START";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Drag";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else if (device == INPUT_DEVICE_PAD) {
+        /* SDL's A is the bottom face button: Cross, and a Nintendo pad's B */
+        if (!strcmp(token, "A")) return family == INPUT_PAD_PLAYSTATION ? "Cross" : family == INPUT_PAD_NINTENDO ? "B" : "A";
+        if (!strcmp(token, "B")) return family == INPUT_PAD_PLAYSTATION ? "Circle" : family == INPUT_PAD_NINTENDO ? "A" : "B";
+        if (!strcmp(token, "START")) return family == INPUT_PAD_PLAYSTATION ? "Options" : family == INPUT_PAD_NINTENDO ? "+" : "Start";
+        if (!strcmp(token, "LR")) return family == INPUT_PAD_PLAYSTATION ? "L1, R1" : family == INPUT_PAD_NINTENDO ? "L, R" : "LB, RB";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else {
+        /* the headset's controllers: A and B on the right one, Menu on the left */
+        if (!strcmp(token, "A")) return "A";
+        if (!strcmp(token, "B")) return "B";
+        if (!strcmp(token, "START")) return "Menu";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "L-Stick";
+        if (!strcmp(token, "VAL")) return "R-Stick";
+    }
+    return NULL;
+}
+
+const char *gevrHintKeys(s32 slot, const char *fmt)
+{
+    static char out[8][128];
+    static u32 next;
+    char *o = out[next++ & 7];
+    size_t n = 0;
+
+    if (!fmt) fmt = "";
+    while (*fmt && n + 1 < sizeof(out[0])) {
+        const char *close = *fmt == '{' ? strchr(fmt, '}') : NULL;
+        if (close && close - fmt < 16) {
+            char token[16];
+            snprintf(token, sizeof(token), "%.*s", (int)(close - fmt - 1), fmt + 1);
+            const char *word = inputHintWord(token, slot);
+            if (word) {
+                n += (size_t)snprintf(o + n, sizeof(out[0]) - n, "%s", word);
+                if (n >= sizeof(out[0])) n = sizeof(out[0]) - 1;
+                fmt = close + 1;
+                continue;
+            }
+        }
+        o[n++] = *fmt++;
+    }
+    o[n] = '\0';
+    return o;
+}
+
+const char *gevrHint(const char *fmt)
+{
+    return gevrHintKeys(-1, fmt);
+}
+
 /* a spectator's input this frame (gevr_spectator.c): player 1's devices */
 void inputSpecRead(GevrSpecInput *in)
 {
@@ -6479,22 +6857,82 @@ s32 inputGetLastKey(void)
     return lastKey;
 }
 
-void inputStartTextInput(void)
+#ifdef GEVR_VISIONOS
+extern void vosKeyboardOpen(const char *text, int multiline);   /* port/visionos/VosApp.swift */
+extern void vosKeyboardClose(void);
+#endif
+#ifdef GEVR_WEB
+extern void gevrWebKeyboard(int on, const char *text);   /* port/web/web_host.c */
+#endif
+
+static s32 s_keyboardShown;
+
+s32 inputKeyboardShown(void)
 {
-    lastChar = 0;
+    return s_keyboardShown;
+}
+
+void inputKeyboardShow(s32 on, const char *text, s32 multiline)
+{
+    s_keyboardShown = on;
+#ifdef GEVR_VISIONOS
+    if (on) vosKeyboardOpen(text ? text : "", multiline);
+    else vosKeyboardClose();
+#else
+    (void)multiline;
+    if (on) SDL_StartTextInput();
+    else SDL_StopTextInput();
+#endif
+#ifdef GEVR_WEB
+    gevrWebKeyboard(on, text ? text : "");
+#endif
+}
+
+/* the whole text a keyboard window sent (inputTextReplace), taken by inputTextHandler; that
+ * window's thread is not the game's. As long as the longest box it feeds: the Online
+ * folder's server address, 127 characters (gevr_online.c ONLINE_ADDRESS_MAX) */
+static SDL_mutex *s_textLock;
+static char s_textWhole[256];
+static s32 s_textWholePending, s_textSubmit;
+
+void inputTextReplace(const char *utf8, s32 submit)
+{
+    if (!s_textLock) return;
+    SDL_LockMutex(s_textLock);
+    if (utf8) {
+        snprintf(s_textWhole, sizeof(s_textWhole), "%s", utf8);
+        s_textWholePending = 1;
+    }
+    if (submit) s_textSubmit = 1;
+    SDL_UnlockMutex(s_textLock);
+}
+
+void inputStartTextInput(const char *text)
+{
+    if (!s_textLock) s_textLock = SDL_CreateMutex();
+    SDL_LockMutex(s_textLock);
+    s_textWholePending = s_textSubmit = 0;
+    SDL_UnlockMutex(s_textLock);
+    s_textTail = s_textHead;
     lastKey = 0;
     textInput = 1;
-    SDL_StartTextInput();
+    inputKeyboardShow(1, text, 0);
 }
 
 void inputClearLastTextChar(void)
 {
-    lastChar = 0;
+    s_textTail = s_textHead;
 }
 
+/* the next character typed, 0 when none is waiting */
 char inputGetLastTextChar(void)
 {
-    return lastChar;
+    char c;
+
+    if (s_textTail == s_textHead) return 0;
+    c = s_textQueue[s_textTail % INPUT_TEXT_QUEUE];
+    s_textTail++;
+    return c;
 }
 
 static inline s32 filterChar(const char ch)
@@ -6506,16 +6944,35 @@ s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly
 {
     const s32 ctrlHeld = inputGetKeyModState() & KM_CTRL;
 
+    if (s_textLock) {   /* a keyboard window's whole text, then its Return */
+        s32 submit;
+        SDL_LockMutex(s_textLock);
+        if (s_textWholePending) {
+            s32 n = 0;
+            for (const char *c = s_textWhole; *c && n < (s32)outSize - 1; c++) {
+                if (oskCharsOnly ? filterChar(*c) : isprint((u8)*c)) out[n++] = *c;
+            }
+            out[n] = '\0';
+            *curCol = n;
+            s_textWholePending = 0;
+        }
+        submit = s_textSubmit;
+        s_textSubmit = 0;
+        SDL_UnlockMutex(s_textLock);
+        if (submit) return out[0] && *curCol ? 1 : -1;
+    }
+
     if (!ctrlHeld) {
-        const char chr = inputGetLastTextChar();
-        inputClearLastTextChar();
-        const s32 valid = chr && (oskCharsOnly ? filterChar(chr) : isprint(chr));
-        if (valid) {
-            if (*curCol < outSize - 1) {
+        char chr;
+        while ((chr = inputGetLastTextChar()) != 0) {
+            const s32 valid = oskCharsOnly ? filterChar(chr) : isprint(chr);
+            if (valid && *curCol < outSize - 1) {
                 out[(*curCol)++] = chr;
                 out[*curCol] = '\0';
             }
         }
+    } else {
+        inputClearLastTextChar();
     }
 
     const s32 key = inputGetLastKey();
@@ -6541,6 +6998,7 @@ s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly
         if (out[0] && *curCol) {
             return 1;
         }
+        return -1;   /* nothing typed: done all the same (a phone keyboard's Done) */
     } else if (key == VK_ESCAPE) {
         return -1;
     }
@@ -6554,6 +7012,32 @@ void inputClearClipboard(void)
         SDL_free(clipboardText);
         clipboardText = NULL;
     }
+}
+
+/* the system's clipboard gets text (a lobby's code): the browser's on the web, which
+ * SDL's does not reach (web_host.c gevrWebCopyText: navigator.clipboard) */
+void inputCopyText(const char *text)
+{
+    const char *testFile = getenv("GEVR_TEST_CLIPBOARD");   /* a test's: the owner's clipboard left alone */
+
+    if (text == NULL || text[0] == 0) return;
+    if (testFile != NULL && testFile[0])
+    {
+        FILE *f = fopen(testFile, "wb");
+
+        if (f != NULL)
+        {
+            fputs(text, f);
+            fclose(f);
+        }
+        return;
+    }
+#ifdef GEVR_WEB
+    extern void gevrWebCopyText(const char *text);
+    gevrWebCopyText(text);
+#else
+    SDL_SetClipboardText(text);
+#endif
 }
 
 const char *inputGetClipboard(void)
@@ -6575,13 +7059,41 @@ const char *inputGetClipboard(void)
 
 void inputStopTextInput(void)
 {
-    SDL_StopTextInput();
+    inputKeyboardShow(0, NULL, 0);
     textInput = 0;
 }
 
 s32 inputIsTextInputActive(void)
 {
     return textInput;
+}
+
+s32 inputTextPadDone(void)
+{
+    static u32 held;
+    u32 now = 0;
+    u32 pressed;
+    s32 i;
+
+    for (i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
+        if (pads[i] && (SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_B) ||
+                        SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_BACK))) {
+            now |= 1U << i;
+        }
+    }
+    pressed = now & ~held;
+    held = now;
+    return pressed != 0;
+}
+
+s32 inputTextClick(void)
+{
+    static s32 held;
+    const s32 now = !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
+    const s32 pressed = now && !held;
+
+    held = now;
+    return pressed;
 }
 
 u32 inputGetKeyModState(void)
@@ -6662,6 +7174,9 @@ int gevrMpMenuOpen(void)
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR) || defined(GEVR_FLAT)   /* the headset, a phone, a PC window */
 int gevrNativePauseOpen(void) {
     if(s_gevrPanel)return 1;   /* the in-game panel, solo or online (F10 / Back / P1 Full Menu) */
+    /* GoldenEye's own pause page first, one player online on a flat screen (mpmenu.c
+     * gevrPauseFaceUp): its OPTIONS opens this window */
+    if (netIsActive() && gevrPauseFaceUp(netGetLocalSlot())) return 0;
     if (netIsActive()) {
         extern int netLocalSlotCount(void);
         /* Online split-screen: START opens GoldenEye's per-viewport translucent
@@ -6683,6 +7198,7 @@ int gevrNativePauseOpen(void) {
         && !gevrMenuPanelIsOpen(slot);
 }
 void gevrNativePauseOpenPanel(void) {
+    if (!s_gevrPanel) sysLogPrintf(LOG_NOTE, "panel: open (%s)", bossGetStageNum() == 90 ? "Options" : "in a game");
     s_gevrPanel = 1;
     int slot = netIsActive() ? netGetLocalSlot() : -1;
     if (slot >= 0 && slot < INPUT_MAX_SLOT_PADS && g_playerPointers[slot]) g_playerPointers[slot]->mpmenuon = 0;

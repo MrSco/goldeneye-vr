@@ -82,6 +82,8 @@ void videoResetTextureCache(void);
 void videoFreeCachedTexture(const void *texptr);
 /* Drop the uploads kept for every picture in [start, end): a pool that was reset (memp.c). */
 void videoFreeCachedTextureRange(const void *start, const void *end);
+/* dyn.c's aux buffer `index` starts over at [start, end): the uploads read from it go (reports #56). */
+void videoFrameMemoryReused(s32 index, const void *start, const void *end);
 
 void videoShutdown(void);
 

@@ -7,6 +7,8 @@
 #include "gevr_interp.h"
 #endif
 #include "system.h"
+#include <stdio.h>    /* snprintf: the play test's players line */
+#include <string.h>
 #include <ultra64.h>
 #include <math.h>
 #include <os_extension.h>
@@ -595,6 +597,16 @@ void lvlStageLoad(s32 stage)
 
             gevrPreloadStageGuns();
         }
+        {
+            extern void gevrPressStartArm(void);   /* gevr_pressstart.c: a match's PRESS START (GE32's) */
+
+            gevrPressStartArm();
+        }
+        {
+            extern void gevrKillFeedClear(void);   /* gevr_killfeed.c: the last round's kills stay behind */
+
+            gevrKillFeedClear();
+        }
 #endif
     }
 
@@ -896,6 +908,12 @@ static void gevrViewPass(s32 playernum, s32 hand)
         g_gevrShotHand = -1;
     }
     gevrSetCopyTrace(FALSE);
+    if (gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
+    {
+        extern void gevrUnseenHandFire(s32 hand);
+
+        gevrUnseenHandFire(hand);   /* its grenades, rockets, knives and mines (gunfire.c) */
+    }
     if (hand == GUNRIGHT && gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
     {
         /* The host's bot: what the head pass does for the local player, its
@@ -1019,6 +1037,13 @@ Gfx* lvlRender(Gfx* DL)
         DL = viSetupCurrentPlayerView(DL);
         gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, (s16)viGetX(), (s16)viGetY());
         DL = menu_jump_constructor_handler(DL);
+#ifdef GEVR
+        {
+            /* gevr_companion_game.c: a model the Apple Watch asked for at the menus */
+            extern Gfx *gevrCompanionMenuDraw(Gfx *gdl);
+            DL = gevrCompanionMenuDraw(DL);
+        }
+#endif
     }
     else
     {
@@ -1076,11 +1101,13 @@ Gfx* lvlRender(Gfx* DL)
                 s16 vh = bondviewGetCurrentPlayerViewportHeight();
                 s16 vl = get_curplayer_viewport_ulx();
                 s16 vt = bondviewGetCurrentPlayerViewportUly();
+                f32 nat = portNativeAspect();
+                f32 asp = nat > 0.0f ? ((f32)vw / (f32)vh) * 0.75f * nat : ((f32)vw / (f32)vh);
+                /* the aspect too: Fit window follows a resized window or a turned phone */
                 if (g_CurrentPlayer->viewx != vw || g_CurrentPlayer->viewy != vh ||
-                    g_CurrentPlayer->viewleft != vl || g_CurrentPlayer->viewtop != vt)
+                    g_CurrentPlayer->viewleft != vl || g_CurrentPlayer->viewtop != vt ||
+                    g_CurrentPlayer->aspect != asp)
                 {
-                    f32 nat = portNativeAspect();
-                    f32 asp = nat > 0.0f ? ((f32)vw / (f32)vh) * 0.75f * nat : ((f32)vw / (f32)vh);
                     set_cur_player_screen_size(vw, vh);
                     set_cur_player_viewport_size(vl, vt);
                     set_cur_player_aspect(asp);
@@ -1160,6 +1187,17 @@ Gfx* lvlRender(Gfx* DL)
              * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
             gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
             g_gevrInterpDrawView = (u32)playernum;   /* the pools' first draws (gevrInterpFirstShow) */
+            /*
+             * Every view starts from the state the frame starts the first one with
+             * (above): depth testing on. The frame set it once, so whatever a view
+             * drew last leaked into the next view of a split screen. The watch's dial
+             * turns depth off (options.c) and left it off: under player 1's watch,
+             * player 2's level drew with no depth test, its farther rooms painted
+             * over the nearer walls (#399, see-through walls). The radar and the
+             * gauges had each been patched to turn it back on (bondview2.c).
+             */
+            gSPDisplayList(DL++, &dlFastPipelineSetup);
+            gSPDisplayList(DL++, &dlZBufferGeometry);
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);
@@ -1305,10 +1343,21 @@ Gfx* lvlRender(Gfx* DL)
 #ifdef GEVR
             {
                 extern Gfx *gevrDlightBeginView(Gfx *gdl);
+                extern Gfx *gevrHouseOccludeDepth(Gfx *gdl);
                 DL = gevrDlightBeginView(DL);   /* #386: this view's lights, before its rooms */
+                /* a house round: the real walls and furniture, as clear depth, so what stands
+                 * behind them is not drawn */
+                DL = gevrHouseOccludeDepth(DL);
             }
 #endif
             DL = bgLevelRender(DL);
+#ifdef GEVR
+            {
+                /* a house round: the level behind each breach blown in the real wall */
+                extern Gfx *gevrHouseSliceDraw(Gfx *gdl);
+                DL = gevrHouseSliceDraw(DL);
+            }
+#endif
 #ifdef GEVR
             {
                 extern Gfx *gevrDlightEndView(Gfx *gdl);
@@ -1408,11 +1457,19 @@ Gfx* lvlRender(Gfx* DL)
                  * out of the scope's copy, which is drawn from another camera.
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
+                extern Gfx *gevrHordeDrawPrompt(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
+                extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
+                extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
+                /* a house round: the marks on the real walls (gevrHouseOccludeDepth drew
+                 * the walls before the level), before the names, the gun and the HUD */
+                DL = gevrHouseOccludeDraw(DL);
                 DL = gevrDrawNameTags(DL);
+                DL = gevrHordeDrawPrompt(DL);   /* Horde: the station's prompt over the station */
                 DL = gevrMrRoomRender(DL);
+                DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
                 DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
             }
 #endif
@@ -1626,6 +1683,12 @@ void lvlManageMpGame(void)
         g_ClockTimer = speedgraphframes;
         D_80048380 += 1;
     }
+#ifdef GEVR
+    {
+        extern void gevrCompanionPauseTick(void);   /* gevr_companion_game.c: the Apple Watch while paused */
+        gevrCompanionPauseTick();
+    }
+#endif
 
 #ifdef VERSION_US
     g_GlobalTimerDelta = (f32) g_ClockTimer;
@@ -1664,6 +1727,51 @@ void lvlManageMpGame(void)
             g_gevrTestGuardTicks = g_gevrTestGuardAdvances = 0;
             testNext = g_GlobalTimer + 600;
         }
+        /* ... and its players (#399), when they change: each one's right hand, what its
+         * body holds there, its watch, and the music's state (the watch's music) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char last[160];
+            char line[160];
+            s32 i, n = snprintf(line, sizeof(line), "music %d", (int)get_mission_state());
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n > 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+                ChrRecord *c = p != NULL && p->prop != NULL ? p->prop->chr : NULL;
+                PropRecord *held = c != NULL ? c->weapons_held[GUNRIGHT] : NULL;
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d hand %d body %d watch %d", i, p->hands[GUNRIGHT].weaponnum,
+                              held != NULL && held->weapon != NULL ? held->weapon->weaponnum : -1, p->watch_animation_state);
+            }
+            if (strcmp(line, last) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-players: game %d %s", g_GlobalTimer, line);
+                strcpy(last, line);
+            }
+        }
+        /* ... and their health, when it changes (#400: a guard that should stand by fought) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char lastHealth[96];
+            char line[96] = "";
+            s32 i, n = 0;
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n >= 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d %d%s", i, (int)(p->bondhealth * 100.0f + 0.5f),
+                              p->bonddead ? " dead" : "");
+            }
+            if (strcmp(line, lastHealth) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-health: game %d%s", g_GlobalTimer, line);
+                strcpy(lastHealth, line);
+            }
+        }
     }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);
     gevrRagdollTick(g_ClockTimer);
@@ -1671,6 +1779,7 @@ void lvlManageMpGame(void)
     if (g_CurrentStageToLoad != LEVELID_TITLE) gevrBloodTick(g_ClockTimer);
     { extern void gevrHordeTick(int ticks); gevrHordeTick(g_ClockTimer); }
     { extern void gevrArenaTick(s32 ticks); gevrArenaTick(g_ClockTimer); }
+    { extern void gevrHouseTestTick(s32 ticks); gevrHouseTestTick(g_ClockTimer); }
 #endif
     if ((g_CurrentStageToLoad != LEVELID_TITLE) && (D_80048394 == 0) && (g_ClockTimer > 0))
     {
@@ -1689,6 +1798,22 @@ void lvlManageMpGame(void)
                 }
             }
         }
+#ifdef GEVR
+        {
+            /* Practice's Turbo mode (net_core.c): the game's own fast Bond, for the stage;
+             * its end turns it off as it does a cheat's (cheatDisableAllCheats) */
+            extern int netPracticeTurbo(void);
+            extern void set_debug_fast_bond_flag(s32 flag);
+
+            extern void sysLogPrintf(s32 level, const char *fmt, ...);
+
+            if (netIsActive() && netPracticeTurbo())
+            {
+                set_debug_fast_bond_flag(TRUE);
+                sysLogPrintf(LOG_NOTE, "practice: turbo mode on");
+            }
+        }
+#endif
     }
 
     /* Warmup runs no clock, point limit or YOLT tracking, but a death in it

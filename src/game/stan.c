@@ -12,6 +12,9 @@
 #include "player.h"
 #include "gevr_collision.h"
 #include "net_coop.h"
+#ifdef GEVR
+#include "gevr_house_level.h"
+#endif
 #include <stdio.h>
 #include "fs.h"
 
@@ -510,6 +513,25 @@ found_room:
 
                 while (((*((u32 *) tile)) != 0) && (tile->room == room))
                 {
+#ifdef GEVR
+                    /* PORT: GoldenEye tests a tile against the triangle of three of its points
+                     * (its triple). The pieces the house's floor cut writes have up to ten points,
+                     * so a spot in a piece's corner, outside its triple, found no floor: a co-op
+                     * joiner could not make a guard the host spawned on a level pad there
+                     * (test_house_net_guards, 2026-12-09). With the house standing in the level,
+                     * a tile of more than three points is tested against every edge of its own. */
+                    if (((tile->tail.half >> 12) & 0xf) > 3 && gevrHouseLevelInLevel())
+                    {
+                        const s32 sides = (tile->tail.half >> 12) & 0xf;
+                        for (i = 0; i < sides; i++)
+                        {
+                            edgeDist = getShortest2dDispToInfTileEdge(tile, i, scaled[0], scaled[2]);
+                            if (edgeDist < -2.0f) goto nexttile;
+                            if (edgeDist < 2.0f) nearEdge = 1;
+                        }
+                    }
+                    else
+#endif
                     for (i = 0; i < 3; i++)
                     {
                         edgeDist = getShortest2dDispToInfTripleEdge(tile, i, scaled[0], scaled[2]);

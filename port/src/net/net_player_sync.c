@@ -5,7 +5,9 @@
 #include "net_player_sync.h"
 #include "net_core.h"
 #include "net_coop.h"
+#include "net_fire_rule.h"
 #include "net_game.h"
+#include "net_horde.h"
 #include "net_protocol.h"
 #include "net_voice.h"
 #include "system.h"
@@ -107,27 +109,55 @@ f32 gevrNetRemoteGround(PropRecord *prop, f32 ground) {
     return s_remote_ground[slot];
 }
 
+/* who killed each player this machine owns, as it counted the death (bondview2.c
+ * record_damage_kills): sent in the state's dead byte (net_rules.h netDeadCode) */
+static s8 s_death_killer[GEVR_MAX_PLAYERS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static u8 s_death_unowned[GEVR_MAX_PLAYERS];
+void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker) {
+    if (victim < 0 || victim >= GEVR_MAX_PLAYERS) return;
+    s_death_killer[victim] = (s8)killer;
+    s_death_unowned[victim] = no_attacker ? 1 : 0;
+}
+
 static int s_follow_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
 static bool s_spectator_entered[GEVR_MAX_LOCAL_PLAYERS];
+/* what a live player's watch took (netSpectatorFrame), given back when it plays again in the same
+ * stage: Horde's WATCH and PLAY mid-run. Until then a player back from watching stayed unhurt and
+ * empty-handed until the next load (owner's 2026-12-08 round: test_horde_watch_now found it) */
+static bool s_spectator_made_invincible[GEVR_MAX_LOCAL_PLAYERS];
+static s8 s_spectator_guns[GEVR_MAX_LOCAL_PLAYERS][2];
+static bool s_spectator_took_guns[GEVR_MAX_LOCAL_PLAYERS];
 static bool s_follow_a[GEVR_MAX_LOCAL_PLAYERS], s_follow_b[GEVR_MAX_LOCAL_PLAYERS];
 void netSpectatorReset(void) {
     for (int i = 0; i < GEVR_MAX_LOCAL_PLAYERS; i++) {
         s_follow_slot[i] = -1;
         s_spectator_entered[i] = false;
+        s_spectator_made_invincible[i] = s_spectator_took_guns[i] = false;
         s_follow_a[i] = s_follow_b[i] = false;
     }
 }
+extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
 int netSpectatorTarget(void) {
     int cur = get_cur_playernum();
     int seat = netLocalSeatOfSlot(cur);
     if (seat < 0) seat = 0;
     int sl = netSlotOfLocalSeat(seat);
-    return (sl >= 0 && netSlotIsSpectator(sl)) ? s_follow_slot[seat] : -1;
+    /* a spectator's, or an out player's (gevrSlotOut): whose body the eyes ride in */
+    return (sl >= 0 && (netSlotIsSpectator(sl) || gevrSlotOut(sl))) ? s_follow_slot[seat] : -1;
 }
 static bool netCanFollow(int self_slot, int slot) {
     return slot >= 0 && slot < getPlayerCount() && slot != self_slot &&
            netSlotOccupied(slot) && !netSlotIsSpectator(slot) && g_playerPointers[slot] &&
-           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead;
+           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead &&
+           /* out of a team game's round: their own side only (GE32's) */
+           !(gevrSlotOut(self_slot) && netSlotsEnemies(self_slot, slot));
+}
+/* an out player's Diorama shows their own side alone: where the other side is stays
+ * the players' own business (bondview2.c's bodies, gevr_spectator.c's names) */
+int netSpectatorHides(int slot) {
+    const int self = netSlotOfLocalSeat(0);
+    /* only while this machine watches: a split screen's playing seat sees the other side */
+    return self >= 0 && gevrLocalWatches() && gevrSlotOut(self) && netSlotsEnemies(self, slot) ? 1 : 0;
 }
 
 /*
@@ -173,19 +203,42 @@ void netSpectatorFrame(void) {
             s_follow_slot[seat] = -1;
             s_spectator_entered[seat] = false;
             s_follow_a[seat] = s_follow_b[seat] = false;
+            /* playing again in this stage: hurt as anyone, its guns back in its hands */
+            struct player *back = g_CurrentPlayer;
+            if (back && !server_seat) {
+                if (s_spectator_made_invincible[seat]) back->cheatBondInvincible = false;
+                if (s_spectator_took_guns[seat] && !back->bonddead) {
+                    currentPlayerEquipWeaponWrapper(GUNRIGHT, (ITEM_IDS)s_spectator_guns[seat][0]);
+                    if (s_spectator_guns[seat][1] != ITEM_UNARMED)
+                        currentPlayerEquipWeaponWrapper(GUNLEFT, (ITEM_IDS)s_spectator_guns[seat][1]);
+                }
+                sysLogPrintf(LOG_NOTE, "spectator: slot %d plays again: %s, guns %d/%d", cur,
+                             s_spectator_made_invincible[seat] ? "hurt again" : "its own invincibility",
+                             s_spectator_took_guns[seat] ? s_spectator_guns[seat][0] : -1,
+                             s_spectator_took_guns[seat] ? s_spectator_guns[seat][1] : -1);
+            }
+            s_spectator_made_invincible[seat] = s_spectator_took_guns[seat] = false;
         }
         return;
     }
     struct player *pl = g_CurrentPlayer;
     if (!s_spectator_entered[seat]) {
-        currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
-        currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
-        pl->cheatBondInvincible = true;
+        /* out of the round (gevrSlotOut): dead, its hands empty already, and its next
+         * life is its own */
+        if (!pl->bonddead) {
+            s_spectator_guns[seat][0] = (s8)getCurrentPlayerWeaponId(GUNRIGHT);
+            s_spectator_guns[seat][1] = (s8)getCurrentPlayerWeaponId(GUNLEFT);
+            s_spectator_took_guns[seat] = true;
+            currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
+            currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
+            s_spectator_made_invincible[seat] = !pl->cheatBondInvincible;
+            pl->cheatBondInvincible = true;
+        }
         s_spectator_entered[seat] = true;
     }
     extern int vr_mr_diorama_active(void);
     extern int VrMrSpectatorCleanHud;
-    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active();
+    const bool dioOverview = (seat == 0) && gevrLocalWatches() && vr_mr_diorama_active();
     /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
      * buttons); a split screen's other spectators have no buttons for it */
     int direction = 0;
@@ -194,7 +247,7 @@ void netSpectatorFrame(void) {
         s_follow_step = 0;
         /* a late joiner waiting for the next round, in a headset: A and B, as before
          * (the permanent spectator's are input.c's, a flat screen's gevr_spectator.c's) */
-        if (!netLocalIsPermanentSpectator()) {
+        if (!gevrLocalWatches()) {
             const bool a = get_button_state(1, "a"), b = get_button_state(1, "b");
             if (!pl->mpmenuon && !direction) direction = a && !s_follow_a[0] ? 1 : b && !s_follow_b[0] ? -1 : 0;
             s_follow_a[0] = a; s_follow_b[0] = b;
@@ -231,7 +284,7 @@ void netSpectatorFrame(void) {
      * the spectator's own hands take it up, never fire (input.c strips the trigger),
      * and their magazines stay full so nothing switches it for want of ammo */
     {
-        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */);
+        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */) && !pl->bonddead;
         for (int hand = 0; hand < 2; hand++) {
             const int want = eyes ? target->hands[hand].weaponnum : ITEM_UNARMED;
             if (pl->hands[hand].weaponnum != want && pl->hands[hand].weapon_next_weapon != want)
@@ -258,6 +311,12 @@ void netSpectatorFrame(void) {
         }
         sysLogPrintf(LOG_NOTE, "spectator (seat %d slot %d): following slot %d", seat, cur, s_follow_slot[seat]);
     }
+}
+
+/* A gun that fires its magazine's rounds: empty, its trigger only clicks (net_fire_rule.h) */
+static bool netSyncItemTakesAmmo(int item) {
+    WeaponStats *stats = item > ITEM_UNARMED && item < ITEM_IDS_MAX ? get_ptr_item_statistics((ITEM_IDS)item) : NULL;
+    return stats && stats->AmmoType > 0;
 }
 
 static void netSyncCopyHand(struct player *pl, int slot, int hand, int weapon, int fire) {
@@ -305,6 +364,13 @@ static void netSyncCopyHand(struct player *pl, int slot, int hand, int weapon, i
             if (pl->ammoheldarr[stats->AmmoType] < mag) pl->ammoheldarr[stats->AmmoType] = mag;
             if (pl->hands[hand].weapon_ammo_in_magazine <= 0) pl->hands[hand].weapon_ammo_in_magazine = mag;
         }
+    }
+    {
+        /* each pull the copy fires, for the tests (test_net_dry_fire.py) */
+        static u8 s_copy_fire[GEVR_MAX_PLAYERS][2];
+        if (fire && !s_copy_fire[slot][hand])
+            sysLogPrintf(LOG_NOTE, "net: copy %d %s hand fires weapon %d", slot, hand == GUNLEFT ? "left" : "right", weapon);
+        s_copy_fire[slot][hand] = fire ? 1 : 0;
     }
     pl->hands[hand].field_87D = fire;
 }
@@ -396,10 +462,17 @@ void netPlayerSyncBeforeTick(s32 playernum) {
                 if (m->dead && !pl->bonddead && now - s_owner_dead_since_us[playernum] > 100000
                     && now - s_copy_alive_since_us[playernum] > 500000) {
                     s32 prev = get_cur_playernum();
-                    s32 killer = netLastAttacker(playernum);
+                    /* the owner's own count of who killed them (net_rules.h netDeadCode): the
+                     * same credit and kill feed line on every machine; unsaid, the last
+                     * damage seen here, as before */
+                    s32 none = 0, named = netDeadKiller(m->dead, &none);
+                    s32 killer = none ? -1 : named >= 0 && named < getPlayerCount() ? named : netLastAttacker(playernum);
                     sysLogPrintf(LOG_NOTE, "net: copy %d: owner dead, copy alive (health %.2f): killing, credit %d", playernum, pl->bondhealth, killer);
+                    extern s32 g_gevrNetOwnerDeath;   /* bondview2.c: the owner's death, past the damage rules */
                     set_cur_player(playernum);
+                    g_gevrNetOwnerDeath = 1;
                     record_damage_kills(1000.0f, 0.0f, 1.0f, killer, 1);
+                    g_gevrNetOwnerDeath = 0;
                     set_cur_player(prev);
                     s_copy_dead_since_us[playernum] = now;
                 } else if (!m->dead && pl->bonddead && m->health > 0.0f && now - s_copy_dead_since_us[playernum] > 1500000) {
@@ -591,7 +664,7 @@ static void netSyncSendBotMove(int slot) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[slot], s_death_unowned[slot]);
     move.pos = pl->prop ? pl->prop->pos : pl->pos;
     netSendOwnedMove(slot, &move);
 }
@@ -677,6 +750,21 @@ void netPlayerSyncAfterTick(s32 playernum) {
             static u64 next_notice_us;
             char notice[128];u64 now=sysGetMicroseconds();
             netRoundNoticeTextFit(notice,sizeof(notice),gevrLocalViewCount()>=3);
+            if(!notice[0]) {
+                /* Catch Oddjob's line: the round, Oddjob's distance, the clock (gevr_catch.c) */
+                extern void gevrCatchHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrCatchHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
+            if(!notice[0]) {
+                /* Capture the flag's: its events, the carrier's way home, the score (gevr_ctf.c) */
+                extern void gevrCtfHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrCtfHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
+            if(!notice[0]) {
+                /* Search and destroy's: the round, the hold, the bomb's clock, the way to the sites (gevr_snd.c) */
+                extern void gevrSndHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrSndHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
             {
                 /* the headset has no START: its Menu opens the Multiplayer Options folder in the warmup */
                 extern s32 g_gevrStereo;
@@ -764,6 +852,21 @@ void netPlayerSyncAfterTick(s32 playernum) {
                 }
             }
         }
+        {
+            /* came into a running match: how long is left, or that the next round is yours */
+            int watching = 0, over = 0;
+            if (netTakeJoinedInProgress(&watching, &over)) {
+                extern int gevrPauseMatchClock(char *text, unsigned size);
+                char message[64], clock[24];
+                const NetMatchConfig *cfg = netGetMatchConfig();
+                clock[0] = '\0';
+                if (cfg->mode == NET_MODE_DEATHMATCH) gevrPauseMatchClock(clock, sizeof(clock));
+                netLateJoinText(message, sizeof(message), cfg->mode, watching, over, clock,
+                                cfg->mode == NET_MODE_HORDE ? gevrHordeState()->wave : 0);
+                hudmsgTopShow(message);
+                sysLogPrintf(LOG_NOTE, "net: late join: %s", message);
+            }
+        }
         last_phase = phase;
         last_connected = connected;
     }
@@ -789,8 +892,8 @@ void netPlayerSyncAfterTick(s32 playernum) {
             bool trig = vr_self ? (gevrVrTriggerDown[hand] != 0) : (pl->hands[hand].weapon_firing_status != 0);
             bool fire = enabled && !pl->bonddead && !pl->mpmenuon && !lvlGetControlsLockedFlag() && trig;
             if (vr_self && enabled && (item == ITEM_FIST || item == ITEM_KNIFE)) fire |= !pl->mpmenuon && gevrHandChopSwinging(hand == GUNRIGHT ? 1 : 0);
-            else if (item == ITEM_UNARMED || item == ITEM_TRIGGER ||
-                     (pl->hands[hand].weapon_ammo_in_magazine <= 0 && !bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_CLICKY))) fire = false;
+            else fire = netFireSent(fire, item == ITEM_UNARMED || item == ITEM_TRIGGER, pl->hands[hand].weapon_ammo_in_magazine,
+                                    netSyncItemTakesAmmo(item), bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_CLICKY) != 0);
             if (fire) move.ucmd |= hand == GUNLEFT ? UCMD_FIRE_LEFT : UCMD_FIRE;
             if (vr_self && enabled && gevrStereoShotWorld(hand, hand == GUNLEFT ? &move.aimorigin_l : &move.aimorigin,
                                                           hand == GUNLEFT ? &move.aimdir_l : &move.aimdir))
@@ -816,7 +919,7 @@ void netPlayerSyncAfterTick(s32 playernum) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[playernum], s_death_unowned[playernum]);
     
     if (pl->prop) {
         move.pos = pl->prop->pos;

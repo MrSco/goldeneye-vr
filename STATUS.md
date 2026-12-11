@@ -1,79 +1,89 @@
 # GoldenEye VR: status
 
 Rewrite this file in place and keep it under about 120 lines. Older logs are
-in docs/archive/ (everything up to the 0.5.34 batch, v0.5.15 to v0.5.33 and
-the unreleased branches of the time, is
-[status-2026-12-03](docs/archive/status-2026-12-03.md)); features keep their
-own notes. No game data is shipped; building publishes nothing.
+in docs/archive/ (the 0.6.0 batch's day-by-day log, t3/mobile-safari-touch-support
+from 0.5.34 to the release, is [status-2026-12-10](docs/archive/status-2026-12-10.md));
+features keep their own notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.5.34 (versionCode 147, protocol 31), 2026-12-03, tag on
-66472b90 ([notes](docs/releases/v0.5.34.md)), batch PR #390. Does not play
-online with 0.5.33. Closed #384, #385, #386, #389, #391, #392; #393 left open
-for its item 3 (guards going braindead with players far apart, not reproduced).
-- **Browser play** (#389): play.goldeneyevr.com, a Release web build of the
-  tag (docs/web-platform.md). Crossplay both ways: every native build carries
-  libdatachannel + Mbed TLS on the game's libjuice (GEVR_BROWSER_CROSSPLAY);
-  invite links, Quick Play, spectating a public lobby.
-- **Spectating everywhere** (docs/spectator.md): the Diorama of the arena on
-  every screen, names, a standings board, follow, a player's eyes (on the
-  virtual screen in a headset, never stereo: nausea), floors stepped by F /
-  pad X / a short right-stick click, the arena's sound from the table. In a
-  headset: point and trigger to follow, grip plucks a live copy held as solo's
-  statue (shared vr_mr.cpp mr_statue_grab/pose), the working hand shows its arm
-  (hand 1 = the watch arm mirrored, watch hidden). WATCH NEXT ROUND / PLAY
-  NEXT ROUND (deathmatch, host's Allow spectators).
-- **Mixed Reality Diorama** in the room (Quest): Space Setup table snap,
-  scanned room mesh, a figure on the palm (docs/mixed-reality.md). The Window
-  mode is gone (every version made the owner queasy).
-- **Dynamic lights** (#386), **high refresh** (frames between the 60 Hz ticks,
-  docs/high-refresh.md; VR A/B showed no cost), **throwing** (#384, peak
-  release + Throw aim help 35%), **the watch in front of the view** (#385),
-  flat fog (DAB's N64 scheme, Graphics -> Fog), Curve as an amount, the
-  loading screen kept moving, one stage load per online launch.
-- **Fixes:** #391/#393 split screen (watch per player, world per view, one
-  guard speed, pad seats); #393 dropped player named, PC clients joining as
-  players, Train's panel for clients, XBLA chase list in every campaign and
-  Horde, round radar, PC window display/refresh; #392 phone dialogue indent;
-  a lone host + spectator is one player; Windows mic; Index trackpad START.
-- **Gates:** suite 164/164 on Windows with every ROM, WSL 20/20, Java, the
-  co-op play test and every scenario (12924ca1), the web build, the server
-  gate on the release server, Quest 3 smoke test of the release APK (Dam, Bean,
-  no errors). 9 downloads from 66472b90. TestFlight iOS 157 and tvOS 19 (from
-  68775717, the bump; neither compiles the files fixed after it), visionOS 32
-  (15e53da4).
-- **Release trap:** the server and the native Vision Pro app failed to link at
-  the release (`gfx_opengl_set_diorama_clip`, `gfx_set_fog_suppressed`,
-  `xrEnumerateEnvironmentBlendModes`: stand-ins missing), so the tag was made
-  twice. The release README now links both before the bump; nothing in the
-  suite links them.
+**Release:** v0.6.0 (versionCode 148, protocol 32), 2026-12-10, tag on
+ff695cdc ([notes](docs/releases/v0.6.0.md)), main fast-forwarded to the batch
+branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
+- **New:** Safari and touch on play.goldeneyevr.com; the launcher inside the
+  game's menus (docs/in-game-launcher.md); Practice, Gun Game, Oddjob Hats,
+  Catch Oddjob, Capture the Flag, Search and Destroy; Your House on the Quest 3
+  (docs/house-mixed-reality.md); Horde buy prompts, PvE radar, watch/play
+  mid-run; Head/Outfit, photo faces, ten saved faces; bot looks,
+  personalities, names, thrown and launched weapons; match music, balanced
+  teams, Host Options, kill feed, late-join notice, the host watching;
+  push-to-talk; couch co-op watches (#399); the Apple Watch companion
+  (docs/apple-watch.md); the unsupported Quest 1 APK (#403); the Diorama board.
+- **Review before release:** two Gemini code reviews since 0.5.34, every
+  finding fixed or ruled out. Among them: net_ice peers as shared_ptr (a browser
+  player leaving could crash the host; ASan test), host migration prefers a
+  native player and a browser host switches the lobby to WebRTC (lobby service
+  `transport` on heartbeats; owner's picks), a resumed lobby never listed
+  in_progress with one player, a migrated host never writes the local house save,
+  the house reach checked on unpack and at the source, co-op guards' mission
+  equips (Doak's decoder) and collected held objects replicated (test_coop_equip,
+  keydrop scenario), photo seats dropped with their face file.
+- **Gates (6a5bb621, the bump's code):** suite 309/314 on Windows with every
+  ROM (test_frame_timing and test_hand_reload fail at 0.5.34 too; test_house_rooms
+  flakes about 1 in 3 there too; test_bot_face_play and test_bot_personality_play
+  failed under the suite's load and passed twice each alone), WSL 20/20, Java
+  (quest, mobile, frame, quest1), the Release web build, the server and visionOS
+  links, the co-op play test and all 15 scenarios (guardaim failed once with one
+  guard in view, passed twice after), Quest 3 smoke test of the release APK
+  (Dam, 120/120 fps, no errors). 10 downloads from ff695cdc, digests checked;
+  symbols on the reports repo.
+- **TestFlight:** visionOS 33 and tvOS 20 from the tag; iOS 158 from cd25e52a
+  (same game code; the iOS archive needed the signing fix below).
+- **Deployed:** lobby service (goldeneyevr.com a382f19, the spectators/scenario/
+  transport fields), the site's Quest 1 button, the play page from the tag.
+- **Closed as MrSco:** #399, #400, #403, #408, #410, reports #58 (#401, #396,
+  #397 earlier). #404 stays open for the watch detonator glowing with dynamic lights.
+- **Release trap:** the iOS archive gave the app's App Store profile to the Apple
+  Watch app and widgets too, and that profile predated HealthKit. Three App Store
+  profiles now ("GoldenEye VR iOS App Store", "... Watch App Store", "... Watch
+  Widgets App Store", made with the team ASC key); project.yml gives each target its
+  own (tools/build_ios.sh); the private mac_release.sh passes them.
 
-**Next numbers:** versionCode 148, TestFlight iOS 158 / visionOS 33 / tvOS 20.
+**Next numbers:** versionCode 149, TestFlight iOS 159 / visionOS 34 / tvOS 21.
 
-**Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
-arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
-watch on the mirrored arm); spectator sound (unit-tested only); Curve to 180
-degrees. Not played: a browser and a headset player in one long deathmatch,
-the room Diorama on a Quest 2, gesture throws by a real arm.
+**Needs the headset (not checked before release):** the room depth test for
+opaque walls and guards in Your House (afecb943) and the depth-occlusion portal
+mark (072c29ac); the scope's furniture over passthrough; the host's house
+Diorama; window spawns with no glass effect; the owner's real Meta-button
+recenter in Your House; an online house round with the PC joiner on this build.
 
-**Open after 0.5.34:**
-- Solo and spectator still pick figures with different pointer code.
-- High refresh: a browser/device run of the staged ring, retiring #274's
-  camera-only names, a per-prop teleport epoch.
-- The split-view watch's page text is slightly wider than the dial.
-- Unmerged: the mod-system branches (excluded from 0.5.34 by the owner).
-- From before: the mod system (#292), host rule against teleporting, bolts
-  that move on the meshes, the iCloud dev profiles remade (INVALID since
-  Push), Bean throat gaps, the round-at-a-time Bean reloads, phase 2 of split
-  screen (local guests online), true drop-in mid-match.
+**Open after 0.6.0:**
+- The owner's own house scans fail two tests at 0.5.34's batch base too:
+  owner-2026-12-03 (house_pads_native: pads walkable between, not linked, floor
+  -3.34) and owner-2026-12-08 (house_stan_native.c:1078 found == tried). Newer
+  scans pass. Scans stay in goldeneye-vr-tools/house (private).
+- test_house_rooms flakes (a guard slow to reach the kitchen); test_frame_timing
+  and test_hand_reload need their fixture names.
+- Perf question for the owner: the MR clip discards are in every multiview
+  program since 0.5.34, which may cost LRZ on the Quest; measure before changing.
+- Owner questions from the 12-10 round: a far short prompt in Horde, split
+  screen's shared top line for a watching seat, the green label with the board
+  hidden, a bot's Look grid, BOTS' All rows.
+- From before: solo and spectator pick figures with different pointer code; high
+  refresh's staged ring on a browser/device; the split-view watch text slightly
+  wider than the dial; the mod system (#292, unmerged branches); bolts on the
+  meshes; the iCloud dev profiles (INVALID since Push); Bean throat gaps; the
+  round-at-a-time Bean reloads; local guests online; true drop-in mid-match;
+  #405 (Bond's mission outfits as skins, matching hands).
 
 ## Platforms (docs/pc-platforms.md, docs/mobile-platforms.md)
 
-- **Quest** (main target): `quest` flavor, com.gevr.port.
+- **Quest** (main target): `quest` flavor, com.gevr.port; Quest 1 unsupported
+  (`quest1` flavor, its own -quest1.apk download).
 - **Windows:** GoldenEyeVR.exe (flat) and GoldenEyeVR-VR.exe (OpenXR: Link,
   Virtual Desktop/VDXR, SteamVR), user-tested over Virtual Desktop.
-- **Browser:** play.goldeneyevr.com (Chrome, Edge, Firefox; no Safari yet).
-- **Apple:** iPhone/iPad and Apple TV (IPA downloads, TestFlight with iCloud),
-  Vision Pro native (TestFlight only, personal team).
+- **Browser:** play.goldeneyevr.com (Chrome, Edge, Firefox, Safari incl. iPhone
+  and iPad, touch controls); no Apple Watch.
+- **Apple:** iPhone/iPad (+ Apple Watch companion) and Apple TV (IPA downloads,
+  TestFlight with iCloud), Vision Pro native (TestFlight only, personal team).
 - **Experimental, untested on real hardware:** Linux (flat checked in WSLg),
   Android phone (`mobile` flavor), Steam Frame (`frame` flavor).
 - **Dedicated servers:** Linux x86-64 and ARM64 tarballs, one-line setup
@@ -82,19 +92,21 @@ the room Diorama on a Quest 2, gesture throws by a real arm.
 ## Help wanted
 
 - Two headsets: voice in a real round, force pull online, co-op guards'
-  grenades and rockets, Horde co-op (revives, late join, host loss).
+  grenades and rockets, Horde co-op (revives, late join, host loss), CTF and
+  Search and Destroy with real players.
 - Real hardware: an Android phone, a Steam Frame, Linux with a headset, an
-  iPad, Quest Link, SteamVR with other headsets, a Quest 2 room Diorama.
+  iPad, Quest Link, SteamVR with other headsets, a Quest 2 room Diorama, a Quest 1.
 - Couch play with real pads; trigger feedback on Xbox and DualSense pads.
 
 ## Known issues
 
+- Your House needs a Quest 3 room scan; odd houses may still confuse the guards.
 - Force pull online: pool guns and grenades are each headset's copy.
 - The Worker answers any failed Discord call with 401 (an outage unlinks).
 - gevr_player.json sits in external app storage on Android.
 - SteamVR through Virtual Desktop: the left Menu tap also opens SteamVR's
   dashboard; no curved screen there.
-- iOS: no Steam Audio, no LAN discovery, "Restart to launcher" closes the app.
+- iOS: no Steam Audio, no LAN discovery, the panel's "Close the game" closes the app.
 - Older: #216, #164, #161-#163, #95, bots on a client, #88 at 5+ headsets,
   Runway autoguns after a timed mine, #30 water lines, #85 Egypt door.
 
@@ -117,8 +129,11 @@ MULTIPLAYER.md describe it all.
   Web: `tools/build_web.ps1 -BuildDir build\web-release -BuildType Release`.
 - Tests: `python tools/gevr_run_tests.py` before merging anything into a
   batch, and build the web game (the tests never link it). Java: gradlew
-  testReleaseUnitTest. Server gate: tools/gevr_server_test.sh ROM BIN in WSL.
-  Never build or run the suite while the user plays.
+  testQuestReleaseUnitTest testMobileReleaseUnitTest testFrameReleaseUnitTest
+  testQuest1ReleaseUnitTest. Server gate: tools/gevr_server_test.sh ROM BIN in WSL.
+  The runner builds into goldeneye-vr-builds/<hash>; a GEVR_PC_BUILD override
+  must point at a build of the same commit. Never build or run the suite while
+  the user plays.
 - Release: the private release scripts (goldeneye-vr-tools/release, README
   order); every download from the tagged bump commit with a clean build id;
   notes list each file's SHA-256 (the server setup reads them); symbols to the
@@ -129,6 +144,6 @@ MULTIPLAYER.md describe it all.
 - Mixed line endings (* -text): keep each file's endings (msys `sed -i`
   strips CRs); compare `git diff --stat` with `--ignore-cr-at-eol`.
 - Code: src/ game; port/src platform/input/audio/net; port/vr OpenXR,
-  launcher, MR; port/pc PC services; port/flat flat window and touch;
-  port/web browser; port/ios, port/visionos; port/server headless stand-ins;
-  port/fast3d renderer; android/ Java; tools/ scripts.
+  menus, MR; port/pc PC services; port/flat flat window and touch;
+  port/web browser; port/ios, port/watchos, port/visionos; port/server headless
+  stand-ins; port/fast3d renderer; android/ Java; tools/ scripts.

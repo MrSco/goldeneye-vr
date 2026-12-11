@@ -41,14 +41,14 @@ static int rdSubmit(RdTriangles *t,int room,int group)
     free(t->v); free(t->ix); return ok;
 }
 
-void rdWorldReset(void) { rdMoversReset(); memset(s_rooms,0,sizeof(s_rooms)); s_walled=s_flooronly=s_tris=0; }
+void rdWorldReset(void) { rdMoversReset(); rdHouseReset(); memset(s_rooms,0,sizeof(s_rooms)); s_walled=s_flooronly=s_tris=0; }
 
 /* For the capture log: how much of the stage has walls so far, and whether
  * this room does (1 walls, 2 floor-only, 0 not loaded yet) */
 void rdWorldStats(int room, int *walled, int *flooronly, int *tris, int *state)
 {
     *walled=s_walled; *flooronly=s_flooronly; *tris=s_tris;
-    *state=room>0 && room<MAXROOMCOUNT ? s_rooms[room] : -1;
+    *state=room>0 && room<MAXROOMCOUNT ? (rdHouseRoomWalled(room) ? 1 : s_rooms[room]) : -1;
 }
 
 void rdWorldInit(void)
@@ -170,6 +170,7 @@ static int rdRoomMesh(int room)
 void rdWorldUpdate(void)
 {
     int converted=0;
+    rdHouseUpdate();
     for(int room=1;room<g_MaxNumRooms && room<MAXROOMCOUNT && converted<RD_ROOMSPERTICK;room++)
         if(!s_rooms[room] && g_BgRoomInfo[room].model_bin_loaded) {
             converted++;

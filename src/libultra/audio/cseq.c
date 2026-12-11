@@ -155,6 +155,14 @@ char __alCSeqNextDelta(ALCSeq *seq, s32 *pDeltaTicks)
     return TRUE;
 }
 
+#ifdef GEVR
+/* told of each loop start marker (0), each jump back of a forever loop (1),
+ * each counted loop's end (2) and each track's end (3), as they are played:
+ * the event's tick is seq->lastTicks + seq->evtDeltaTicks[track] (the watch
+ * music finds its loop with it: gevr_watchmusic.c); NULL: nobody asks */
+void (*gevrCSeqLoopHook)(ALCSeq *seq, u32 track, int jump) = NULL;
+#endif
+
 /* only call alCSeqGetTrackEvent with a valid track !! */
 static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event) 
 {
@@ -184,6 +192,10 @@ static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event)
             
             flagMask = 0x01 << track;
             seq->validTracks = seq->validTracks ^ flagMask;
+#ifdef GEVR
+            if (gevrCSeqLoopHook)
+                gevrCSeqLoopHook(seq, track, 3);
+#endif
             
             if(seq->validTracks) /* there is music left don't end */
                 event->type = AL_TRACK_END;
@@ -196,12 +208,20 @@ static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event)
             status = __getTrackByte(seq,track);
             seq->lastStatus[track] = 0;
             event->type = AL_CSP_LOOPSTART;
+#ifdef GEVR
+            if (gevrCSeqLoopHook)
+                gevrCSeqLoopHook(seq, track, 0);
+#endif
         }
         else if (type == AL_CMIDI_LOOPEND_CODE)
         {
             tmpPtr = seq->curLoc[track];
             loopCt = *tmpPtr++;
             curLpCt = *tmpPtr;
+#ifdef GEVR
+            if (curLpCt != 0xFF && gevrCSeqLoopHook)
+                gevrCSeqLoopHook(seq, track, 2);   /* a counted loop's end */
+#endif
             if(curLpCt == 0) /* done looping */
             {
                 *tmpPtr = loopCt; /* reset current loop count */
@@ -211,6 +231,10 @@ static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event)
             {
                 if(curLpCt != 0xFF) /* not a loop forever */
                     *tmpPtr = curLpCt - 1;   /* decrement current loop count */
+#ifdef GEVR
+                else if (gevrCSeqLoopHook) /* the watch music's loop (gevr_watchmusic.c) */
+                    gevrCSeqLoopHook(seq, track, 1);
+#endif
                 tmpPtr++;                    /* get offset from end of event */
                 offset = (*tmpPtr++) << 24;
                 offset += (*tmpPtr++) << 16;

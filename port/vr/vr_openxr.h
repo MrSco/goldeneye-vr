@@ -142,6 +142,21 @@ extern void gfx_vr_hud_capture_end_P(void);
 // turns into front-face culling (the arm showed only its inside faces).
 #define VR_CULL_MIRROR_BEGIN 0x56580000
 #define VR_CULL_MIRROR_END   0x56580001
+// GoldenEye (#399): the watch in one view of a split screen. Its pages' screen
+// rectangles (text, bars) and scissors are laid out for the whole 320x240
+// screen; between these, fast3d scales them into the view set last, about its
+// centre (bondview2.c bondviewRenderWatch).
+#define VR_SCREEN_BOX_BEGIN 0x566A0000
+#define VR_SCREEN_BOX_END   0x566A0001
+// GoldenEye: a house round's breach slices (gevr_house_slice.c), each kept to its own
+// hole with the stencil's portal bit (gfx_opengl.cpp gevr_portal_*). MARK: the hole's quad
+// sets the bit where it passes the depth test, drawing no colour or depth; TEST: what
+// follows draws only where the bit is set; CLEAR: the quad again, untested, unsets it;
+// OFF: back to plain draws. Each draw keeps its mode for the redraws and the scope.
+#define VR_HOUSE_PORTAL_OFF   0x566B0000
+#define VR_HOUSE_PORTAL_MARK  0x566B0001
+#define VR_HOUSE_PORTAL_TEST  0x566B0002
+#define VR_HOUSE_PORTAL_CLEAR 0x566B0003
 // GoldenEye: between these, fast3d draws both faces (the stereo first-person
 // hands, guns and watch arm, as Perfect Dark VR draws its gun models).
 #define VR_CULL_OFF_BEGIN 0x565B0000
@@ -155,6 +170,10 @@ extern void gfx_vr_hud_capture_end_P(void);
 #define VR_SCOPE_ONLY_BEGIN   0x565E0000
 #define VR_SCOPE_ONLY_END     0x565E0001
 #define VR_SCOPE_ONLY_BEGIN_L 0x565E0002
+// ... and the eyes' draws between these are not kept for the scopes: a house round's
+// see-through walls, the scopes having the house drawn plain (gevr_house_setup.c)
+#define VR_SCOPE_SKIP_BEGIN   0x565E0003
+#define VR_SCOPE_SKIP_END     0x565E0004
 // GoldenEye (issue #72): a room's own display list (bg.c bgRenderRoomPrimary /
 // Secondary). Its decals take plain polygon offset, not the stencil band:
 // the band left door-shaped holes in a decal wall where the room behind

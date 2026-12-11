@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>GoldenEye VR · Play in your browser</title>
     <meta name="description" content="GoldenEye VR in your browser: play online with Quest, PC, mobile and Apple players. No install. Bring your own ROM; it stays on your device.">
     <link rel="canonical" href="https://play.goldeneyevr.com/">
@@ -28,6 +28,8 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="GoldenEye VR">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -41,9 +43,6 @@
             <span class="badge">WEBGL2</span>
         </div>
         <div class="controls">
-            <select id="pad-select" title="Controller">
-                <option value="auto">Gamepad: Auto</option>
-            </select>
             <button id="btn-rom-bar" title="Choose or replace local ge.z64 ROM">ROM</button>
             <button id="btn-fullscreen" title="Toggle Fullscreen (Alt+Enter)">Fullscreen</button>
             <button id="btn-log" title="Toggle Engine Log">Log</button>
@@ -54,11 +53,13 @@
         <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
 
         <section id="overlay">
+            <!-- the ROM and PLAY: the rest (online play, a code, the open games, Options)
+                 is the game's own, as on every other platform (docs/in-game-launcher.md) -->
             <div class="card">
-                <h1>GoldenEye VR — Browser Play</h1>
+                <h1>GoldenEye VR</h1>
                 <p class="subtitle">
-                    Zero-install WebGL2 port with cross-play across Quest VR, PC, Mobile, Apple, and Web.
-                    Your GoldenEye 007 (USA / NGEE) ROM stays 100% local in browser IndexedDB and is never uploaded.
+                    Play in your browser, with Quest, PC, phone and Apple players.
+                    Your ROM stays on this device; it is never uploaded.
                 </p>
 
                 <div id="iso-warning" class="warn-banner">
@@ -69,36 +70,58 @@
 
                 <div id="rom-drop" class="rom-drop">
                     <div id="rom-status" class="rom-status">Checking IndexedDB for saved ROM...</div>
-                    <button id="btn-pick-rom" type="button">Choose ge.z64 (.z64 / .v64 / .n64)</button>
+                    <button id="btn-pick-rom" type="button">Choose your ROM (.z64 / .v64 / .n64 / .zip)</button>
                     <input id="rom-file-input" type="file" accept=".z64,.v64,.n64,.rom,.zip" style="display:none">
+                    <div><a href="#" id="rom-forget" hidden>Forget my ROM</a></div>
                 </div>
 
                 <div class="action-row">
-                    <button id="btn-play" class="primary" disabled>Play (Launcher)</button>
-                    <button id="btn-quickplay" disabled title="Join the most active match or auto-host with warmup bots">Quick Play</button>
-                    <input id="invite-code" type="text" maxlength="8" placeholder="6-DIGIT CODE">
-                    <button id="btn-join-code" disabled>Join Code</button>
-                    <button id="btn-watch-code" disabled title="Watch the game with this code without playing">Spectate</button>
+                    <button id="btn-play" class="primary" disabled>PLAY</button>
                 </div>
 
-                <div class="lobbies-box">
-                    <div class="lobbies-head">
-                        <h2>Public Lobbies (lobbies.goldeneyevr.com)</h2>
-                        <button id="btn-refresh-lobbies" type="button">Refresh</button>
-                    </div>
-                    <div id="lobby-list" class="lobby-list">
-                        <div class="lobby-meta">Loading public lobbies...</div>
-                    </div>
-                </div>
+                <!-- which controller the game takes; in the game the picker sits beside Fullscreen -->
+                <div id="pad-line"><span id="pad-text">Controller: press any button</span>
+                    <select id="pad-select" title="Controller" aria-label="Controller" hidden></select></div>
+                <div id="pad-help">Not showing? Restart your browser (<code>chrome://restart</code>).</div>
+                <!-- phones: the Home Screen steps (iPhone, iPad) or the install prompt (Android) -->
+                <div class="action-row"><button id="btn-home" type="button">Full screen (no browser bar)</button></div>
             </div>
         </section>
 
-        <pre id="log-panel"></pre>
+        <!-- the log: the top bar's Log, ?log, or by itself when the game stops or draws
+             nothing 25 s after PLAY (a phone has no console) -->
+        <div id="log-panel">
+            <div class="log-bar"><button id="log-copy" type="button">Copy log</button><button id="log-hide" type="button">Hide</button></div>
+            <pre id="log-text"></pre>
+        </div>
+        <!-- a controller seen, taken or passed over (5 s) -->
+        <div id="pad-note"></div>
+        <!-- the game stopped (Emscripten's abort, a WebAssembly trap): say so, and RELOAD -->
+        <div id="stop-card">
+            <div class="card">
+                <h1>GoldenEye VR</h1>
+                <p class="subtitle" id="stop-msg">GoldenEye VR stopped.</p>
+                <div class="action-row"><button id="btn-reload" class="primary" type="button">RELOAD</button></div>
+            </div>
+        </div>
     </main>
+    <!-- iPhone and iPad: Safari has no full screen for a page; the Home Screen's does -->
+    <div id="how-full">
+        <div class="card">
+            <h1>Full screen</h1>
+            <p class="subtitle">Safari can't hide its bar for a web page, but GoldenEye VR on your Home Screen opens full screen:</p>
+            <ol>
+                <li>Tap <b>Share</b> <svg class="ico" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 1v11M4.5 4.5 8 1l3.5 3.5M5 7H2v10h12V7h-3"/></svg> in Safari's bar (on newer iPhones it's in the <b>&bull;&bull;&bull;</b> menu).</li>
+                <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+                <li>Open <b>GoldenEye VR</b> from your Home Screen. Add your ROM once more there: it keeps its own storage.</li>
+            </ol>
+            <div class="action-row"><button id="how-close" class="primary" type="button">OK</button></div>
+        </div>
+    </div>
 </div>
 
 <script src="rtc-transport.js"></script>
-<script src="gevr.js"></script>
+<!-- app.js loads gevr.js or gevr-compat.js (Safari), whichever this browser runs -->
 <script src="app.js"></script>
 </body>
 </html>

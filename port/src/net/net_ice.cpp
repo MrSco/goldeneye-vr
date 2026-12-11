@@ -38,7 +38,8 @@ struct Peer {
     juice_agent_t *agent = nullptr;
 #ifdef GEVR_WEBRTC
     bool isWebRtc = false;
-    std::shared_ptr<rtc::PeerConnection> pc;
+    bool closed = false;                      /* closePeer took pc and dc; under g_mutex */
+    std::shared_ptr<rtc::PeerConnection> pc;  /* pc and dc: read and written under g_mutex */
     std::shared_ptr<rtc::DataChannel> dc;
     std::string localSdp;
 #endif
@@ -87,7 +88,8 @@ long long msSince(std::chrono::steady_clock::time_point t) {
 }
 
 std::mutex g_mutex;
-std::array<std::unique_ptr<Peer>, kMaxInternetPeers> g_peers;
+/* shared: a libdatachannel callback holds a weak_ptr and keeps its peer alive while it runs */
+std::array<std::shared_ptr<Peer>, kMaxInternetPeers> g_peers;
 std::deque<Incoming> g_incoming;
 bool g_hosting = false;
 uint16_t g_portFirst = 0, g_portLast = 0;   // netIceSetPortRange; 0, 0: any
@@ -127,6 +129,11 @@ void onReceive(juice_agent_t *, const char *data, size_t size, void *user) {
 
 int virtualSend(const ENetAddress *address, const ENetBuffer *buffers, size_t count, void *) {
     Peer *target = nullptr;
+#ifdef GEVR_WEBRTC
+    /* onDataChannel sets peer->dc on a libdatachannel thread: copy it under g_mutex, send outside it */
+    std::shared_ptr<rtc::DataChannel> dc;
+    std::unique_lock<std::mutex> lock(g_mutex);
+#endif
     for (auto &peer : g_peers) {
         bool ready = peer && (peer->agent != nullptr
 #ifdef GEVR_WEBRTC
@@ -136,9 +143,15 @@ int virtualSend(const ENetAddress *address, const ENetBuffer *buffers, size_t co
         if (ready && peer->virtualAddress.port == address->port &&
             std::memcmp(&peer->virtualAddress.ipv6, &address->ipv6, sizeof(address->ipv6)) == 0) {
             target = peer.get();
+#ifdef GEVR_WEBRTC
+            dc = peer->dc;
+#endif
             break;
         }
     }
+#ifdef GEVR_WEBRTC
+    lock.unlock();
+#endif
     if (!target) return -2;
     std::vector<char> packet;
     for (size_t i = 0; i < count; ++i) {
@@ -149,8 +162,8 @@ int virtualSend(const ENetAddress *address, const ENetBuffer *buffers, size_t co
 #ifdef GEVR_WEBRTC
     if (target->isWebRtc) {
         try {
-            if (!target->dc || !target->dc->isOpen()) return -1;
-            target->dc->send(reinterpret_cast<const std::byte *>(packet.data()), packet.size());
+            if (!dc || !dc->isOpen()) return -1;
+            dc->send(reinterpret_cast<const std::byte *>(packet.data()), packet.size());
             return static_cast<int>(packet.size());
         } catch (...) {
             return -1;
@@ -211,31 +224,45 @@ bool isWebRtcSdp(const char *sdp) {
     return sdp && std::strstr(sdp, "a=fingerprint:") != nullptr;
 }
 
-void attachWebRtcChannel(Peer *peer, std::shared_ptr<rtc::DataChannel> dc) {
-    dc->onOpen([peer]() {
+/*
+ * libdatachannel calls back on its own threads, and can still run one after closePeer:
+ * the Closed state callback is moved out and run unlocked on whichever thread closes
+ * the connection (a browser leaving). So callbacks hold a weak_ptr, never the Peer.
+ */
+void attachWebRtcChannel(const std::weak_ptr<Peer> &weak, std::shared_ptr<rtc::DataChannel> dc) {
+    dc->onOpen([weak]() {
+        auto peer = weak.lock();
+        if (!peer) return;
         std::lock_guard<std::mutex> lock(g_mutex);
         peer->connected = true;
     });
-    dc->onClosed([peer]() {
+    dc->onClosed([weak]() {
+        auto peer = weak.lock();
+        if (!peer) return;
         std::lock_guard<std::mutex> lock(g_mutex);
         peer->connected = false;
         peer->failed = true;
     });
-    dc->onMessage([peer](rtc::message_variant msg) {
+    dc->onMessage([weak](rtc::message_variant msg) {
         if (auto *bin = std::get_if<rtc::binary>(&msg)) {
             if (bin->empty() || bin->size() > ENET_PROTOCOL_MAXIMUM_MTU) return;
+            auto peer = weak.lock();
+            if (!peer) return;
             std::lock_guard<std::mutex> lock(g_mutex);
             if (g_incoming.size() >= kMaxQueuedPackets) g_incoming.pop_front();
             const char *p = reinterpret_cast<const char *>(bin->data());
             g_incoming.push_back({peer->virtualAddress, std::vector<char>(p, p + bin->size())});
         }
     });
+    auto peer = weak.lock();
+    if (!peer) return;
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (peer->closed) return;
     peer->dc = std::move(dc);
     if (peer->dc && peer->dc->isOpen()) peer->connected = true;
 }
 
-bool createWebRtcPeer(Peer *peer, const char *offer) {
+bool createWebRtcPeer(const std::shared_ptr<Peer> &peer, const char *offer) {
     peer->isWebRtc = true;
     rtc::Configuration cfg;
     cfg.iceServers.emplace_back("stun:stun.cloudflare.com:3478");
@@ -249,21 +276,37 @@ bool createWebRtcPeer(Peer *peer, const char *offer) {
         cfg.portRangeBegin = g_portFirst;
         cfg.portRangeEnd = g_portLast;
     }
+    const std::weak_ptr<Peer> weak = peer;
     try {
-        peer->pc = std::make_shared<rtc::PeerConnection>(cfg);
-        peer->pc->onStateChange([peer](rtc::PeerConnection::State st) {
+        auto pc = std::make_shared<rtc::PeerConnection>(cfg);
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            peer->pc = pc;
+        }
+        pc->onStateChange([weak](rtc::PeerConnection::State st) {
+            auto peer = weak.lock();
+            if (!peer) return;
             std::lock_guard<std::mutex> lock(g_mutex);
             if (st == rtc::PeerConnection::State::Failed || st == rtc::PeerConnection::State::Closed)
                 peer->failed = true;
         });
-        peer->pc->onLocalCandidate([peer](rtc::Candidate candidate) {
+        pc->onLocalCandidate([weak](rtc::Candidate candidate) {
+            auto peer = weak.lock();
+            if (!peer) return;
             const std::string line = std::string(candidate);
             std::lock_guard<std::mutex> lock(g_mutex);
-            noteCandidate(peer, line.c_str());
+            noteCandidate(peer.get(), line.c_str());
         });
-        peer->pc->onGatheringStateChange([peer](rtc::PeerConnection::GatheringState st) {
+        pc->onGatheringStateChange([weak](rtc::PeerConnection::GatheringState st) {
             if (st == rtc::PeerConnection::GatheringState::Complete) {
-                auto desc = peer->pc ? peer->pc->localDescription() : std::nullopt;
+                auto peer = weak.lock();
+                if (!peer) return;
+                std::shared_ptr<rtc::PeerConnection> pc;
+                {
+                    std::lock_guard<std::mutex> lock(g_mutex);
+                    pc = peer->pc;
+                }
+                auto desc = pc ? pc->localDescription() : std::nullopt;
                 if (desc) {
                     std::lock_guard<std::mutex> lock(g_mutex);
                     if (!peer->descriptionTaken) peer->localSdp = std::string(*desc);
@@ -273,26 +316,30 @@ bool createWebRtcPeer(Peer *peer, const char *offer) {
             }
         });
         if (offer) {
-            peer->pc->onDataChannel([peer](std::shared_ptr<rtc::DataChannel> dc) {
-                attachWebRtcChannel(peer, std::move(dc));
+            pc->onDataChannel([weak](std::shared_ptr<rtc::DataChannel> dc) {
+                attachWebRtcChannel(weak, std::move(dc));
             });
-            peer->pc->setRemoteDescription(rtc::Description(offer, rtc::Description::Type::Offer));
+            pc->setRemoteDescription(rtc::Description(offer, rtc::Description::Type::Offer));
         } else {
             rtc::DataChannelInit init;
             init.reliability.unordered = true;
             init.reliability.maxRetransmits = 0;
-            auto dc = peer->pc->createDataChannel("gevr-enet", init);
-            attachWebRtcChannel(peer, std::move(dc));
+            auto dc = pc->createDataChannel("gevr-enet", init);
+            attachWebRtcChannel(weak, std::move(dc));
         }
         return true;
     } catch (...) {
-        peer->dc.reset();
-        peer->pc.reset();
-        return false;
+        return false;   /* the caller's closePeer unhooks and closes what was made */
     }
 }
 #endif
 
+/*
+ * libjuice: juice_destroy joins the agent's threads, so no callback runs after it and
+ * the raw Peer pointer they get stays good. libdatachannel: unhook, then close. Each
+ * resetCallbacks waits out a callback in flight, and close() can run a callback on this
+ * thread, so neither is called with g_mutex held (every callback takes it).
+ */
 void closePeer(Peer *peer) {
     if (!peer) return;
     if (peer->agent) {
@@ -300,8 +347,16 @@ void closePeer(Peer *peer) {
         peer->agent = nullptr;
     }
 #ifdef GEVR_WEBRTC
-    if (peer->dc) { peer->dc->close(); peer->dc.reset(); }
-    if (peer->pc) { peer->pc->close(); peer->pc.reset(); }
+    std::shared_ptr<rtc::DataChannel> dc;
+    std::shared_ptr<rtc::PeerConnection> pc;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        peer->closed = true;
+        dc = std::move(peer->dc);
+        pc = std::move(peer->pc);
+    }
+    if (dc) { dc->resetCallbacks(); dc->close(); }
+    if (pc) { pc->resetCallbacks(); pc->close(); }
 #endif
 }
 
@@ -326,7 +381,7 @@ extern "C" bool netIceStartClient(const char *id, const char *turnUser, const ch
     if (!id || !turnUser || !turnPassword) return false;
     destroyPeers();
     g_hosting = false;
-    auto peer = std::make_unique<Peer>();
+    auto peer = std::make_shared<Peer>();
     peer->id = id;
     peer->turnUser = turnUser;
     peer->turnPassword = turnPassword;
@@ -346,13 +401,13 @@ extern "C" bool netIceStartWebRtcClient(const char *id, const char *turnUser, co
     if (!id || !turnUser || !turnPassword) return false;
     destroyPeers();
     g_hosting = false;
-    auto peer = std::make_unique<Peer>();
+    auto peer = std::make_shared<Peer>();
     peer->id = id;
     peer->turnUser = turnUser;
     peer->turnPassword = turnPassword;
     enet_address_set_ip(&peer->virtualAddress, "127.100.0.1");
     peer->virtualAddress.port = kGamePort;
-    if (!createWebRtcPeer(peer.get(), nullptr)) {
+    if (!createWebRtcPeer(peer, nullptr)) {
         closePeer(peer.get());
         return false;
     }
@@ -368,7 +423,7 @@ extern "C" bool netIceAddHostPeer(const char *id, const char *offer, const char 
     if (!g_hosting || !id || !offer || !turnUser || !turnPassword || findPeer(id)) return false;
     for (int i = 0; i < kMaxInternetPeers; ++i) {
         if (g_peers[i]) continue;
-        auto peer = std::make_unique<Peer>();
+        auto peer = std::make_shared<Peer>();
         peer->id = id;
         peer->turnUser = turnUser;
         peer->turnPassword = turnPassword;
@@ -379,7 +434,7 @@ extern "C" bool netIceAddHostPeer(const char *id, const char *offer, const char 
         bool ok = false;
 #ifdef GEVR_WEBRTC
         if (isWebRtcSdp(offer)) {
-            ok = createWebRtcPeer(peer.get(), offer);
+            ok = createWebRtcPeer(peer, offer);
         } else {
             ok = createPeer(peer.get(), offer);
         }
@@ -401,9 +456,14 @@ extern "C" bool netIceApplyAnswer(const char *id, const char *answer) {
     if (!peer || !answer) return false;
 #ifdef GEVR_WEBRTC
     if (peer->isWebRtc) {
+        std::shared_ptr<rtc::PeerConnection> pc;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            pc = peer->pc;
+        }
         try {
-            if (!peer->pc) return false;
-            peer->pc->setRemoteDescription(rtc::Description(answer, rtc::Description::Type::Answer));
+            if (!pc) return false;
+            pc->setRemoteDescription(rtc::Description(answer, rtc::Description::Type::Answer));
             return true;
         } catch (...) {
             return false;

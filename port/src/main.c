@@ -101,8 +101,27 @@ extern void bossEntry(void);
 
 #ifdef GEVR_WEB
 #include <emscripten.h>
+#include <pthread.h>
 #include <sys/stat.h>
+
+/* The cross-platform sync's launch (port/pc/gevr_sync.cpp) on a thread of its own:
+ * the browser's HTTP blocks only off the page's thread (port/web/web_http.cpp). The
+ * game waits for it before reading the files it brings, as every other platform's
+ * launch does, but not on the page's thread: main starts the frame loop at once and
+ * the loop runs the rest of the start once the sync is done (gevrWebMainLoopTick), so
+ * a slow or unreachable Drive never freezes the page. Its file calls come back to the
+ * page's thread, which the browser's event loop serves meanwhile. */
+static pthread_t s_webSync;
+static int s_webSyncState;   /* 0 none, 1 running, 2 done (the thread's last word) */
+static void *gevrSyncLaunchThread(void *arg)
+{
+    (void)arg;
+    gevrSyncLaunch();
+    __atomic_store_n(&s_webSyncState, 2, __ATOMIC_RELEASE);
+    return NULL;
+}
 #endif
+static int gevrInitSystems(void);
 
 #ifdef ANDROID
 #include <jni.h>
@@ -418,6 +437,15 @@ int main(int argc, const char **argv)
     /* Everything lives beside the exe, as in Time Crisis II VR's PC build: the
      * ROM, goldeneye-vr.ini, saves and logs. A shortcut or a double click may
      * start it anywhere. */
+#if defined(GEVR_IOS) && !defined(GEVR_TVOS) && !defined(GEVR_VISIONOS)
+    {
+        /* HealthKit may launch the app in the background for the Apple Watch's
+         * workout (port/ios/ios_watch.mm, the relay): no game, no GL context,
+         * until someone opens it */
+        extern void gevrIosWatchWaitForeground(void);
+        gevrIosWatchWaitForeground();
+    }
+#endif
 #ifdef GEVR_IOS
     /* iOS: the app's Documents folder, which the Files app shows (On My
      * iPhone > GoldenEye VR): the ROM goes there, and the ini, saves and logs
@@ -481,6 +509,12 @@ int main(int argc, const char **argv)
          * (virtual) pad to a window without it */
         SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        /* and makes no sound (owner, 2026-12-04: several tests at once blasted
+         * the desktop): SDL's dummy driver plays the mix at the real rate into
+         * nothing, so the game's timing and music logic run as with speakers.
+         * SDL_AUDIODRIVER set outside (disk, to record the mix) still wins.
+         * audio.c logs the driver ("audio: dummy at ..."; test_tests_silent.py). */
+        SDL_setenv("SDL_AUDIODRIVER", "dummy", 0);
     }
 #endif
 #if defined(GEVR_PCVR) && !defined(GEVR_VISIONOS)   /* Vision Pro's runtime is in the app */
@@ -534,50 +568,24 @@ int main(int argc, const char **argv)
     gevrCloudLaunch();
     /* then the cross-platform sync, once a store is linked (port/pc/gevr_sync.cpp):
      * after iCloud, so what iCloud brought goes on to the other devices */
-    gevrSyncLaunch();
-    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "configInit starting");
-    configInit();
-    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "SDL2 init starting");
-#ifdef GEVR_VISIONOS
-    /* no SDL video on Vision Pro (CMakeLists.txt): the headset's pictures are
-     * the OpenXR runtime's (port/visionos), the pads SDL's events read */
-    if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
-#else
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
-#endif
-        __android_log_print(ANDROID_LOG_ERROR, "GoldenEye", "SDL_Init failed: %s", SDL_GetError());
-        return -1;
-    }
-
-#ifndef GEVR_PC   // the PC window picks its own desktop context (port/pc/pc_window.cpp)
-    // Set OpenGL ES attributes for Android
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#endif
-
-    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "videoInit starting");
-    videoInit();
-    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "inputInit starting");
-    inputInit();
-    /*
-     * Before the launcher: multiplayer lobby voice (port/src/net/net_voice.c)
-     * plays through the game's output device while players wait to start.
-     */
-    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "audioInit starting");
-    audioInit();
 #ifdef GEVR_WEB
     {
-        extern void gevrLauncherWebInit(void);
         extern void gevrWebStartMainLoop(void);
-        gevrLauncherWebInit();
-        gevrWebStartMainLoop();
+        s_webSyncState = 1;
+        if (pthread_create(&s_webSync, NULL, gevrSyncLaunchThread, NULL) != 0) {
+            sysLogPrintf(LOG_WARNING, "sync: no thread for the launch, nothing synced");
+            s_webSyncState = 0;
+        }
+        gevrWebStartMainLoop();   /* the rest of the start (gevrInitSystems) once the sync is done */
         return 0;
     }
+#else
+    gevrSyncLaunch();
 #endif
+    if (gevrInitSystems() != 0) return -1;
 #if defined(ANDROID) || defined(GEVR_HEADLESS) || defined(GEVR_PC)
     /*
-     * The in-VR launcher (port/vr/vr_launcher.cpp): ROM, stereo or screen,
+     * The in-VR launcher (port/vr/vr_menus.cpp): ROM, stereo or screen,
      * turning and comfort, then Start - before the ROM is loaded, so a ROM
      * picked there is the one the game reads. Like VirtualBoyGo, the options
      * live inside VR; a 2D launcher activity hangs a vr_only app.
@@ -710,8 +718,46 @@ int main(int argc, const char **argv)
     return 0;
 }
 
+/* The start after the sync (main; the browser's frame loop once its sync is done):
+ * the settings, SDL, video, input and sound. -1: SDL could not start. */
+static int gevrInitSystems(void)
+{
+    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "configInit starting");
+    configInit();
+    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "SDL2 init starting");
+#ifdef GEVR_VISIONOS
+    /* no SDL video on Vision Pro (CMakeLists.txt): the headset's pictures are
+     * the OpenXR runtime's (port/visionos), the pads SDL's events read */
+    if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+#else
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
+#endif
+        __android_log_print(ANDROID_LOG_ERROR, "GoldenEye", "SDL_Init failed: %s", SDL_GetError());
+        return -1;
+    }
+
+#ifndef GEVR_PC   // the PC window picks its own desktop context (port/pc/pc_window.cpp)
+    // Set OpenGL ES attributes for Android
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
+
+    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "videoInit starting");
+    videoInit();
+    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "inputInit starting");
+    inputInit();
+    /*
+     * Before the launcher: multiplayer lobby voice (port/src/net/net_voice.c)
+     * plays through the game's output device while players wait to start.
+     */
+    __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "audioInit starting");
+    audioInit();
+    return 0;
+}
+
 #ifdef GEVR_WEB
-static int s_webLoopPhase = 0; /* 0 = launcher, 1 = boot, 2 = game */
+static int s_webLoopPhase = 0; /* -1 = the sync, 0 = launcher, 1 = boot, 2 = game */
 
 static void gevrWebBootGame(void)
 {
@@ -787,7 +833,24 @@ static void gevrWebMainLoopTick(void)
 {
     extern int gevrLauncherWebStep(void);
     extern void bossWebStep(void);
+    extern int gevrWebTestCrashTick(void);
 
+    if (gevrWebTestCrashTick()) return;   /* a test page's stand-in crash (web_host.c) */
+    if (s_webLoopPhase < 0) {
+        extern void gevrLauncherWebInit(void);
+        /* the files the sync brings are in place before anything reads them */
+        const int sync = __atomic_load_n(&s_webSyncState, __ATOMIC_ACQUIRE);
+        if (sync == 1) return;   /* still syncing: the page draws and takes input meanwhile */
+        if (sync == 2) pthread_join(s_webSync, NULL);   /* done: no wait */
+        s_webSyncState = 0;
+        if (gevrInitSystems() != 0) {
+            emscripten_cancel_main_loop();
+            return;
+        }
+        gevrLauncherWebInit();
+        s_webLoopPhase = 0;
+        return;
+    }
     if (s_webLoopPhase == 0) {
         if (!gevrLauncherWebStep()) {
             s_webLoopPhase = 1;
@@ -804,7 +867,7 @@ static void gevrWebMainLoopTick(void)
 
 void gevrWebStartMainLoop(void)
 {
-    s_webLoopPhase = 0;
+    s_webLoopPhase = -1;
     emscripten_set_main_loop(gevrWebMainLoopTick, 0, 1);
 }
 #endif

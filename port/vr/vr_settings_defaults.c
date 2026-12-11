@@ -39,12 +39,20 @@ int  VrStickClickToCrouch = 0;      /* crouch on stick click instead of physical
 int  VrAimNoLean          = 0;      /* aiming keeps the move stick moving: no lean, no duck (issue #81) */
 int  VrAimSight           = 1;      /* stereo: the crosshair shows while a grip aims; 0 never (user) */
 int  VrMicMuted           = 0;      /* persist multiplayer microphone mute */
+int  VrVoiceTalk          = 0;      /* Options > Voice, Talk: 0 open mic, 1 push to talk, 2 toggle (net_voice.c) */
+int  VrTalkGesture        = 0;      /* a headset's Talk: 0 the off hand at the mouth, 1 the gun hand, 2 either, 3 none */
+int  VrMuteOthers         = 0;      /* Mute everyone (GE32's): the other players' voices silent here (net_voice.c) */
 float VrMasterVolume      = 1.0f;   /* the whole output (0..1), under audio.c's fixed headroom */
 float VrMusicVolume       = 1.0f;   /* music volume (0..1) */
 float VrVoiceVolume       = 1.0f;   /* multiplayer voice chat volume (0..1) */
 float VrSfxVolume         = 1.0f;   /* multiplayer sound effects volume (0..1) */
 char VrPlayerName[16]     = "";     /* multiplayer name; the launcher makes one up when empty */
 char VrGuestName[3][16]   = { "", "", "" }; /* online split-screen seats 2..4; empty -> "<PlayerName> (2)..(4)" */
+int VrMpOutfit[4] = { 0 }, VrMpHead[4] = { 0 };
+char VrFaceName[VR_FACES][16];   /* the saved faces (gevr_photo.c): empty names are free places */
+int VrFaceChr[VR_FACES], VrFaceOutfit[VR_FACES], VrFaceHead[VR_FACES];
+int VrSeatFace[4] = { -1, -1, -1, -1 };   /* the face each seat wears: none */
+int VrOthersFaces = 1;   /* FACE's Others' faces: other players' photos drawn (step 6c; owner: Show by default) */
 int VrGuestChr[3]         = { 1, 2, 3 };
 int VrGuestLoadout[3][4]  = { { 4, 8, 15, 26 }, { 4, 8, 15, 26 }, { 4, 8, 15, 26 } };
 /* The multiplayer page's choices (vr_settings.h): Bunker II, Power Weapons,
@@ -56,6 +64,8 @@ int VrMpVrOnly = 0;   /* host: "VR players only" (net_core.c turns flat joiners 
 int VrMpHideFlat = 0; /* a VR player's public list: hide games with flat players in them */
 int VrMpHandReloadOnly = 0;   /* host: "Hand reload only" (net_core.c turns button-reload joiners away) */
 int VrMpHideButton = 0;       /* the Join list: hide games where someone reloads with the button */
+int VrMpMusic = 0;            /* host: the match's music (NetMatchConfig.music, net_rules.h NET_MUSIC_*): the level's own */
+int VrMpFaces = 1;            /* host: the Faces rule, players' photo faces drawn in the room (owner: On by default) */
 int VrMpAllowSpectators = 1;  /* host: "Allow spectators" (default on; net_core.c refuses permanent spectators when off) */
 int VrMpServerFilter = 0;      /* the public list: 0 all games, 1 dedicated servers, 2 player-hosted, 3 a custom server */
 char VrMpCustomServers[512] = "";   /* custom dedicated servers, "host[:port]" joined by ';', newest first */
@@ -65,15 +75,27 @@ int VrMpFriendlyFire = 1;
 int VrHordeFriendlyFire = 0; /* independent Horde preference */
 int VrHordeStage = 24;        /* Horde's map, a LEVELID (net_match.h netHordeStageValid) */
 int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
+int VrPracticeMode = 0;       /* Practice's Mode: 0 against bots (NET_MODE_DEATHMATCH), 2 solo Horde (NET_MODE_HORDE) */
+int VrHordeHouse = 0;         /* Horde in the scanned home, the map its theme (net_match.h NET_STAGE_HOUSE) */
+int VrHouseDepth = 1;         /* the house: the headset's room depth hides the game behind people, pets, moved things (gevr_envdepth.h) */
+int VrHouseStairs = 1;        /* the house: a glow where the real floor drops away ahead (gevr_house_drop.h) */
+int VrHouseWarned = 0;        /* the house: its safety warning was read and accepted (shown before the first round) */
 int VrHostEqualization = 1, VrHostLatencyCapMs = 50;
 int VrMpFunFlags = 0, VrMpGunSize = 0;
+int VrPracticeCheats = 0;   /* the Practice page's Cheats (net_rules.h NET_PRACTICE_CHEATS) */
 int VrMpMaxPlayers = 4;
 int VrMpBotMode = 0, VrMpBotCount = 3, VrMpBotDifficulty = 2;   /* off; three bots at Normal when on */
+int VrMpBotFace = 0;   /* Bots' face: their own characters (net_core.c netHostSetBotsFace) */
+int VrMpBotPersonality = 0;   /* All personalities: Normal (net_core.c netBotPersonality) */
+int VrMpBotLook[7] = { 0 }, VrMpBotPers[7] = { 0 };   /* each bot as All looks and All personalities say */
 int VrDetailedGuns = 1;     /* guards and other players hold the first-person gun models (gevr_heldgun.c) */
 int VrGexGuns = 0;          /* GoldenEye X's first-person models: guns, items, hands and the watch arm, on the
                                screen and in the headset (gevr_gexmodel.c, gun.c); off, as the original */
 char VrCampaignMod[GEVR_MOD_ID_MAX + 1] = "";   /* a mod campaign (docs/mod-system.md): its id; empty: none */
+char VrCampaignModNext[GEVR_MOD_ID_MAX + 1] = "";   /* one chosen while the game runs (VrCampaignModNextSet) */
+int VrCampaignModNextSet = 0;
 int VrCampaign = 0;         /* 0 GoldenEye, 1 Goldfinger 64 (data/goldfinger64.z64), 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters (data/mario.z64) */
+int VrCampaignNext = -1;    /* chosen in a running game (Options > Mods): the ini's Campaign, the running one stays (its ROM is loaded) */
 int VrMpScenario = 0, VrMpLength = 2, VrMpHealth = 5, VrMpDual = 0, VrMpLoadouts = 0, VrMpNextRound = 0;
 int VrMpLobby = 1;    /* the host's Lobby rule: the pre-match lobby before each match (docs/match-lobby.md); on */
 int VrMpWarmup = 0;   /* the practice after the lobby's START: NET_WARMUP_RULE_*, off */
@@ -182,6 +204,15 @@ int VrGhostRace = 0;
  * (a headset needs the PC's). */
 int VrLiveSplit = 0;
 char VrLiveSplitHost[64] = "";
+/* The watch companion (port/src/gevr_companion.c, docs/apple-watch.md): health,
+ * armor, radar, ammo and objectives to the GoldenEye VR app on an Apple Watch.
+ * An iPhone talks to its own watch; everything else finds the iPhone app on
+ * the LAN, so it is off there until asked for. */
+#if defined(GEVR_IOS) && !defined(GEVR_TVOS) && !defined(GEVR_VISIONOS)
+int VrWatchCompanion = 1;
+#else
+int VrWatchCompanion = 0;
+#endif
 /* The headset's display, as vr_openxr.cpp last read it (once a second): the actual
  * refresh rate and whether SpaceWarp is drawing; 0 in a flat game. For the debrief's
  * stamp (gevr_speedrun.c). */

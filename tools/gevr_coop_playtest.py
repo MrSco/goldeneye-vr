@@ -33,7 +33,9 @@ are checked for every run): --level and --difficulty pick the mission.
               on both screens, the client takes one and it is gone on the host
   keydrop     a guard carrying a setup key or keycard dies on the host (--level
               34: Dam has none): it lies where the host's does, the client
-              takes it, gone on the host
+              takes it, gone on the host; and the guards carry the same setup
+              objects on both screens (Facility's Dr. Doak, spawned on the way,
+              takes the decoder by a list only the host runs)
   shotpickup  a setup pickup (nearest the warp; --level 34: none lies near Dam's
               start) knocked by a shot from the host, then the client: the same
               flight and rest on both
@@ -45,7 +47,8 @@ are checked for every run): --level and --difficulty pick the mission.
               the host is through
   outro       a mission's ending scene (--at: the host's warp to where it is set
               off, "pad N" or "x y z degrees"; the objectives count as done):
-              both screens shot, the client's press ends it for both
+              both screens shot, it fades back in on the host and ends the
+              mission for both on its own (#404); else the client's press ends it
   pickup      the client knocks each of three guns and steps onto it as its copy
               flies, slides or lies: it takes it (#380), and the refusals
               logged near a gun are only the expected ones
@@ -56,6 +59,10 @@ are checked for every run): --level and --difficulty pick the mission.
               not the retail cartridge's (#393)
   faraway     six armed guards chase the client 25-40 m behind the host: on the host
               they attack, animate and count as on screen, none sliding (#393)
+  guardaim    four armed guards fire at the client 15-30 m from the host, then at the host:
+              on the host, which runs them, their torsos turn under 20 degrees a game
+              tick while they aim (the sway: under 1; the old bug: 80), no swing from one
+              aim limit to the other several times a second (#410)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
@@ -376,7 +383,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin', 'guardaim'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -471,6 +478,9 @@ def main():
             c.press('start')
         elif c.menu == 5:
             c.press('a', every=2.0)
+        elif c.menu == 14:
+            # the host's Hosting page (gevr_online.c, after its folder): START, the missions
+            c.press('start', every=2.0)
 
     def join(c):
         c.start(env)
@@ -624,6 +634,23 @@ def main():
                 return int(m.group(1)), int(m.group(5)), int(m.group(6)), tuple(float(v) for v in m.groups()[1:4])
         raise Stop('no guard here carries a key or keycard')
 
+    def carried(c):
+        """the setup objects c's guards carry out of their hands, as c's world has them: sorted (setup, type)"""
+        since = len(c.lines)
+        cheat(c, 'carried', r'cheathook: carried: \d+ things')
+        return sorted((int(m.group(1)), int(m.group(2))) for m in c.findall(
+            r'cheathook: carried: guard \d+ \(chrnum -?\d+\) at \S+ \S+ \S+: setup object (\d+), type (\d+)', since))
+
+    def same_carried(label):
+        """every setup object a guard carries on the host, a guard carries on the client, and the other way:
+        a list that gives a guard one (AI_ChrEquipObject: Facility's Dr. Doak takes the decoder) runs on
+        the host only"""
+        a, b = carried(host), carried(client)
+        only_h = [k for k in a if k not in b]
+        only_c = [k for k in b if k not in a]
+        scheck(label, a == b, f'host {len(a)}, client {len(b)} carried'
+               + (f'; only the host: {only_h}' if only_h else '') + (f'; only the client: {only_c}' if only_c else ''))
+
     def keydrop():
         invincible()
         guard, index, typ, (gx, gy, gz) = carried_key()
@@ -638,6 +665,7 @@ def main():
                client.find(rf'coop: a guard lets go of setup object {index}, as on the host', mark['client']))
         said = settled_check('2. the key lies where the host\'s does', mark['host'], mark['client'])
         same_world('2. the same things lying on both screens', guns(host), guns(client))
+        same_carried('2. the same things carried on both screens')
         for c in copies:
             log(f'  shot {shot(c, f"keydrop_{c.name}")}')
         # 3. a knocked key: the client shoots it, the host knocks it for both
@@ -873,6 +901,65 @@ def main():
         scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
         scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
 
+    def guardaim():
+        # #410 ("the enemies make a strange 'no' gesture", online co-op): a guard firing at
+        # the client swung its torso from one aim limit to the other (80 degrees) and back
+        # several times a second, its rifle's point read from another view's matrices. The
+        # host runs the guards; their torso twist (aimendsideback) goes to every screen.
+        # Four armed guards chase the client 15-30 m from the host; the host samples their
+        # twist for 180 frames facing away from them, then facing them, then with the
+        # client gone farther than the host (they fire at the host, the client looking on).
+        invincible()
+        hx, hy, hz, hang = where(host)
+        fx, fz = math.sin(math.radians(hang)), math.cos(math.radians(hang))
+        spot = None
+        for back in (3000, 2500, 2000, 1500):
+            bx, bz = hx - fx * back, hz - fz * back
+            if not warp(client, bx, hy, bz, hang):
+                continue
+            mark = len(host.lines)
+            wait('the host places the client', lambda: host.find(r'net: remote 1 at .* tile room', mark), 8)
+            if host.find(r'net: remote 1 at .* tile room (\d+)', mark):
+                spot = (bx, bz, back)
+                break
+        if not spot:
+            raise Stop('no floor behind the host where the host tracks the client')
+        # the guards stand in rows in front of whoever spawns them: the host, at the spot
+        warp(host, spot[0], hy, spot[1], hang)
+        cheat(host, 'spawn4', r'cheathook: spawn 4: (\d+) guards')
+        warp(host, hx, hy, hz, hang)
+        cheat(host, 'chasenear1', r'cheathook: chase 1: (\d+) guards')
+        log(f'  guards and the client {spot[2] / 100:.0f} m from the host')
+
+        def watch(label, slot):
+            pause(3.0)   # they reach the player and open fire
+            since = len(host.lines)
+            m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
+                      rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
+            n, samples, aiming, fastest, jumps, snaps = (int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                                                         float(m.group(4)), int(m.group(5)), int(m.group(6)))
+            for line in host.lines[since:]:
+                if 'cheathook: aimwatch' in line:
+                    log('  ' + line[line.index('cheathook'):])
+            # the turn a game tick, between two frames in a row while he aims: a busy computer's
+            # slow frames hold more ticks, not faster turns; the aim frames' own snaps (the game
+            # resets the twist outside them) are not turns
+            detail = (f'{n} guards firing, {aiming} of {samples} samples aiming, fastest {fastest:.2f} deg a tick, '
+                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps')
+            scheck(f'13. {label}: guards fire at it', n >= 1 and aiming >= 60, detail)
+            scheck(f'13. {label}: their torsos turn smoothly, no swing', aiming >= 60 and jumps == 0 and fastest < 20.0, detail)
+
+        watch('the client, the host facing away', 1)
+        warp(host, hx, hy, hz, (hang + 180.0) % 360.0)
+        watch('the client, the host facing them', 1)
+        for c in copies:
+            log(f'  shot {shot(c, f"guardaim_{c.name}")}')
+        # the client goes 40 m past the guards; they turn on the host (the nearest), who walks up
+        warp(client, spot[0] - fx * 4000, hy, spot[1] - fz * 4000, hang)
+        warp(host, spot[0] + fx * 600, hy, spot[1] + fz * 600, (hang + 180.0) % 360.0)
+        cheat(host, 'chasenear0', r'cheathook: chase 0: (\d+) guards')
+        watch('the host, the client away', 0)
+
     def padjoin():
         # #393 split screen: the host plays alone on the keyboard (its menus took pad 1);
         # pad 1 presses START to join, pad 2 too, then pad 2 is unplugged and plugged in
@@ -1043,12 +1130,32 @@ def main():
         hosts = host.findall(r'coop: host view: .*', mark['host'])
         for v in hosts[-2:]:
             log('  host: ' + v.group(0))
-        since = {c.name: len(c.lines) for c in copies}
-        client.press('b', every=0)
-        wait('the client\'s press ends the scene on the host',
-             lambda: host.find(r'player 1 ends the scene: the screen fades out', since['host']), 10)
-        wait('both leave the mission', lambda: all(c.find(r'stage: switching to', since[c.name]) for c in copies), 30)
-        scheck('7. the client\'s press ends the ending scene for both', True)
+        # #404: Bond's own outro list fades back in (Dam, Surface 1, Bunker 1, Depot, Streets,
+        # Bunker 2) and ends the stage, as solo plays it; before the fix his body stayed
+        # hidden from chr_hide_all, the list never ran, and both screens stayed black for a press
+        def lit():
+            # once the ending camera is on (camera mode 7, CAMERAMODE_POSEND) and has faded to
+            # black, it comes back below 0.1
+            views = [(int(m.group(1)), float(m.group(2))) for m in
+                     host.findall(r'coop: host view: camera mode (\d+), fade ([\d.]+)', mark['host'])]
+            ending = [f for (mode, f) in views if mode == 7]
+            dark = next((k for k, f in enumerate(ending) if f > 0.9), None)
+            return dark is not None and any(f < 0.1 for f in ending[dark:])
+
+        end = time.time() + 45
+        while time.time() < end and not all(c.find(r'stage: switching to', mark[c.name]) for c in copies):
+            pause(0.5)
+        ended = all(c.find(r'stage: switching to', mark[c.name]) for c in copies)
+        for v in host.findall(r'coop: host view: .*', mark['host'])[-4:]:
+            log('  host: ' + v.group(0))
+        scheck('7. the ending scene fades back in on the host', lit())
+        scheck('7. the ending scene ends the mission on its own, for both', ended)
+        if not ended:   # free the run: the client's press still ends it (#379)
+            since = {c.name: len(c.lines) for c in copies}
+            client.press('b', every=0)
+            wait('the client\'s press ends the scene on the host',
+                 lambda: host.find(r'player 1 ends the scene: the screen fades out', since['host']), 10)
+            wait('both leave the mission', lambda: all(c.find(r'stage: switching to', since[c.name]) for c in copies), 30)
 
     def pickup():
         """#380: the client knocks a gun lying near it, then walks onto it as its copy flies,
@@ -1099,7 +1206,8 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
+                 'guardaim': guardaim}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

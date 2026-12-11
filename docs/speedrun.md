@@ -152,7 +152,7 @@ hash redone), then the PC build with `GEVR_FRIENDS_URL=http://127.0.0.1:8787/v1`
 the row in gold), then `--boot-stage 33` raced the downloaded run (the log's
 `ghost: racing $S/ghosts/ge-s33-d0-<code>.gvg`, the see-through body, the
 split). Worker tests: `npm test` there (`test/ghosts.test.mjs`); client:
-`FriendsClientTest`, `test_launcher_frame` (the tab at its fullest).
+`FriendsClientTest`, `test_options_fit` (the tab at its fullest).
 
 ## Testing on the headset
 

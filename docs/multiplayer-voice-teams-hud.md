@@ -43,6 +43,21 @@ deployed, or installed on a headset.
   compact native red/blue health and armor arcs surround the radar. Gauges
   are suppressed on other open pause pages; hidden-radar damage feedback remains.
   Single-player watch behavior is retained.
+- Radar floor carets (owner request, 2026-12-07; GoldenEye's radar has none):
+  a dot whose feet are 2 m or more above the player's feet gets a small
+  caret above it in the dot's colour, and one 2 m or more below gets a caret
+  under it. This covers players, bots and Horde guards in every multiplayer
+  mode, on the gameplay radar (`radar.c`), the VR watch radar
+  (`bondview2.c`) and the pause radar (`gevr_pause_widgets.h`). Heights are
+  feet to feet: the player prop sits at the eye, so `eyeheight` is taken
+  off, held up by the ground under the player (`field_70` at this machine,
+  the sync's `gevrNetRemoteGround` for another machine's player), since a
+  VR Bond's eye is the headset and a head held low would read under its
+  floor; a guard's is `chr->ground`, so a crouch never flips a caret
+  (`gevrRadarFeetOf`). A `radar: player N sees player M caret` log line
+  notes each change with the heights behind it.
+  The 2 m step is `GEVR_RADAR_FLOOR_CM` in `gevr_radar_floor.h`.
+  `pause_radar_native` covers it.
 - Teams have a persisted host-controlled friendly-fire switch, enabled by
   default. Changes apply immediately, including after migration and late joins.
   Disabling it blocks teammate bullet/explosion damage while preserving enemy,

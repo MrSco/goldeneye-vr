@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='gevr-pause-radar-') as temp:
     cpp=Path(temp)/'pause_radar_native.cpp'
     exe=Path(temp)/'pause_radar_native.exe'
     cpp.write_text(fixture.replace('/* INSERT_PAUSE_RADAR */',radar[radar_start:radar_end]),encoding='utf-8')
-    subprocess.run([shutil.which('g++') or 'g++','-std=c++17','-O2','-I'+str(root/'port/vr'),str(cpp),'-o',str(exe)],check=True)
+    subprocess.run([shutil.which('g++') or 'g++','-std=c++17','-O2','-I'+str(root/'port/vr'),'-I'+str(root/'port/include'),str(cpp),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 glass=(root/'src/game/glass2.c').read_text(encoding='utf-8')
 gauge_start=glass.index('void hudMakeDamageSegments',glass.index('#if !defined(LEFTOVERDEBUG)'))
@@ -70,3 +70,9 @@ extern "C" int testPauseGaugeVisibility(int open,int menu,int mode,int gameOver,
     args += ['port/vr/imgui/'+s for s in ('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp')]
     subprocess.run(args+['-o',str(output)],cwd=root,check=True)
     subprocess.run([str(output)],cwd=root,check=True)
+# the header's code copies the invite link (v0.5.34's Copy Invite Link), not the bare code
+menu_src=(root/'port/vr/vr_pause_menu.cpp').read_text(encoding='utf-8')
+handler=menu_src[menu_src.index('if(action==GEVR_PAUSE_COPY_CODE)'):]
+handler=handler[:handler.index('if(action==GEVR_PAUSE_ABORT')]
+assert 'gevrInviteLink(netGetLobbyCode()' in handler and 'inputCopyText(link)' in handler, handler
+assert 'inputCopyText(netGetLobbyCode())' not in menu_src, 'a bare code copied'

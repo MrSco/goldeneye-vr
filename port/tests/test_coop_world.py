@@ -199,7 +199,10 @@ def main():
     assert last < create.index('objFreePermanently(', last) < create.rindex('return NULL;')
     assert 'coopGunHostTick();' in block(coop, 'void netCoopHostTick(')
     assert 'coopGunReset();' in block(coop, 'void netCoopStageLoaded(')
-    assert 'case NET_MSG_COOP_GUN: coopReceiveGun(slot, from_host, b); break;' in coop
+    gun_case = coop[coop.index('        case NET_MSG_COOP_GUN:'):]
+    gun_case = gun_case[:gun_case.index('            break;')]
+    # a list's equip (NET_COOP_GUN_EQUIP, the host's only) has its own receiver; the rest is the gun's
+    assert 'coopReceiveGun(slot, from_host, b);' in gun_case and 'coopReceiveEquip(b);' in gun_case
     assert 'gevrCoopGuardGunTaken(obj, netActingSlot())' in block(core, 'void netSendObjectPickup(')
     gun_route = core[core.index('        case NET_MSG_COOP_GUN:'):core.index('        case NET_MSG_COOP_HIT:')]
     assert 'peer == s_server_peer' in gun_route and 'netPeerOwnsSlot(peer, slot_id)' in gun_route

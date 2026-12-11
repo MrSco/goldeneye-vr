@@ -24,5 +24,19 @@
 
     <application>
         <meta-data android:name="com.oculus.supportedDevices" tools:node="remove" />
+        <!-- Meta's and Samsung's "every activity is VR": Lepton reads none of it, and on a
+             Quest it made WrongDeviceActivity an immersive app that never drew -->
+        <meta-data android:name="com.samsung.android.vr.application.mode" tools:node="remove" />
+        <!-- This APK on a Meta headset (WrongDevice.java): a flat panel naming the Quest's
+             build; no VR category, so Horizon OS shows it as a panel. Its own process:
+             MainActivity's onDestroy ends the game's process, which took the panel along. -->
+        <activity
+            android:name=".WrongDeviceActivity"
+            android:process=":wrongdevice"
+            android:taskAffinity="com.gevr.port.wrongdevice"
+            android:launchMode="singleTask"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>

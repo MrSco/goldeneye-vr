@@ -1,6 +1,6 @@
 # Writes the build id (git commit, whether the tree had uncommitted changes, and
 # the build time) into a one-line C file, run on every build by the gevr_buildid
-# target in CMakeLists.txt. Shown on the in-VR launcher (port/vr/vr_launcher.cpp)
+# target in CMakeLists.txt. Shown on the in-VR launcher (port/vr/vr_menus.cpp)
 # so the build on the headset can be told at a glance.
 #   cmake -DSRC_DIR=<repo> -DOUT=<file.c> -P buildid.cmake
 # GEVR_BUILD_HASH and GEVR_BUILD_BRANCH in the environment stand in for git

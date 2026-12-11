@@ -31,12 +31,13 @@ functions = (
     "static void coopWriteSpawn(struct netbuf *buf, ChrRecord *chr, s32 slot, AIRecord *ailist, s32 spawnflags)\n{",
     "void gevrCoopChrSpawned(", "void gevrCoopChrIdentityChanged(",
     "int netCoopHostSlotOf(", "static ChrRecord *coopLocalChr(", "static void coopReceiveStates(",
-    "static int coopMakeSpawn(", "static void coopForgetPendingSpawn(", "static void coopRetrySpawns(",
+    "static StandTile *coopTileUnder(", "static int coopMakeSpawn(", "static void coopForgetPendingSpawn(", "static void coopRetrySpawns(",
     "static void coopReceiveSpawn(", "static void coopReceiveRemove(", "void netCoopHostTick(", "void netCoopPuppetTick(",
 )
 parts = {
     "TYPES": types,
-    "NETWORK": "\n\n".join(block(coop, name) for name in functions),
+    # coopMakeSpawn says why a spawn could not be made in s_make_why, a file static
+    "NETWORK": 'static const char *s_make_why = "";\n\n' + "\n\n".join(block(coop, name) for name in functions),
     "LOOKUPS": "\n\n".join((block(chr_source, "ChrRecord* chrFindByLiteralId("),
                               block(action, "s32 chrResolveId("), block(action, "ChrRecord *chrFindById("),
                               block(action, "s32 gevrFastReinforcements("),
