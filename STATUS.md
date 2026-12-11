@@ -49,6 +49,15 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
 
 **Next numbers:** versionCode 149, TestFlight iOS 159 / visionOS 34 / tvOS 21.
 
+**v0.6.1 batch (branch t3/prepare-v0-6-1-release, from main 73ebc841):**
+- In: #411 (dynamic lights only on guns; watch detonator glow, #404).
+- Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
+  thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
+  target mod-system and come with it.
+- Reports: no v0.6.0 reports yet. Open v0.5.34 PC silent ends (#74-#76, #66,
+  #64/#65, #67/#68, #63) predate 0.6.0's Windows crash-record fix (8242bd72);
+  #70/#71 likely the 0.6.0 passthrough overflow. #69, #72, #73 closed (fixed in 0.6.0).
+
 **Needs the headset (not checked before release):** the room depth test for
 opaque walls and guards in Your House (afecb943) and the depth-occlusion portal
 mark (072c29ac); the scope's furniture over passthrough; the host's house
