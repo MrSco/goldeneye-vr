@@ -1,6 +1,6 @@
 """The Apple Watch plays GoldenEye's watch theme while the game's watch is up
 (owner 2026-12-06: "an option to play the watch pause music on the Apple
-Watch", off by default). The app ships no game audio: the game renders the
+Watch"; on by default, muted in a game, since 2026-12-11). The app ships no game audio: the game renders the
 theme from the ROM with a synthesizer of its own (src/game/gevr_watchmusic.c)
 when the watch asks (GEVR_COMP_CMD_MODEL, GEVR_COMP_MODEL_MUSIC), and sends it
 as GEVR_COMP_MODEL parts: a 24-byte header, then IMA ADPCM (docs/apple-watch.md).

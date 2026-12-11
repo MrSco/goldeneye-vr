@@ -649,9 +649,11 @@ final class WatchSettings: ObservableObject {
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
                               "tapDeath": true, "demoData": true,
-                              "pauseMusic": false, "musicMuted": false, "soundEffects": true, "gameFont": true,
-                              // the sounds at half (a quarter of their old 0.7), the theme as it was
-                              "soundsVolume": 0.5, "musicVolume": 1.0,
+                              // owner 2026-12-11: the theme on out of the box (off, its speaker and
+                              // volume never showed), muted in a game, at 80%
+                              "pauseMusic": true, "musicMuted": true, "soundEffects": true, "gameFont": true,
+                              // the sounds at half (a quarter of their old 0.7)
+                              "soundsVolume": 0.5, "musicVolume": 0.8,
                               // owner 2026-12-08: out of the box the game's look (green, its
                               // letters) and the demo, and no workout unless asked for
                               "faceBackground": FaceBackground.gameWatch.rawValue])

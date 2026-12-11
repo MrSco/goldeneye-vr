@@ -1,6 +1,7 @@
-// The pause music (Settings -> Pause music, off unless picked; owner
-// 2026-12-06): GoldenEye's watch theme on the watch's speaker while the game's
-// watch is up, muted and back with the speaker button over the pages.
+// The pause music (Settings -> Pause music, owner 2026-12-06; on by default
+// since 2026-12-11, muted in a game until the speaker unmutes it, at 80%):
+// GoldenEye's watch theme on the watch's speaker while the game's watch is
+// up, muted and back with the speaker button over the pages.
 //
 // The app carries none of the game's audio. The game renders the theme from
 // the player's ROM (src/game/gevr_watchmusic.c) when this watch asks for it

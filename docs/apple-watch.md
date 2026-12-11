@@ -168,7 +168,9 @@ hash (`scoresHash`, at the state's end) changes and every 5 s. Online the
 session's players less its spectators; GoldenEye's own split screen its
 seated players, "Player 2" for a name.
 
-**Pause music** (Settings -> Sound, off unless picked; owner 2026-12-06):
+**Pause music** (Settings -> Sound, owner 2026-12-06; on by default since
+v0.6.1, muted in a game and at 80% Music volume, owner 2026-12-11: off, the
+v0.6.0 watch showed no speaker, no Music volume and no theme at all):
 GoldenEye's watch theme on the watch's speaker while the game's watch is up
 (or, from a game without the pages, while it is paused). A speaker button
 mutes and unmutes it: Bond's Watch's bottom right corner (the speaker alone,
@@ -231,7 +233,7 @@ setting).
 under Sound effects and Music volume under Pause music, 10% to 100% in
 tenths (the crown or - / +). Each plays at the square of its setting, so a
 tenth is a like step to the ear. Effects start at 50% (a quarter, against
-0.7 before), the theme at 100% (as it was). A running engine takes a change
+0.7 before), the theme at 80% (100% before v0.6.1). A running engine takes a change
 at once, and the setting's own `OPTION_CHOOSE_SFX` plays at the new effects
 level, so moving that slider previews it. The watch's own volume sits over
 both.
