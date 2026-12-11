@@ -67,7 +67,10 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
   Watch app compiles, Settings shot on the Ultra sim; device unchecked.
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
-  target mod-system and come with it.
+  target mod-system and come with it. So does t3/rom-hack-packs (ROM hack packs,
+  6 commits on top of all of mod-system, local in its thread's worktree; it
+  calls gevr_modpack.c): owner 2026-12-11 chose to wait and merge it with the
+  mod system, not take it alone.
 - Reports (2026-12-11): all open reports triaged and closed; none from v0.6.0 yet.
   The 0.5.34 PC VR silent ends (SteamVR, VDXR, all in the launcher) fit the
   passthrough recursion (eeef352c); #62/#63 died after taking a match over through
