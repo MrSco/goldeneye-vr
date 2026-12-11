@@ -1746,7 +1746,8 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
         for (const LauncherModRow &m : s_modsView.mods) {
             ImGui::PushID(m.id.c_str());
             ImGui::BeginDisabled(s_modsView.busy);
-            if (ImGui::SmallButton(confirm == m.id ? "Sure?" : "Remove")) {
+            // one ID for both labels (###), so a pad's focus stays on it for the second A
+            if (ImGui::SmallButton(confirm == m.id ? "Sure?###remove" : "Remove###remove")) {
                 if (confirm == m.id) {
                     s_modsView.wantRemove = m.id;
                     confirm.clear();
@@ -5145,10 +5146,22 @@ extern "C" const char *gevrTitleInfoLine(void)
     if (s_saveCheckRunning) {
         s_line = "Checking your other devices' saves...";
     } else {
-        // a campaign chosen for the next start (Options' Restart now) says so
+        // a campaign chosen for the next start (Options' Restart now) says so, led by its
+        // name (a mod campaign's title); a mod campaign playing leads with its title too
         const int campaign = gevrCampaignChosen();
-        const std::string parts = gevrStartsWith(campaign);
-        s_line = parts.empty() ? "" : (campaign != VrCampaign ? "Next start: " : "Starts with: ") + parts;
+        const char *mod = gevrCampaignModChosen();
+        const bool next = campaign != VrCampaign || strcmp(mod, VrCampaignMod) != 0;
+        std::string parts = gevrStartsWith(campaign);
+        std::string lead;
+        if (mod[0]) {
+            const LauncherModCampaign *m = gevrLauncherModCampaign(mod);
+            const gevrModInfo *playing = gevrModActive();
+            lead = m ? m->title : playing && !strcmp(playing->m.id, mod) ? playing->m.title : mod;
+        } else if (next) {
+            lead = gevrCampaignTitle(campaign);
+        }
+        if (!lead.empty()) parts = parts.empty() ? lead : lead + ", " + parts;
+        s_line = parts.empty() ? "" : (next ? "Next start: " : "Starts with: ") + parts;
     }
     if (s_said != s_line) {
         s_said = s_line;

@@ -42,6 +42,10 @@ machinery = source[start:balanced_end(source, source.index("{", online))]
 choice_at = source.index("/* the campaign chosen: the running one, or the next start's (VrCampaignNext) */")
 choose = source.index("static void gevrCampaignChoose(int campaign, const char *mod)", choice_at)
 choice = source[choice_at:balanced_end(source, source.index("{", choose))]
+# the file select's line (Next start / Starts with) and the installed list's Remove
+title_at = source.index("/* the file select's line under the folders (front.c)")
+title_line = source[title_at:balanced_end(source, source.index("{", source.index("gevrTitleInfoLine(void)", title_at)))]
+assert '"Sure?###remove" : "Remove###remove"' in source, "Remove and Sure? must keep one ID (a pad's focus stays)"
 
 fixture = r'''
 #include <atomic>
@@ -100,10 +104,14 @@ static bool gevrOpenPicker(const char *method)
 }
 static void gevrCampaignChoose(int campaign, const char *mod = "");
 static bool s_gameBooted;   /* the game has booted: a choice is the next start's */
+static bool s_saveCheckRunning;
+static std::string startsWith;   /* gevrStartsWith's extras (HD, cheats) */
+static std::string gevrStartsWith(int) { return startsWith; }
 
 /* STATE */
 /* CHOICE */
 /* MACHINERY */
+/* TITLE */
 
 static void settle()
 {
@@ -254,12 +262,39 @@ int main(int argc, char **argv)
     s_campaignInstalled[GEVR_CAMPAIGN_GF64] = true;
     VrPlayMode = 1;
 
+    /* the file select's line: the next start's mod campaign by its title, back to a cartridge by its
+     * name, the mod playing named too (a pad user reads it there, not the Options page) */
+    s_gameBooted = true;
+    VrCampaign = GEVR_CAMPAIGN_GE;
+    VrCampaignNext = -1;
+    VrCampaignMod[0] = 0;
+    VrCampaignModNextSet = 0;
+    startsWith = "";
+    CHECK(!strcmp(gevrTitleInfoLine(), ""));
+    gevrCampaignChoose(GEVR_CAMPAIGN_GE, "tactical");
+    CHECK(!strcmp(gevrTitleInfoLine(), "Next start: Tactical"));
+    startsWith = "HD, 2 cheats";
+    CHECK(!strcmp(gevrTitleInfoLine(), "Next start: Tactical, HD, 2 cheats"));
+    strcpy(VrCampaignMod, "tactical");   /* restarted into it */
+    VrCampaignModNextSet = 0;
+    CHECK(!strcmp(gevrTitleInfoLine(), "Starts with: Tactical, HD, 2 cheats"));
+    gevrCampaignChoose(GEVR_CAMPAIGN_GE);
+    CHECK(!strcmp(gevrTitleInfoLine(), "Next start: GoldenEye, HD, 2 cheats"));
+    startsWith = "";
+    CHECK(!strcmp(gevrTitleInfoLine(), "Next start: GoldenEye"));
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64);
+    CHECK(!strcmp(gevrTitleInfoLine(), "Next start: Goldfinger 64"));
+    VrCampaignMod[0] = 0;
+    VrCampaignNext = -1;
+    VrCampaignModNextSet = 0;
+    s_gameBooted = false;
+
     puts("PASS: Options > Mods' mod packs: picks handed over, installs on their thread, cancel, failures, copies "
          "deleted, removal (not the running mod's), a mod campaign on its own cartridge, this start's or the next's, "
-         "online when it offers co-op, play modes");
+         "online when it offers co-op, play modes, the title's Next start line");
     return 0;
 }
-'''.replace("/* STATE */", state).replace("/* CHOICE */", choice).replace("/* MACHINERY */", machinery)
+'''.replace("/* STATE */", state).replace("/* CHOICE */", choice).replace("/* MACHINERY */", machinery).replace("/* TITLE */", title_line)
 
 
 def main():
