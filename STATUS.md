@@ -55,9 +55,11 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
   target mod-system and come with it.
-- Reports: no v0.6.0 reports yet. Open v0.5.34 PC silent ends (#74-#76, #66,
-  #64/#65, #67/#68, #63) predate 0.6.0's Windows crash-record fix (8242bd72);
-  #70/#71 likely the 0.6.0 passthrough overflow. #69, #72, #73 closed (fixed in 0.6.0).
+- Reports (2026-12-11): all open reports triaged and closed; none from v0.6.0 yet.
+  The 0.5.34 PC VR silent ends (SteamVR, VDXR, all in the launcher) fit the
+  passthrough recursion (eeef352c); #62/#63 died after taking a match over through
+  the internet link, likely the net_ice freed-peer write (508a55b2). New guard:
+  test_coop_host_leave (host killed mid-mission and at the briefing: passes on 0.6.0).
 
 **Needs the headset (not checked before release):** the room depth test for
 opaque walls and guards in Your House (afecb943) and the depth-occlusion portal
