@@ -222,6 +222,8 @@ const IniFile kIni = { "goldeneye-vr.ini", "ini2", false };
 const IniFile kCfg = { "goldeneye.ini", "cfg2", true };
 NSString *const kSavePrefix = @"save2:";
 const char *const kJoinedMarker = "joined2";
+/* an earlier launch found no device had joined (gevrCloudLaunch): the next joins as the first */
+const char *const kFirstHint = "first2";
 
 /* Which keys travel: the table the cross-platform sync uses too
  * (port/include/gevr_sync_keys.h). A kind's keys go to this family's
@@ -1828,22 +1830,39 @@ extern "C" void gevrCloudLaunch(void)
         const bool joined = readFile(statePath(kJoinedMarker), &marker);
         bool join = joined;
         if (!join) {
-            if (!storeHasData()) {
-                cloudLog("first sync: waiting for the store");
-                dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
-            }
+            std::string first;
             if (storeHasData()) {
                 join = true;
                 cloudLog("joining: the other devices' settings win");
+            } else if (readFile(statePath(kFirstHint), &first)) {
+                // an earlier launch's look found no device had joined: this one is the first
+                join = true;
+                cloudLog("joining as the first device: this device's settings go up");
             } else {
-                const int there = joinedMarker(false);
-                if (there == 0) {
-                    join = true;
-                    cloudLog("joining as the first device: this device's settings go up");
-                } else {
-                    cloudLog(there > 0 ? "the other devices' settings have not arrived yet: nothing goes up until they do"
-                                       : "could not reach iCloud: settings stay on this device for now");
-                }
+                // Not at the launch: the store's wait and CloudKit's answer took up to
+                // 17 s before the game had a window, on every launch while iCloud was
+                // out of reach (tvOS and iOS end an app that is that slow to start).
+                // This launch keeps this device's settings; the look goes on beside the
+                // game and decides the next launch's join, never this launch's files.
+                cloudLog("first sync: looking at the store beside the game; this launch keeps this device's settings");
+                std::thread([arrived] {
+                    @autoreleasepool {
+                        if (!storeHasData()) dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+                        if (storeHasData()) return;   // the observer has said they arrived (next launch)
+                        const int there = joinedMarker(false);
+                        {
+                            std::lock_guard<std::mutex> hold(g_lock);
+                            if (!g_sync) return;   // the player turned iCloud off (or chose Drive) meanwhile
+                        }
+                        if (there == 0 && !storeHasData()) {
+                            writeFileAtomic(statePath(kFirstHint), "1\n");
+                            cloudLog("no device has joined: this one goes up as the first from the next launch");
+                        } else {
+                            cloudLog(there > 0 ? "the other devices' settings have not arrived yet: nothing goes up until they do"
+                                               : "could not reach iCloud: settings stay on this device for now");
+                        }
+                    }
+                }).detach();
             }
         }
         if (join) {
@@ -1857,6 +1876,7 @@ extern "C" void gevrCloudLaunch(void)
             }
             if (!joined) {
                 writeFileAtomic(statePath(kJoinedMarker), "1\n");
+                unlink(statePath(kFirstHint).c_str());
                 std::thread([] { joinedMarker(true); }).detach();
             }
             [kvs() synchronize];

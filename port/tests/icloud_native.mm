@@ -10,6 +10,7 @@
 
 extern "C" {
 const char *fsFullPath(const char *relPath) { return relPath; }
+void gevrPhotoReload(void) {}   /* gevr_photo.c: the photos read again (not in this test) */
 void sysLogPrintf(int level, const char *fmt, ...)
 {
     (void)level;
