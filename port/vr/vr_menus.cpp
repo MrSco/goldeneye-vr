@@ -2338,12 +2338,27 @@ static const char *gevrLobbyPhaseName(int players)
     return netGetPhase() == NET_PHASE_IN_PROGRESS && players > 1 ? "in_progress" : "warmup";
 }
 
+/* What this host's heartbeats advertise on resume: "webrtc" in a browser tab (app.js always
+ * sends "webrtc"), "both" on native builds with WebRTC, "juice" on native builds without it. */
+static const char *gevrLobbyResumeTransport(void)
+{
+#ifdef GEVR_WEB
+    return "webrtc";
+#else
+    const char *t = gevrLobbyTransport();
+    return t[0] ? t : "juice";
+#endif
+}
+
 /* Host migration resumes the lobby with 1 live player until the others reconnect;
- * pass 1 to gevrLobbyPhaseName because the lobby service refuses in_progress with < 2. */
+ * pass 1 to gevrLobbyPhaseName because the lobby service refuses in_progress with < 2.
+ * Appends this host's transport so a native host taking over a browser ("webrtc") lobby
+ * switches the lobby's transport back to "both" (or "juice") on its heartbeats. */
 static std::string gevrLobbyResumeCommand(void)
 {
     return std::string("resume|") + netGetLobbyCode() + "|" + netGetLobbyToken() + "|" +
-        std::to_string(netGetMaxPlayers()) + "|" + gevrLobbyPhaseName(1) + "|1|" + gevrLobbyName();
+        std::to_string(netGetMaxPlayers()) + "|" + gevrLobbyPhaseName(1) + "|1|" + gevrLobbyName() +
+        "|" + gevrLobbyResumeTransport();
 }
 
 static void gevrMpLaunch(bool &startMatch)

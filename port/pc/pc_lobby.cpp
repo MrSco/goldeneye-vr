@@ -6,7 +6,7 @@
  * one-line events, through pc_services.cpp as it reaches Java on the Quest:
  *
  *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]   CREATED|code|ownerToken
- *   resume|code|ownerToken|maxPlayers|phase|players[|name]     CREATED|code|ownerToken
+ *   resume|code|ownerToken|maxPlayers|phase|players[|name[|transport]]     CREATED|code|ownerToken
  *   refresh|players|open[|maxPlayers[|vrOnly[|flatPlayers]]]   devices|key@build,...   reload|handOnly|buttonPlayers
  *   spectators|allow   (the host's "Allow spectators": allowSpectators with the heartbeat)
  *   match|stage|weapons|scenario   (the game as it is now: stage, weapons and scenario with the
@@ -261,7 +261,8 @@ private:
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
             if (f.size() >= 9) pendingCreate_ += ",\"campaign\":" + std::to_string(atoi(f[8].c_str()));
             // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
-            if (f.size() == 10 && validTransport(f[9])) pendingCreate_ += ",\"transport\":" + q(f[9]);
+            transport_ = f.size() == 10 && validTransport(f[9]) ? f[9] : "";
+            if (!transport_.empty()) pendingCreate_ += ",\"transport\":" + q(transport_);
             pendingCreate_ += "}";
             registerPending();
         } else if (c == "stop") {
@@ -269,11 +270,12 @@ private:
         } else if (c == "leave") {
             forget();   // a host leaving players behind: the lobby stays for the one they elect
         } else if (c == "resume") {
-            if (f.size() != 6 && f.size() != 7) return;
+            if (f.size() < 6 || f.size() > 8) return;
             pendingCreate_.clear();
             code_ = f[1];
             ownerToken_ = f[2];
-            name_ = f.size() == 7 ? f[6] : "";
+            name_ = f.size() >= 7 ? f[6] : "";
+            transport_ = f.size() >= 8 && validTransport(f[7]) ? f[7] : "";
             lastKeepalive_ = nowMs();
             heartbeatPaused_ = false;
             maxPlayers_ = atoi(f[3].c_str());
@@ -528,6 +530,7 @@ private:
                                  ",\"scenario\":" + std::to_string(matchScenario_);
                     if (devicesKnown_) state += ",\"devices\":" + devicesJson(devices_);
                     if (!name_.empty()) state += ",\"name\":" + q(name_);
+                    if (!transport_.empty()) state += ",\"transport\":" + q(transport_);
                     state += "}";
                     bool sent = false;
                     if (hostSocket_) {
@@ -745,6 +748,7 @@ private:
         code_.clear();
         ownerToken_.clear();
         name_.clear();
+        transport_.clear();
         lastKeepalive_ = 0;
         heartbeatPaused_ = false;
         joinId_.clear();
@@ -771,7 +775,7 @@ private:
     long long nextSocketTry_ = 0, lastSocketPing_ = 0, stateSentAt_ = 0;
     bool busy_ = false;
     std::set<std::string> seenRequests_;
-    std::string code_, ownerToken_, name_, joinId_, joinToken_, phase_ = "waiting", lastError_, pendingCreate_;
+    std::string code_, ownerToken_, name_, transport_, joinId_, joinToken_, phase_ = "waiting", lastError_, pendingCreate_;
     bool hosting_ = false, offerSent_ = false, answerReceived_ = false, open_ = true, heartbeatPaused_ = false;
     int players_ = 1, maxPlayers_ = 4;
     int vrOnly_ = -1;   // "VR players only" as the host last sent it; -1 not known (a resume before its refresh)

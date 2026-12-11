@@ -128,6 +128,40 @@ public class LobbyClientTest {
         assertEquals("warmup", new JSONObject(requests.get(0).body.toString("UTF-8")).getString("phase"));
     }
 
+    @Test public void heartbeatCarriesTransportFromCreateAndResume() throws Exception {
+        command("resume|ABCDEFGH|owner-token|4|warmup|1|B's game|both");
+        assertEquals("CREATED|ABCDEFGH|owner-token", client.event());
+        poll();
+        JSONObject both = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("B's game", both.getString("name"));
+        assertEquals("both", both.getString("transport"));
+        requests.clear();
+        command("resume|ABCDEFGH|owner-token|4|warmup|1|B's game|juice");
+        client.event();
+        poll();
+        assertEquals("juice", new JSONObject(requests.get(0).body.toString("UTF-8")).getString("transport"));
+        requests.clear();
+        command("resume|ABCDEFGH|owner-token|4|warmup|1|B's game|bogus");
+        client.event();
+        poll();
+        JSONObject bogus = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("B's game", bogus.getString("name"));
+        assertFalse(bogus.has("transport"));
+        requests.clear();
+        command("resume|ABCDEFGH|owner-token|4|warmup|1");   // old 6-field resume
+        client.event();
+        poll();
+        JSONObject old6 = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertFalse(old6.has("name"));
+        assertFalse(old6.has("transport"));
+        requests.clear();
+        command("create|public|A's game|31|1|2|4|0|0|both");
+        client.event();
+        requests.clear();
+        poll();
+        assertEquals("both", new JSONObject(requests.get(0).body.toString("UTF-8")).getString("transport"));
+    }
+
     @Test public void staleKeepalivePausesAllHostRequestsAndUnchangedRefreshResumes() throws Exception {
         resume();
         set("lastKeepalive", -60_001L);  // mocked Android elapsedRealtime is zero

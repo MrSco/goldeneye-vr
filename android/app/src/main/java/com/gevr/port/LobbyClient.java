@@ -45,6 +45,7 @@ final class LobbyClient {
     private String code = "";
     private String ownerToken = "";
     private String name = "";
+    private String transport = "";
     private String joinId = "";
     private String joinToken = "";
     private boolean hosting;
@@ -126,19 +127,21 @@ final class LobbyClient {
                 // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
                 if (fields.length >= 9) pendingCreate.put("campaign", Integer.parseInt(fields[8]));
                 // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
-                if (fields.length == 10 && validTransport(fields[9])) pendingCreate.put("transport", fields[9]);
+                transport = fields.length == 10 && validTransport(fields[9]) ? fields[9] : "";
+                if (!transport.isEmpty()) pendingCreate.put("transport", transport);
                 registerPending();
                 break;
             }
             case "stop": stop(); break;
             case "leave": forget(); break;   // a host leaving players behind: the lobby stays for the one they elect
             case "resume": {
-                // resume|code|ownerToken|maxPlayers|phase|players[|name]
-                if (fields.length != 6 && fields.length != 7) return;
+                // resume|code|ownerToken|maxPlayers|phase|players[|name[|transport]]
+                if (fields.length < 6 || fields.length > 8) return;
                 pendingCreate = null;
                 code = fields[1];
                 ownerToken = fields[2];
-                name = fields.length == 7 ? fields[6] : "";
+                name = fields.length >= 7 ? fields[6] : "";
+                transport = fields.length >= 8 && validTransport(fields[7]) ? fields[7] : "";
                 lastKeepalive = SystemClock.elapsedRealtime();
                 heartbeatPaused = false;
                 maxPlayers = Integer.parseInt(fields[3]);
@@ -397,6 +400,7 @@ final class LobbyClient {
                     if (matchStage >= 0) state.put("stage", matchStage).put("weapons", matchWeapons).put("scenario", matchScenario);
                     if (devices != null) state.put("devices", devicesJson(devices));
                     if (!name.isEmpty()) state.put("name", name);
+                    if (!transport.isEmpty()) state.put("transport", transport);
                     boolean sent = false;
                     if (hostSocket != null) {
                         try {
@@ -598,6 +602,7 @@ final class LobbyClient {
         code = "";
         ownerToken = "";
         name = "";
+        transport = "";
         lastKeepalive = 0;
         heartbeatPaused = false;
         joinId = "";

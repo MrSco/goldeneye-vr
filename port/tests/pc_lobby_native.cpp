@@ -229,6 +229,32 @@ int main()
         beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
         CHECK(beat.body.find("\"phase\":\"warmup\"") != std::string::npos);
         CHECK(beat.body.find("\"players\":1") != std::string::npos);
+        CHECK(beat.body.find("\"transport\"") == std::string::npos);   // 7-field old resume: no transport
+        // Native host taking over a browser ("webrtc") lobby sends its own transport on heartbeats;
+        // old 6/7-field resume and create commands keep parsing.
+        clearCalls();
+        c.command("resume|MIGR4TE1|owner-tok|4|warmup|1|Bond|both");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"name\":\"Bond\"") != std::string::npos);
+        CHECK(beat.body.find("\"transport\":\"both\"") != std::string::npos);
+        clearCalls();
+        c.command("resume|MIGR4TE1|owner-tok|4|warmup|1|Bond|juice");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"transport\":\"juice\"") != std::string::npos);
+        clearCalls();
+        c.command("resume|MIGR4TE1|owner-tok|4|warmup|1|Bond|bogus");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"name\":\"Bond\"") != std::string::npos);
+        CHECK(beat.body.find("\"transport\"") == std::string::npos);
+        clearCalls();
+        c.command("resume|MIGR4TE1|owner-tok|4|warmup|1");   // old 6-field resume
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"name\"") == std::string::npos);
+        CHECK(beat.body.find("\"transport\"") == std::string::npos);
+        clearCalls();
+        c.command("create|public|A's game|26|1|2|4|0|0|both");   // create's transport carries to heartbeats
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/ABCDEFGH"; });
+        CHECK(beat.body.find("\"transport\":\"both\"") != std::string::npos);
         c.stopAndWait(1000);
     }
 

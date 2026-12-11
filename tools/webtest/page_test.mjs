@@ -285,7 +285,7 @@ try {
         const got = [];
         window.gevrLobbyEventSeen = (line) => got.push(line);
         window.gevrLobbyCommand('join|OTHER111|31');   // a join still being answered...
-        await window.gevrLobbyCommand('resume|MIGR4TE1|owner-tok|8|in_progress|1|Bond');   // ...when this tab is elected mid-match
+        await window.gevrLobbyCommand('resume|MIGR4TE1|owner-tok|8|in_progress|1|Bond|webrtc');   // ...when this tab is elected mid-match
         await window.gevrLobbyCommand('refresh|1|1|8');
         await window.gevrLobbyCommand('refresh|3|1|8');
         return got;

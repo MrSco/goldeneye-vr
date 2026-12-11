@@ -979,16 +979,16 @@
                 pushLobbyEvent(`CREATED|${cleanField(lobbyState.code)}|${cleanField(lobbyState.ownerToken)}`);
                 if (lobbyState.code && lobbyState.ownerToken) openHostSocket(lobbyState.code, lobbyState.ownerToken);
             } else if (cmd === 'resume') {
-                // resume|code|ownerToken|maxPlayers|phase|players[|name]: a host migration
+                // resume|code|ownerToken|maxPlayers|phase|players[|name[|transport]]: a host migration
                 // elected this tab (vr_menus.cpp gevrLobbyGameTick). The lobby goes on under the
                 // owner token the old host handed over, as pc_lobby.cpp and LobbyClient.java
                 // take it: heartbeats, the host's socket and its join requests from here, so the
                 // others' rejoins reach this tab
-                if (f.length !== 6 && f.length !== 7) return;
+                if (f.length < 6 || f.length > 8) return;
                 closeLobbySocket();
                 lobbyState.code = f[1] || '';
                 lobbyState.ownerToken = f[2] || '';
-                lobbyState.name = f.length === 7 ? f[6] : '';
+                lobbyState.name = f.length >= 7 ? f[6] : '';
                 lobbyState.maxPlayers = Number(f[3]) || 8;
                 lobbyState.phase = f[4] || 'waiting';
                 lobbyState.players = Number(f[5]) || 1;
