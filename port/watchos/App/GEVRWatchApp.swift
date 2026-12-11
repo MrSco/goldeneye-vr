@@ -321,10 +321,46 @@ struct WorkoutEndingBanner: View {
     }
 }
 
+/// Settings (owner 2026-12-11: the one long list scrolled too far): a short
+/// menu of screens, with the link and what the watch holds from the game on it
 struct SettingsView: View {
     @EnvironmentObject var settings: WatchSettings
     @EnvironmentObject var link: CompanionLink
     @EnvironmentObject var workout: WorkoutManager
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { FaceSettings() } label: { Label("Bond's Watch", systemImage: "watchface.applewatch.case") }
+                NavigationLink { PagesSettings() } label: { Label("Pages", systemImage: "rectangle.stack") }
+                NavigationLink { LookSettings() } label: { Label("Look", systemImage: "paintpalette") }
+                NavigationLink { SoundSettings() } label: { Label("Sound", systemImage: "speaker.wave.2") }
+                NavigationLink { TapsSettings() } label: { Label("Taps", systemImage: "hand.tap") }
+                NavigationLink { WorkoutSettings() } label: { Label("Workout", systemImage: "figure.run") }
+                NavigationLink { DemoSettings() } label: { Label("Demo", systemImage: "play.rectangle") }
+            }
+            Section("Link") {
+                LabeledContent("iPhone", value: link.phoneReachable ? "Connected" : "Not reachable")
+                LabeledContent("Game", value: link.demo ? "Demo" : link.inGame ? link.state.mode.title : (link.connected ? "In the menus" : "None"))
+            }
+            Section {
+                LabeledContent("Pause music", value: link.assets.theme)
+                LabeledContent("Sound effects", value: link.assets.sounds)
+                LabeledContent("Game font", value: link.assets.fonts)
+                LabeledContent("Demo guns", value: link.assets.demoModels)
+            } header: {
+                Text("From the game")
+            } footer: {
+                Text("What this watch keeps of your game's own: it renders them from its ROM and sends each once, as soon as it is open (the theme takes a minute or so). Not yet: open the game with the iPhone app in reach.")
+            }
+        }
+        .navigationTitle("Settings")
+    }
+}
+
+struct FaceSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
 
     var body: some View {
         List {
@@ -347,21 +383,33 @@ struct SettingsView: View {
             } header: {
                 Text("Bond's Watch")
             } footer: {
-                Text("What each reading shows standing by and in a game. A row with Nothing in a slot closes up; the pairs are small, between the arcs' ends. A long press on the face opens these settings.")
+                Text("What each reading shows standing by and in a game. A row with Nothing in a slot closes up; the pairs are small, between the arcs' ends. A long press on the face opens Settings.")
             }
-            Section {
-                Picker("Background", selection: $settings.faceBackground) {
-                    ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Font", selection: $settings.gameFont) {
-                    Text("Watch").tag(false)
-                    Text("Game").tag(true)
-                }
-            } header: {
-                Text("Look")
-            } footer: {
-                Text("Game watch (the default) puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms; Black or Gradient go behind Bond's Watch. Font: the game's letters (the default), or the watch's own crisp ones; the game's are as your game draws them now (the N64's, the HD pack's or the XBLA release's); a game sends them once it talks to the watch, and the watch keeps the last ones.")
-            }
+        }
+        .navigationTitle("Bond's Watch")
+    }
+
+    private func slotLink(_ slot: FaceSlot) -> some View {
+        NavigationLink {
+            FaceSlotSettings(slot: slot)
+        } label: {
+            LabeledContent(slot.title, value: summary(slot))
+        }
+    }
+
+    /// "Heart rate" or "Move / Kills"
+    private func summary(_ slot: FaceSlot) -> String {
+        let standby = settings.reading(slot, inGame: false), game = settings.reading(slot, inGame: true)
+        return standby == game ? standby.title : standby.title + " / " + game.title
+    }
+}
+
+struct PagesSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        List {
             Section {
                 ForEach(settings.order) { page in
                     HStack {
@@ -384,24 +432,41 @@ struct SettingsView: View {
             } footer: {
                 Text("Swipe a page right to move it up, left to move it down. GoldenEye's own watch pages (status, controls, options, objectives) show in missions and turn with the game's watch while it is up; the radar and score show in multiplayer.")
             }
-            Section("Taps") {
-                Toggle("When hit", isOn: $settings.tapHit)
-                Toggle("Low health", isOn: $settings.tapLowHealth)
-                Toggle("A kill", isOn: $settings.tapKill)
-                Toggle("Killed", isOn: $settings.tapDeath)
-            }
+        }
+        .navigationTitle("Pages")
+    }
+}
+
+struct LookSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        List {
             Section {
-                Picker("Start by itself", selection: $settings.workoutStart) {
-                    ForEach(WorkoutStart.allCases) { Text($0.title).tag($0) }
+                Picker("Background", selection: $settings.faceBackground) {
+                    ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
                 }
-                if workout.running {
-                    Button("End workout", role: .destructive) { workout.end() }
+                Picker("Font", selection: $settings.gameFont) {
+                    Text("Watch").tag(false)
+                    Text("Game").tag(true)
                 }
             } header: {
-                Text("Workout")
+                Text("Look")
             } footer: {
-                Text("A Fitness Gaming workout keeps the app up, measures your heart rate, and keeps the iPhone app passing a Quest or a PC on to the watch with the phone locked. Quest & PC (the default): it starts by itself only then, when you leave the iPhone app while it passes a game on. Every game: any game starts one. Off: only the Heart page or the Action Button starts one. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
+                Text("Game watch (the default) puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms; Black or Gradient go behind Bond's Watch. Font: the game's letters (the default), or the watch's own crisp ones; the game's are as your game draws them now (the N64's, the HD pack's or the XBLA release's); a game sends them once it talks to the watch, and the watch keeps the last ones.")
             }
+        }
+        .navigationTitle("Look")
+    }
+}
+
+struct SoundSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        List {
             Section {
                 Toggle("Sound effects", isOn: $settings.soundEffects)
                 if settings.soundEffects { volumeRow("Effects volume", $settings.soundsVolume) }
@@ -420,20 +485,8 @@ struct SettingsView: View {
             } footer: {
                 Text("Sound effects: the game's own watch sounds as you turn the pages, touch their buttons, change a setting and press Bond's watch. Pause music: GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. The volumes set each against the other; the watch's own volume sits over both. Your game renders both from its ROM the first time (the theme takes a minute or so) and sends them once.")
             }
-            Section {
-                Toggle("Demo data", isOn: $settings.demoData)
-                    .onChange(of: settings.demoData) { _, _ in link.demoTick() }
-            } header: {
-                Text("Demo")
-            } footer: {
-                Text("With no game in a level, GoldenEye's watch pages show a made-up mission: a PP7 in hand, objectives, a briefing. Bond's Watch stays your watch. A game in a level takes over at once, and sends the guns the demo has no model of yet.")
-            }
-            Section("Link") {
-                LabeledContent("iPhone", value: link.phoneReachable ? "Connected" : "Not reachable")
-                LabeledContent("Game", value: link.demo ? "Demo" : link.inGame ? link.state.mode.title : (link.connected ? "In the menus" : "None"))
-            }
         }
-        .navigationTitle("Settings")
+        .navigationTitle("Sound")
     }
 
     /// a level in tenths: the crown or - / + moves it, and the percent shows where it is
@@ -443,19 +496,64 @@ struct SettingsView: View {
             Slider(value: value, in: 0.1...1, step: 0.1) { Text(title) }
         }
     }
+}
 
-    private func slotLink(_ slot: FaceSlot) -> some View {
-        NavigationLink {
-            FaceSlotSettings(slot: slot)
-        } label: {
-            LabeledContent(slot.title, value: summary(slot))
+struct TapsSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        List {
+            Section("Taps") {
+                Toggle("When hit", isOn: $settings.tapHit)
+                Toggle("Low health", isOn: $settings.tapLowHealth)
+                Toggle("A kill", isOn: $settings.tapKill)
+                Toggle("Killed", isOn: $settings.tapDeath)
+            }
         }
+        .navigationTitle("Taps")
     }
+}
 
-    /// "Heart rate" or "Move / Kills"
-    private func summary(_ slot: FaceSlot) -> String {
-        let standby = settings.reading(slot, inGame: false), game = settings.reading(slot, inGame: true)
-        return standby == game ? standby.title : standby.title + " / " + game.title
+struct WorkoutSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var workout: WorkoutManager
+
+    var body: some View {
+        List {
+            Section {
+                Picker("Start by itself", selection: $settings.workoutStart) {
+                    ForEach(WorkoutStart.allCases) { Text($0.title).tag($0) }
+                }
+                if workout.running {
+                    Button("End workout", role: .destructive) { workout.end() }
+                }
+            } header: {
+                Text("Workout")
+            } footer: {
+                Text("A Fitness Gaming workout keeps the app up, measures your heart rate, and keeps the iPhone app passing a Quest or a PC on to the watch with the phone locked. Quest & PC (the default): it starts by itself only then, when you leave the iPhone app while it passes a game on. Every game: any game starts one. Off: only the Heart page or the Action Button starts one. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
+            }
+        }
+        .navigationTitle("Workout")
+    }
+}
+
+struct DemoSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Demo data", isOn: $settings.demoData)
+                    .onChange(of: settings.demoData) { _, _ in link.demoTick() }
+            } header: {
+                Text("Demo")
+            } footer: {
+                Text("With no game in a level, GoldenEye's watch pages show a made-up mission: a PP7 in hand, objectives, a briefing. Bond's Watch stays your watch. A game in a level takes over at once, and sends the guns the demo has no model of yet.")
+            }
+        }
+        .navigationTitle("Demo")
     }
 }
 

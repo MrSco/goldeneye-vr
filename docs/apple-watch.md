@@ -283,6 +283,15 @@ someone opens the app. Only the relay runs.
 
 ## The watch app
 
+**Settings** (v0.6.1, owner 2026-12-11: the one long list scrolled too far)
+is a short menu of screens: Bond's Watch (every reading), Pages, Look, Sound,
+Taps, Workout and Demo; under them Link (the iPhone, the game's mode) and
+From the game: what the watch keeps of the game's own, each Here, Coming
+(asked; the sound effects with a percent as their parts come), Updating or
+Another game's (another ROM's), Not yet, or Off with its setting
+(`CompanionLink.assetStatus`): the pause music, the sound effects, the game
+font, the demo's guns.
+
 The pages sit side by side, as on GoldenEye's own watch (owner, 2026-12-06):
 a swipe turns one, and so does each click of the Digital Crown (with the
 watch's tick; RootView's `digitalCrownRotation`, since watchOS gives the crown

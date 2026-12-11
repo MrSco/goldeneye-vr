@@ -62,7 +62,9 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
   (a minute to render, so short missions never brought it; the owner's watch
   got it at 11:39 once on long enough). Now on by default, muted in a game,
   80% (58ca7c0e), and asked for at the game's menus too (idle state carries
-  musicHash; test_companion_menu_music). Watch app compiles; device unchecked.
+  musicHash; test_companion_menu_music). Settings is now a short menu of
+  screens with Link + "From the game" (each asset Here/Coming/Not yet) on it.
+  Watch app compiles, Settings shot on the Ultra sim; device unchecked.
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
   target mod-system and come with it.
