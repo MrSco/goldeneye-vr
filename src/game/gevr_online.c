@@ -111,6 +111,7 @@ extern int netIsActive(void);
 extern int netIsHost(void);
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+extern int VrMpHands[4];                 /* ... and its first-person sleeves (#405) */
 extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
 extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
 extern unsigned long long VrMpFavStages; /* the favorite maps, a bit per stage (net_match.c's list) */
@@ -159,6 +160,7 @@ enum {
     ROW_PRACTICE_MODE, ROW_HORDE_LEVEL, ROW_HORDE_WAVE, ROW_HORDE_HOUSE,   /* Practice's Mode; solo Horde's rows */
     ROW_JOINAS_PLAY, ROW_JOINAS_WATCH,   /* a listed game chosen: play in it or watch it (ONLINE_JOINAS) */
     ROW_JOINSTATUS,   /* the join page's lines: what, how it goes, how long (they do nothing) */
+    ROW_FACE_HANDS,   /* FACE's Hands (#405) */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
@@ -636,6 +638,7 @@ static s32 onlineListKey(s32 id)
         case ROW_WHO: return VrMpVisibility == 0 ? 0 : VrMpVisibility == 2 ? 1 : 2;   /* Public, Friends, Private */
         case ROW_SERVERS: return VrMpServerFilter;
         case ROW_FACE_SEAT: return s_faceSeat;
+        case ROW_FACE_HANDS: return VrMpHands[onlineHasLocal() ? s_faceSeat : 0];
         case ROW_HORDE_WAVE: return VrHordeStartWave;
         case ROW_EDIT_PERS: return s_editBot >= 0 && s_editBot < 7 ? VrMpBotPers[s_editBot] : -1;   /* 0: as All */
     }
@@ -656,7 +659,8 @@ static s32 onlineListSteps(s32 id)
     if (id >= ROW_SETTING && id < ROW_LANGAME) return 0;   /* the settings table's: by its positions (below) */
     if (id >= ROW_HOSTOPT && id < ROW_CHEAT) return 1;      /* Host Options' fields (netHostStep) */
     if (id >= ROW_PRACTICE && id < ROW_HOSTOPT) return 1;   /* Practice's (netPracticeStep) */
-    return id == ROW_WHO || id == ROW_SERVERS || id == ROW_FACE_SEAT || id == ROW_HORDE_WAVE || id == ROW_EDIT_PERS;
+    return id == ROW_WHO || id == ROW_SERVERS || id == ROW_FACE_SEAT || id == ROW_HORDE_WAVE || id == ROW_EDIT_PERS
+           || id == ROW_FACE_HANDS;
 }
 
 /* A on a row: its every value on a list page when it has more than two; whether it opened */
@@ -1058,6 +1062,7 @@ static const char *onlineFaceHint(s32 row)
     if (s_photoPick) return "Choose a picture in the window that opened.";
     if (s_photoNote[0]) return s_photoNote;
     if (row == ROW_FACE_CHR) return "The character the head and outfit go over.";
+    if (row == ROW_FACE_HANDS) return "Your sleeves. Auto: your outfit's, else the mission's.";
     /* the body the look resolves to (Custom: the character's own) has its head built in */
     if (!gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]))
         return VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.";
@@ -1340,6 +1345,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
             /* the saved face worn (its photos, its look): left, right step them, A opens Faces */
             add(rows, &n, ROW_FACE_FACE, "Face:", gevrFaceOfSeat(seat) >= 0 ? gevrFaceName(gevrFaceOfSeat(seat)) : "None", 0, 1);
+            /* the first-person sleeves (#405): Auto, or one of the game's own; last, the rows above keep their places */
+            add(rows, &n, ROW_FACE_HANDS, "Hands:", gevrLookHandsName(VrMpHands[seat]), 0, 0);
             snprintf(info, infosize, "%s", onlineFaceHint(s_cursor[ONLINE_FACE] < n ? rows[s_cursor[ONLINE_FACE]].id : -1));
             break;
         }
@@ -1745,6 +1752,16 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             VrOthersFaces = !VrOthersFaces;
             vr_log("face: others' faces %s", VrOthersFaces ? "shown" : "hidden");
             break;
+        case ROW_FACE_HANDS:
+        {
+            /* sent online with the look (net_core.c netSyncLocalLooks), kept on the face worn */
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+            VrMpHands[seat] = onlineCycle(VrMpHands[seat], dir, GEVR_HANDS_COUNT);
+            gevrFaceLookChanged(seat);
+            if (!s_listProbing) vr_log("face: player %d's hands are %s", seat + 1, gevrLookHandsName(VrMpHands[seat]));
+            break;
+        }
         case ROW_HANDONLY: VrMpHandReloadOnly = !VrMpHandReloadOnly; break;
         case ROW_HIDEFLAT:
             VrMpHideFlat = !VrMpHideFlat;
@@ -1968,6 +1985,9 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
         case ROW_FACE_SEAT:
             if (!onlineListOpenRow(r)) s_faceSeat = onlineCycle(s_faceSeat, 1, 4);
+            break;
+        case ROW_FACE_HANDS:
+            if (!onlineListOpenRow(r)) onlineStep(r, 1);   /* every sleeve at once */
             break;
         case ROW_FACE_CHR:
         {

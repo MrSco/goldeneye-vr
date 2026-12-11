@@ -27,10 +27,14 @@ const s32 gevrMpCharRows = 5;
 static const char *s_names[] = { "Bond", "Natalya", "Scientist", "Guard", "Mario" };
 int netCharacterCount(void) { return 5; }
 const char *netCharacterName(int idx) { return idx >= 0 && idx < 5 ? s_names[idx] : ""; }
-int VrMpOutfit[4], VrMpHead[4];
-static int s_online, s_slotOutfit[8], s_slotHead[8];
+int VrMpOutfit[4], VrMpHead[4], VrMpHands[4];
+void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
+static int s_online, s_slotOutfit[8], s_slotHead[8], s_slotHands[8];
+static int s_campaign = 1;   /* a hack's first: its table alone, no Bond outfits of GoldenEye's */
 bool netIsActive(void) { return s_online; }
 int gevrNetSlotLook(int slot, int *outfit, int *head) { *outfit = s_slotOutfit[slot]; *head = s_slotHead[slot]; return 1; }
+int gevrNetSlotHands(int slot) { return s_slotHands[slot]; }
+int gevrRomCampaign(void) { return s_campaign; }
 
 int main(void)
 {
@@ -74,6 +78,52 @@ int main(void)
     s_online = 1; s_slotOutfit[5] = 1; s_slotHead[5] = 2; VrMpOutfit[1] = 3;
     CHECK(gevrLookBody(5, 3) == 0 && gevrLookHead(5, 3) == 4 && gevrLookHeight(5, 3) == 1.0f);
     gevrLookOf(1, &o, &h); CHECK(o == 0 && h == 0);
+
+    /* the hands (#405): online the slot's, else the seat's; a value past the sleeves is Auto */
+    s_slotHands[5] = GEVR_HANDS_JUNGLE; CHECK(gevrLookHands(5) == GEVR_HANDS_JUNGLE);
+    s_slotHands[5] = 77; CHECK(gevrLookHands(5) == GEVR_HANDS_AUTO);
+    s_online = 0; VrMpHands[1] = GEVR_HANDS_BOILER; CHECK(gevrLookHands(1) == GEVR_HANDS_BOILER);
+    VrMpHands[1] = -2; CHECK(gevrLookHands(1) == GEVR_HANDS_AUTO && gevrLookHands(6) == GEVR_HANDS_AUTO);
+    CHECK(!strcmp(gevrLookHandsName(GEVR_HANDS_AUTO), "Auto") && !strcmp(gevrLookHandsName(GEVR_HANDS_SNOW), "Parka")
+          && !strcmp(gevrLookHandsName(99), "Auto"));
+
+    /* GoldenEye's own campaign: Bond's mission outfits after the table's, each once */
+    {
+        static struct ChrModelFileRecord big[HEAD_Male_Brosnan_Tuxedo + 1];
+        const s32 tux = mp_chr_setup[0].head;
+
+        memcpy(big, s_records, sizeof(s_records));
+        c_item_entries = big;
+        mp_chr_setup[0].head = HEAD_Male_Brosnan_Tuxedo;   /* Bond's own: one of Brosnan's */
+        s_campaign = 0;
+        s_outfits = -1;
+        CHECK(gevrLookOutfitCount() == 7 && gevrLookHeadCount() == 4);
+        CHECK(!strcmp(gevrLookOutfitName(4), "Bond (Boiler Suit)") && !strcmp(gevrLookOutfitName(5), "Bond (Suit)")
+              && !strcmp(gevrLookOutfitName(6), "Bond (Parka)") && !strcmp(gevrLookOutfitName(7), "Bond (Jungle)")
+              && !strcmp(gevrLookOutfitName(1), "Bond"));
+        CHECK(gevrLookOutfitPhoto(4) == 0 && gevrLookHeight(0, 2) == 1.0f);
+        CHECK(gevrLookBodyTakesHead(1, 4) && !gevrLookOutfitHasHead(7));
+        /* Bond in his boiler suit: the boiler head; a scientist in it: his own; a head chosen: that */
+        gevrLookModels(0, 4, 0, &body, &head); CHECK(body == BODY_Special_Operations_Uniform && head == HEAD_Male_Brosnan_Boiler);
+        gevrLookModels(0, 7, 0, &body, &head); CHECK(body == BODY_Jungle_Fatigues && head == HEAD_Male_Brosnan_Jungle);
+        gevrLookModels(2, 4, 0, &body, &head); CHECK(body == BODY_Special_Operations_Uniform && head == 4);
+        gevrLookModels(0, 4, 2, &body, &head); CHECK(head == 4);
+        gevrLookModels(1, 6, 0, &body, &head); CHECK(body == BODY_Parka && head == HEAD_Male_Brosnan_Default);   /* Natalya: the tuxedo's wearer's */
+
+        /* solo: the seat's look over the mission's Bond, none chosen nothing changed */
+        VrMpOutfit[0] = VrMpHead[0] = 0;
+        body = BODY_Parka; head = HEAD_Male_Brosnan_Default;
+        CHECK(!gevrLookSoloBond(&body, &head) && body == BODY_Parka && head == HEAD_Male_Brosnan_Default);
+        VrMpOutfit[0] = 4;
+        CHECK(gevrLookSoloBond(&body, &head) && body == BODY_Special_Operations_Uniform && head == HEAD_Male_Brosnan_Boiler);
+        VrMpOutfit[0] = 3; body = BODY_Parka; head = HEAD_Male_Brosnan_Jungle;   /* another's body: the mission's head kept */
+        CHECK(gevrLookSoloBond(&body, &head) && body == 2 && head == HEAD_Male_Brosnan_Jungle);
+        VrMpOutfit[0] = 2; CHECK(gevrLookSoloBond(&body, &head) && body == 1);   /* Natalya's body, her head built in */
+        VrMpOutfit[0] = 0; VrMpHead[0] = 2; body = BODY_Parka; head = HEAD_Male_Brosnan_Default;   /* a head alone */
+        CHECK(gevrLookSoloBond(&body, &head) && body == BODY_Parka && head == 4);
+        VrMpHead[0] = 0;
+        mp_chr_setup[0].head = tux;
+    }
     puts("PASS: the look's lists, names, models, seats and slots");
     return 0;
 }

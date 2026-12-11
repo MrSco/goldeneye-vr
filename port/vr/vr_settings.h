@@ -59,9 +59,11 @@ extern float VrSfxVolume;
 extern char VrPlayerName[16];  // multiplayer name, up to 15 characters (launcher "Your name")
 extern char VrGuestName[3][16]; // online split-screen guest names (seats 2..4)
 extern int VrMpOutfit[4], VrMpHead[4];   // the look over each seat's character (gevr_look.c): 0 its own, else 1 + a list index
+extern int VrMpHands[4];   // each seat's first-person sleeves (gevr_look.h GEVR_HANDS_*): 0 Auto, the outfit's else the mission's (#405)
 #define VR_FACES 10                       // the saved faces (gevr_photo.h GEVR_FACES)
 extern char VrFaceName[VR_FACES][16];     // each saved face's name; empty: a free place
 extern int VrFaceChr[VR_FACES], VrFaceOutfit[VR_FACES], VrFaceHead[VR_FACES];   // the look it wears
+extern int VrFaceHands[VR_FACES];   // ... and the hands
 extern int VrSeatFace[4];                 // the face each seat wears (MpFace, Guest2Face..), -1 none
 extern int VrOthersFaces;                // FACE's Others' faces: other players' photos drawn (step 6c), 1 by default
 extern int VrGuestChr[3];       // online split-screen guest characters (seats 2..4)

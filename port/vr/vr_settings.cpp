@@ -527,11 +527,15 @@ extern "C" void vrSettingsSave(void)
         iniPrintf(f, "Guest%dName=%s\n", g + 2, VrGuestName[g]);
         iniPrintf(f, "Guest%dChr=%d\n", g + 2, VrGuestChr[g]);
         iniPrintf(f, "Guest%dOutfit=%d\nGuest%dHead=%d\n", g + 2, VrMpOutfit[g + 1], g + 2, VrMpHead[g + 1]);
+        iniPrintf(f, "Guest%dHands=%d\n", g + 2, VrMpHands[g + 1]);
         iniPrintf(f, "Guest%dFace=%d\n", g + 2, VrSeatFace[g + 1]);
         for (int k = 0; k < 4; k++) iniPrintf(f, "Guest%dLoadout%d=%d\n", g + 2, k + 1, VrGuestLoadout[g][k]);
     }
     iniPrintf(f, "; Your look over your character: 0 the character's own, else an outfit or a head of the FACE page's lists.\n");
     iniPrintf(f, "MpOutfit=%d\nMpHead=%d\n", VrMpOutfit[0], VrMpHead[0]);
+    iniPrintf(f, "; Your first-person sleeves: 0 Auto (your outfit's, else the mission's), 1 tuxedo, 2 blue suit,\n");
+    iniPrintf(f, "; 3 boiler suit, 4 jungle, 5 parka.\n");
+    iniPrintf(f, "MpHands=%d\n", VrMpHands[0]);
     iniPrintf(f, "; Other players' photos on their heads and portraits: 1 shown, 0 hidden (their heads their own).\n");
     iniPrintf(f, "OthersFaces=%d\n", VrOthersFaces);
     iniPrintf(f, "; Saved faces (FACE > Face): a name (empty: a free place), the character, outfit and head they\n");
@@ -539,6 +543,7 @@ extern "C" void vrSettingsSave(void)
     for (int i = 0; i < VR_FACES; i++)
         iniPrintf(f, "Face%dName=%s\nFace%dChr=%d\nFace%dOutfit=%d\nFace%dHead=%d\n", i, VrFaceName[i], i, VrFaceChr[i], i,
                   VrFaceOutfit[i], i, VrFaceHead[i]);
+    for (int i = 0; i < VR_FACES; i++) iniPrintf(f, "Face%dHands=%d\n", i, VrFaceHands[i]);
     iniPrintf(f, "MpFace=%d\n", VrSeatFace[0]);
     iniPrintf(f, "; The multiplayer page's last choices. MpStage is the level id; the sets,\n");
     iniPrintf(f, "; scenario, length and health are the launcher's list positions; the guns are\n");
@@ -1220,6 +1225,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;
             else if (strcmp(key, "MpOutfit") == 0) VrMpOutfit[0] = ival >= 0 && ival <= 64 ? ival : 0;
             else if (strcmp(key, "MpHead") == 0) VrMpHead[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "MpHands") == 0) VrMpHands[0] = ival >= 0 && ival <= 5 ? ival : 0;
             else if (strcmp(key, "OthersFaces") == 0) VrOthersFaces = ival != 0;
             else if (strcmp(key, "MpFace") == 0) VrSeatFace[0] = ival >= 0 && ival < VR_FACES ? ival : -1;
             else if (strncmp(key, "Face", 4) == 0 && key[4] >= '0' && key[4] - '0' < VR_FACES) {
@@ -1232,6 +1238,8 @@ extern "C" void vrSettingsLoad(void)
                     VrFaceOutfit[i] = ival >= 0 && ival <= 64 ? ival : 0;
                 } else if (strcmp(rest, "Head") == 0) {
                     VrFaceHead[i] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Hands") == 0) {
+                    VrFaceHands[i] = ival >= 0 && ival <= 5 ? ival : 0;
                 }
             }
             else if (strcmp(key, "MpVisibility") == 0) VrMpVisibility = ival < 0 ? 0 : ival > 2 ? 2 : ival;
@@ -1306,6 +1314,8 @@ extern "C" void vrSettingsLoad(void)
                     VrMpOutfit[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
                 } else if (strcmp(rest, "Head") == 0) {
                     VrMpHead[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Hands") == 0) {
+                    VrMpHands[g + 1] = ival >= 0 && ival <= 5 ? ival : 0;
                 } else if (strcmp(rest, "Face") == 0) {
                     VrSeatFace[g + 1] = ival >= 0 && ival < VR_FACES ? ival : -1;
                 } else if (strncmp(rest, "Loadout", 7) == 0 && rest[7] >= '1' && rest[7] <= '4') {

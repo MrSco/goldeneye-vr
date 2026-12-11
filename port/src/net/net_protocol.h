@@ -145,7 +145,7 @@ typedef enum {
     NET_MSG_SND_STATE = 71,     /* Host -> all: u16 round, u8 phase, u32 ms left, u8 sites, 2 x f32[3] site, u8 bomb site,
                                  * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
     NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
-    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
+    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head, u8 hands (NetLobbySlot's look) */
     /* A player's photos (net_photo.h, step 6c): a client's own seats' up, the host's every slot's down, in chunks */
     NET_MSG_LOBBY_PHOTO = 74,   /* Both: slot in the header, u32 id, u32 total (0: removed), u32 offset, u8 halves, u16 len, bytes */
     /* "Your House" (docs/house-mixed-reality.md, step 8): the host's scan (gevr_house_pack.h), so every
@@ -158,6 +158,8 @@ typedef enum {
  * machine builds from the character table. The game ignores a value past its
  * lists' ends. */
 #define NET_LOOK_MAX 64
+/* the look's hands (#405): Auto and the game's five sleeves (gevr_look.h GEVR_HANDS_COUNT) */
+#define NET_HANDS_MAX 5
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
@@ -760,6 +762,7 @@ typedef struct {
     uint8_t   watch_next;   /* protocol 31: a player asks to watch from the next round (NET_MSG_LOBBY_WATCH, net_core.c netRetireWatchers) */
     uint8_t   outfit;       /* the look (NET_LOOK_MAX): 0 the character's own outfit */
     uint8_t   head;         /* the look: 0 the character's own head */
+    uint8_t   hands;        /* the look: the first-person sleeves, GEVR_HANDS_* (gevr_look.h), 0 Auto */
     uint16_t  ping_ms;
     char      name[GEVR_MAX_NAME_LEN];
 } NetLobbySlot;
