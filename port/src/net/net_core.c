@@ -4582,11 +4582,19 @@ static bool netHordeMaySwitch(void) {
  * the wave's end. The host's alone: a client's own hold shows only its own watch's.
  */
 #define NET_HORDE_LEFT_DOWN_MAX 8
-static struct { char name[32]; char ip[64]; } s_horde_left_down[NET_HORDE_LEFT_DOWN_MAX];
+static struct { char name[32]; char ip[64]; char friend_code[16]; } s_horde_left_down[NET_HORDE_LEFT_DOWN_MAX];
 static int s_horde_left_down_count;
+/* ICE/WebRTC peers receive recycled virtual addresses 127.100.0.x (net_ice.cpp, web_net_rtc.cpp),
+ * not the player's real address: never treat them as peer identity. */
+static bool netIsVirtualIceIp(const char *ip) {
+    return strncmp(ip, "127.100.0.", 10) == 0 || strncmp(ip, "::ffff:127.100.0.", 17) == 0;
+}
 static void netSlotAddress(int slot, char *ip, size_t size) {
     ip[0] = '\0';
-    if (slot >= 0 && slot < GEVR_MAX_PLAYERS && s_client_peers[slot]) enet_address_get_ip(&s_client_peers[slot]->address, ip, size);
+    if (slot >= 0 && slot < GEVR_MAX_PLAYERS && s_client_peers[slot]) {
+        enet_address_get_ip(&s_client_peers[slot]->address, ip, size);
+        if (netIsVirtualIceIp(ip)) ip[0] = '\0';
+    }
 }
 /* the host, as a slot drops in a wave: a player in the fight, down or up (owner, 2026-12-09:
  * "quitting the game mid-wave and rejoining gets the same wait"), or one already held, noted */
@@ -4596,16 +4604,22 @@ static void netHordeNoteLeftDown(int slot) {
     int at = s_horde_left_down_count < NET_HORDE_LEFT_DOWN_MAX ? s_horde_left_down_count++ : NET_HORDE_LEFT_DOWN_MAX - 1;
     snprintf(s_horde_left_down[at].name, sizeof(s_horde_left_down[at].name), "%s", s_lobby_state.slots[slot].name);
     netSlotAddress(slot, s_horde_left_down[at].ip, sizeof(s_horde_left_down[at].ip));
-    NET_LOG("%s left the run mid-wave (slot %d, %s): back only at the wave's end", s_lobby_state.slots[slot].name, slot,
-            s_horde_left_down[at].ip[0] ? s_horde_left_down[at].ip : "no address");
+    snprintf(s_horde_left_down[at].friend_code, sizeof(s_horde_left_down[at].friend_code), "%s",
+             slot == s_local_slot ? s_local_friend_code : s_slot_friend_code[slot]);
+    NET_LOG("%s left the run mid-wave (slot %d, %s%s%s): back only at the wave's end", s_lobby_state.slots[slot].name, slot,
+            s_horde_left_down[at].ip[0] ? s_horde_left_down[at].ip : "no address",
+            s_horde_left_down[at].friend_code[0] ? ", friend " : "",
+            s_horde_left_down[at].friend_code);
 }
 static bool netHordeRejoinHeld(int slot) {
     if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
     char ip[64];
     netSlotAddress(slot, ip, sizeof(ip));
+    const char *fc = slot == s_local_slot ? s_local_friend_code : s_slot_friend_code[slot];
     for (int i = 0; i < s_horde_left_down_count; i++)
         if ((s_horde_left_down[i].name[0] && strcasecmp(s_horde_left_down[i].name, s_lobby_state.slots[slot].name) == 0) ||
-            (ip[0] && strcmp(s_horde_left_down[i].ip, ip) == 0)) return true;
+            (ip[0] && strcmp(s_horde_left_down[i].ip, ip) == 0) ||
+            (fc[0] && strcmp(s_horde_left_down[i].friend_code, fc) == 0)) return true;
     return false;
 }
 int netHordeHeldOut(int slot) {

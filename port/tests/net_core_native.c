@@ -134,7 +134,8 @@ static int sent_peer_count;
 static void (*sent_tap)(ENetPeer *peer,const unsigned char *data,size_t size);   /* a test's: each packet a peer is sent */
 ENetPacket *enet_packet_create(const void *data,size_t size,uint32_t flags) { (void)flags;if(size<=sizeof(sent_data)) { memcpy(sent_data,data,size);sent_size=size; }return NULL; }
 int enet_peer_send(ENetPeer *peer,uint8_t channel,ENetPacket *packet) { (void)channel;(void)packet;sent_peer_count++;if(sent_tap)sent_tap(peer,sent_data,sent_size);return 0; }
-int enet_address_get_ip(const ENetAddress *address,char *buffer,size_t size) { (void)address;snprintf(buffer,size,"127.0.0.1");return 0; }
+static const char *fixture_peer_ip;   /* NULL: "127.0.0.1" */
+int enet_address_get_ip(const ENetAddress *address,char *buffer,size_t size) { (void)address;snprintf(buffer,size,"%s",fixture_peer_ip ? fixture_peer_ip : "127.0.0.1");return 0; }
 static ENetPeer *disconnected_peer;
 static uint32_t disconnect_reason;
 static int launcher_stops,launcher_restarts;
@@ -3574,6 +3575,59 @@ EXPORT int test_core_horde_switch_now(void) {
     fixture_horde.phase = HORDE_WAVE;
     s_lobby_state.slots[2].spectator = NET_SPECTATOR_PERMANENT;
     netHostDropSlot(2, NULL);
+    CHECK(s_horde_left_down_count == 0);
+    /* 8. internet peers share recycled ICE virtual addresses 127.100.0.x (net_ice.cpp,
+     * web_net_rtc.cpp): the holdout ignores virtual ICE IPs so an unrelated joiner on
+     * the recycled slot is not locked out, and still holds the quitter by name or friend code. */
+    fixture_horde.phase = HORDE_WAVE;
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
+    s_lobby_state.slots[2].spectator = NET_SPECTATOR_NONE;
+    snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Natalya");
+    snprintf(s_slot_friend_code[2], sizeof(s_slot_friend_code[2]), "NATALYA1");
+    fixture_peer_ip = "127.100.0.2";
+    s_client_peers[2] = &gone;
+    netHostDropSlot(2, NULL);
+    s_client_peers[2] = NULL;
+    CHECK(s_horde_left_down_count == 1 && s_horde_left_down[0].ip[0] == '\0');
+    {
+        /* unrelated internet joiner gets the recycled virtual address 127.100.0.2: must play */
+        ENetPeer back = {0};
+        s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
+        s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Boris");
+        snprintf(s_slot_friend_code[2], sizeof(s_slot_friend_code[2]), "BORIS999");
+        s_client_peers[2] = &back;
+        CHECK(!netHordeHeldOut(2));
+        netHordeSwitchTick();
+        CHECK(!netSlotIsSpectator(2));
+        /* quitter returns under a different name with the same friend code: held out */
+        s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Alec");
+        snprintf(s_slot_friend_code[2], sizeof(s_slot_friend_code[2]), "NATALYA1");
+        fixture_peer_ip = "127.100.0.3";
+        CHECK(netHordeHeldOut(2));
+        netHordeSwitchTick();
+        CHECK(netSlotIsSpectator(2));
+        /* quitter returns with the same name and no friend code: held out */
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "natalya");
+        s_slot_friend_code[2][0] = '\0';
+        CHECK(netHordeHeldOut(2));
+        /* IPv4-mapped IPv6 virtual ICE address is ignored the same way */
+        s_lobby_state.slots[2].spectator = NET_SPECTATOR_NONE;
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Xenia");
+        fixture_peer_ip = "::ffff:127.100.0.2";
+        netHostDropSlot(2, NULL);
+        s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
+        s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Ourumov");
+        s_client_peers[2] = &back;
+        CHECK(!netHordeHeldOut(2));
+        s_client_peers[2] = NULL;
+    }
+    fixture_peer_ip = NULL;
+    s_slot_friend_code[2][0] = '\0';
+    fixture_horde.phase = HORDE_INTERMISSION;
+    netHordeSwitchTick();
     CHECK(s_horde_left_down_count == 0);
     fixture_horde = (HordeState){0};
     s_state = NET_STATE_HOSTING_LOBBY;
