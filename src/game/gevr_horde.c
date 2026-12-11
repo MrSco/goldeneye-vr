@@ -123,6 +123,11 @@ static coord3d s_last_pos[HORDE_GUARD_SLOTS];
 static s32 s_stall_ticks[HORDE_GUARD_SLOTS], s_door_ticks[HORDE_GUARD_SLOTS];
 /* in the house, the room of Bond's each guard last reached (a log line once a room) */
 static s32 s_room[HORDE_GUARD_SLOTS];
+/* the host's play clock (ticks of 1/60 s, as the guards move: a slow frame counts at most 15), and
+ * the room each player is in, for the house's room logs: a test reads the guards' walk in the
+ * game's time, not the computer's (test_house_rooms, beside a busy suite) */
+static u32 s_play_ticks;
+static s32 s_player_room[4]={-1,-1,-1,-1};
 /* the house's off-stage way round: ticks stranded out of sight, and the next route check;
  * ticks standing unseen with a way to Bond */
 static s32 s_offstage[HORDE_GUARD_SLOTS], s_route_check[HORDE_GUARD_SLOTS], s_idle[HORDE_GUARD_SLOTS];
@@ -1703,7 +1708,7 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
         PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
         if (bond && bond->stan && bond->stan->room==chr->prop->stan->room && (s32)bond->stan->room!=s_room[slot]) {
             s_room[slot]=bond->stan->room;
-            sysLogPrintf(LOG_NOTE,"horde: guard %u reaches Bond's room %d",s_id[slot],s_room[slot]);
+            sysLogPrintf(LOG_NOTE,"horde: guard %u reaches Bond's room %d at %.1f s",s_id[slot],s_room[slot],s_play_ticks/60.0f);
         }
     }
     if ((s_door_ticks[slot]-=ticks)<=0) {
@@ -1743,10 +1748,16 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
      * (reports#49, SIGSEGV in chrlvGetChrOrPresetLocation). */
     if (s_stall_ticks[slot]<18*60) {
         if (s_stall_ticks[slot]-ticks<6*60) {
+            sysLogPrintf(LOG_NOTE,"horde: guard %u stands unseen 6 s at %.0f %.0f %.0f (room %d): a fresh chase",
+                s_id[slot],pos->x,pos->y,pos->z,chr->prop->stan?(s32)chr->prop->stan->room:-1);
             chrlvMergeKneelToStand(chr,16.0f);
             chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
         }
-    } else chr->hidden|=CHRHIDDEN_REMOVE;
+    } else {
+        sysLogPrintf(LOG_NOTE,"horde: guard %u stands unseen 18 s at %.0f %.0f %.0f (room %d): replaced",
+            s_id[slot],pos->x,pos->y,pos->z,chr->prop->stan?(s32)chr->prop->stan->room:-1);
+        chr->hidden|=CHRHIDDEN_REMOVE;
+    }
 }
 
 /*
@@ -2098,6 +2109,16 @@ void gevrHordeTick(int ticks)
     if (ticks>15) ticks=15;
     if (netIsHost() && ticks>0 && s_state.phase!=HORDE_DEFEAT) {
         unsigned revision=s_state.revision;
+        if (s_house && (s_play_ticks+(u32)ticks)/600>s_play_ticks/600)
+            sysLogPrintf(LOG_NOTE,"horde: house clock %.1f s",(s_play_ticks+(u32)ticks)/60.0f);
+        s_play_ticks+=(u32)ticks;
+        if (s_house) for (s32 p=0;p<4;p++) {
+            PropRecord *bond=g_playerPointers[p]?g_playerPointers[p]->prop:NULL;
+            const s32 room=bond && bond->stan?(s32)bond->stan->room:-1;
+            if (room>=0 && room!=s_player_room[p])
+                sysLogPrintf(LOG_NOTE,"horde: player %d in room %d at %.1f s",p,room,s_play_ticks/60.0f);
+            s_player_room[p]=room;
+        }
         for (s32 i=0;i<g_NumChrSlots && i<HORDE_GUARD_SLOTS;i++) if (s_id[i]) {
             ChrRecord *chr=&g_ChrSlots[i];
             s32 dead=!chr->model || chr->actiontype==ACT_DIE || chr->actiontype==ACT_DEAD;

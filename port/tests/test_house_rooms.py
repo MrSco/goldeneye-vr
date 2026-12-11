@@ -35,7 +35,32 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'port/tests/house_fixture.txt'
 # house metres: in the fixture's kitchen (house room 1), by its window, 3 m from its doors
 KITCHEN = (5.7, 0.0, 3.3)
-WATCH = 50                  # seconds after the warp
+WATCH = 50                  # the game's seconds after Bond lands in the kitchen (the wave all in ends it sooner)
+# the walk is timed in the game's seconds: the horde's room lines carry its play clock (gevr_horde.c
+# s_play_ticks), and GEVR_TEST_STEADY_CLOCK makes every frame one tick (frametiming.c), so a busy
+# computer (a suite beside it) plays the same game more slowly instead of walking the guards round
+# in fewer, longer steps; it failed by chance that way (2026-12-11)
+CLOCK = re.compile(r"horde: (?:house clock|player 0 in room -?\d+ at|guard \d+ reaches Bond's room -?\d+ at) ([\d.]+) s$", re.M)
+GUARD_IN = re.compile(r"horde: guard (\d+) reaches Bond's room (-?\d+) at ([\d.]+) s$")
+PLAYER_IN = re.compile(r"horde: player 0 in room (-?\d+) at ([\d.]+) s$")
+
+
+def game_since_kitchen(text):
+    """the game's seconds since Bond's last room change (the warp into the kitchen), by its latest clock line"""
+    rooms = re.findall(r"horde: player 0 in room -?\d+ at ([\d.]+) s$", text, re.M)
+    times = CLOCK.findall(text)
+    return float(times[-1]) - float(rooms[-1]) if len(rooms) >= 2 and times else 0.0
+
+
+def all_in(text):
+    """every guard that reached Bond in the room he started in has reached him in the room he is in now"""
+    rooms = [int(r) for r in re.findall(r"horde: player 0 in room (-?\d+) at", text)]
+    if len(rooms) < 2:
+        return False
+    met = {}
+    for g, r in re.findall(r"horde: guard (\d+) reaches Bond's room (-?\d+) at", text):
+        met.setdefault(int(r), set()).add(int(g))
+    return bool(met.get(rooms[0])) and met.get(rooms[0], set()) <= met.get(rooms[-1], set())
 
 
 def split_house(folder):
@@ -74,6 +99,7 @@ def play(build, rom, folder, house):
     (Path(folder) / 'goldeneye-vr.ini').write_text(
         '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=1\nHouseWarned=1\nHordeStartWave=1\n')
     cmd += ['--house', str(house)]
+    env['GEVR_TEST_STEADY_CLOCK'] = '1'
     for name in ('gevr.log', 'gevr.prev.log', 'vr_debug.txt'):
         (Path(folder) / name).unlink(missing_ok=True)
     hook = Path(folder) / 'gevr_net.txt'
@@ -81,7 +107,7 @@ def play(build, rom, folder, house):
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
         start, step, waved, warped, failed = time.time(), 0, 0.0, 0.0, 0
         try:
-            while game.poll() is None and time.time() - start < 240:
+            while game.poll() is None and time.time() - start < 420:   # wall: a busy computer's slower game
                 text = logs(folder)
                 if step == 0 and text.count('nethook: host failed') > failed:
                     failed = text.count('nethook: host failed')   # another test's host: again once it is free
@@ -108,7 +134,7 @@ def play(build, rom, folder, house):
                 elif step == 4 and time.time() - warped > 2:
                     (Path(folder) / 'gevr_cheat.txt').write_bytes(b'where\n')
                     step = 5
-                elif step == 5 and time.time() - warped > WATCH:
+                elif step == 5 and (all_in(text) or game_since_kitchen(text) > WATCH):
                     break
                 time.sleep(0.5)
         finally:
@@ -142,13 +168,16 @@ def main():
         before = lines[:warp] if warp is not None else lines
         after = lines[warp:] if warp is not None else []
         # the guards in before the warp: each reached Bond in the living room
-        waiting = {int(g) for _, l in before for g in re.findall(rf"horde: guard (\d+) reaches Bond's room {living}$", l)}
+        waiting = {int(m.group(1)) for _, l in before for m in [GUARD_IN.match(l)] if m and int(m.group(2)) == living}
         check(f'{label}: the wave comes in to Bond in the living room', len(waiting) >= 3, f'{sorted(waiting)}')
+        # in the game's seconds from Bond's arrival in the kitchen
+        arrived = next((float(m.group(2)) for _, l in after for m in [PLAYER_IN.match(l)] if m and int(m.group(1)) == kitchen), None)
         reached = {}
-        for t, l in after:
-            m = re.match(rf"horde: guard (\d+) reaches Bond's room {kitchen}$", l)
-            if m and int(m.group(1)) in waiting and int(m.group(1)) not in reached:
-                reached[int(m.group(1))] = (t - lines[warp][0]).total_seconds()
+        for _, l in after:
+            m = GUARD_IN.match(l)
+            if m and arrived is not None and int(m.group(2)) == kitchen and int(m.group(1)) in waiting \
+                    and int(m.group(1)) not in reached:
+                reached[int(m.group(1))] = round(float(m.group(3)) - arrived, 1)
         round_off = [l for _, l in after if 'goes round off stage' in l]
         return log, waiting, reached, round_off, kitchen
 
