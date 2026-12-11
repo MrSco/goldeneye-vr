@@ -2266,6 +2266,45 @@ void stanResetHits(void) {
     D_800413BC = 0;
 }
 
+#ifdef GEVR
+/* A move the port refuses on a tile the stan itself lets through (the house's doors out:
+ * bondview2.c bondviewTryMoveToStan, gevrHouseLevelTileIsStub) records no hit, and the
+ * slide after it (bondviewTryFractionMovePlayerCollision, ...Edge...) read an edge
+ * getCollisionEdge_maybe never wrote: stack garbage, NaN on Linux, so Bond's position went
+ * NaN at a door out (test_house_door_out). The tile's edge nearest (x, z) is the hit: the
+ * door's line, slid along as a wall. */
+void getTileEdgePoints(StandTile *tile, s32 pointI, coord3d *currPntRtn, coord3d *nextPointRtn);   /* below */
+
+void gevrStanHitEdgeNear(StandTile *tile, f32 x, f32 z)
+{
+    const s32 count = (tile->tail.half >> 12) & 0xf;   /* as getTileEdgePoints counts them */
+    f32 best = -1.0f;
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        coord3d a, b;
+        f32 ex, ez, len2, t, dx, dz, d2;
+
+        getTileEdgePoints(tile, i, &a, &b);
+        ex = b.x - a.x;
+        ez = b.z - a.z;
+        len2 = ex * ex + ez * ez;
+        t = len2 > 0.0f ? ((x - a.x) * ex + (z - a.z) * ez) / len2 : 0.0f;
+        t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+        dx = a.x + ex * t - x;
+        dz = a.z + ez * t - z;
+        d2 = dx * dx + dz * dz;
+        if (len2 > 0.0f && (best < 0.0f || d2 < best))
+        {
+            best = d2;
+            stanSavedColl_tile = tile;
+            stanSavedColl_pointI = i;
+        }
+    }
+}
+#endif
+
 StandTile *sub_GAME_7F0B1CE0(void)
 {
     #ifdef DEBUG
