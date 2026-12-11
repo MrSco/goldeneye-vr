@@ -12,12 +12,14 @@ import itertools
 import json
 import re
 import threading
+import time
 
 
 class FakeGoogle:
     def __init__(self):
         self.truncate = False     # downloads cut short (a dropped connection)
         self.down = False         # Drive's listing answers 503 (an outage)
+        self.slow = 0.0           # seconds before each answer (a slow network)
         self.sessions = {}        # resumable upload id -> dict(meta, total, data)
         self.pieces = 0
         self.files = {}           # id -> dict(name, mimeType, parents, appProperties, data, trashed, created, modified)
@@ -41,6 +43,8 @@ def handler_for(g):
             pass
 
         def reply(self, code, obj=None, raw=None):
+            if g.slow:
+                time.sleep(g.slow)
             body = raw if raw is not None else json.dumps(obj or {}).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")

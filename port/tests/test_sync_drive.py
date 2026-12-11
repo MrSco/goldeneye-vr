@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -140,6 +141,23 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-drive-") as temp:
     check(not (b / ".gevr-sync" / "google-signed-out.txt").exists(), "linking again clears the reason")
     r = run("launch", b, "pc")
     check(r["active"] == "1" and ini(b)["PadLookSpeed"] == "3.3", "and syncs again")
+
+    # a slow network: the launch (which the game waits for before its window) gives up
+    # within its budget and changes nothing; with Google quick again it syncs
+    before = ini(b)
+    g.access.clear()   # a token to fetch too, as at most launches
+    g.slow = 0.6
+    slow_env = dict(env, GEVR_SYNC_LAUNCH_BUDGET_MS="1500")
+    started = time.monotonic()
+    out = subprocess.run([str(exe), "launch", str(b), "pc"], env=slow_env, check=True, capture_output=True,
+                         text=True, timeout=120).stdout
+    took = time.monotonic() - started
+    g.slow = 0.0
+    r = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    check(took < 4.0, "a slow store holds the launch about its budget, not a minute: %.1f s" % took)
+    check(r["active"] == "0" and ini(b) == before, "and that launch changes nothing")
+    r = run("launch", b, "pc")
+    check(r["active"] == "1" and ini(b)["PadLookSpeed"] == "3.3", "the next launch syncs")
 
     # unlinking: the file goes, Google is told
     rt = re.search(r"refresh=(\S+)", (a / ".gevr-sync" / "google.txt").read_text()).group(1)

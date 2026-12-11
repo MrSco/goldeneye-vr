@@ -575,8 +575,28 @@ bool readRecords(Store *store, const std::string &mineId, std::vector<DeviceReco
     return true;
 }
 
+/* The launch's budget for the store: the game waits for the launch sync before
+ * it has a window, and Drive's requests could add up to a minute on a slow
+ * network (each 5 s to connect, 10 s to answer). Past it the launch changes
+ * nothing, as when the store can't be read; the save check at START and the
+ * next launch look again. */
+static long long launchBudgetMs()
+{
+    const char *b = getenv("GEVR_SYNC_LAUNCH_BUDGET_MS");   // a test's slow store
+    return b && b[0] ? atoll(b) : 8000;
+}
+
+void launchSyncInTime();
+
 /* The launch sync, g_lock held. */
 void launchSync()
+{
+    g_store->setDeadline(steadyMs() + launchBudgetMs());
+    launchSyncInTime();
+    g_store->setDeadline(0);
+}
+
+void launchSyncInTime()
 {
     std::string why;
     std::vector<DeviceRecord> others;

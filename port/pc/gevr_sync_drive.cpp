@@ -90,7 +90,7 @@ static std::string form(const std::vector<std::pair<std::string, std::string>> &
 /* one request; status 0 and why when nothing answered */
 static HttpReply send(const std::string &method, const std::string &url, const std::string *body,
                       const std::vector<std::string> &headers, std::string *why, size_t maxReply = 4u << 20,
-                      int readMs = 10000)
+                      int readMs = 10000, int connectMs = 5000)
 {
     HttpRequest r;
     r.followRedirects = false;   // Drive answers a resumable upload's piece with 308, no redirect
@@ -99,7 +99,7 @@ static HttpReply send(const std::string &method, const std::string &url, const s
     r.body = body;
     r.headers = headers;
     r.agent = "GoldenEyeVR-Sync";
-    r.connectMs = 5000;
+    r.connectMs = connectMs;
     r.readMs = readMs;
     r.maxReply = maxReply;
     try {
@@ -273,6 +273,11 @@ public:
     }
 
     void setQuick(bool on) override { readMs_ = on ? 4000 : 10000; }
+    void setDeadline(long long steadyMs) override
+    {
+        std::lock_guard<std::recursive_mutex> hold(mu_);
+        deadline_ = steadyMs;
+    }
 
     /* ---- blobs: ROMs and packs, tagged gevr=blob, blob=<id> ---- */
 
@@ -475,7 +480,9 @@ private:
             if (!token(why)) return false;
             std::vector<std::string> h = headers;
             h.push_back("Authorization: Bearer " + access_);
-            *r = send(method, url, body, h, why, 4u << 20, readMs);
+            int connect = 5000, read = readMs;
+            if (!inTime(&connect, &read, why)) return false;
+            *r = send(method, url, body, h, why, 4u << 20, read, connect);
             if (r->status == 401 && attempt == 0) {
                 access_.clear();
                 continue;
@@ -485,6 +492,21 @@ private:
             return false;
         }
         return false;
+    }
+
+    /* a request's waits cut to what is left before the deadline; false when none is */
+    bool inTime(int *connectMs, int *readMs, std::string *why)
+    {
+        if (!deadline_) return true;
+        const long long left = deadline_ - std::chrono::duration_cast<std::chrono::milliseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (left < 250) {
+            *why = "Drive answered too slowly for the launch";
+            return false;
+        }
+        if (*connectMs > left) *connectMs = (int)left;
+        if (*readMs > left) *readMs = (int)left;
+        return true;
     }
 
     bool token(std::string *why)
@@ -497,8 +519,10 @@ private:
     {
         const std::string body = form({ { "client_id", clientId() }, { "client_secret", clientSecret() },
                                         { "refresh_token", link_.refresh }, { "grant_type", "refresh_token" } });
+        int connect = 5000, read = readMs_;
+        if (!inTime(&connect, &read, why)) return false;
         HttpReply r = send("POST", oauthUrl() + "/token", &body, { "Content-Type: application/x-www-form-urlencoded" }, why,
-                           4u << 20, readMs_);
+                           4u << 20, read, connect);
         jspan o;
         if (r.status == 200 && jsonParse(r.body, &o)) {
             access_ = jsonGetStr(o, "access_token");
@@ -584,6 +608,7 @@ private:
     std::map<std::string, std::string> blobFiles_;   // blob id -> Drive file id
     std::recursive_mutex mu_;                        // one caller at a time (the push, a name change)
     int readMs_ = 10000;                             // each answer's wait (setQuick: the check at START)
+    long long deadline_ = 0;                         // setDeadline: the launch's last moment (steady ms)
     bool listed_ = false;
     std::string folder_;
 };

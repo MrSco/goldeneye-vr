@@ -25,6 +25,9 @@ public:
     virtual bool write(const std::string &name, const std::string &data, std::string *why) = 0;
     /* a short wait for each answer (the save check at START) */
     virtual void setQuick(bool on) { (void)on; }
+    /* every answer by then (std::chrono::steady_clock ms; 0: no limit): the
+     * launch's reads and upload, which the game waits for before its window */
+    virtual void setDeadline(long long steadyMs) { (void)steadyMs; }
 
     /* ---- blobs: ROMs and packs by content (gevr_sync_files.cpp), any size ---- */
     typedef std::function<bool(long long done, long long total)> Progress;   // false: stop
