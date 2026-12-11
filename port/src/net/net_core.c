@@ -2085,6 +2085,7 @@ static int netBotFreeCharacter(int slot) {
 extern s32 gevrFaceUsed(s32 face);
 extern const char *gevrFaceName(s32 face);
 extern s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head);
+extern s32 gevrFaceHands(s32 face);
 extern s32 gevrFacePath(s32 face, char *out, s32 size);
 
 static NetPhoto *netPhotoOf(int slot);   /* s_photo[slot], below with the players' photos */
@@ -2144,10 +2145,12 @@ static bool netBotWearFace(int slot, int face) {
         netPhotoApply(slot);   /* a face with no photo: its look alone */
     }
     free(packed);
-    if (s->chr_id == chr && s->outfit == outfit && s->head == head && !strcmp(s->name, name)) return false;
+    const int hands = gevrFaceHands(face) >= 0 && gevrFaceHands(face) <= NET_HANDS_MAX ? gevrFaceHands(face) : 0;
+    if (s->chr_id == chr && s->outfit == outfit && s->head == head && s->hands == hands && !strcmp(s->name, name)) return false;
     s->chr_id = (uint8_t)chr;
     s->outfit = (uint8_t)outfit;
     s->head = (uint8_t)head;
+    s->hands = (uint8_t)hands;
     snprintf(s->name, sizeof(s->name), "%s", name);
     return true;
 }
@@ -2156,7 +2159,7 @@ static bool netBotWearFace(int slot, int face) {
 static void netBotTakeOffFace(int slot) {
     NetLobbySlot *s = &s_lobby_state.slots[slot];
     s_bot_face_on[slot] = 0;
-    s->outfit = s->head = 0;
+    s->outfit = s->head = s->hands = 0;
     s->chr_id = (uint8_t)netBotFreeCharacter(slot);
     netBotName(slot, s->name, sizeof(s->name));
     if (netPhotoTake(netPhotoOf(slot), NULL, 0, 0) == 1) netPhotoApply(slot);
@@ -2230,7 +2233,7 @@ int netHostSetBotCharacter(int slot, int chr_id) {
     }
     if (s->chr_id == chr_id && !faced) return 1;
     s->chr_id = (uint8_t)chr_id;
-    s->outfit = s->head = 0;
+    s->outfit = s->head = s->hands = 0;
     if (faced) netBotName(slot, s->name, sizeof(s->name));
     NET_LOG("bot %d: the host chose %s", slot, netCharacterName(chr_id));
     netBroadcastLobbyState();
@@ -3231,6 +3234,7 @@ static void netWriteLobbySlot(struct netbuf *buf, const NetLobbySlot *slot) {
     for (int k = 0; k < 4; k++) netbufWriteU8(buf, slot->loadout[k]);
     netbufWriteU8(buf, slot->outfit);
     netbufWriteU8(buf, slot->head);
+    netbufWriteU8(buf, slot->hands);
     netbufWriteStr(buf, slot->name);
 }
 static bool netReadLobbySlot(struct netbuf *buf, NetLobbySlot *slot) {
@@ -3255,7 +3259,8 @@ static bool netReadLobbySlot(struct netbuf *buf, NetLobbySlot *slot) {
     }
     slot->outfit = netbufReadU8(buf);
     slot->head = netbufReadU8(buf);
-    if (slot->outfit > NET_LOOK_MAX || slot->head > NET_LOOK_MAX) valid = false;
+    slot->hands = netbufReadU8(buf);
+    if (slot->outfit > NET_LOOK_MAX || slot->head > NET_LOOK_MAX || slot->hands > NET_HANDS_MAX) valid = false;
     char *name = netbufReadStr(buf);
     if (name) netCleanName(slot->name, name, (const char *)buf->data + buf->rp);
     return valid;
@@ -5621,6 +5626,10 @@ int gevrNetSlotLook(int slot, int *outfit, int *head) {
     *head = s_lobby_state.slots[slot].head;
     return *outfit || *head;
 }
+/* the slot's hands (gevr_look.c gevrLookHands, #405): 0 Auto */
+int gevrNetSlotHands(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].hands : 0;
+}
 int gevrNetSlotLoadout(int slot, int k) { return slot >= 0 && slot < GEVR_MAX_PLAYERS && k >= 0 && k < 4 ? s_lobby_state.slots[slot].loadout[k] : 0; }
 unsigned char gevrNetItemAt(int idx) { return netItem(idx)->item; }
 
@@ -6935,6 +6944,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 s_lobby_state.slots[slot].watch_next = 0;   /* not the seat's last player's */
                 s_lobby_state.slots[slot].outfit = 0;       /* the joiner sends its own (NET_MSG_LOBBY_LOOK) */
                 s_lobby_state.slots[slot].head = 0;
+                s_lobby_state.slots[slot].hands = 0;
                 s_lobby_state.slots[slot].chr_id = seat_chrs[s];
                 s_lobby_state.slots[slot].owner_slot = (uint8_t)assigned_slots[0];
                 if (!s_slot_grace_us[slot]) {
@@ -8722,15 +8732,17 @@ static void netNoteStall(void) {
     s_last_poll_us = now;
 }
 
-/* a player's outfit and head (gevr_look.c), for a slot the sender owns; the lobby state carries them */
+/* a player's outfit, head and hands (gevr_look.c), for a slot the sender owns; the lobby state carries them */
 static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf, size_t size) {
-    if (!netIsHost() || size != 10) return;
+    if (!netIsHost() || size != 11) return;
     if (slot_id < 0 || slot_id >= s_max_players || !netPeerOwnsSlot(peer, slot_id)) return;
     const uint8_t outfit = netbufReadU8(buf);
     const uint8_t head = netbufReadU8(buf);
-    if (buf->error || outfit > NET_LOOK_MAX || head > NET_LOOK_MAX) return;
+    const uint8_t hands = netbufReadU8(buf);
+    if (buf->error || outfit > NET_LOOK_MAX || head > NET_LOOK_MAX || hands > NET_HANDS_MAX) return;
     s_lobby_state.slots[slot_id].outfit = outfit;
     s_lobby_state.slots[slot_id].head = head;
+    s_lobby_state.slots[slot_id].hands = hands;
     netBroadcastLobbyState();
 }
 
@@ -8739,7 +8751,7 @@ static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf,
  * the host (NET_MSG_LOBBY_LOOK) when the lobby's look differs from the choice
  * and the choice changed since it last asked: the answer is the lobby state. */
 static void netSyncLocalLooks(void) {
-    extern int VrMpOutfit[4], VrMpHead[4];
+    extern int VrMpOutfit[4], VrMpHead[4], VrMpHands[4];
     const bool host = netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME);
     const bool client = !netIsHost() && s_server_peer && (s_state == NET_STATE_CLIENT_LOBBY || s_state == NET_STATE_INGAME);
     if ((!host && !client) || s_dedicated) return;
@@ -8748,12 +8760,14 @@ static void netSyncLocalLooks(void) {
         if (slot < 0) continue;
         const uint8_t outfit = (uint8_t)netClampChoice(VrMpOutfit[seat], NET_LOOK_MAX + 1, 0);
         const uint8_t head = (uint8_t)netClampChoice(VrMpHead[seat], NET_LOOK_MAX + 1, 0);
-        const int want = outfit | head << 8;
+        const uint8_t hands = (uint8_t)netClampChoice(VrMpHands[seat], NET_HANDS_MAX + 1, 0);
+        const int want = outfit | head << 8 | hands << 16;
         NetLobbySlot *ls = &s_lobby_state.slots[slot];
-        if (ls->outfit == outfit && ls->head == head) { s_look_asked[seat] = want; continue; }
+        if (ls->outfit == outfit && ls->head == head && ls->hands == hands) { s_look_asked[seat] = want; continue; }
         if (host) {
             ls->outfit = outfit;
             ls->head = head;
+            ls->hands = hands;
             s_look_asked[seat] = want;
             netBroadcastLobbyState();
             continue;
@@ -8769,8 +8783,9 @@ static void netSyncLocalLooks(void) {
         netbufWriteU8(&buf, (uint8_t)slot);
         netbufWriteU8(&buf, outfit);
         netbufWriteU8(&buf, head);
+        netbufWriteU8(&buf, hands);
         netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
-        NET_LOG("look: seat %d (slot %d) asks for outfit %d, head %d", seat, slot, outfit, head);
+        NET_LOG("look: seat %d (slot %d) asks for outfit %d, head %d, hands %d", seat, slot, outfit, head, hands);
     }
 }
 

@@ -55,6 +55,19 @@ mark (072c29ac); the scope's furniture over passthrough; the host's house
 Diorama; window spawns with no glass effect; the owner's real Meta-button
 recenter in Your House; an online house round with the PC joiner on this build.
 
+**After 0.6.0, branch t3/review-issue-405-v060 (local, unpushed):** #405, Bond's
+mission outfits and selectable hands (docs/in-game-launcher.md step 6, owner's
+picks 2026-12-11: Dab's sleeve table plus ours, the look dresses solo Bond as
+Dab's Customize Character does, sleeves follow the outfit flat too). Outfits 34-37
+add Bond's Boiler Suit, Suit, Parka, Jungle; FACE's Hands row (Auto or a sleeve)
+is saved per seat and face, and travels online as the lobby slot's third look
+byte (**protocol change: the next release bumps it**). Tests: test_look,
+test_look_own (solo look, Dam's own Bond, Bond's jungle outfit, Hands), test_look_sync
+(boiler suit + jungle hands on both copies), the sleeve unit test, net core and
+photos; look/face/photo/multiplayer suite 20/20 (test_bot_face_play flaked once
+under load, passed alone). test_protocol had expected protocol 31 since the 0.6.0
+bump: fixed. Needs the headset: each sleeve in VR, the watch arm's.
+
 **Open after 0.6.0:**
 - The owner's own house scans fail two tests at 0.5.34's batch base too:
   owner-2026-12-03 (house_pads_native: pads walkable between, not linked, floor
@@ -72,7 +85,7 @@ recenter in Your House; an online house round with the PC joiner on this build.
   wider than the dial; the mod system (#292, unmerged branches); bolts on the
   meshes; the iCloud dev profiles (INVALID since Push); Bean throat gaps; the
   round-at-a-time Bean reloads; local guests online; true drop-in mid-match;
-  #405 (Bond's mission outfits as skins, matching hands).
+  #405's per-character arms (new models; not planned).
 
 ## Platforms (docs/pc-platforms.md, docs/mobile-platforms.md)
 
