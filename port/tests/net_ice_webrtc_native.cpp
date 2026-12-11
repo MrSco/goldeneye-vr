@@ -9,9 +9,12 @@
  *   2. The game joins a browser host (netIceStartWebRtcClient): the game offers, the
  *      browser answers, the game's ENet connect starts once the channel is open, and
  *      packets cross both ways.
+ *   3. A browser leaves while the game drops its peer: a libdatachannel callback still
+ *      running after the teardown must not touch the freed peer.
  *
  * Built by test_net_ice_webrtc.py with net_ice.cpp's own compile command from a PC
- * build with WebRTC (CMakeLists.txt GEVR_WEBRTC), linked to that build's libraries.
+ * build with WebRTC (CMakeLists.txt GEVR_WEBRTC), linked to that build's libraries,
+ * plus AddressSanitizer (a use-after-free aborts the run).
  * Loopback only: the peers find each other by their host candidates, no STUN needed.
  */
 #define ENET_IMPLEMENTATION
@@ -183,6 +186,45 @@ int main()
         CHECK(gameReceives(back, &from));
         CHECK(from == "127.100.0.1");
         host.pc->close();
+        netIceStop();
+    }
+
+    { // 3. a browser leaves while the game drops its peer. The host's connection calls back
+      //    on libdatachannel's thread, one at a time: Disconnected, then Closed (moved out of
+      //    the connection and run unlocked). Park the first on g_mutex, drop the peer from
+      //    another thread (the game's ENet disconnect), then let them run: none may touch
+      //    the freed Peer (test_net_ice_webrtc.py builds this with AddressSanitizer).
+        netIceStartHost();
+        Browser browser;
+        rtc::DataChannelInit init;
+        init.reliability.unordered = true;
+        init.reliability.maxRetransmits = 0;
+        browser.attach(browser.pc->createDataChannel("enet", init));
+        CHECK(waitFor([&] { return browser.gathered.load(); }));
+        CHECK(netIceAddHostPeer("browser-2", browser.local().c_str(), "user", "pass"));
+        browser.pc->setRemoteDescription(rtc::Description(takeDescription("browser-2"), rtc::Description::Type::Answer));
+        CHECK(waitFor([&] { std::lock_guard<std::mutex> l(g_mutex); return g_peers[0] && g_peers[0]->connected; }));
+        browser.dc->close();   // the channel goes first, so the teardown below runs no callback itself
+        CHECK(waitFor([&] { std::lock_guard<std::mutex> l(g_mutex); return g_peers[0]->failed; }));
+        std::shared_ptr<rtc::PeerConnection> hostPc;
+        {
+            std::lock_guard<std::mutex> l(g_mutex);
+            hostPc = g_peers[0]->pc;
+        }
+        std::atomic<bool> forgot{false};
+        std::thread game;
+        {
+            std::lock_guard<std::mutex> hold(g_mutex);
+            browser.pc->close();
+            CHECK(waitFor([&] { return hostPc->state() == rtc::PeerConnection::State::Disconnected; }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));   // its callback now waits on g_mutex
+            game = std::thread([&] { netIceForgetPeer("127.100.0.2"); forgot = true; });
+            waitFor([&] { return forgot.load(); }, 500);   // the fix makes this wait for g_mutex
+        }
+        game.join();
+        CHECK(waitFor([&] { return hostPc->state() == rtc::PeerConnection::State::Closed; }));   // queued behind it
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(netIcePeerCount() == 0);
         netIceStop();
     }
 
