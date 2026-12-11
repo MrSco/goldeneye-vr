@@ -65,6 +65,11 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
   musicHash; test_companion_menu_music). Settings is now a short menu of
   screens with Link + "From the game" (each asset Here/Coming/Not yet) on it.
   Watch app compiles, Settings shot on the Ultra sim; device unchecked.
+- #418 / report 26c5e098 (v0.6.0 PC crash hosting co-op online from the folder):
+  the folder update jumped to Hosting before the folders had matrices and the
+  draw read a stale render_pos (matrix_4x4_copy in constructor_menu05). Fixed in
+  3fbc9455; test_online_folder s crashes the same way without it (render_pos now
+  zeroed, so the old order fails every time, not by luck).
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
   target mod-system and come with it. So does t3/rom-hack-packs (ROM hack packs,
