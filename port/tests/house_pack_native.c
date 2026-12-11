@@ -96,6 +96,21 @@ int main(void)
         gevrHouseFree(&back);
         gevrHouseFree(&h);
     }
+    /* a value past any house (review 2026-12-10, finding 5: a room of a kilometre) is refused as
+     * it arrives; one at the reach still reads */
+    {
+        static const float far[2] = { GEVR_HOUSE_PACK_REACH, 1000.0f };
+        int f;
+        for (f = 0; f < 2; f++) {
+            const float xz[8] = { 0.0f, 0.0f, far[f], 0.0f, far[f], 3.0f, 0.0f, 3.0f };
+            gevrHouseInit(&h);
+            CHECK(gevrHouseAddRoom(&h, 0.0f, 2.5f, xz, 4) == 0);
+            size = gevrHousePack(&h, buf, (int)sizeof(buf));
+            CHECK(size > 0 && gevrHouseUnpack(&back, buf, size) == (f ? -1 : 0) && back.roomCount == !f);
+            gevrHouseFree(&back);
+            gevrHouseFree(&h);
+        }
+    }
     if (s_failed) return 1;
     printf("house_pack_native: ok\n");
     return 0;

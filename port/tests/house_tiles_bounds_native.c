@@ -65,14 +65,39 @@ static void earClipCapacity(void)
     gevrHouseTilesFree(&t);
 }
 
+/* a room more cells wide than the nav grid takes, a stair in it (finding 5: a host's room of a
+ * kilometre looped every peer's floor tiles for minutes): the floor is refused, nothing kept;
+ * one just under it is still cut on the grid */
+static void roomTooBig(void)
+{
+    const float y[4] = { 0.2f, 0.4f, 0.6f, 0.8f };
+    float side;
+    for (side = 76.0f; side <= 80.0f; side += 4.0f) {
+        const float xz[8] = { 0.0f, 0.0f, side, 0.0f, side, side, 0.0f, side };
+        GevrHouse h;
+        GevrHouseTiles t;
+        gevrHouseInit(&h);
+        CHECK(gevrHouseAddRoom(&h, 0.0f, 2.5f, xz, 4) == 0);
+        CHECK(gevrHouseAddStair(&h, 0.0f, 3.0f, 1.2f, 1.2f, 2, 2, y) == 0);
+        if (side < 78.0f) {
+            CHECK(gevrHouseTilesBuild(&t, &h, 0.0f) == 0 && t.count > 0);
+            gevrHouseTilesFree(&t);
+        } else {
+            CHECK(gevrHouseTilesBuild(&t, &h, 0.0f) == -1 && t.count == 0 && t.tris == NULL);
+        }
+        gevrHouseFree(&h);
+    }
+}
+
 int main(void)
 {
     clipCapacity();
     earClipCapacity();
+    roomTooBig();
     if (s_failed) {
         fprintf(stderr, "house_tiles_bounds_native: %d failed\n", s_failed);
         return 1;
     }
-    printf("house_tiles_bounds_native: an outline too big to clip or ear-clip is left out\n");
+    printf("house_tiles_bounds_native: an outline too big to clip or ear-clip, or a room too big to grid, is left out\n");
     return 0;
 }

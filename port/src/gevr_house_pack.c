@@ -52,6 +52,7 @@ static float getF32(In *in)
     u |= getU8(in) << 16;
     u |= (unsigned)getU8(in) << 24;
     memcpy(&f, &u, 4);
+    if (!(fabsf(f) <= GEVR_HOUSE_PACK_REACH)) in->bad = 1;   /* not a number, or past any house */
     return f;
 }
 

@@ -22,6 +22,12 @@ extern "C" {
                              GEVR_HOUSE_MAX_BOXES * (30 + GEVR_HOUSE_LABEL) + \
                              1 + GEVR_HOUSE_MAX_STAIRS * (20 + GEVR_HOUSE_STAIR_CELLS * 2))
 
+/* no value of a host's house is farther than this from its play space's origin (metres): a
+ * house past it is refused as it arrives, and every machine's grids over it stay small (review
+ * 2026-12-10: a 1 km room and a stair kept each peer's floor tiles looping). The owner's scans
+ * reach 12 m. */
+#define GEVR_HOUSE_PACK_REACH 100.0f
+
 /* its bytes in out[max]: how many, or -1 (too small) */
 int gevrHousePack(const GevrHouse *h, unsigned char *out, int max);
 /* back into h (emptied first, no mesh): 0, or -1 (not a pack; h then empty) */

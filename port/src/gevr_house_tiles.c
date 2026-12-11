@@ -443,6 +443,10 @@ static int tilesGridRoom(GevrHouseTiles *t, const GevrHouse *h, int r, const Til
         x0 = fminf(x0, outline[i].x); x1 = fmaxf(x1, outline[i].x);
         z0 = fminf(z0, outline[i].z); z1 = fmaxf(z1, outline[i].z);
     }
+    /* no more cells than the nav grid takes over a whole floor (a room past it has no walk
+     * anyway): a scan's or a host's room of a kilometre looped every peer here for minutes
+     * (review 2026-12-10). Refused in floats, before any cell is an int. */
+    if (!((x1 - x0) / TILES_G * ((z1 - z0) / TILES_G) <= (float)GEVR_NAV_MAX_CELLS)) return -1;
     for (gj = tilesCellOf(z0); tilesLine(gj) < z1; gj++)
         for (gi = tilesCellOf(x0); tilesLine(gi) < x1; gi++) {
             const int max = TILES_GRIDV + 16;
