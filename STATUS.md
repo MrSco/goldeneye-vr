@@ -55,6 +55,14 @@ mark (072c29ac); the scope's furniture over passthrough; the host's house
 Diorama; window spawns with no glass effect; the owner's real Meta-button
 recenter in Your House; an online house round with the PC joiner on this build.
 
+**Unreleased (t3/watch-detonator-dyna-lights):** #404's last item. The detonator
+glowed like a muzzle with Dynamic lights On: the game fires it through the guns'
+path, and the lights lit every item they did not list. Now only guns light
+(gevr_dlights.c gevrDlightGunKind, a ROM hack's item as the item it behaves as).
+Tests: test_dlight.py (every item), test_detonator_light_play.py (PC, Facility:
+detonator +0.02 room brightness vs the PP7's +53; the old rule gave +54.7).
+Cheat hook "dlstat". Quest build not run; flat PC only.
+
 **Open after 0.6.0:**
 - The owner's own house scans fail two tests at 0.5.34's batch base too:
   owner-2026-12-03 (house_pads_native: pads walkable between, not linked, floor

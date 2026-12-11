@@ -19,6 +19,8 @@ Gfx *gevrDlightResume(Gfx *gdl);
 
 /* sources */
 void gevrDlightGunFlash(u32 key, f32 x, f32 y, f32 z, s32 room, s32 item);
+s32 gevrDlightGunKind(s32 item);   /* the light an item's shot gives, -1 none (#404: the detonator) */
+void gevrDlightGunStats(u32 *shots, u32 *lit);   /* shots seen and lit since the last call ("dlstat") */
 void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room);
 void explosionFeedDynamicLights(void);   /* explosion.c */
 
