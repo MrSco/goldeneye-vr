@@ -64,6 +64,10 @@ are checked for every run): --level and --difficulty pick the mission.
               tick while they aim (the sway: under 1; the old bug: 80), no swing from one
               aim limit to the other several times a second (#410)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
+  hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
+              match over and plays on 45 s against armed guards (reports #62/#63)
+  hostleavemenu the host's game ends at the briefing: the client takes the match over,
+              starts the mission itself and plays 20 s (report #63)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
               is Valentin's "Now I must leave - the guards ..." on a phone)
@@ -383,7 +387,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin', 'guardaim'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -1097,6 +1101,49 @@ def main():
         log(f'  shot {shot(host, "leave_host")}')
         scheck('10. the host is told the client left', True)
 
+    def hostleave():
+        # reports #62/#63: the host's game ends mid-mission (gone, not a clean quit) and the
+        # client, taking the match over, died silently 5-50 s on. Here it plays on as the host:
+        # armed guards fire at it, it kills them, more come, and it must still be running.
+        cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
+        mark = len(client.lines)
+        host.leaving = True
+        host.proc.kill()
+        host.proc.wait()
+        wait('the client takes the match over',
+             lambda: client.find(r'net: Host left: this headset \(slot \d+\) takes the match over', mark), 45)
+        took = client.find(r'coop: the host \(slot \d+\) left: taking the mission over', mark)
+        scheck('11. the client takes the mission over', took)
+        for wave in range(3):
+            cheat(client, 'spawn3 arm', r'cheathook: arm: \d+')
+            pause(10.0)
+            cheat(client, 'kill900', r'cheathook: kill 900: \d+')
+            pause(5.0)
+        log(f'  shot {shot(client, "hostleave_client")}')
+        scheck('11. the new host plays on for 45 s', client.alive())
+
+    def hostleavemenu():
+        # report #63: the host's game went away at the party's menus; the client took the
+        # match over, started the mission itself and ended with no record 5 s into it
+        mark = len(client.lines)
+        host.leaving = True
+        host.proc.kill()
+        host.proc.wait()
+        wait('the client takes the match over',
+             lambda: client.find(r'net: Host left: this headset \(slot \d+\) takes the match over', mark), 45)
+        pause(2.0)
+        wait('the new host is at the briefing', lambda: client.menu == 10, 30,
+             step=lambda: menus(client))
+        client.script('0 pad start 120')
+        wait('the new host starts the mission', lambda: client.find(r'stage: switching to', mark), 30)
+        wait('playing (the intro over)', lambda: client.intro == 4, 90)
+        level_at[client.name] = len(client.lines)
+        cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
+        cheat(client, 'spawn3 arm', r'cheathook: arm: \d+')
+        pause(20.0)
+        log(f'  shot {shot(client, "hostleavemenu_client")}')
+        scheck('12. the new host starts the mission and plays on 20 s', client.alive())
+
     def toptext():
         cheat(host, f'toptext{args.text}', r'cheathook: top text ')
         pause(1.0)
@@ -1206,7 +1253,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim}
 
     # what the scenario reached: the checks below judge whatever it got to
@@ -1229,6 +1276,9 @@ def main():
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
              120, step=lambda: [menus(c) for c in copies if c.proc])
         pause(1.0)
+        if args.scenario == 'hostleavemenu':
+            hostleavemenu()
+            raise Done()
         host.script('0 pad start 120')
         wait('the host starts the mission', lambda: host.find(r'net: co-op: the host starts'), 20)
         wait('playing (the intro over)', lambda: host.intro == 4 and (late or client.intro == 4), 90)
@@ -1324,6 +1374,11 @@ def main():
     seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies]
     if args.scenario in HOST_ONLY:
         check(f'a. the host reaches level {level}', bool(stage[0]), '')
+    elif args.scenario == 'hostleavemenu':
+        # the host's "slot 1 joined" is logged in a level, and this host never reaches one
+        connected = client.find(r'net: Connected! Assigned local slot')
+        check(f'a. the client joins, then as the host reaches level {level}', bool(stage[1]) and bool(connected),
+              f'joined {bool(connected)}, level {bool(stage[1])}')
     else:
         check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
               f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
@@ -1402,6 +1457,8 @@ def main():
                 continue
             bad.append(line)
         code = c.proc.returncode if c.proc else None
+        if c is host and args.scenario in ('hostleave', 'hostleavemenu'):
+            code = 0   # killed on purpose
         check(f'e. no crash or new errors ({c.name})', code == 0 and not bad,
               f'exit code {code}' + (f', {len(bad)} lines, first: {bad[0][20:160]}' if bad else ''))
 
