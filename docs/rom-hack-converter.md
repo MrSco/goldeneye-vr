@@ -69,7 +69,8 @@ Several lessons carry over directly from Paper Mario's decomp port converter
 ## Converter workflow and mod pack layout
 
 The converter lives in `tools/gevr_romhack.py` (later ported to C for in-game
-install). It has two commands:
+install; the patch applier already is, `port/src/gevr_patch.c`). It has two
+commands:
 
 ### 1. `audit` (implemented)
 
@@ -118,45 +119,154 @@ For each target, `audit` reports:
   - **`Unsupported`**: non-USA / non-GoldenEye base ROM, patch application
     failure, invalid N64 header, or corrupt/uninflatable data segment.
 
-### 2. `convert` (planned)
+### 2. `convert` (implemented)
 
 ```sh
-python tools/gevr_romhack.py convert <base.z64> <patch> -o <pack_dir_or_zip>
+python tools/gevr_romhack.py convert <base.z64> <patch_or_zip> -o <pack.zip> \
+    --title "Enemy Xenias" --by "Johnny Thunder" --site https://n64vault.com/ge-misc:enemy-xenias
 ```
 
-Produces a mod pack of `kind: "rom"` containing:
+Makes a mod pack of `kind: "rom"` (`base: "ge"`) from a hack's patch, or from
+an n64vault zip holding one patch:
 
 | File | Contents |
 | --- | --- |
-| `mod.json` | `kind: "rom"`, `title`, `author`, `source_url`, SHA-256 of base ROM, patch file, and expected patched ROM |
-| `<patch>` | The original `.xdelta` / `.bps` / `.ips` patch (never a ROM; the installer applies it to the player's `ge.z64`) |
-| `layout.json` | Derived `gevrRomLayout` fields: for built-in hacks matching their measured row; for new hacks starting from retail `ge` plus auto-detected relocations, Expansion Pak pieces, and table counts |
-| `features.json` | Detected known patches (`ge_editor_image_row_4byte`, `ge_editor_texture_limit_4096`, `footsteps`, `expansion_pak`, `goldfinger_head_pools`, `hat_range_all_chrs`, etc.) and any extracted numeric parameters |
-| `report.json` | Output of `audit --json`: compatibility tier (`Full` / `Playable` / `Unsupported`), unknown code changes grouped by function/VA, and external hook inventory |
-| `scripts/` | Optional Lua logic pack for hack-specific behaviour not covered by shared native patches |
+| `mod.json` | `kind: "rom"`, `base: "ge"`, `id`, `title`, `by`, `version`, `site`, `coop: true` |
+| `rom/patch.xdelta` (`.bps`, `.ips`) | The hack's own patch, as released. Never a ROM |
+| `rom/layout.json` | The layout the game plays the patched cartridge by (below) |
+| `rom/report.json` | The audit's tier, counts, known patches, relocations and hooks: addresses only, no changed words |
+| `rom/features.json` | The known patch families found, and the image row size |
+| `files.sha256` | The mod system's checksum list |
 
-## Engine changes needed later (generic)
+It refuses, with the reason:
 
-None of the following are part of the initial audit deliverable; each change is
-generic across all ROM hacks rather than campaign-specific:
+- a base that isn't the retail USA cartridge, or a patch made against a
+  byte-swapped one;
+- a cartridge instead of a patch (a pack never carries ROM bytes);
+- tier `Playable` (its own code would not run), unless `--force`;
+- known patches a layout can't describe yet: the Expansion Pak loaders,
+  Footsteps, Goldfinger's head pools, the all-characters hat range. Those
+  hacks keep their hand-measured rows (Goldfinger 64, TND 64, Mario
+  Characters);
+- moved tables whose counts it can't read yet: characters, props, hats,
+  multiplayer characters.
 
-1. **JSON layout loader alongside `g_Layouts`.** Parse `layout.json` into a
-   `struct gevrRomLayout` (same validation rules as built-in rows, fail-closed
-   on out-of-range offsets, bad counts, or missing files).
-2. **Dynamic campaign IDs (`rom:<sha>`).** Replace the fixed
-   `GEVR_CAMPAIGN_GE..MARIO` enum (`GEVR_CAMPAIGN_COUNT`) with string campaign
-   IDs keyed by the patched ROM's SHA prefix, listed dynamically in
-   **Options -> Mods -> Campaign** (`gevrCampaignCombo`) and mapped to isolated
-   save files (`eeprom-<id>.bin`).
-3. **Feature-driven behaviour switches.** Replace `gevrRomCampaign() == GEVR_CAMPAIGN_*`
-   checks across `port/` and `src/game/` with flags loaded from `features.json`
-   and `layout.json` (4-byte image rows, lamp bit 23, Footsteps interpreter,
-   Goldfinger head pools, hat range, watch clock direction, vehicle overrides,
-   etc.).
-4. **Lua hooks for hack logic.** Expose the hook points bespoke MIPS routines
+#### `rom/layout.json`
+
+GoldenEye's own row (`g_Layouts[0]`) with the fields the hack changed.
+Addresses and sizes are hex strings, counts are numbers:
+
+```json
+{
+  "format": 1,
+  "name": "Enemy Xenias",
+  "patch": "patch.xdelta",
+  "sourceSha256": "<SHA-256 of the retail USA cartridge>",
+  "targetSha256": "<SHA-256 of the cartridge the patch builds>",
+  "title": "GOLDENEYE",
+  "code": "NGEE",
+  "crc": "e44e29915dc652fb",
+  "romsize": "0x1000000",
+  "imagesrom": "0x963b94",
+  "numimages": 2698,
+  "imagestride": 4,
+  "imagemask": "0x7fffff",
+  "raw": [["0x2e63f0", "0x24b0"], ["0x2e88a0", "0x3540"], ["0x40ce70", "0x43a0"], ["0x411210", "0x60fa0"],
+          ["0x4721b0", "0x1eed0"], ["0x2ebde0", "0x5bc0"], ["0x2f19a0", "0x11b4d0"], ["0x2a4d50", "0x1a572"]],
+  "_converter": "tools/gevr_romhack.py convert",
+  "_tier": "Full"
+}
+```
+
+- Required: `format` (1), `name`, `patch` (a file in `rom/`),
+  `sourceSha256`, `targetSha256`, and the header the cartridge must carry:
+  `title`, `code`, `crc`, `romsize`.
+- Optional, each a `gevrRomLayout` field: `images`, `imagesrom`,
+  `numimages`, `imagestride`, `imagemask`, `chrs`, `numchrs`, `animdata`,
+  `globalimages`, `globalbytes`, `props`, `numprops`, `explosions`, `hats`,
+  `hatfirst`, `hatcount`, `rarelogo`, `animtable1`, `animtable2`,
+  `memstrings`, `randomtracks`, `mpchars`, `mpcharcount`, `raw` (all 8
+  banks as `[rom, size]`) and `pieces` (up to 3 Expansion Pak pieces as
+  `[vram, rom, len]`).
+- Keys starting with `_` are notes, skipped. Any other key fails the pack:
+  a layout this build can't read in full doesn't play.
+- Checked before a byte of the cartridge is read: 8 to 64 MB, every bank and
+  piece inside it, 4- or 8-byte image rows, 1 to 4096 images, characters
+  and props not empty. The binder's own checks (tables inside the data
+  segment, model headers GoldenEye's) follow when it binds.
+
+#### How convert measures a hack
+
+- **Relocations**: the audit's `lui`+`lo16` pairs, each consistent at every
+  site.
+- **Image rows**: 4 bytes and mask `0x7fffff` when the Editor's 4-byte row
+  patch is there, else GoldenEye's 8 and `0xffffff`. **Count**: rows up to
+  the `0xFFFF` size that ends the table (`initimages.c`); that gives each
+  measured row's count (2698, 3045, 3194, 3915). The bank's bytes (the
+  rows' sizes summed) must fit in the cartridge.
+- **Banks**: where the code says. Sample banks are sized from their bank
+  file (each wave table's base plus length), music from its table (each
+  track's address plus packed length). Each is rounded up to 16 bytes but
+  never into the next bank. That reproduces every hand-measured row (GE, TND,
+  Mario, Mirror, Goldfinger), and gives Enemy Xenias its larger sound
+  effects bank (`0x11b4d0`, up from `0xc2ab0`).
+- **Animation pair**: when the code moves `animdata` or `globalimages`, both
+  are written (`gevrVariantSeg` needs both), with GoldenEye's 2760-byte
+  global image table.
+- Converting Mirror Mode (with `--force`) gives its hand-measured row field
+  for field.
+
+## Engine: how a "rom" pack plays (implemented)
+
+- **The pack replaces the layout; the campaign stays its base.** A `rom`
+  pack is a mod campaign on GoldenEye. `gevrModBoot` reads
+  `rom/layout.json` (`gevrModParseRomLayout`, `port/src/gevr_modpack.c`),
+  and `romdataInit` puts it in place of GoldenEye's row
+  (`gevrRomUsePackLayout`). Because the layout is a variant, the hack
+  binder (`gevrRomApplyVariant`) binds it as it binds the built-in hacks.
+  - **Why not a sixth campaign id:** the campaign id is used in about 25
+    places that list or name the built-in cartridges (the CAMPAIGN combo, the
+    ini's `Campaign=`, the lobby's campaign byte, ghost tags, the network's
+    names).
+  - **What the base gives already:** a mod campaign already has its own
+    saves (`eeprom-mod-<id>.bin`), ghost tag (`mod-<id>`), row in the CAMPAIGN
+    combo, next-start choice and lobby check (`NET_MSG_MOD_REQUIRED`).
+- **The cartridge is built at each start** (`gevrBuildPackRom`,
+  `port/src/gevr_romload.c`):
+  1. `ge.z64` is loaded and checked as the retail path checks it.
+  2. Its SHA-256 must be the pack's `sourceSha256`.
+  3. The patch is applied (`port/src/gevr_patch.c`: IPS, BPS, and VCDIFF
+     as xdelta3 writes it without secondary compression).
+  4. The result must be `romsize` bytes with the pack's `targetSha256`, and
+     carry the layout's header.
+
+  Any failure turns the pack off for that run. GoldenEye starts instead, and
+  the launcher's note says why: a different dump, a changed patch, missing
+  files, tables that didn't bind.
+- **Multiplayer:** the content hash is GoldenEye's, so a joiner's launcher
+  matches before it starts. The mod's content ID holds the party to the same
+  pack, and through it to the same patch and layout.
+- **Art:** a pack's cartridge is the hack's art, so `gevrRomRetailArt()` is
+  0. Bean, HD and the reload models are off in it, and GoldenEye X is off as
+  for every hack. The Options menus still go by the campaign id before the
+  game starts, so they show Bean as available for a pack. The game itself
+  turns it off.
+- **Known gaps:**
+  - The Editor's split texture metadata table (`0x7F0E0D50`) isn't read;
+    hacks' image rows have no detail offsets (as for TND and Mario today).
+  - `texSelect`'s compiled `NUM_TEXTURES` (`0xBB9`) applies to every hack.
+  - The Editor's language-bank default case is GoldenEye's.
+
+## Engine changes still to come (generic)
+
+1. **Hacks on shared code patches.** Layout fields for what the Expansion
+   Pak loaders, Footsteps and head pools need (pieces, pools, hooks),
+   measured by `convert`, so Goldfinger 64, TND 64 and Mario Characters
+   could be packs too.
+2. **Lua hooks for hack logic.** Expose the hook points bespoke MIPS routines
    need (AI command handlers, character/prop/weapon tick callbacks, stage load
    hooks, and bounds-checked reads/writes into the cartridge data window).
-5. **Per-file Bean / HD pack eligibility.** Generalise Mirror Mode's
+3. **Per-file Bean / HD pack eligibility.** Generalise Mirror Mode's
    campaign-wide `gevrCampaignRetailArt()` check to per-file content hashes so
    hacks that only alter a subset of models or textures keep Bean and HD packs
    active on untouched retail assets.
@@ -166,18 +276,35 @@ generic across all ROM hacks rather than campaign-specific:
 1. Run `tools/gevr_romhack.py audit --batch` across a broad sample of n64vault
    GoldenEye patches to verify which shared patches dominate in practice and
    expand the signature registry.
-2. Implement `convert` and test that it reproduces the `mirror` and `mario`
-   rows in `port/src/gevr_romlayout.c` exactly.
-3. Add `layout.json` loading, dynamic `rom:<sha>` campaign IDs, and
-   feature-flag switching to the engine.
-4. Run **Enemy Xenias** as the first zero-code ROM hack (no per-hack C code).
-5. Port the patch applier and converter into C so players can install `.xdelta`
-   / `.bps` / `.ips` patches directly inside **Options -> Mods**.
+2. ~~Implement `convert`, test it against the `mirror` row.~~ Done: Mirror
+   Mode's row field for field.
+3. ~~`layout.json` loading and a pack's campaign in the engine.~~ Done, as
+   a `rom` mod pack on GoldenEye (above), not dynamic campaign ids.
+4. ~~Enemy Xenias as the first zero-code ROM hack.~~ Done:
+   `port/tests/test_romcampaign.py` binds its cartridge through the
+   converted layout. Playing it on the headset is the remaining check.
+5. Port the converter into C so players can install a hack's patch directly
+   inside **Options -> Mods** (the patch applier is already C).
 6. Wire up Lua logic packs for hacks with bespoke MIPS routines, using **Mario
    Characters** as the end-to-end validation target.
 7. Later: add a mod browser with an n64vault adapter (Wikidot category RSS
    feeds such as `/feed/pages/category/ge-misc` and
    `/feed/pages/category/ge-levels`) and support for multiplayer-map hacks.
+
+## Tests
+
+- `port/tests/test_patch.py`: the C applier against the Python ones (every
+  step and address mode, damaged and random patches under the sanitizers on
+  Linux), and Enemy Xenias byte for byte.
+- `port/tests/test_modpack.py`: the `rom` kind, `rom/layout.json`'s checks,
+  and the cartridge build's failures (another dump, a changed patch, no
+  layout).
+- `port/tests/test_romcampaign.py`: Enemy Xenias converted, parsed by the
+  game's parser and bound; every table is the cartridge's.
+- `port/tests/test_romhack_audit.py`: the audit.
+- The Xenias checks take `GEVR_GE_ROM` and `GEVR_XENIAS_PATCH` (the
+  `.xdelta` or n64vault's zip). `tools/gevr_run_tests.py` finds the zip as
+  `GE_Enemy_Xenias[johnnythunder].zip` in the test assets folder.
 
 ## Cartridge map note
 
