@@ -282,7 +282,9 @@ Addresses and sizes are hex strings, counts are numbers:
    a `rom` mod pack on GoldenEye (above), not dynamic campaign ids.
 4. ~~Enemy Xenias as the first zero-code ROM hack.~~ Done:
    `port/tests/test_romcampaign.py` binds its cartridge through the
-   converted layout. Playing it on the headset is the remaining check.
+   converted layout, and `port/tests/test_rompack_runtime.py` plays Dam
+   from the pack in the PC game, with Xenia Onatopp as its guards. Playing
+   it on the headset is the remaining check.
 5. Port the converter into C so players can install a hack's patch directly
    inside **Options -> Mods** (the patch applier is already C).
 6. Wire up Lua logic packs for hacks with bespoke MIPS routines, using **Mario
@@ -301,6 +303,9 @@ Addresses and sizes are hex strings, counts are numbers:
   layout).
 - `port/tests/test_romcampaign.py`: Enemy Xenias converted, parsed by the
   game's parser and bound; every table is the cartridge's.
+- `port/tests/test_rompack_runtime.py`: the PC game installs the converted
+  pack, builds the cartridge, binds it and plays Dam; with the patch changed
+  after install it starts GoldenEye with the launcher's note.
 - `port/tests/test_romhack_audit.py`: the audit.
 - The Xenias checks take `GEVR_GE_ROM` and `GEVR_XENIAS_PATCH` (the
   `.xdelta` or n64vault's zip). `tools/gevr_run_tests.py` finds the zip as
