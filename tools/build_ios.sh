@@ -19,7 +19,13 @@
 # tools/build_visionos_native.sh (nothing about the account lives in this
 # repository): GEVR_TEAM, GEVR_PROFILE, GEVR_BUNDLE_ID, GEVR_KEYCHAIN,
 # GEVR_KEYCHAIN_PASS, and for the upload GEVR_ASC_KEY_DIR, GEVR_ASC_KEY_ID,
-# GEVR_ASC_ISSUER.
+# GEVR_ASC_ISSUER. The Apple Watch app and its widgets have their own App IDs
+# (<bundle id>.watchkitapp and .watchkitapp.widgets), so their own App Store
+# profiles: GEVR_PROFILE_WATCH, GEVR_PROFILE_WIDGETS. One profile for every
+# target (0.6.0's first upload) fails: "has app ID com.mrsco.goldeneyevr, which
+# does not match the bundle ID ...watchkitapp". Each profile is made after its
+# App ID has its capabilities (the app: HealthKit, iCloud; the watch app:
+# HealthKit, App Groups; the widgets: App Groups), or it lacks them.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -34,7 +40,10 @@ if [ "${2:-}" = "--archive" ]; then
   [ "$KIND" = device ] && [ -n "${3:-}" ] || { echo "usage: $0 device --archive <build> [--upload]" >&2; exit 1; }
   APP=1; ARCHIVE="$3"; UPLOAD="${4:-}"
   : "${GEVR_TEAM:?}" "${GEVR_PROFILE:?}" "${GEVR_BUNDLE_ID:?}" "${GEVR_KEYCHAIN:?}" "${GEVR_KEYCHAIN_PASS:?}"
-  export GEVR_BUILD="$ARCHIVE" DEVELOPMENT_TEAM="$GEVR_TEAM"
+  : "${GEVR_PROFILE_WATCH:?}" "${GEVR_PROFILE_WIDGETS:?}"
+  # each target's profile comes from port/ios/project.yml (a command-line
+  # PROVISIONING_PROFILE_SPECIFIER would give the app's to the watch targets too)
+  export GEVR_BUILD="$ARCHIVE" DEVELOPMENT_TEAM="$GEVR_TEAM" GEVR_PROFILE GEVR_PROFILE_WATCH GEVR_PROFILE_WIDGETS
 fi
 case "$KIND" in
   simulator) SYSROOT=iphonesimulator; SLICE=ios-simulator ;;
@@ -100,7 +109,6 @@ if [ "$APP" = 1 ]; then
   xcodebuild archive -project port/ios/GoldenEyeVR.xcodeproj -scheme GoldenEyeVR -configuration Release \
     -destination "$DEST" -archivePath "$OUT/GoldenEyeVR.xcarchive" -derivedDataPath "$BUILD/dd-archive" \
     CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$GEVR_TEAM" CODE_SIGN_IDENTITY="Apple Distribution" \
-    PROVISIONING_PROFILE_SPECIFIER="$GEVR_PROFILE" \
     OTHER_CODE_SIGN_FLAGS="--keychain $GEVR_KEYCHAIN" 2>&1 | grep -E 'error:|\*\* ARCHIVE' || true
   [ -d "$OUT/GoldenEyeVR.xcarchive" ] || { echo "!! archive failed"; exit 1; }
   cat > "$OUT/ExportOptions.plist" <<PL
@@ -111,7 +119,11 @@ if [ "$APP" = 1 ]; then
   <key>teamID</key><string>$GEVR_TEAM</string>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>Apple Distribution</string>
-  <key>provisioningProfiles</key><dict><key>$GEVR_BUNDLE_ID</key><string>$GEVR_PROFILE</string></dict>
+  <key>provisioningProfiles</key><dict>
+    <key>$GEVR_BUNDLE_ID</key><string>$GEVR_PROFILE</string>
+    <key>$GEVR_BUNDLE_ID.watchkitapp</key><string>$GEVR_PROFILE_WATCH</string>
+    <key>$GEVR_BUNDLE_ID.watchkitapp.widgets</key><string>$GEVR_PROFILE_WIDGETS</string>
+  </dict>
   <key>uploadSymbols</key><false/>
   ${GEVR_ICLOUD_EXPORT}
 </dict></plist>
