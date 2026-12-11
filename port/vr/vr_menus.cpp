@@ -3080,6 +3080,106 @@ static bool gevrOnlineFrontTick()
     return true;
 }
 
+/* A client whose host left: to the elected one, the way this machine came in - the internet
+ * lobby (the new host resumes it; a join before its first heartbeat is refused and asked again)
+ * or the LAN beacon under the game's name, skipping the old host's while it lingers. The ICE
+ * peer, once connected, connects ENet itself (net_ice.cpp). */
+static void gevrMigrationRejoinTick(Uint32 now)
+{
+    static Uint32 attemptMs = 0;
+    static Uint32 rejoinMs = 0;
+    static Uint32 rejoinAnswerMs = 0;
+    static bool rejoinAnswered = false;
+    static bool wasConnecting = false;
+    static std::string rejoinId;
+    const char *oldIp = "";
+    if (!netMigrationWantsRejoin(&oldIp)) {
+        rejoinId.clear();
+        attemptMs = 0;
+        rejoinMs = 0;
+        rejoinAnswerMs = 0;
+        rejoinAnswered = false;
+        wasConnecting = false;
+        return;
+    }
+    const bool internet = g_joinedViaInternet && netGetLobbyCode()[0] != '\0';
+    const bool connecting = netMigrationConnecting();
+    if (wasConnecting && !connecting) {
+        // the attempt failed: start over
+        rejoinId.clear();
+        rejoinAnswered = false;
+        attemptMs = 0;
+        if (internet) netIceStop();
+    }
+    wasConnecting = connecting;
+    for (int i = 0; i < 32; ++i) {
+        const std::string event = gevrJavaString("lobbyEvent");
+        if (event.empty()) break;
+        const auto f = gevrSplitLobbyEvent(event);
+        if (f[0] == "JOINED" && f.size() >= 4) {
+            rejoinId = f[1];
+            rejoinMs = now;
+            rejoinAnswered = false;
+            if (!gevrIceStartClientFor(f)) rejoinId.clear();
+        } else if (f[0] == "ANSWER" && f.size() >= 3 && !rejoinId.empty() && f[1] == rejoinId) {
+            if (netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str())) {
+                rejoinAnswered = true;
+                rejoinAnswerMs = now;
+            } else {
+                vr_log("launcher: rejoin: Internet connection failed");
+                rejoinId.clear();
+                rejoinAnswered = false;
+                netIceStop();
+            }
+        } else if (f[0] == "ERROR" && f.size() >= 2) {
+            vr_log("launcher: rejoin: %s", f[1].c_str());
+            rejoinId.clear();
+            rejoinAnswered = false;
+            if (internet) netIceStop();
+        }
+    }
+    char sdp[JUICE_MAX_SDP_STRING_LEN];
+    if (!rejoinId.empty() && netIceTakeDescription(rejoinId.c_str(), sdp, sizeof(sdp)))
+        gevrJavaCommand("lobbyCommand", ("offer|" + gevrEncodeUrl64(sdp)).c_str());
+    if (!rejoinId.empty()) {
+        // Match gevrOnlineTick / host loop: clear failed ICE peers and expire unanswered offers
+        // so the retry loop can issue a fresh join before the migration deadline expires.
+        const char *status = netIceStatus(rejoinId.c_str());
+        if (status) {
+            vr_log("launcher: rejoin: %s", status);
+            rejoinId.clear();
+            rejoinAnswered = false;
+            netIceStop();
+        } else if (!connecting && now - (rejoinAnswered ? rejoinAnswerMs : rejoinMs) >= 8000) {
+            vr_log("launcher: rejoin: %s; retrying", rejoinAnswered ? "internet connection stalled" : "no answer");
+            rejoinId.clear();
+            rejoinAnswered = false;
+            netIceStop();
+        }
+    }
+    if (!connecting && now - attemptMs >= 4000) {
+        if (internet) {
+            if (rejoinId.empty()) {
+                attemptMs = now;
+                netIceStop();
+                gevrJavaCommand("lobbyCommand", (std::string("join|") + netGetLobbyCode() + "|" +
+                                std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+                vr_log("launcher: rejoining lobby %s after the host change", netGetLobbyCode());
+            }
+        } else {
+            netDiscoveryInit();
+            for (int i = 0; i < netDiscoveryGetServerCount(); ++i) {
+                const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
+                if (strcmp(srv->server_name, netGetGameName()) != 0 || strcmp(srv->host_ip, oldIp) == 0) continue;
+                attemptMs = now;
+                vr_log("launcher: rejoining '%s' at %s after the host change", srv->server_name, srv->host_ip);
+                netConnect(srv->host_ip, srv->port);
+                break;
+            }
+        }
+    }
+}
+
 /* The launcher is no longer pumping signaling after the stage starts. Keep the
  * tiny JNI event drain on the game thread; all HTTP work stays on LobbyClient's
  * background executor. */
@@ -3208,69 +3308,7 @@ extern "C" void gevrLobbyGameTick(void)
         lastPhase = NET_PHASE_WAITING;
         lastRefresh = 0;
         pendingAnswers.clear();
-
-        // A client whose host left: to the elected one, the way this headset
-        // came in - the internet lobby (the new host resumes it; a join before
-        // its first heartbeat is refused and asked again) or the LAN beacon
-        // under the game's name, skipping the old host's while it lingers.
-        // The ICE peer, once connected, connects ENet itself (net_ice.cpp).
-        static Uint32 attemptMs = 0;
-        static bool wasConnecting = false;
-        static std::string rejoinId;
-        const char *oldIp = "";
-        if (netMigrationWantsRejoin(&oldIp)) {
-            const bool internet = g_joinedViaInternet && netGetLobbyCode()[0] != '\0';
-            const bool connecting = netMigrationConnecting();
-            if (wasConnecting && !connecting) {
-                // the attempt failed: start over
-                rejoinId.clear();
-                attemptMs = 0;
-                if (internet) netIceStop();
-            }
-            wasConnecting = connecting;
-            for (int i = 0; i < 32; ++i) {
-                const std::string event = gevrJavaString("lobbyEvent");
-                if (event.empty()) break;
-                const auto f = gevrSplitLobbyEvent(event);
-                if (f[0] == "JOINED" && f.size() >= 4) {
-                    rejoinId = f[1];
-                    if (!gevrIceStartClientFor(f)) rejoinId.clear();
-                } else if (f[0] == "ANSWER" && f.size() >= 3 && !rejoinId.empty()) {
-                    netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str());
-                } else if (f[0] == "ERROR" && f.size() >= 2) {
-                    vr_log("launcher: rejoin: %s", f[1].c_str());
-                    rejoinId.clear();
-                }
-            }
-            char sdp[JUICE_MAX_SDP_STRING_LEN];
-            if (!rejoinId.empty() && netIceTakeDescription(rejoinId.c_str(), sdp, sizeof(sdp)))
-                gevrJavaCommand("lobbyCommand", ("offer|" + gevrEncodeUrl64(sdp)).c_str());
-            if (!connecting && now - attemptMs >= 4000) {
-                if (internet) {
-                    if (rejoinId.empty()) {
-                        attemptMs = now;
-                        netIceStop();
-                        gevrJavaCommand("lobbyCommand", (std::string("join|") + netGetLobbyCode() + "|" +
-                                        std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-                        vr_log("launcher: rejoining lobby %s after the host change", netGetLobbyCode());
-                    }
-                } else {
-                    netDiscoveryInit();
-                    for (int i = 0; i < netDiscoveryGetServerCount(); ++i) {
-                        const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
-                        if (strcmp(srv->server_name, netGetGameName()) != 0 || strcmp(srv->host_ip, oldIp) == 0) continue;
-                        attemptMs = now;
-                        vr_log("launcher: rejoining '%s' at %s after the host change", srv->server_name, srv->host_ip);
-                        netConnect(srv->host_ip, srv->port);
-                        break;
-                    }
-                }
-            }
-        } else {
-            rejoinId.clear();
-            attemptMs = 0;
-            wasConnecting = false;
-        }
+        gevrMigrationRejoinTick(now);
     }
     netIcePoll();
 }
