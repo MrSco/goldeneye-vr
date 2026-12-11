@@ -112,7 +112,7 @@ def check_class():
 
 def run_start():
     pack = text(ROOT / "port/fast3d/gevr_texpack.cpp")
-    m = re.search(r"void start\(const char \*dir, const char \*beanDir\) \{.*?\n\}\n", pack, re.S)
+    m = re.search(r"void start\(const char \*dir, const char \*beanDir, const char \*modDir\) \{.*?\n\}\n", pack, re.S)
     assert m, "gevr_texpack.cpp start()"
     fixture = r"""
 #include <atomic>
@@ -129,10 +129,10 @@ static std::mutex mu;
 static std::string seen;
 static std::atomic<int> runs{0};
 
-/* gevr_texpack.cpp's worker, its signature: what it was handed */
-static void worker(std::string dir, std::string beanDir) {
+/* gevr_texpack.cpp's worker, its signature: what it was handed (a mod campaign's textures third) */
+static void worker(std::string dir, std::string beanDir, std::string modDir) {
     std::lock_guard<std::mutex> lk(mu);
-    seen = dir + "|" + beanDir;
+    seen = dir + "|" + beanDir + "|" + modDir;
     runs++;
 }
 
@@ -146,13 +146,13 @@ int main() {
         {
             /* gevrTexpackStartEarly: a local string, gone once start returns */
             std::string *normal = new std::string("C:/Users/x/AppData/Local/Temp/run/texture-packs/ge007-hd");
-            start(normal->c_str(), nullptr);
+            start(normal->c_str(), nullptr, nullptr);
             memset(&(*normal)[0], 'X', normal->size());
             delete normal;
         }
         while (runs == before) std::this_thread::sleep_for(std::chrono::microseconds(50));
         std::lock_guard<std::mutex> lk(mu);
-        wrong += seen != "C:/Users/x/AppData/Local/Temp/run/texture-packs/ge007-hd|";
+        wrong += seen != "C:/Users/x/AppData/Local/Temp/run/texture-packs/ge007-hd||";
     }
     printf("a. start() handed a string freed on return: %d of 300 indexed the wrong folder\n", wrong);
     return wrong != 0;
