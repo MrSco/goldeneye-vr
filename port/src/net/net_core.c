@@ -3473,6 +3473,10 @@ void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
     /* co-op: a guard's dropped gun is named by its guard and hand, the same on every
      * machine, whatever slot its object has here (net_coop.c, #374) */
     if (gevrCoopGuardGunTaken(obj, netActingSlot())) return;
+    {
+        extern void gevrCoopObjectCollected(ObjectRecord *obj);   /* net_coop.c */
+        gevrCoopObjectCollected(obj);
+    }
     netSendObjectEvent(netActingSlot(), obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -7709,7 +7713,10 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (!obj || !obj->prop) break;
             NET_LOG("object rx: slot %d index 0x%04x action %d value %d", slot, index, action, value);
             if (action == NET_OBJECT_PICKUP) {
+                extern void gevrCoopObjectCollected(ObjectRecord *obj);
                 if (obj->prop->type != PROP_TYPE_OBJ && obj->prop->type != PROP_TYPE_WEAPON) break;
+                /* co-op: a list's equip still waiting here for its guard came before this on the host */
+                gevrCoopObjectCollected(obj);
                 if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_CHR) {
                     /* a guard holds it here (a list gave it him: Facility's decoder on Dr. Doak) and the
                      * host's list gave it to its Bond: out of his hands, as on the host (propExecuteTickOperation

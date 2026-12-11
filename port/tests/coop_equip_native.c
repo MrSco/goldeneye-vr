@@ -67,7 +67,7 @@ static u64 now_us = 1000000;
 static u8 last[64];
 static unsigned last_len;
 static int broadcasts, last_reliable, sent_to = -1, sends;
-static int gun_messages, pickups_sent, picked_op;
+static int gun_messages, pickups_sent, picked_op, picked_tx;
 static TICKOP pickup_op = TICKOP_FREE;   /* what the list's Bond's pickup returns (a tagged decoder: TICKOP_GIVETOPLAYER) */
 
 int netGetLocalSlot(void) { return local_slot; }
@@ -176,6 +176,16 @@ void objFreePermanently(struct ObjectRecord *obj, bool freeprop)
 }
 
 void propobjSetDropped(PropRecord *prop, DROPTYPE droptype) { (void)prop; (void)droptype; w->dropped++; }
+/* net_core.c's netSendObjectPickup around it */
+bool netIsActive(void) { return coop_active; }
+static int netActingSlot(void) { return local_slot; }
+int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
+static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8_t value)
+{
+    (void)slot; (void)obj; (void)value;
+    assert(action == NET_OBJECT_PICKUP);
+    picked_tx++;
+}
 
 /* ---- production ---- */
 /* INSERT_CHR_LIVE */
@@ -188,6 +198,9 @@ void propobjSetDropped(PropRecord *prop, DROPTYPE droptype) { (void)prop; (void)
 
 /* chr.c: a guard's death drops what he carries out of his hands */
 /* INSERT_DROP_ITEMS */
+
+/* net_core.c: a local player's pickup goes out */
+/* INSERT_PICKUP_TX */
 
 /* net_core.c NET_MSG_OBJECT_STATE: a player collected obj on another screen */
 static void pickup_rx(ObjectRecord *obj, int8_t value)
@@ -415,5 +428,50 @@ int main(void)
     chrDropItems(&host_world.doak);
     assert(host_world.dropped == 1);
 
+    /* 11. the pickup lands before the late equip: Doak, made here after it, does not get it */
+    world_reset(&host_world, 1);
+    world_reset(&team_world, 1);
+    coopEquipReset();
+    host_equips();
+    team_world.doak_made = 0;
+    deliver(1);
+    is_host = 0; w = &team_world;
+    pickup_rx((ObjectRecord *)&team_world.decoder, TICKOP_GIVETOPLAYER);
+    assert(!(team_world.decoder_prop.flags & PROPFLAG_ENABLED));
+    team_world.doak_made = 1;
+    now_us += 1000000;
+    coopRetryEquips();
+    assert(team_world.decoder_prop.parent == NULL && !team_world.doak_prop.child);
+    now_us += 20000000;
+    coopRetryEquips();
+    assert(team_world.decoder_prop.parent == NULL);
+
+    /* 12. a player here took it first: the equip does not pull it out of the player's inventory */
+    world_reset(&host_world, 1);
+    world_reset(&team_world, 1);
+    coopEquipReset();
+    host_equips();
+    is_host = 0; w = &team_world;
+    propExecuteTickOperation(&team_world.decoder_prop, TICKOP_GIVETOPLAYER);
+    deliver(1);
+    assert(team_world.decoder_prop.parent == &team_world.player_prop && !team_world.doak_prop.child);
+    /* ... and while it waits for Doak: its own pickup voids the wait, even once the player lets it go */
+    world_reset(&host_world, 1);
+    world_reset(&team_world, 1);
+    coopEquipReset();
+    host_equips();
+    team_world.doak_made = 0;
+    deliver(1);
+    is_host = 0; w = &team_world;
+    propExecuteTickOperation(&team_world.decoder_prop, TICKOP_GIVETOPLAYER);
+    picked_tx = 0;
+    netSendObjectPickup((ObjectRecord *)&team_world.decoder, TICKOP_GIVETOPLAYER);
+    assert(picked_tx == 1);
+    objDetach(&team_world.decoder_prop);   /* dropped again (the player died) */
+    team_world.decoder_prop.flags |= PROPFLAG_ENABLED;
+    team_world.doak_made = 1;
+    now_us += 1000000;
+    coopRetryEquips();
+    assert(team_world.decoder_prop.parent == NULL && !team_world.doak_prop.child);
     return 0;
 }

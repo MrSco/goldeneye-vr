@@ -2016,6 +2016,13 @@ static int coopEquipApply(const CoopEquip *e)
     ChrRecord *chr = netCoopGuardOfHostSlot(e->guard);
 
     if (!obj || obj->type != e->type || !obj->prop) return 1;   /* gone here (taken, destroyed) */
+    if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_VIEWER) {
+        /* a player here took it first (the pickup hangs it on the player: TICKOP_GIVETOPLAYER); the
+         * host frees its guard's copy when that pickup reaches it, so pulling it back here would take it
+         * out of the player's inventory */
+        COOP_LOG("setup object %d: a player here holds it, not guard %d", e->index, e->guard);
+        return 1;
+    }
     if (!chr || chr->bodynum != e->body || chr->headnum != e->head || (chr->hidden & CHRHIDDEN_REMOVE)) return 0;
     if (obj->prop->parent != chr->prop) {
         if (obj->type == PROPDEF_COLLECTABLE && !(obj->flags & PROPFLAG_CONCEAL_GUN)) {
@@ -2061,6 +2068,25 @@ static void coopRetryEquips(void)
         if (!coopEquipApply(&s_equip_wait[i]) && now < s_equip_wait[i].until_us) continue;
         if (now >= s_equip_wait[i].until_us)
             COOP_LOG("setup object %d: guard %d was not made here in 10 s", s_equip_wait[i].index, s_equip_wait[i].guard);
+        s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    }
+}
+
+/*
+ * net_core.c: a player collected this setup object, here (netSendObjectPickup) or on
+ * another screen (NET_OBJECT_PICKUP; the list's Bond on the host's, AI_BondCollectObject).
+ * The host sends a list's equip and its pickups in its own order on one reliable channel,
+ * so an equip still waiting here for its guard came before the pickup there: it is void.
+ * Run late, it would pull the collected object back into the guard's hands (and his
+ * death would drop a second one).
+ */
+void gevrCoopObjectCollected(ObjectRecord *obj)
+{
+    s32 index = s_equip_waits && obj ? netSetupObjectIndex(obj) : -1;
+    if (index < 0) return;
+    for (int i = 0; i < s_equip_waits; i++) {
+        if (s_equip_wait[i].index != index) continue;
+        COOP_LOG("setup object %d was collected: guard %d does not take it here", index, s_equip_wait[i].guard);
         s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
     }
 }

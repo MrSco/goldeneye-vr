@@ -105,6 +105,7 @@ void objFreePermanently(ObjectRecord *obj, s32 freeprop) { (void)freeprop; freed
 static void netTakeSpecialItem(int slot, int item) { (void)slot; (void)item; }
 void propExecuteTickOperation(PropRecord *p, TICKOP op) { (void)p; (void)op; }
 void objDetach(PropRecord *p) { p->parent = NULL; }
+void gevrCoopObjectCollected(ObjectRecord *obj) { (void)obj; }
 void gevrNetDoorApply(PropRecord *p, PropRecord *by, s32 state) { (void)p; (void)by; (void)state; }
 void doorUpdateBbox(DoorRecord *door) { (void)door; }
 void doorBuildClippedVertices(DoorRecord *door) { (void)door; }

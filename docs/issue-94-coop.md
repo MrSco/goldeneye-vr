@@ -611,13 +611,23 @@ others (`test_coop_equip.py` audits the class in chrai.c):
 | Command | Retail uses | How the others hear of it |
 | --- | --- | --- |
 | `AI_ChrEquipObject` | Facility | new: `NET_COOP_GUN_EQUIP` (setup index; the guard's host slot, body, head); the teammate's guard takes its copy through the same code (`chraiEquipObject`), waits up to 10 s for a guard not made there yet, and a joiner's roster says it again |
-| `AI_BondCollectObject` | Facility (Doak hands the decoder over) | new: the host's `NET_OBJECT_PICKUP` frees the others' copy; the gadget is the grant's (#128) |
+| `AI_BondCollectObject` | Facility (Doak hands the decoder over) | new: the host's `NET_OBJECT_PICKUP` frees or hides the others' copy, taking it out of their guard's hands first; the gadget is the grant's (#128) |
 | `AI_DropObject`, `AI_ChrDropAllConcealedItems`, `AI_ChrDropAllHeldItems` | Silo, Frigate, Caverns, Facility, Control | the guard's tick drops it through `objDrop`, which tells the party (`gevrCoopGuardDropped`, #377/#379) |
 | `AI_DestroyObject`, `AI_MoveObject` | 12 missions | `NET_MSG_COOP_SCRIPT` (#216) |
 | `AI_TRYDroppingItem` | Cradle (a grenade) | not a setup object: the item is made for the drop (known limit below) |
 
 The keydrop scenario now also checks that the guards carry the same setup
 objects on both screens.
+
+A review found two holes, fixed the same day. The decoder Doak hands over is
+tagged, so the host's pickup is `TICKOP_GIVETOPLAYER`, and a teammate only hid
+an enabled copy: its Doak kept his (held, disabled), and his death dropped a
+second decoder. A pickup that reaches a screen where a guard holds the object
+now takes it out of his hands first (`objDetach`, as the host's own pickup
+does). And an equip still waiting for its guard came before the pickup on the
+host (one reliable channel, the host's order), so a pickup, received or the
+local player's own, voids it (`gevrCoopObjectCollected`); an equip never takes
+an object a player there holds.
 
 ## Known limits (best effort)
 

@@ -82,8 +82,9 @@ parts = {
     "GUN_CASE": gun_case,
     "EQUIP_CASE": "case AI_ChrEquipObject:\n" + block(ai, "case AI_ChrEquipObject:\n                {")[len("case AI_ChrEquipObject:\n"):],
     "COLLECT_CASE": "case AI_BondCollectObject:\n" + block(ai, "case AI_BondCollectObject:\n                {")[len("case AI_BondCollectObject:\n"):],
-    # the others' side of a pickup (NET_MSG_OBJECT_STATE)
+    # the others' side of a pickup (NET_MSG_OBJECT_STATE) and a local one's send
     "PICKUP_RX": block(core, "if (action == NET_OBJECT_PICKUP) {"),
+    "PICKUP_TX": block(core, "void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {"),
     "DROP_ITEMS": block(chr_c, "void chrDropItems(ChrRecord *self)\n{"),
 }
 fixture = (ROOT / "port/tests/coop_equip_native.c").read_text(encoding="utf-8")
@@ -106,4 +107,4 @@ with tempfile.TemporaryDirectory(prefix="gevr-coop-equip-") as temp:
         raise RuntimeError(result.stderr)
     subprocess.run([str(exe)], check=True)
 print("Co-op list equips (Doak's decoder on every screen, a guard made late, a joiner's roster, Bond's collection; "
-      "a held decoder collected leaves his hands) and the object command audit passed")
+      "a held decoder collected leaves his hands, a pickup voids a late equip) and the object command audit passed")
