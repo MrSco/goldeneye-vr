@@ -289,6 +289,26 @@ def expect(rom, L):
     return e
 
 
+def image_detail(rom, L):
+    """Each image's detail tile flags (image.h flag3-flag6) as tex.c reads them: bytes 4-5 of an
+    8-byte row, or the Editor's split table where its tex.c (7F0CCC70) loads it ("lui; ori" in
+    place of g_Textures). A 4-byte table with GoldenEye's tex.c (Goldfinger) has none."""
+    d = window(rom, L)
+    iv, n = L["imagerows"]
+    if L.get("imagestride", 4) == 8:
+        return {i: d[iv - V + 8 * i + 4:iv - V + 8 * i + 6].hex() for i in range(n)
+                if d[iv - V + 8 * i + 4:iv - V + 8 * i + 6] != b"\0\0"}
+    lui, ori = (struct.unpack_from(">I", rom, 0x34B30 + va - 0x7F000000)[0] for va in (0x7F0CCC70, 0x7F0CCC80))
+    if lui >> 26 != 0x0F or ori >> 26 != 0x0D:
+        return {}
+    at = 0x34B30 + ((lui & 0xFFFF) << 16 | ori & 0xFFFF) - 0x7F000000
+    return {i: rom[at + 2 * i:at + 2 * i + 2].hex() for i in range(n) if rom[at + 2 * i:at + 2 * i + 2] != b"\0\0"}
+
+
+def got_detail(got):
+    return {int(r[0]): r[1] for r in got.get("detail", [])}
+
+
 def close(a, b):
     return abs(float(a) - float(b)) <= 1e-3 * max(1.0, abs(float(b)))
 
@@ -323,6 +343,9 @@ def tnd(exe):
                      lambda cond, what: cond or bad.append("TND " + what))
     check_mp_chars(open(path, "rb").read(), dict(pieces=[]), 0x80028490, 71, got,
                    lambda cond, what: cond or bad.append("TND " + what))
+    detail = image_detail(open(path, "rb").read(), dict(pieces=[], imagerows=(0x80049300, 3045)))
+    if got_detail(got) != detail or detail != {21: "38d2", 22: "38d2"}:
+        bad.append("TND image detail flags: %s, its table %s" % (got_detail(got), detail))
     tables = got.get("animtables", [[]])[0]
     if len(tables) != 6 or tables[0] != tables[2] or tables[1] != tables[3] or int(tables[5]) == 0:
         bad.append("TND animation tables: %s" % tables)
@@ -361,6 +384,8 @@ def mirror(exe):
                                chrs=(0x8003DE10, 80), props=(0x8003A228, 340),
                                blast=0x8003B224, pieces=[]))
     assert got["images"] == [["2698"]] and got["props"] == [["340"]]
+    assert got_detail(got) == image_detail(rom, dict(imagerows=(0x80049300, 2698), pieces=[])), got_detail(got)
+    assert got.get("watch") == [["1"]], "Mirror's watch clock runs backwards (its code at ROM 0xBBF14)"
     files = {int(r[0]): (r[1], int(r[2]), int(r[3])) for r in got.get("file", [])}
     assert files == expected["files"], "Mirror resource table differs from its ROM"
     for label in ("chr", "prop"):
@@ -403,6 +428,9 @@ def xenias():
     expected = expect(rom, dict(images=2698, imagerows=(0x80049300, 2698), chrs=(0x8003DE10, 80),
                                 props=(0x8003A228, 340), blast=0x8003B224, pieces=[]))
     assert got["images"] == [["2698"]] and got["props"] == [["340"]]
+    detail = image_detail(rom, dict(imagerows=(0x80049300, 2698), pieces=[]))
+    assert got_detail(got) == detail and detail == {21: "38d2", 22: "38d2"}, got_detail(got)
+    assert got.get("watch") == [["0"]], "Enemy Xenias keeps GoldenEye's watch clock"
     files_got = {int(r[0]): (r[1], int(r[2]), int(r[3])) for r in got.get("file", [])}
     assert files_got == expected["files"], "Enemy Xenias resource table differs from its ROM"
     for label in ("chr", "prop"):
@@ -448,6 +476,7 @@ def mario(exe):
     check((banks[42], banks[44], banks[40], banks[47], banks[21], banks[33]) == (33, 16, 6, 22, -1, 11),
           "Mario's text banks: %s" % banks)
     check(int(got["images"][0][0]) == e["images"], "image count")
+    check(got_detail(got) == image_detail(rom, MARIO), "image detail flags: %s" % got_detail(got))
     chrs = {int(r[0]): r[1:] for r in got.get("chr", [])}
     names = {int(r[0]): r[1] if len(r) > 1 else "" for r in got.get("chrname", [])}
     for i, want in enumerate(e["chr"]):
@@ -570,6 +599,7 @@ def main():
     gf_chars = check_mp_chars(rom, GF, 0x8002B198, 64, got, check)
     check(gf_chars[0][3] == "20", "Goldfinger's first multiplayer character's body: %s" % gf_chars[0])
     check(int(got["images"][0][0]) == e["images"], "image count")
+    check(got_detail(got) == image_detail(rom, GF), "image detail flags: %s" % got_detail(got))
     chrs = {int(r[0]): r[1:] for r in got.get("chr", [])}
     names = {int(r[0]): r[1] if len(r) > 1 else "" for r in got.get("chrname", [])}
     check(len(chrs) == len(e["chr"]), "character rows %d" % len(chrs))

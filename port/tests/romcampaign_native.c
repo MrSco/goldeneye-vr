@@ -337,10 +337,17 @@ int main(int argc, char **argv)
 	printf("apply %d\n", gevrRomApplyVariant(rom, (uint32_t)size));
 	/* obInit's rebind (ob.c) must keep the hack's rows */
 	printf("rebind %d\n", gevrRomRebindVariantFiles());
+	printf("watch %d\n", gevrRomWatchReversed());
 	animCheck(rom, (uint32_t)size);
 	printf("rarelogo %u\n", gevrRomActiveLayout() ? gevrRomActiveLayout()->rarelogo : 0);
 
 	printf("images %d\n", gevrTextureCount());
+	for (i = 0; i < gevrTextureCount(); i++) {
+		if (g_Textures[i].flag3 || g_Textures[i].flag4 || g_Textures[i].flag5 || g_Textures[i].flag6) {
+			printf("detail %d %x%x%x%x\n", i, g_Textures[i].flag3, g_Textures[i].flag4, g_Textures[i].flag5,
+				g_Textures[i].flag6);
+		}
+	}
 	for (i = 0; c_item_entries[i].header; i++) {
 		header("chr", i, c_item_entries[i].header);
 		printf("chrname %d %s\n", i, c_item_entries[i].filename);

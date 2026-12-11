@@ -244,6 +244,8 @@ void gevrRomDecodeImage(uint32_t word, uint32_t stride, uint32_t mask,
 uint8_t *gevrRomWindowBytes(uint32_t vram, uint32_t need);
 void gevrRomWindowChanged(uint32_t vram, uint32_t len);
 int gevrRomFootsteps(void);
+/* the cartridge runs the watch clock backwards (Mirror Mode; gevr_romcampaign.c) */
+int gevrRomWatchReversed(void);
 /* An AI list's bytes through its end command, by GoldenEye's command lengths; 0 if it does not end within max */
 uint32_t gevrRomAiListLength(const uint8_t *code, uint32_t max);
 uint32_t gevrRomAiCommandLength(const uint8_t *code, uint32_t max, uint32_t at);
