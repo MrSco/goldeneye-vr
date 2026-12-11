@@ -1214,7 +1214,9 @@ Reports and their fixes:
    hides the game behind real surfaces, and a slice is the level metres past a real wall,
    window or blinds by design. The slice's own draws skip the test now; the hole's quad takes
    it with a 40 cm margin, so what stands well in front of the opening (a person, a hand)
-   still covers the view (`gevrEnvDepthPortalRule`, `envdepth_native` test_slice).
+   still covers the view (`gevrEnvDepthPortalRule`, `envdepth_native` test_slice). The quad
+   writes only the stencil, so its hidden pixels are discarded, not faded (`uEnvOn` 2,
+   `test_skin_shader`; review 2026-12-10: faded, they still marked the hole over the person).
 4. **The pause header ran off the window.** Horde's end line ("HORDE OVER - 0 WAVES - 5 KILLS
    - ... PTS") ran under the friends list. The header's lines take smaller type when longer
    than their room (`gevrPauseHeaderLine`, `test_ingame_fit`).

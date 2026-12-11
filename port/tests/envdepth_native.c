@@ -94,7 +94,7 @@ static void test_slice(void)
     float m = -1.0f;
     const float glass = 2.0f;
     CHECK(gevrEnvDepthPortalRule(0, &m) && m == GEVR_ENVDEPTH_MARGIN);   /* the game's own draws */
-    CHECK(gevrEnvDepthPortalRule(1, &m) && m == GEVR_ENVDEPTH_PORTAL_MARGIN);   /* the hole's mark */
+    CHECK(gevrEnvDepthPortalRule(1, &m) == 2 && m == GEVR_ENVDEPTH_PORTAL_MARGIN);   /* the hole's mark: discarding */
     CHECK(!gevrEnvDepthPortalRule(2, &m));   /* the slice's rooms: the level past the real wall */
     CHECK(!gevrEnvDepthPortalRule(3, NULL));   /* the hole's unmarking */
     /* the slice's rooms, 6 m off, would be cut by the glass: the reason they skip it */

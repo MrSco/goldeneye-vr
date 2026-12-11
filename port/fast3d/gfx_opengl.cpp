@@ -34,7 +34,7 @@
 #include "gevr_envdepth.h"   // the house: the room's depth hiding the game (gevr_env_apply)
 #define GEVR_ENV_TEX_UNIT 7     // ... its texture's unit, one no game draw uses
 struct ShaderProgram;
-static void gevr_env_apply(struct ShaderProgram* prg, bool world, float margin = GEVR_ENVDEPTH_MARGIN);   // below: the room depth's uniforms
+static void gevr_env_apply(struct ShaderProgram* prg, int env, float margin = GEVR_ENVDEPTH_MARGIN);   // below: the room depth's uniforms
 /* Inclusive CPU timings, only with Show stats. RAII balances early returns;
  * draw_issue is nested in draw_batch, shader_bind may nest in shader_compile. */
 class GevrCpuSection {
@@ -2446,6 +2446,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "                }");
         append_line(fs_buf, &fs_len, "                float ehide = mix(mix(eh.x, eh.y, ew.x), mix(eh.z, eh.w, ew.x), ew.y);");
         append_line(fs_buf, &fs_len, "                OUTPUT_COLOR *= 1.0 - ehide;");   // premultiplied into passthrough: fades to the room
+        /* a hole's mark (uEnvOn 2, gevrEnvDepthPortalRule): no colour, only the stencil, so
+         * a hidden pixel must not be drawn at all */
+        append_line(fs_buf, &fs_len, "                if (uEnvOn == 2 && ehide >= 0.5) discard;");
         append_line(fs_buf, &fs_len, "            }");
         append_line(fs_buf, &fs_len, "        }");
         append_line(fs_buf, &fs_len, "    }");
@@ -3715,10 +3718,11 @@ extern "C" void gfx_opengl_set_env_depth(const GevrEnvDepthFrame* frame)
     }
 }
 
-static void gevr_env_apply(struct ShaderProgram* prg, bool world, float margin)
+/* env: gevrEnvDepthPortalRule's (0 no test, 1 the test, 2 the test discarding: a hole's mark) */
+static void gevr_env_apply(struct ShaderProgram* prg, int env, float margin)
 {
     if (prg == NULL || prg->envOnLocation < 0) return;
-    const bool on = world && s_envFrame.valid && !gVrFlatPass && !gForceFlatShaderForMenu && current_framebuffer == 0;
+    const bool on = env != 0 && s_envFrame.valid && !gVrFlatPass && !gForceFlatShaderForMenu && current_framebuffer == 0;
     if (on && s_envBoundGen != s_envGen) {   // the frame's image on its unit: nearest, clamped, no compare
         glActiveTexture(GL_TEXTURE0 + GEVR_ENV_TEX_UNIT);
         glBindTexture(GL_TEXTURE_2D_ARRAY, s_envFrame.texture);
@@ -3753,9 +3757,9 @@ static void gevr_env_apply(struct ShaderProgram* prg, bool world, float margin)
         prg->envGen = s_envGen;
         prg->envMargin = margin;
     }
-    if (prg->envOnSet != (int)on) {
-        glUniform1i(prg->envOnLocation, on ? 1 : 0);
-        prg->envOnSet = on ? 1 : 0;
+    if (prg->envOnSet != (on ? env : 0)) {
+        prg->envOnSet = on ? env : 0;
+        glUniform1i(prg->envOnLocation, prg->envOnSet);
     }
 }
 
@@ -3926,8 +3930,8 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
     // the house's room depth (not for a hole's unmarking: it unmarks every pixel its quad covers;
     // nor a slice's own draws, the level past real walls: gevrEnvDepthPortalRule)
     float envMargin = GEVR_ENVDEPTH_MARGIN;
-    const bool envPortal = gevrEnvDepthPortalRule(s_portalMode, &envMargin) != 0;
-    gevr_env_apply(s_curPrg, !vr_dl_is_pause_or_menu && s_eyeHand < 0 && buf_vbo[3] != 1.0f && envPortal, envMargin);
+    const int envPortal = gevrEnvDepthPortalRule(s_portalMode, &envMargin);
+    gevr_env_apply(s_curPrg, !vr_dl_is_pause_or_menu && s_eyeHand < 0 && buf_vbo[3] != 1.0f ? envPortal : 0, envMargin);
     s_uniCacheValid = use_multiview;   /* without multiview the eye uniforms are never cached */
 
     s_issueGunDecal = gevrGunDl;
@@ -5133,8 +5137,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
         {
             float envMargin = GEVR_ENVDEPTH_MARGIN;   // a slice's hole: its own (gevrEnvDepthPortalRule)
-            gevrEnvDepthPortalRule(d.portal, &envMargin);
-            gevr_env_apply(d.prg, d.envWorld, envMargin);   // the house's room depth, the latest the headset gave
+            const int env = gevrEnvDepthPortalRule(d.portal, &envMargin);
+            gevr_env_apply(d.prg, d.envWorld ? env : 0, envMargin);   // the house's room depth, the latest the headset gave
         }
         if ((int)d.mrRoom != lastMrRoom) {
             s_mrRoomPass = d.mrRoom;
@@ -6003,8 +6007,8 @@ static bool gfx_opengl_draw_mesh(void** gpu, const void* vertices, uint32_t num_
     gevr_dl_apply_live(mp);   // #386
     {
         float envMargin = GEVR_ENVDEPTH_MARGIN;
-        const bool envPortal = gevrEnvDepthPortalRule(s_portalMode, &envMargin) != 0;
-        gevr_env_apply(mp, s_eyeHand < 0 && envPortal, envMargin);   // the house's room depth (a slice's rooms: none)
+        const int envPortal = gevrEnvDepthPortalRule(s_portalMode, &envMargin);
+        gevr_env_apply(mp, s_eyeHand < 0 ? envPortal : 0, envMargin);   // the house's room depth (a slice's rooms: none)
     }
     if (!kept || made != s_meshGpuMade || s_meshLazyVao != g->vao) glBindVertexArray(g->vao);
     if (!kept) gevr_mesh_clip(true);

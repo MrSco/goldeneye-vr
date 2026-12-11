@@ -34,11 +34,14 @@ extern "C" {
 
 /* portal: the draw's slice stencil mode (gfx_opengl.cpp GEVR_PORTAL_*: 0 none, 1 a hole's mark,
  * 2 a slice's draw, 3 a hole's unmarking). 1: the room depth test applies to it, its margin
- * in *margin (when given); 0: it does not. */
+ * in *margin (when given); 0: it does not; 2 (the hole's mark): it applies, and what it hides
+ * is not drawn at all (the shader's uEnvOn 2: discarded). The mark writes no colour, only the
+ * stencil's portal bit, which a pixel faded to passthrough still set: the slice showed over a
+ * person in front of the window (review 2026-12-10). */
 static inline int gevrEnvDepthPortalRule(int portal, float *margin)
 {
     if (margin) *margin = portal == 1 ? GEVR_ENVDEPTH_PORTAL_MARGIN : GEVR_ENVDEPTH_MARGIN;
-    return portal != 2 && portal != 3;
+    return portal == 1 ? 2 : portal != 2 && portal != 3;
 }
 
 /* one eye's view into one depth view */

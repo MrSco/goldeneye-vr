@@ -439,14 +439,14 @@ def env_pixels(gl, program):
     gl.uniform(program, "uEnvZ", "f", [.1, 0, 1, .08])   # near 0.1 m, no far plane, a unit a metre, 8 cm margin
     gl.uniform(program, "uEnvVp", "f", [2 / 16, 2 / 16])
 
-    def draw(on, metres):
+    def draw(on, metres, clear=0):
         sample = (1 - 2 * .1 / metres) * .5 + .5
         data = (F * 8)(*([sample] * 8))
         gl.call("glActiveTexture", None, [U], 0x84C0 + 7)
         gl.call("glTexImage3D", None, [U, I, I, I, I, I, I, U, U, P], 0x8C1A, 0, 0x822E, 2, 2, 2, 0, 0x1903, 0x1406, data)
         gl.call("glActiveTexture", None, [U], 0x84C0)
         gl.uniform(program, "uEnvOn", "i", on)
-        gl.call("glClearColor", None, [F, F, F, F], 0, 0, 0, 0); gl.call("glClear", None, [U], 0x4000)
+        gl.call("glClearColor", None, [F, F, F, F], clear, clear, clear, clear); gl.call("glClear", None, [U], 0x4000)
         gl.call("glDrawArrays", None, [U, I, I], 4, 0, 3)
         pixel = (C.c_ubyte * 4)(); gl.call("glReadPixels", None, [I, I, I, I, U, U, P], 8, 6, 1, 1, 0x1908, 0x1401, pixel)
         assert gl.call("glGetError", U, []) == 0
@@ -457,8 +457,13 @@ def env_pixels(gl, program):
     assert draw(1, .5) == [0, 0, 0, 0], "a real thing half a metre away hides the pixel a metre away"
     assert draw(1, 2.0) == off, "a real wall two metres away leaves it"
     assert draw(1, .95) == off, "within the margin it stays (a guard's boots on the real floor)"
+    # a house hole's mark (uEnvOn 2, gevrEnvDepthPortalRule) writes only the stencil: what a nearer
+    # real thing hides is not drawn at all, else the slice shows over it (review 2026-12-10)
+    assert draw(2, .5, 1) == [255] * 4, "the mark draws nothing a real thing in front of it hides"
+    assert draw(2, 2.0, 1) == off, "and the rest as before"
+    assert draw(1, .5, 1) == [0, 0, 0, 0], "any other draw fades there to passthrough"
     gl.uniform(program, "uEnvOn", "i", 0)
-    print("GLES room depth: nearer real surfaces clear the pixel, farther ones and the margin keep it")
+    print("GLES room depth: nearer real surfaces clear the pixel (a hole's mark: not drawn), farther ones and the margin keep it")
 
 
 if __name__ == "__main__":
