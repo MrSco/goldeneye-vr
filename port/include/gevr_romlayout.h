@@ -188,9 +188,11 @@ static inline int gevrCampaignRetailArt(int campaign)
 {
 	return campaign == GEVR_CAMPAIGN_GE || campaign == GEVR_CAMPAIGN_MIRROR;
 }
+/* A "rom" mod pack's cartridge is the hack's art, whatever its base. */
+const struct gevrRomLayout *gevrRomPackLayout(void);
 static inline int gevrRomRetailArt(void)
 {
-	return gevrCampaignRetailArt(gevrRomCampaign());
+	return gevrCampaignRetailArt(gevrRomCampaign()) && !gevrRomPackLayout();
 }
 /*
  * The hack's own animation_table_ptrs1[] and ptrs2[] (initanitable.c), read
@@ -200,7 +202,19 @@ static inline int gevrRomRetailArt(void)
 int gevrRomAnimTables(const uint32_t **ptrs1, int *count1, const uint32_t **ptrs2, int *count2);
 /* 1 when GexGuns was on but a hack campaign turned it off for this run; it is still saved as on. */
 extern int gevrGexCampaignOff;
+/* The campaign's row, or the "rom" mod pack's layout this run plays (gevrRomUsePackLayout). */
 const struct gevrRomLayout *gevrRomActiveLayout(void);
+/* A built-in campaign's row, NULL outside GEVR_CAMPAIGN_GE..COUNT-1. */
+const struct gevrRomLayout *gevrRomCampaignLayout(int campaign);
+/*
+ * A "rom" mod pack's layout (docs/rom-hack-converter.md): it stands in for
+ * the campaign's row until gevrRomCampaignSet; NULL puts the row back. The
+ * campaign stays the pack's base, so saves, ghosts and the lobby go by the
+ * mod as every mod campaign's do.
+ */
+void gevrRomUsePackLayout(const struct gevrRomLayout *layout);
+/* 1 when the cartridge's header (title, code, CRC) and size are the layout's. */
+int gevrRomLayoutHeaderOk(const struct gevrRomLayout *layout, const uint8_t *header, uint32_t size);
 
 /* Title, code, size and the eight CRC bytes. NULL when nothing matches. */
 const struct gevrRomLayout *gevrRomLayoutMatchHeader(const uint8_t *header, uint32_t size);

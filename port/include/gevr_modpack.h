@@ -34,7 +34,13 @@ extern "C" {
 #define GEVR_MOD_MAX_MANIFEST_BYTES (64 << 10)
 #define GEVR_MOD_MAX_LIST_BYTES (2 << 20)
 
-enum { GEVR_MOD_CAMPAIGN = 1, GEVR_MOD_OVERLAY = 2 };
+enum { GEVR_MOD_CAMPAIGN = 1, GEVR_MOD_OVERLAY = 2, GEVR_MOD_ROM = 3 };
+/* What the CAMPAIGN row lists: a campaign mod, or a ROM hack pack ("rom": its
+ * cartridge is the player's GoldenEye with the pack's patch, docs/rom-hack-converter.md) */
+static inline int gevrModKindCampaign(int kind)
+{
+    return kind == GEVR_MOD_CAMPAIGN || kind == GEVR_MOD_ROM;
+}
 enum { GEVR_MOD_MODE_COOP = 1, GEVR_MOD_MODE_DEATHMATCH = 2, GEVR_MOD_MODE_HORDE = 4 };
 /* How a session plays (manifest "playModes"; docs/mod-system.md, Play modes) */
 enum { GEVR_MOD_PLAY_VR = 1, GEVR_MOD_PLAY_FLAT = 2, GEVR_MOD_PLAY_ALL = 3 };
@@ -42,7 +48,7 @@ enum { GEVR_MOD_PLAY_VR = 1, GEVR_MOD_PLAY_FLAT = 2, GEVR_MOD_PLAY_ALL = 3 };
 typedef struct gevrModManifest {
     int format;
     int api;
-    int kind;          /* GEVR_MOD_CAMPAIGN / GEVR_MOD_OVERLAY */
+    int kind;          /* GEVR_MOD_CAMPAIGN / GEVR_MOD_OVERLAY / GEVR_MOD_ROM */
     int base;          /* GEVR_CAMPAIGN_* */
     int coop;
     int affectsPlay;
@@ -125,6 +131,35 @@ void gevrModBaseFailed(const char *campaignName);
 const gevrModInfo *gevrModPlay(void);
 /* The mod campaign this run plays, or NULL. */
 const gevrModInfo *gevrModActive(void);
+
+/* ---- "rom" packs (docs/rom-hack-converter.md) ---- */
+
+#define GEVR_MOD_ROM_MAX_BYTES (64u << 20)   /* the biggest N64 cartridge; a patch is no bigger */
+
+/* What rom/layout.json says beside the layout: the strings it points at and the checks. */
+typedef struct gevrModRomFacts {
+    char name[GEVR_MOD_TITLE_MAX + 1];
+    char title[21];      /* the header's name (0x20) */
+    char code[5];        /* the header's game code (0x3b) */
+    char patch[64];      /* the patch file, in rom/ */
+    uint8_t source[32];  /* SHA-256 of the GoldenEye the patch applies to */
+    uint8_t target[32];  /* SHA-256 of the cartridge it builds */
+} gevrModRomFacts;
+
+struct gevrRomLayout;
+/* rom/layout.json: GoldenEye's row with the fields it names, checked to fit the
+ * cartridge; out's strings point into facts. 0, or -1 with a sentence. */
+int gevrModParseRomLayout(const char *json, size_t len, struct gevrRomLayout *out, gevrModRomFacts *facts,
+                          char *why, size_t whyLen);
+/* The "rom" pack this run plays: its layout (gevrModBoot read it), or NULL. */
+const struct gevrRomLayout *gevrModRomLayout(void);
+/* Its cartridge (romdataInit): the pack's patch on base (the player's
+ * GoldenEye, z64 order), both checked against the pack's SHA-256s.
+ * malloc'd; NULL with a sentence. */
+uint8_t *gevrModRomBuild(const uint8_t *base, uint32_t baseLen, uint32_t *outLen, char *why, size_t whyLen);
+/* romdataInit, when the cartridge didn't build or bind: the pack is off for
+ * this run, and the launcher says why (GEVR_CAMPAIGN_FAILED_FILE). */
+void gevrModRomFailed(const char *why);
 
 #ifdef __cplusplus
 }

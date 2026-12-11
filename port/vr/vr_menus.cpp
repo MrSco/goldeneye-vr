@@ -2249,7 +2249,7 @@ static void gevrLauncherModsRescan()
             row.title = info.m.title;
             row.by = info.m.by;
             row.version = info.m.version;
-            row.campaign = info.m.kind == GEVR_MOD_CAMPAIGN;
+            row.campaign = gevrModKindCampaign(info.m.kind);
             row.playModes = info.m.playModes;
             if (row.campaign) {
                 LauncherModCampaign c;
@@ -2369,7 +2369,7 @@ static void gevrLauncherModsTick()
             const gevrModManifest &m = s_modInstall.info.m;
             if (s_modInstall.rc == 0) {
                 s_modsView.message = std::string("Installed ") + m.title + " " + m.version
-                                   + (m.kind == GEVR_MOD_CAMPAIGN ? ". Choose it under CAMPAIGN." : ".");
+                                   + (gevrModKindCampaign(m.kind) ? ". Choose it under CAMPAIGN." : ".");
                 s_modsView.bad = false;
             } else if (s_modInstall.rc == -2) {
                 s_modsView.message = "Install cancelled. Nothing changed.";

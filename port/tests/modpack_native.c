@@ -81,6 +81,33 @@ const struct gevrRomLayout *gevrRomActiveLayout(void)
     return &layout;
 }
 
+/* GoldenEye's row as "rom" packs start from it (gevr_romlayout.c g_Layouts[0], the fields they're checked by) */
+const struct gevrRomLayout *gevrRomCampaignLayout(int campaign)
+{
+    static struct gevrRomLayout ge;
+
+    if (campaign != GEVR_CAMPAIGN_GE) {
+        return NULL;
+    }
+    ge.name = "GoldenEye 007 (US)";
+    ge.tag = "ge";
+    ge.title = "GOLDENEYE";
+    ge.code = "NGEE";
+    ge.romsize = 0xc00000;
+    ge.images = 0x80049300;
+    ge.imagesrom = 0x8f7df0;
+    ge.numimages = 2698;
+    ge.imagestride = 8;
+    ge.imagemask = 0xffffff;
+    ge.chrs = 0x8003de10;
+    ge.numchrs = 80;
+    ge.props = 0x8003a228;
+    ge.numprops = 340;
+    ge.raw[2][0] = 0x3b4450;
+    ge.raw[2][1] = 0x43a0;
+    return &ge;
+}
+
 #define EEPROM_PATH "$S/eeprom.bin"
 static char eepromPath[FS_MAXPATH];
 /* SAVE */
@@ -196,6 +223,60 @@ int main(int argc, char **argv)
                    gevrModPlayModeRefusal(m.playModes, 0) ? "refused" : "-");
         }
         free(text);
+        return 0;
+    }
+    if (!strcmp(cmd, "romlayout") && argc > 2) {
+        /* romlayout <layout.json>: a "rom" pack's layout as the game reads it */
+        size_t len;
+        char *text = slurp(argv[2], &len);
+        struct gevrRomLayout L;
+        gevrModRomFacts facts;
+
+        if (gevrModParseRomLayout(text, len, &L, &facts, why, sizeof(why)) != 0) {
+            printf("FAIL %s\n", why);
+        } else {
+            printf("OK name=%s tag=%s variant=%d patch=%s title=%s code=%s crc=%02x%02x romsize=%x imagesrom=%x "
+                   "numimages=%u stride=%u mask=%x raw2=%x/%x raw3=%x/%x chrs=%x/%u piece0=%x/%x/%x mpcharcount=%u\n",
+                   L.name, L.tag, L.variant, facts.patch, L.title, L.code, L.crc[0], L.crc[7], L.romsize, L.imagesrom,
+                   L.numimages, L.imagestride, L.imagemask, L.raw[2][0], L.raw[2][1], L.raw[3][0], L.raw[3][1],
+                   L.chrs, L.numchrs, L.pieces[0].vram, L.pieces[0].rom, L.pieces[0].len, L.mpcharcount);
+        }
+        free(text);
+        return 0;
+    }
+    if (!strcmp(cmd, "rombuild") && argc > 3) {
+        /* rombuild <CampaignMod> <base> [fail]: gevrModBoot, then the cartridge romdataInit builds */
+        size_t len;
+        char *base = slurp(argv[3], &len);
+        uint32_t outLen = 0;
+        uint8_t *out;
+
+        strncpy(VrCampaignMod, argv[2], GEVR_MOD_ID_MAX);
+        VrCampaignMod[GEVR_MOD_ID_MAX] = '\0';
+        VrCampaign = GEVR_CAMPAIGN_GE;
+        gevrModBoot();
+        printf("layout=%s\n", gevrModRomLayout() ? gevrModRomLayout()->name : "-");
+        out = gevrModRomBuild((const uint8_t *)base, (uint32_t)len, &outLen, why, sizeof(why));
+        if (out) {
+            gevrSha256 s;
+            uint8_t sum[32];
+            char text[65];
+
+            gevrSha256Init(&s);
+            gevrSha256Update(&s, out, outLen);
+            gevrSha256Final(&s, sum);
+            hex(sum, text);
+            printf("built %u %s\n", outLen, text);
+            free(out);
+        } else {
+            printf("FAIL %s\n", why);
+        }
+        if (argc > 4) {
+            gevrModRomFailed(argv[4]);   /* romdataInit's: the cartridge didn't bind */
+        }
+        free(base);
+        printRun();
+        printNote();
         return 0;
     }
     if (!strcmp(cmd, "install") && argc > 2) {

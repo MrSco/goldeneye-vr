@@ -3,7 +3,7 @@
 Drives gevrLauncherModsTick, the MODS row's state, the CAMPAIGN list's mods
 and the campaign choice (gevrCampaignChoose: this start's before the game
 boots, the next start's once it runs) against the real installer
-(port/src/gevr_modpack.c, gevr_sha256.c, miniz), with the PC's picker stood
+(port/src/gevr_modpack.c, gevr_sha256.c, gevr_patch.c, miniz), with the PC's picker stood
 in for: a pick handed over as an open file, a cancel, a failure, a cancelled
 install, a temporary copy deleted after, removal (never the mod the running
 game plays), a mod campaign staying on its own cartridge, and a mod made for
@@ -76,6 +76,8 @@ const char *fsFullPath(const char *rel)
 }
 FILE *fsFileOpenWrite(const char *name) { return fopen(fsFullPath(name), "wb"); }
 void sysLogPrintf(int, const char *, ...) {}
+/* gevr_romlayout.c's rows ("rom" packs start from GoldenEye's): no "rom" pack here */
+const struct gevrRomLayout *gevrRomCampaignLayout(int) { return nullptr; }
 void gevrLauncherModPicked(FILE *f, const char *removeAfter);
 /* gevr_romload.c's: a cartridge's co-op, and the running mod's manifest says co-op */
 int gevrCampaignCoopOk(int campaign) { return gevrCampaignCoop(campaign) && (!gevrModActive() || gevrModActive()->m.coop); }
@@ -304,7 +306,7 @@ def main():
         # the sanitizers where the compiler has them (not Windows' MinGW gcc): run in WSL for them
         sanitize = [] if os.name == "nt" else ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         objects = []
-        for src in ("port/src/gevr_modpack.c", "port/src/gevr_sha256.c", "port/vr/miniz/miniz.c"):
+        for src in ("port/src/gevr_modpack.c", "port/src/gevr_sha256.c", "port/src/gevr_patch.c", "port/vr/miniz/miniz.c"):
             obj = temp / (Path(src).stem + ".o")
             # as PC VR (GEVR_PCVR): Play mode decides the session's (gevrModSessionPlayMode)
             subprocess.run([cc, "-std=gnu11", "-O1", "-D_LANGUAGE_C=1", "-DGEVR=1", "-DGEVR_PCVR=1", *sanitize, "-I" + str(ROOT / "include"),

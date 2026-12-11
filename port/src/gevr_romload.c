@@ -324,6 +324,40 @@ const char *gevrCampaignRomFile(int campaign)
 	return path;
 }
 
+/*
+ * A "rom" mod pack's cartridge (docs/rom-hack-converter.md): the player's
+ * GoldenEye, checked as the retail path checks it, with the pack's patch.
+ * The content hash is GoldenEye's: the lobby holds the party to the same
+ * pack (NET_CONTENT_MOD), which fixes the rest, and a joiner's launcher
+ * hashes ge.z64 before it starts (gevrRomContentHash).
+ */
+static void *gevrBuildPackRom(u32 *size, char *why, size_t whyLen)
+{
+	u32 baseSize = 0;
+	void *base = NULL;
+	u8 *built;
+	char error[192];
+
+	for (u32 i = 0; i < sizeof(gevrRomNames) / sizeof(gevrRomNames[0]) && !base; i++) {
+		base = fsFileLoad(gevrRomNames[i], &baseSize);
+	}
+	if (!base) {
+		snprintf(why, whyLen, "it needs your GoldenEye cartridge (ge.z64), which isn't there");
+		return NULL;
+	}
+	if (!gevrRomNormaliseOrder((u8 *)base, baseSize) || !gevrRomValidate((const u8 *)base, baseSize)
+			|| !gevrRomCheckFiles(base, baseSize, error, sizeof(error))) {
+		snprintf(why, whyLen, "your ge.z64 isn't a usable USA GoldenEye 007");
+		s_RomLastError[0] = '\0';
+		free(base);
+		return NULL;
+	}
+	gevrRomHashContent((const u8 *)base, baseSize);
+	built = gevrModRomBuild((const u8 *)base, baseSize, size, why, whyLen);
+	free(base);
+	return built;
+}
+
 static void *gevrLoadNamed(const char *const *names, u32 count, u32 *size)
 {
 	u32 i;
@@ -356,22 +390,38 @@ s32 romdataInit(void)
 		VrCampaign = GEVR_CAMPAIGN_GE;
 	}
 	gevrRomCampaignSet(VrCampaign);
+	/* a "rom" pack's layout stands in for its base's row (gevr_modpack.c) */
+	gevrRomUsePackLayout(gevrModRomLayout());
 	gevrRomClearItemMap();
 	gevrRomSetImageBankBytes(0);
 
 	if (gevrRomIsVariant()) {
-		u32 nameCount;
-		const char *const *names = gevrCampaignNames(gevrRomCampaign(), &nameCount);
 		const struct gevrRomLayout *want = gevrRomActiveLayout();
+		const int pack = gevrRomPackLayout() != NULL;
+		char packWhy[256] = "";
+		int fits;
 
-		data = gevrLoadNamed(names, nameCount, &size);
+		if (pack) {
+			data = gevrBuildPackRom(&size, packWhy, sizeof(packWhy));
+		} else {
+			u32 nameCount;
+			const char *const *names = gevrCampaignNames(gevrRomCampaign(), &nameCount);
+
+			data = gevrLoadNamed(names, nameCount, &size);
+		}
 		if (data && gevrRomNormaliseOrder((u8 *)data, size)) {
-			const struct gevrRomLayout *got = gevrRomLayoutMatchHeader((const u8 *)data, size);
-
+			/* a pack's cartridge is checked against its own layout: it may share a built-in hack's header */
+			fits = pack ? gevrRomLayoutHeaderOk(want, (const u8 *)data, size)
+					: gevrRomLayoutMatchHeader((const u8 *)data, size) == want;
 			g_RomFile = (u8 *)data;
 			g_RomFileSize = size;
-			gevrRomHashContent((const u8 *)data, size);
-			if (got == want && gevrRomApplyVariant((const u8 *)data, size)) {
+			if (!pack) {
+				gevrRomHashContent((const u8 *)data, size);
+			}
+			if (!fits && pack) {
+				snprintf(packWhy, sizeof(packWhy), "its cartridge's header isn't the one rom/layout.json names");
+			}
+			if (fits && gevrRomApplyVariant((const u8 *)data, size)) {
 				/*
 				 * GoldenEye X's models replace GoldenEye's guns by item and
 				 * its textures take ids from 3100, inside Goldfinger's 3915:
@@ -391,12 +441,17 @@ s32 romdataInit(void)
 				}
 				return 0;
 			}
+			if (pack && fits) {
+				snprintf(packWhy, sizeof(packWhy), "its cartridge's tables didn't bind (the log says which)");
+			}
 			g_RomFile = NULL;
 			g_RomFileSize = 0;
 		}
-		sysLogPrintf(LOG_ERROR, "rom: %s is not installed or did not bind. Starting GoldenEye.",
-				want ? want->name : "hack");
-		{
+		sysLogPrintf(LOG_ERROR, "rom: %s is not installed or did not bind. Starting GoldenEye.%s%s",
+				want ? want->name : "hack", packWhy[0] ? " " : "", packWhy);
+		if (pack) {
+			gevrModRomFailed(packWhy);   /* the pack is off, and the launcher says why */
+		} else {
 			/* The launcher says so next time (vr_menus.cpp). */
 			FILE *f = fsFileOpenWrite(GEVR_CAMPAIGN_FAILED_FILE);
 
@@ -404,8 +459,8 @@ s32 romdataInit(void)
 				fprintf(f, "%s did not load, so GoldenEye started instead.", want ? want->name : "The campaign");
 				fclose(f);
 			}
+			gevrModBaseFailed(want ? want->name : NULL);   /* its mod campaign is off too (and says so) */
 		}
-		gevrModBaseFailed(want ? want->name : NULL);   /* its mod campaign is off too (and says so) */
 		free(data);
 		data = NULL;
 		gevrRomCampaignSet(GEVR_CAMPAIGN_GE);

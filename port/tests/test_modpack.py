@@ -30,7 +30,12 @@ def function(source, signature):
     return source[start:end]
 
 
+ROM_CHECKS = 0
+
+
 def check(cond, what):
+    global ROM_CHECKS
+    ROM_CHECKS += 1
     if not cond:
         FAILS.append(what)
         print("FAIL:", what)
@@ -51,7 +56,7 @@ def build(temp):
     # as PC VR (GEVR_PCVR): the session's play mode follows VrPlayMode (Play modes)
     subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-Wno-unused-function", "-DGEVR=1", "-D_LANGUAGE_C=1", "-DGEVR_PCVR=1", *sanitize,
                     "-I" + str(ROOT / "include"), "-I" + str(ROOT / "port/include"),
-                    str(src), str(ROOT / "port/src/gevr_modpack.c"), str(ROOT / "port/src/gevr_sha256.c"),
+                    str(src), str(ROOT / "port/src/gevr_modpack.c"), str(ROOT / "port/src/gevr_sha256.c"), str(ROOT / "port/src/gevr_patch.c"),
                     str(ROOT / "port/vr/miniz/miniz.c"), "-o", str(exe)], check=True)
     return exe
 
@@ -429,6 +434,96 @@ def main():
         out = run("boot", "tactical", 0, "Goldfinger 64")
         check("campaign=0 active=- setting=-" in out and "save=$S/eeprom.bin" in out
               and "note=Tactical needs Goldfinger 64, which did not load, so GoldenEye started instead." in out, "cartridge failed: " + out)
+
+        rom_packs(temp, run, z, mods, manifest)
+
+
+def ips(records):
+    return b"PATCH" + b"".join(off.to_bytes(3, "big") + len(d).to_bytes(2, "big") + d for off, d in records) + b"EOF"
+
+
+def rom_packs(temp, run, z, mods, manifest):
+    """"rom" packs (docs/rom-hack-converter.md): kind "rom" on GoldenEye, rom/layout.json read and checked
+    before a byte of the cartridge is, and the cartridge built from the player's GoldenEye and the patch,
+    both held to the pack's SHA-256s. The real hack is test_romcampaign.py's (Enemy Xenias)."""
+    out = manifest(json.dumps({**MANIFEST, "kind": "rom", "base": "ge"}))
+    check(out.startswith("OK") and " kind=3 base=0 " in out and " affects=1 modes=0 " in out, "a rom pack's manifest: " + out)
+    out = manifest(json.dumps({**MANIFEST, "kind": "rom"}))
+    check(out.startswith("FAIL") and '"base" is "ge"' in out, "a rom pack patches GoldenEye: " + out)
+
+    base = bytes(range(256)) * (8 << 12)    # 8 MB stands in for the player's cartridge
+    patch = ips([(0x10, bytes(range(1, 9))), (0x20, b"GOLDENEYE"), (0x3B, b"NGEE"), (0x500000, b"hack")])
+    target = bytearray(base)
+    for off, d in ((0x10, bytes(range(1, 9))), (0x20, b"GOLDENEYE"), (0x3B, b"NGEE"), (0x500000, b"hack")):
+        target[off:off + len(d)] = d
+    target = bytes(target)
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    raw = [["0x2e63f0", "0x24b0"], ["0x2e88a0", "0x3540"], ["0x40ce70", "0x43a0"], ["0x411210", "0x60fa0"],
+           ["0x4721b0", "0x1eed0"], ["0x2ebde0", "0x5bc0"], ["0x2f19a0", "0x11b4d0"], ["0x2a4d50", "0x1a572"]]
+    layout = {"format": 1, "name": "Test Hack", "patch": "patch.ips", "sourceSha256": sha(base),
+              "targetSha256": sha(target), "title": "GOLDENEYE", "code": "NGEE", "crc": "0102030405060708",
+              "romsize": "0x800000", "imagesrom": "0x600000", "numimages": 2698, "imagestride": 4,
+              "imagemask": "0x7fffff", "raw": raw, "pieces": [["0x80700000", "0x7f0000", "0x1000"]],
+              "mpcharcount": 5, "_tier": "Full", "_notes": {"a": [1, {"b": None}]}}
+
+    def parse(obj):
+        f = temp / "layout.json"
+        f.write_text(obj if isinstance(obj, str) else json.dumps(obj))
+        return run("romlayout", f)
+
+    out = parse(layout)
+    check(out == "OK name=Test Hack tag=rom variant=1 patch=patch.ips title=GOLDENEYE code=NGEE crc=0108 romsize=800000 "
+          "imagesrom=600000 numimages=2698 stride=4 mask=7fffff raw2=40ce70/43a0 raw3=411210/60fa0 chrs=8003de10/80 "
+          "piece0=80700000/7f0000/1000 mpcharcount=5",
+          "a layout is GoldenEye's row with what it names: " + out)
+    for name, change, why in (
+            ("unknown field", {"headpools": "0x7f023668"}, '"headpools" isn\'t a layout field'),
+            ("missing crc", {"crc": None}, '"crc" is missing'),
+            ("short sha", {"targetSha256": "abc"}, '"targetSha256" must be 64 hex digits'),
+            ("bank past the end", {"raw": raw[:7] + [["0x7fffff", "0x10"]]}, '"raw" bank 7 reaches past'),
+            ("seven banks", {"raw": raw[:7]}, "all 8 banks"),
+            ("no images", {"numimages": 0}, "the image table"),
+            ("odd rows", {"imagestride": 6}, "the image table"),
+            ("too many images", {"numimages": 5000}, "the image table"),
+            ("huge cartridge", {"romsize": "0x8000000"}, "8 to 64 MB"),
+            ("piece past the end", {"pieces": [["0x80700000", "0x7ff000", "0x2000"]]}, '"pieces" row 0'),
+            ("negative", {"numimages": -1}, "whole number"),
+            ("not a number", {"imagesrom": "0x60zz"}, "whole number"),
+            ("patch in a folder", {"patch": "../patch.ips"}, '"patch" must name a file'),
+            ("byte field", {"mpcharcount": 300}, "below 256"),
+            ("format", {"format": 2}, '"format" 2'),
+            ("code", {"code": "NGE"}, '"code" must be')):
+        bad = {k: v for k, v in {**layout, **change}.items() if v is not None}
+        out = parse(bad)
+        check(out.startswith("FAIL rom/layout.json: ") and why in out, "layout.json %s: %s" % (name, out))
+    out = parse(json.dumps(layout)[:-1] + ', "numimages": 3}')
+    check(out.startswith("FAIL") and '"numimages" appears twice' in out, "a field twice: " + out)
+
+    pack = {"rom/layout.json": json.dumps(layout).encode(), "rom/patch.ips": patch, "rom/report.json": b"{}\n"}
+    rom_manifest = {**MANIFEST, "id": "test-hack", "title": "Test Hack", "kind": "rom", "base": "ge"}
+    out = run("install", z("test-hack", manifest=rom_manifest, files=pack))
+    check(out.startswith("OK test-hack "), "a rom pack installs: " + out)
+    out = run("install", z("nested", manifest={**rom_manifest, "id": "nested"}, files={**pack, "rom/x/y.bin": b"1"}))
+    check(out.startswith("FAIL"), "rom/ holds files, not folders: " + out)
+    (temp / "base.z64").write_bytes(base)
+    out = run("rombuild", "test-hack", temp / "base.z64")
+    check("layout=Test Hack" in out and ("built %d %s" % (len(target), sha(target))) in out, "the cartridge builds: " + out)
+    check("campaign=0 active=test-hack setting=test-hack" in out and "save=$S/eeprom-mod-test-hack.bin" in out
+          and "tag=mod-test-hack" in out and out.endswith("note="), "a rom pack plays on GoldenEye, saves as a mod: " + out)
+    (temp / "other.z64").write_bytes(base[:-1] + b"\0")
+    out = run("rombuild", "test-hack", temp / "other.z64", "its patch is for the retail USA GoldenEye 007")
+    check("FAIL its patch is for the retail USA GoldenEye 007, and this ge.z64 is a different dump" in out
+          and "campaign=0 active=- setting=-" in out
+          and "note=Test Hack did not start: its patch is for the retail USA GoldenEye 007. GoldenEye started instead."
+          in out, "another dump: " + out)
+    (mods / "test-hack/rom/patch.ips").write_bytes(ips([(0x20, b"GOLDENEYF")]))
+    out = run("rombuild", "test-hack", temp / "base.z64")
+    check("FAIL its patch built a different cartridge" in out, "a changed patch: " + out)
+    (mods / "test-hack/rom/layout.json").unlink()
+    out = run("rombuild", "test-hack", temp / "base.z64")
+    check("layout=-" in out and "active=- setting=-" in out and "note=" in out and "layout.json" in out,
+          "no layout: " + out)
+    print("rom packs: done (%d checks in the run so far)" % ROM_CHECKS)
 
     if FAILS:
         print(f"{len(FAILS)} check(s) failed")
