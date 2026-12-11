@@ -757,6 +757,12 @@ static void faceFilesRemove(s32 face, s32 cut)
     s32 i;
 
     for (i = 0; i < 4; i++) remove(facePath(face, s_faceKept[i]));
+    /* a seat that wore the face keeps its pixels while its face number stays: a new face
+     * made in the place (or the face deleted and the place reused) would show them */
+    for (i = 0; i < GEVR_PHOTO_SEATS; i++)
+    {
+        if (s_seat[i].face == face) s_seat[i].read = 0;
+    }
     snprintf(path, sizeof(path), "%s", facePath(face, ".png"));
     if (cut && fileThere(path))
     {

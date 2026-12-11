@@ -459,6 +459,27 @@ static s32 faceTests(void)
     check("q. deleted: its cut, name and look gone, no seat wears it", !exists("$S/photos/face4.png") && !gevrFaceUsed(4)
           && gevrFaceOfSeat(0) == -1 && gevrFaceOfSeat(2) == -1 && gevrPhotoSeat(0) == NULL && gevrPhotoSeat(2) == NULL);
 
+    {
+        /* a face worn by two seats, its photo read, deleted, and a new face made in its
+         * place at once: the new one has no photo on either seat (none was read between) */
+        static u8 front[GEVR_PHOTO_SIZE * GEVR_PHOTO_SIZE * 4];
+        const s32 f = gevrFaceNew(0);
+        s32 again;
+
+        memset(front, 44, sizeof(front));
+        gevrFaceChoose(2, f);
+        gevrPhotoSet(0, GEVR_PHOTO_FRONT, front, GEVR_PHOTO_SIZE * 4);
+        check("q2. a new face's photo on both seats wearing it", f >= 0 && gevrPhotoSeat(0) && gevrPhotoSeat(0)[0] == 44
+              && gevrPhotoSeat(2) && gevrPhotoSeat(2)[0] == 44);
+        gevrFaceDelete(f);
+        again = gevrFaceNew(0);
+        gevrFaceChoose(2, again);
+        check("q2. deleted and a new face made in its place: no old photo on either seat", again == f
+              && gevrPhotoSeat(0) == NULL && !gevrPhotoHas(0, GEVR_PHOTO_FRONT)
+              && gevrPhotoSeat(2) == NULL && !gevrPhotoHas(2, GEVR_PHOTO_FRONT));
+        gevrFaceDelete(again);
+    }
+
     for (i = 0; gevrFaceCount() < GEVR_FACES && i < GEVR_FACES; i++) gevrFaceNew(3);
     check("r. the cut left in a free place went last", gevrFaceUsed(2) && !exists("$S/photos/face2.png"));
     {
