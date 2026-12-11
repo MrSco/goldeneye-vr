@@ -425,6 +425,9 @@ enum {
                                  * wherever it lay or flew */
     NET_COOP_GUN_LIES = 6,      /* host -> a player who joined late (new after v0.5.32): REST, then u8 the
                                  * item; that player's copy lies there, made if its guard is gone there */
+    NET_COOP_GUN_EQUIP = 7,     /* host -> all (protocol 32), always with NET_COOP_GUN_ITEM: a list gave a guard the
+                                 * setup object (AI_ChrEquipObject); then s16 the guard's host slot, s8 its body,
+                                 * s8 its head. A joiner's roster says it again while the guard holds it */
     NET_COOP_GUN_ITEM = 0x10,   /* or'd into REST, FLY, SHOT, KNOCKED (new after v0.5.32): not a guard's gun but a setup
                                  * object (a key a guard carried, a pickup a shot knocked); the s16 is its setup
                                  * index (NET_MSG_OBJECT_STATE's), the u8 its setup type. Taking it stays

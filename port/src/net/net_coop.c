@@ -112,6 +112,7 @@ struct netbuf;
 static void coopHeader(struct netbuf *b, u8 type);
 static void coopHeaderSlot(struct netbuf *b, u8 type, int slot);
 static void coopGunReset(void);
+static void coopEquipReset(void);
 static void coopGunHostTick(void);
 static void coopGunClientTick(void);
 static void coopSendEvent(u8 kind, s32 a, s32 b2, int nargs);
@@ -894,6 +895,7 @@ void netCoopStageLoaded(void)
     coopGadgetReset();
     coopPressReset();
     coopGunReset();
+    coopEquipReset();
     gevrHordeStageLoaded();
     s_last_send_us = 0;
     g_gevrCoopGuardTick = FALSE;
@@ -1939,6 +1941,145 @@ static void coopSyncHand(ChrRecord *chr, s32 hand, u8 want, bool dying)
     if (chr->weapons_held[hand] && chr->weapons_held[hand]->obj) objFreePermanently(chr->weapons_held[hand]->obj, 1);
     s32 model = (s32)getPropForHeldItem((ITEM_IDS)want);
     if (model >= 0) chrGiveWeapon(chr, model, (ITEM_IDS)want, (hand == GUNLEFT ? PROPFLAG_WEAPON_LEFTHANDED : 0) | (netHordeActive() ? PROPFLAG_AIUNDROPPABLE : 0));
+}
+
+/*
+ * A list gives a guard a setup object (AI_ChrEquipObject). Only the host runs the
+ * lists: Facility's Dr. Doak takes the door decoder as he spawns (chr_equip_object
+ * on himself), and a teammate's decoder stayed on the floor where the setup put
+ * it, a different world on that screen. The host names the object by its setup
+ * index and the guard by its host slot, body and head (as its spawn did); each
+ * other copy of that guard takes its copy of the object, through the same code
+ * (chrai.c chraiEquipObject). A guard not made here yet (its spawn waits for a
+ * slot) takes it when it is. A joiner's roster says it again for each such object
+ * its guard still holds. What comes after has its own words: the guard's drop and
+ * death drop (gevrCoopGuardDropped), the list's Bond collecting it
+ * (netSendHostObjectPickup), a script moving or destroying it (NET_MSG_COOP_SCRIPT).
+ */
+#define COOP_EQUIPS 16
+#define COOP_EQUIP_WAIT_US 10000000ull
+typedef struct { s16 index; u8 type; s16 guard; s8 body, head; u64 until_us; } CoopEquip;
+static CoopEquip s_equip_wait[COOP_EQUIPS];   /* a client: guards not made here yet */
+static int s_equip_waits;
+static s16 s_equipped[COOP_EQUIPS];           /* every machine: what lists gave guards, for a roster */
+static int s_equipped_count;
+
+static void coopEquipReset(void)
+{
+    s_equip_waits = 0;
+    s_equipped_count = 0;
+}
+
+static void coopEquipRemember(s16 index)
+{
+    for (int i = 0; i < s_equipped_count; i++)
+        if (s_equipped[i] == index) return;
+    if (s_equipped_count == COOP_EQUIPS) {
+        memmove(&s_equipped[0], &s_equipped[1], (COOP_EQUIPS - 1) * sizeof(s_equipped[0]));
+        s_equipped_count--;
+    }
+    s_equipped[s_equipped_count++] = index;
+}
+
+static void coopWriteEquip(struct netbuf *b, s16 index, u8 type, s16 guard, const ChrRecord *chr)
+{
+    coopHeaderSlot(b, NET_MSG_COOP_GUN, netGetLocalSlot());
+    netbufWriteU8(b, (u8)(NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM));
+    netbufWriteS16(b, index);
+    netbufWriteU8(b, type);
+    netbufWriteS16(b, guard);
+    netbufWriteS8(b, (s8)chr->bodynum);
+    netbufWriteS8(b, (s8)chr->headnum);
+}
+
+/* chrai.c AI_ChrEquipObject on the host, after the guard took it */
+void gevrCoopChrEquippedObject(ObjectRecord *obj, ChrRecord *chr)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    s32 index, guard;
+
+    if (!netCoopActive() || !netIsHost() || !obj || !coopChrLive(chr)) return;
+    index = netSetupObjectIndex(obj);
+    guard = netCoopGuardHostSlot(chr);
+    if (index < 0 || guard < 0) return;
+    coopEquipRemember((s16)index);
+    coopWriteEquip(&b, (s16)index, (u8)obj->type, (s16)guard, chr);
+    netCoopBroadcast(b.data, b.wp, true);
+    COOP_LOG("a list gave setup object %d (type %d) to guard %d (chrnum %d)", index, obj->type, guard, chr->chrnum);
+}
+
+/* 1 done (or nothing left to do), 0 its guard is not here yet */
+static int coopEquipApply(const CoopEquip *e)
+{
+    ObjectRecord *obj = setupGetPtrToCommandByIndex(e->index);
+    ChrRecord *chr = netCoopGuardOfHostSlot(e->guard);
+
+    if (!obj || obj->type != e->type || !obj->prop) return 1;   /* gone here (taken, destroyed) */
+    if (!chr || chr->bodynum != e->body || chr->headnum != e->head || (chr->hidden & CHRHIDDEN_REMOVE)) return 0;
+    if (obj->prop->parent != chr->prop) {
+        if (obj->type == PROPDEF_COLLECTABLE && !(obj->flags & PROPFLAG_CONCEAL_GUN)) {
+            /* a gun in its hand: the copy the guard's state made here (coopSyncHand) gives way */
+            PropRecord *held = chr->weapons_held[(obj->flags & PROPFLAG_WEAPON_LEFTHANDED) ? GUNLEFT : GUNRIGHT];
+            if (held && held->obj && held->obj != obj && held->type == PROP_TYPE_WEAPON && held->weapon &&
+                held->weapon->weaponnum == ((WeaponObjRecord *)obj)->weaponnum)
+                objFreePermanently(held->obj, 1);
+        }
+        chraiEquipObject(obj, chr);
+    }
+    coopEquipRemember(e->index);
+    COOP_LOG("guard %d (chrnum %d) holds setup object %d, as on the host", e->guard, chr->chrnum, e->index);
+    return 1;
+}
+
+static void coopReceiveEquip(struct netbuf *b)
+{
+    CoopEquip e;
+    u8 op = netbufReadU8(b);
+
+    e.index = netbufReadS16(b);
+    e.type = netbufReadU8(b);
+    e.guard = netbufReadS16(b);
+    e.body = netbufReadS8(b);
+    e.head = netbufReadS8(b);
+    if (b->error || netbufReadLeft(b) || op != (NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM) || e.index < 0 ||
+        e.guard < 0 || e.guard >= COOP_MAX_SLOTS || !g_CurrentSetup.propDefs) return;
+    for (int i = 0; i < s_equip_waits; i++)
+        if (s_equip_wait[i].index == e.index) s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    if (coopEquipApply(&e)) return;
+    if (s_equip_waits == COOP_EQUIPS) s_equip_wait[0] = s_equip_wait[--s_equip_waits];
+    e.until_us = sysGetMicroseconds() + COOP_EQUIP_WAIT_US;
+    s_equip_wait[s_equip_waits++] = e;
+    COOP_LOG("setup object %d waits for guard %d to be made here", e.index, e.guard);
+}
+
+/* a client, each frame: objects waiting for their guard */
+static void coopRetryEquips(void)
+{
+    u64 now = sysGetMicroseconds();
+    for (int i = 0; i < s_equip_waits; i++) {
+        if (!coopEquipApply(&s_equip_wait[i]) && now < s_equip_wait[i].until_us) continue;
+        if (now >= s_equip_wait[i].until_us)
+            COOP_LOG("setup object %d: guard %d was not made here in 10 s", s_equip_wait[i].index, s_equip_wait[i].guard);
+        s_equip_wait[i--] = s_equip_wait[--s_equip_waits];
+    }
+}
+
+/* the host, in a player's roster, after its spawns: what lists gave guards that still hold it */
+static void coopEquipSendRoster(int to)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+
+    for (int i = 0; i < s_equipped_count; i++) {
+        ObjectRecord *obj = setupGetPtrToCommandByIndex(s_equipped[i]);
+        PropRecord *parent = obj && obj->prop ? obj->prop->parent : NULL;
+        ChrRecord *chr = parent && parent->type == PROP_TYPE_CHR ? parent->chr : NULL;
+        s32 guard = coopChrLive(chr) ? netCoopGuardHostSlot(chr) : -1;
+        if (guard < 0) continue;
+        coopWriteEquip(&b, s_equipped[i], (u8)obj->type, (s16)guard, chr);
+        netCoopSendTo(to, b.data, b.wp);
+    }
 }
 
 /*
@@ -3643,6 +3784,7 @@ void netCoopReviveTick(void)
     }
     if (gevrCoopPuppets()) {
         coopRetrySpawns();
+        coopRetryEquips();
         if (s_await_remap && now - s_await_since_us > 15000000ull) {
             /* no remap came (the new host never took over this mission?): its slots as ours */
             s_await_remap = false;
@@ -3857,6 +3999,7 @@ static void coopSendRoster(int slot)
             spawns++;
         }
     }
+    coopEquipSendRoster(slot);
     if (s_roster_join[slot] && !netSlotIsSpectator(slot) && sysGetMicroseconds() - s_stage_loaded_us > COOP_PLACE_AFTER_US) {
         int beside = coopBesideWhom(slot);
         if (beside >= 0) {
@@ -4155,7 +4298,12 @@ void netCoopReceive(int type, int slot, int from_host, struct netbuf *b)
         case NET_MSG_COOP_DAMAGE: if (from_host && !netIsHost()) coopApplyDamage(b); break;
         case NET_MSG_COOP_HIT: if (netIsHost()) coopApplyHit(slot, b); break;
         case NET_MSG_COOP_TANK: coopReceiveTank(slot, b); break;
-        case NET_MSG_COOP_GUN: coopReceiveGun(slot, from_host, b); break;
+        case NET_MSG_COOP_GUN:
+            /* a list's guard took a setup object (the host's word only); else a gun's or an item's drop */
+            if (b->rp < b->size && b->data[b->rp] == (NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM)) {
+                if (from_host && !netIsHost()) coopReceiveEquip(b);
+            } else coopReceiveGun(slot, from_host, b);
+            break;
         default: break;
     }
 }

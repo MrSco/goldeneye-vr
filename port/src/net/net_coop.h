@@ -74,6 +74,10 @@ void netSendHostDoorHold(struct ObjectRecord *door, int hold);     /* net_coop.c
 struct DoorRecord;
 void gevrCoopHoldScriptDoor(struct AIRecord *list, struct DoorRecord *door);   /* chrai.c AI_DoorOpen, the host */
 void netSendHostGlassBreak(struct ObjectRecord *obj);              /* propobj.c: the host shattered a setup pane */
+void netSendHostObjectPickup(struct ObjectRecord *obj, int tickop); /* chrai.c AI_BondCollectObject: gone from every screen */
+struct ChrRecord;
+void chraiEquipObject(struct ObjectRecord *obj, struct ChrRecord *chr);         /* chrai.c: AI_ChrEquipObject's work */
+void gevrCoopChrEquippedObject(struct ObjectRecord *obj, struct ChrRecord *chr); /* chrai.c: the host's list gave a guard obj */
 void gevrCoopScriptEffect(struct AIRecord *list, int offset);      /* chrai.c: a shared effect from a local mission list */
 void gevrCoopBondRoomPassed(struct AIRecord *list, int room);      /* chrai.c AI_IFBondInRoomWithPad passed (NULL: a new run) */
 int gevrCoopDeferBehindLock(struct AIRecord *list, struct ObjectRecord *door, unsigned char bits);   /* chrai.c AI_DoorSetLock */

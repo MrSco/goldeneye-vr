@@ -3528,6 +3528,15 @@ void netSendHostGlassBreak(ObjectRecord *obj) {
     netSendObjectEvent(s_local_slot, obj, NET_OBJECT_GLASS_BREAK, 0);
 }
 
+/* chrai.c AI_BondCollectObject, the host: a list gave its Bond this setup object
+ * (Facility's decoder, from Dr. Doak). Only the host runs the lists, so the others
+ * free their copy as after a player's pickup; the item itself is the grant's
+ * (gevrCoopGrantItem). */
+void netSendHostObjectPickup(ObjectRecord *obj, s32 tickop) {
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !obj) return;
+    netSendObjectEvent(s_local_slot, obj, NET_OBJECT_PICKUP, (int8_t)tickop);
+}
+
 /* chrprop.c: the local player now holds the flag or the Golden Gun, from the
  * setup or a dropped one. The others put it in that copy's inventory
  * (netTakeSpecialItem), so the holder rules (lv.c) and the drop on death run

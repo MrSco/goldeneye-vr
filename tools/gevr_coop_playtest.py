@@ -33,7 +33,9 @@ are checked for every run): --level and --difficulty pick the mission.
               on both screens, the client takes one and it is gone on the host
   keydrop     a guard carrying a setup key or keycard dies on the host (--level
               34: Dam has none): it lies where the host's does, the client
-              takes it, gone on the host
+              takes it, gone on the host; and the guards carry the same setup
+              objects on both screens (Facility's Dr. Doak, spawned on the way,
+              takes the decoder by a list only the host runs)
   shotpickup  a setup pickup (nearest the warp; --level 34: none lies near Dam's
               start) knocked by a shot from the host, then the client: the same
               flight and rest on both
@@ -632,6 +634,23 @@ def main():
                 return int(m.group(1)), int(m.group(5)), int(m.group(6)), tuple(float(v) for v in m.groups()[1:4])
         raise Stop('no guard here carries a key or keycard')
 
+    def carried(c):
+        """the setup objects c's guards carry out of their hands, as c's world has them: sorted (setup, type)"""
+        since = len(c.lines)
+        cheat(c, 'carried', r'cheathook: carried: \d+ things')
+        return sorted((int(m.group(1)), int(m.group(2))) for m in c.findall(
+            r'cheathook: carried: guard \d+ \(chrnum -?\d+\) at \S+ \S+ \S+: setup object (\d+), type (\d+)', since))
+
+    def same_carried(label):
+        """every setup object a guard carries on the host, a guard carries on the client, and the other way:
+        a list that gives a guard one (AI_ChrEquipObject: Facility's Dr. Doak takes the decoder) runs on
+        the host only"""
+        a, b = carried(host), carried(client)
+        only_h = [k for k in a if k not in b]
+        only_c = [k for k in b if k not in a]
+        scheck(label, a == b, f'host {len(a)}, client {len(b)} carried'
+               + (f'; only the host: {only_h}' if only_h else '') + (f'; only the client: {only_c}' if only_c else ''))
+
     def keydrop():
         invincible()
         guard, index, typ, (gx, gy, gz) = carried_key()
@@ -646,6 +665,7 @@ def main():
                client.find(rf'coop: a guard lets go of setup object {index}, as on the host', mark['client']))
         said = settled_check('2. the key lies where the host\'s does', mark['host'], mark['client'])
         same_world('2. the same things lying on both screens', guns(host), guns(client))
+        same_carried('2. the same things carried on both screens')
         for c in copies:
             log(f'  shot {shot(c, f"keydrop_{c.name}")}')
         # 3. a knocked key: the client shoots it, the host knocks it for both
