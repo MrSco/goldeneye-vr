@@ -19,7 +19,7 @@ static int sameOpening(const GevrHouseOpening *a, const GevrHouseOpening *b)
            a->z1 == b->z1 && a->y0 == b->y0 && a->y1 == b->y1 && a->closed == b->closed;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static unsigned char buf[GEVR_HOUSE_PACK_MAX];
     GevrHouse h, back;
@@ -105,11 +105,35 @@ int main(void)
             const float xz[8] = { 0.0f, 0.0f, far[f], 0.0f, far[f], 3.0f, 0.0f, 3.0f };
             gevrHouseInit(&h);
             CHECK(gevrHouseAddRoom(&h, 0.0f, 2.5f, xz, 4) == 0);
+            /* the host's own: a house past the reach is not packed, nor played in (gevrHouseInReach,
+             * gevr_house_level.c houseOwnUsable), as no peer would read it */
+            CHECK(gevrHouseInReach(&h) == !f);
             size = gevrHousePack(&h, buf, (int)sizeof(buf));
-            CHECK(size > 0 && gevrHouseUnpack(&back, buf, size) == (f ? -1 : 0) && back.roomCount == !f);
+            CHECK(f ? size == -1 : size > 0);
+            if (!f) {
+                const float kilometre = 1000.0f;
+                CHECK(gevrHouseUnpack(&back, buf, size) == 0 && back.roomCount == 1);
+                gevrHouseFree(&back);
+                /* the peers': a host's pack with the room's corner a kilometre off is refused */
+                for (k = 0; k + 4 <= size; k++)
+                    if (memcmp(buf + k, &far[0], 4) == 0) { memcpy(buf + k, &kilometre, 4); break; }
+                CHECK(k + 4 <= size && gevrHouseUnpack(&back, buf, size) == -1 && back.roomCount == 0);
+            }
             gevrHouseFree(&back);
             gevrHouseFree(&h);
         }
+    }
+    /* the house test rigs and the fixture play in (port/tests/house_fixture.txt) stays in reach */
+    build(&h, 1);
+    CHECK(gevrHouseInReach(&h));
+    gevrHouseFree(&h);
+    /* GEVR_HOUSE_PRIVATE (test_house.py): a real scan, read as --house reads it, is in reach */
+    for (i = 1; i < argc; i++) {
+        CHECK(gevrHouseLoad(&h, argv[i]) == 0 && h.roomCount > 0);
+        gevrHouseSquare(&h);
+        CHECK(gevrHouseInReach(&h));
+        printf("house_pack_native: %s in reach (%d bytes packed)\n", argv[i], gevrHousePack(&h, buf, (int)sizeof(buf)));
+        gevrHouseFree(&h);
     }
     if (s_failed) return 1;
     printf("house_pack_native: ok\n");

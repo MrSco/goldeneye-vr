@@ -11,6 +11,7 @@
  */
 #include "gevr_house_pack.h"
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -19,10 +20,15 @@
 typedef struct Out { unsigned char *p; int n, max, bad; } Out;
 typedef struct In { const unsigned char *p; int n, size, bad; } In;
 
+/* a value a house can have: a number, within GEVR_HOUSE_PACK_REACH of the play space's origin.
+ * The one check, as a host packs its house and as each peer reads it */
+static int packReaches(float f) { return fabsf(f) <= GEVR_HOUSE_PACK_REACH; }
+
 static void putU8(Out *o, unsigned v)
 {
     if (o->n + 1 > o->max) { o->bad = 1; return; }
-    o->p[o->n++] = (unsigned char)v;
+    if (o->p) o->p[o->n] = (unsigned char)v;   /* none: only counted (gevrHouseInReach) */
+    o->n++;
 }
 
 static void putU16(Out *o, unsigned v) { putU8(o, v & 0xff); putU8(o, (v >> 8) & 0xff); }
@@ -30,6 +36,7 @@ static void putU16(Out *o, unsigned v) { putU8(o, v & 0xff); putU8(o, (v >> 8) &
 static void putF32(Out *o, float f)
 {
     unsigned u;
+    if (!packReaches(f)) o->bad = 1;   /* no peer would read it */
     memcpy(&u, &f, 4);
     putU8(o, u & 0xff); putU8(o, (u >> 8) & 0xff); putU8(o, (u >> 16) & 0xff); putU8(o, u >> 24);
 }
@@ -52,7 +59,7 @@ static float getF32(In *in)
     u |= getU8(in) << 16;
     u |= (unsigned)getU8(in) << 24;
     memcpy(&f, &u, 4);
-    if (!(fabsf(f) <= GEVR_HOUSE_PACK_REACH)) in->bad = 1;   /* not a number, or past any house */
+    if (!packReaches(f)) in->bad = 1;   /* not a number, or past any house */
     return f;
 }
 
@@ -113,6 +120,11 @@ int gevrHousePack(const GevrHouse *h, unsigned char *out, int max)
         }
     }
     return o.bad ? -1 : o.n;
+}
+
+int gevrHouseInReach(const GevrHouse *h)
+{
+    return gevrHousePack(h, NULL, INT_MAX) >= 0;
 }
 
 int gevrHouseUnpack(GevrHouse *h, const unsigned char *data, int size)

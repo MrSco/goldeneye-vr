@@ -28,8 +28,11 @@ extern "C" {
  * reach 12 m. */
 #define GEVR_HOUSE_PACK_REACH 100.0f
 
-/* its bytes in out[max]: how many, or -1 (too small) */
+/* its bytes in out[max]: how many, or -1 (too small, or a value past the reach) */
 int gevrHousePack(const GevrHouse *h, unsigned char *out, int max);
+/* 1: every value it would pack is within the reach, as each peer reads it (gevrHouseUnpack's own
+ * check); 0: no peer would take it, so this machine does not play or host in it either */
+int gevrHouseInReach(const GevrHouse *h);
 /* back into h (emptied first, no mesh): 0, or -1 (not a pack; h then empty) */
 int gevrHouseUnpack(GevrHouse *h, const unsigned char *data, int size);
 

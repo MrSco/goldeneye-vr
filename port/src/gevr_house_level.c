@@ -250,13 +250,33 @@ int gevrHouseLevelPackSource(unsigned char *out, int max)
     return 4 + n + text;
 }
 
+/* this machine's own scan (--house's, revision 0, or the headset's), to play and host in: one a
+ * round can play in (gevrHouseUsable) and within the pack's reach. Past it every peer refuses the
+ * house as it arrives (gevrHouseUnpack), so the host played in a house its clients did not have
+ * (review 2026-12-10): refused here by the same check, and said once a scan */
+static int houseOwnUsable(const GevrHouse *h, unsigned revision)
+{
+    static const GevrHouse *s_said;
+    static unsigned s_saidRevision;
+    if (!gevrHouseUsable(h)) return 0;
+    if (gevrHouseInReach(h)) return 1;
+    if (s_said != h || s_saidRevision != revision) {
+        s_said = h;
+        s_saidRevision = revision;
+        sysLogPrintf(LOG_WARNING, "house: %s reaches past %.0f m from the play space: refused, as a peer refuses such a house",
+                     h == &s_file ? "--house's scan" : "the headset's scan", (double)GEVR_HOUSE_PACK_REACH);
+    }
+    return 0;
+}
+
 static const GevrHouse *houseSourceOwn(void)
 {
     houseArgs();
     /* a scan with no floor a guard can stand on is no house (review, 2026-12-05: its rooms alone
      * turned YOUR HOUSE on, and the round loaded with no tiles) */
-    if (s_hasFile) return gevrHouseUsable(&s_file) ? &s_file : NULL;
-    if (gevrHouseLive()->roomCount > 0) return gevrHouseUsable(gevrHouseLive()) ? gevrHouseLive() : NULL;
+    if (s_hasFile) return houseOwnUsable(&s_file, 0) ? &s_file : NULL;
+    if (gevrHouseLive()->roomCount > 0)
+        return houseOwnUsable(gevrHouseLive(), gevrHouseLiveRevision()) ? gevrHouseLive() : NULL;
     /* none yet: ask the headset for its rooms (vr_openxr.cpp's scene pass, a few seconds;
      * the YOUR HOUSE row shows once they arrive). Elsewhere the request does nothing. */
     gevrHouseRequestScan();
@@ -312,7 +332,7 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
         }
         s_figures = want != NULL;
     } else if (s_hasFile && !netHordeActive()) {
-        want = gevrHouseUsable(&s_file) ? &s_file : NULL;   /* as houseSourceOwn */
+        want = houseOwnUsable(&s_file, 0) ? &s_file : NULL;   /* as houseSourceOwn */
     }
     if (want) {
         char line[256];
