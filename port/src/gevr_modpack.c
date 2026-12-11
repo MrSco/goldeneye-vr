@@ -1485,19 +1485,36 @@ static struct {
 } s_rom;
 static int s_romOk;
 
-/* The layout fields a pack may set; the rest stay GoldenEye's. */
-#define ROM_FIELD(name) { #name, offsetof(struct gevrRomLayout, name), sizeof(((struct gevrRomLayout *)0)->name) }
+/*
+ * The layout fields a pack may set; the rest stay GoldenEye's. Scalars, and
+ * lists (heldprops, gadgetuse, ...) or lists of rows (bond, itemas) of a
+ * fixed length, each element 1, 2 (signed) or 4 bytes.
+ */
+#define ROM_FIELD(name) { #name, offsetof(struct gevrRomLayout, name), sizeof(((struct gevrRomLayout *)0)->name), 0, 0 }
+#define ROM_LIST(name, rows, cols) { #name, offsetof(struct gevrRomLayout, name), \
+    sizeof(((struct gevrRomLayout *)0)->name) / ((rows) * (cols)), rows, cols }
 static const struct {
     const char *key;
     size_t off, bytes;
+    int rows, cols;   /* 0: a scalar */
 } s_romFields[] = {
     ROM_FIELD(romsize), ROM_FIELD(images), ROM_FIELD(imagesrom), ROM_FIELD(numimages), ROM_FIELD(imagestride),
     ROM_FIELD(imagemask), ROM_FIELD(chrs), ROM_FIELD(numchrs), ROM_FIELD(animdata), ROM_FIELD(globalimages),
     ROM_FIELD(globalbytes), ROM_FIELD(props), ROM_FIELD(numprops), ROM_FIELD(explosions), ROM_FIELD(hats),
     ROM_FIELD(hatfirst), ROM_FIELD(hatcount), ROM_FIELD(rarelogo), ROM_FIELD(animtable1), ROM_FIELD(animtable2),
     ROM_FIELD(memstrings), ROM_FIELD(randomtracks), ROM_FIELD(mpchars), ROM_FIELD(mpcharcount),
+    ROM_FIELD(headpools), ROM_FIELD(headmask), ROM_FIELD(headwomen), ROM_FIELD(footsteps), ROM_FIELD(aihooks),
+    ROM_LIST(bond, 9, 2), ROM_LIST(heldprops, 32, 1), ROM_FIELD(nummissions), ROM_FIELD(creditsafter),
+    ROM_FIELD(advancebelow), ROM_FIELD(watchtint), ROM_FIELD(maleheads), ROM_FIELD(nolaser),
+    ROM_FIELD(titlebody), ROM_FIELD(titlehead), ROM_LIST(itemas, 4, 2), ROM_FIELD(bgcradle), ROM_FIELD(bgdam),
+    ROM_LIST(gadgetuse, 2, 1), ROM_FIELD(autogunmask), ROM_LIST(glasspen, 2, 1), ROM_FIELD(timedcase),
+    ROM_FIELD(caseammo), ROM_FIELD(buttmelee), ROM_FIELD(cars), ROM_LIST(bonusmissions, 2, 1),
 };
 #undef ROM_FIELD
+#undef ROM_LIST
+#define ROM_FIELD_COUNT ((int)(sizeof(s_romFields) / sizeof(s_romFields[0])))
+typedef char gevrRomFieldsFitSeen[ROM_FIELD_COUNT <= 64 ? 1 : -1];   /* fieldSeen is 64 bits */
+#define GEVR_ROM_AMMO_TYPES 30   /* AMMOTYPE_MAX (bondconstants.h): the weapon case's ammo */
 
 /* A whole number up to 32 bits: JSON's, or a string ("0x963b94", "2698"), as addresses read best in hex. */
 static int jU32(Json *j, const char *key, uint32_t *out)
@@ -1528,6 +1545,72 @@ static int jU32(Json *j, const char *key, uint32_t *out)
         *out = (uint32_t)v;
         return 0;
     }
+}
+
+/* A whole number, negative too: JSON's, or a string ("-1", "0x7f"). */
+static int jWhole(Json *j, const char *key, long long *out)
+{
+    if (jPeek(j) == '"') {
+        char text[24], *end;
+        const int n = jString(j, text, sizeof(text), NULL);
+
+        if (n == -1) return -1;
+        if (n <= 0 || text[0] == ' ' || text[0] == '+') return jFail(j, "\"%s\" must be a whole number", key);
+        *out = strtoll(text, &end, 0);
+        if (*end) return jFail(j, "\"%s\" must be a whole number", key);
+        return 0;
+    } else {
+        int whole;
+
+        if (jNumber(j, out, &whole) != 0) return -1;
+        if (!whole) return jFail(j, "\"%s\" must be a whole number", key);
+        return 0;
+    }
+}
+
+/* One element of a layout field, stored at its width: 1 byte (0-255), 2 (signed), 4 (unsigned). */
+static int romValue(Json *j, const char *key, size_t bytes, uint8_t *at)
+{
+    long long v;
+
+    if (bytes == 4) {
+        uint32_t u;
+
+        if (jU32(j, key, &u)) return -1;
+        memcpy(at, &u, 4);
+        return 0;
+    }
+    if (jWhole(j, key, &v)) return -1;
+    if (bytes == 1) {
+        if (v < 0 || v > 0xff) return jFail(j, "\"%s\" must be 0 to 255", key);
+        *at = (uint8_t)v;
+    } else {
+        int16_t h;
+
+        if (v < -32768 || v > 32767) return jFail(j, "\"%s\" must be -32768 to 32767", key);
+        h = (int16_t)v;
+        memcpy(at, &h, 2);
+    }
+    return 0;
+}
+
+/* [a, b, ...] of exactly rows numbers, or [[a, b], ...] of exactly rows rows of cols. */
+static int romList(Json *j, const char *key, size_t bytes, int rows, int cols, uint8_t *at)
+{
+    int r, c;
+
+    if (!jTake(j, '[')) return jFail(j, "\"%s\" must be a list", key);
+    for (r = 0; r < rows; r++) {
+        if (r && !jTake(j, ',')) return jFail(j, "\"%s\" must list %d %s", key, rows, cols > 1 ? "rows" : "numbers");
+        if (cols > 1 && !jTake(j, '[')) return jFail(j, "\"%s\" rows are lists of %d numbers", key, cols);
+        for (c = 0; c < cols; c++) {
+            if (c && !jTake(j, ',')) return jFail(j, "\"%s\" rows are lists of %d numbers", key, cols);
+            if (romValue(j, key, bytes, at + ((size_t)r * cols + c) * bytes)) return -1;
+        }
+        if (cols > 1 && !jTake(j, ']')) return jFail(j, "\"%s\" rows are lists of %d numbers", key, cols);
+    }
+    if (!jTake(j, ']')) return jFail(j, "\"%s\" must list %d %s", key, rows, cols > 1 ? "rows" : "numbers");
+    return 0;
 }
 
 static int jHexBytes(Json *j, const char *key, uint8_t *out, size_t bytes)
@@ -1589,7 +1672,8 @@ int gevrModParseRomLayout(const char *json, size_t len, struct gevrRomLayout *ou
     static const char *const required[R_REQUIRED] = { "format", "name", "patch", "sourceSha256", "targetSha256",
                                                       "title", "code", "crc", "romsize" };
     const struct gevrRomLayout *ge = gevrRomCampaignLayout(GEVR_CAMPAIGN_GE);
-    unsigned seen = 0, fieldSeen = 0;
+    unsigned seen = 0;
+    uint64_t fieldSeen = 0;
     int format = 0, k;
     Json j;
 
@@ -1627,7 +1711,7 @@ int gevrModParseRomLayout(const char *json, size_t len, struct gevrRomLayout *ou
             for (k = 0; k < R_REQUIRED; k++) {
                 if (!strcmp(key, required[k])) known = k;
             }
-            for (k = 0; k < (int)(sizeof(s_romFields) / sizeof(s_romFields[0])); k++) {
+            for (k = 0; k < ROM_FIELD_COUNT; k++) {
                 if (!strcmp(key, s_romFields[k].key)) field = k;
             }
             if (known >= 0) {
@@ -1635,16 +1719,16 @@ int gevrModParseRomLayout(const char *json, size_t len, struct gevrRomLayout *ou
                 seen |= 1u << known;
             }
             if (field >= 0) {
-                uint32_t v;
+                uint8_t *at = (uint8_t *)out + s_romFields[field].off;
 
-                if (fieldSeen & (1u << field)) return jFail(&j, "\"%s\" appears twice", key);
-                fieldSeen |= 1u << field;
-                if (jU32(&j, key, &v)) return -1;
-                if (s_romFields[field].bytes == 1 && v > 0xff) return jFail(&j, "\"%s\" must be below 256", key);
-                if (s_romFields[field].bytes == 1) {
-                    ((uint8_t *)out)[s_romFields[field].off] = (uint8_t)v;
-                } else {
-                    memcpy((uint8_t *)out + s_romFields[field].off, &v, 4);
+                if (fieldSeen & (1ull << field)) return jFail(&j, "\"%s\" appears twice", key);
+                fieldSeen |= 1ull << field;
+                if (s_romFields[field].rows) {
+                    if (romList(&j, key, s_romFields[field].bytes, s_romFields[field].rows, s_romFields[field].cols, at)) {
+                        return -1;
+                    }
+                } else if (romValue(&j, key, s_romFields[field].bytes, at)) {
+                    return -1;
                 }
             } else if (known == R_FORMAT) {
                 uint32_t v;
@@ -1736,6 +1820,26 @@ int gevrModParseRomLayout(const char *json, size_t len, struct gevrRomLayout *ou
     }
     if (!out->numchrs || !out->chrs || !out->numprops || !out->props) {
         return jFail(&j, "the character and prop tables can't be empty");
+    }
+    /* what names a table's row is inside it: Bond's outfits, the title's Bond, the held props */
+    for (k = 0; k < 9; k++) {
+        if (out->bond[k][0] >= out->numchrs || out->bond[k][1] >= out->numchrs) {
+            return jFail(&j, "\"bond\" row %d names a character past \"numchrs\"", k);
+        }
+    }
+    if (out->titlebody && (out->titlebody >= out->numchrs || out->titlehead >= out->numchrs)) {
+        return jFail(&j, "\"titlebody\"/\"titlehead\" name a character past \"numchrs\"");
+    }
+    for (k = 0; k < 32; k++) {
+        if (out->heldprops[k] < -1 || out->heldprops[k] >= (int)out->numprops) {
+            return jFail(&j, "\"heldprops\" %d names a prop past \"numprops\"", k);
+        }
+    }
+    if (out->caseammo >= GEVR_ROM_AMMO_TYPES) {
+        return jFail(&j, "\"caseammo\" must be an ammo type below %d", GEVR_ROM_AMMO_TYPES);
+    }
+    if (out->hatcount > 1024 || out->hatfirst > out->numchrs) {
+        return jFail(&j, "the hat table (\"hatfirst\", \"hatcount\") doesn't fit");
     }
     return 0;
 }

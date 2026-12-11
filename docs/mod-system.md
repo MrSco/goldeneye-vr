@@ -90,7 +90,7 @@ files.sha256        checksum list of every other file
     (`.xdelta`, `.bps` or `.ips`, never a ROM) and `rom/layout.json`; the
     game builds the cartridge from the player's own GoldenEye at the
     campaign's start. Its `base` is `ge`. `tools/gevr_romhack.py convert`
-    makes one from a hack's patch: see
+    makes one from a hack's patch or patched ROM: see
     [rom-hack-converter.md](rom-hack-converter.md).
 - `base`: which cartridge it runs on: `ge`, `gf`, `tnd`, `mirror` or `mario`.
   The base ROM must be installed.
@@ -1655,7 +1655,12 @@ Every headset runs the swaps at load, so in co-op the choices come from
    "Community mods" list.
 9. **ROM hack packs**: a pack of kind `"rom"` carries a ROM hack's patch
    (never a ROM) with its derived layout, so a GoldenEye hack plays without
-   code of its own in the game. Done for hacks made with the GoldenEye Setup
-   Editor alone (Enemy Xenias is the first); hacks on the Expansion Pak,
-   Footsteps or their own code are next. Spec, tools and measurements:
+   code of its own in the game. Done for any hack:
+   - `convert` measures every layout field from the hack's bytes;
+   - it takes the hack's download (newest release) or its patched ROM;
+   - Goldfinger 64, TND 64, Mario Characters, Mirror Mode and Enemy Xenias all
+     convert, and bind as their built-in campaigns do.
+
+   A hack's own code beyond the patches the port knows doesn't run. Lua hooks
+   for that are next. Spec, tools and measurements:
    [rom-hack-converter.md](rom-hack-converter.md).

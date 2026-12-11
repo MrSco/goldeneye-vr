@@ -63,7 +63,8 @@ def main():
         lines = "\n".join(l for l in log.splitlines() if re.search(r"\bmods?:|\brom:|did not", l))
         for pattern in (r"mods: playing enemy-xenias 1\.0 by Johnny Thunder",
                         r"mods: built enemy-xenias's cartridge \(16777216 bytes\) from rom/patch\.xdelta",
-                        r"rom: rom images 2698, bank \d+ bytes", r"rom: rom characters 80", r"rom: rom props 340",
+                        r"rom: rom images 2698 \(2 with detail tiles\), bank \d+ bytes", r"rom: rom characters 80",
+                        r"rom: rom props 340",
                         r"rom: Enemy Xenias ready \(16777216 bytes\)"):
             assert re.search(pattern, log), (pattern, lines)
         assert "did not start" not in log and "did not bind" not in log, lines
@@ -78,8 +79,37 @@ def main():
         assert note.startswith("Enemy Xenias did not start: ") and note.endswith("GoldenEye started instead."), note
         assert re.search(r"rom: loaded ge\.z64", log), log[-3000:]
         print("A changed patch: " + note)
-    print("PASS: a converted rom pack (Enemy Xenias) builds its cartridge from ge.z64, binds by its layout and "
-          "plays; a changed patch falls back to GoldenEye with the launcher's note")
+
+        # the built-in hacks' own downloads, made into packs: each plays Dam's slot from its pack
+        played = []
+        for var, title in (("GEVR_GF64_PATCH", "Goldfinger 64"), ("GEVR_TND64_PATCH", "Tomorrow Never Dies 64"),
+                           ("GEVR_MARIO_PATCH", "Mario Characters")):
+            if not os.environ.get(var):
+                print("SKIP: no %s to play its pack" % var)
+                continue
+            mod = rh._slug(title)
+            data, name = rh.read_patch(os.environ[var], base)
+            files, rep = rh.build_pack(base, data, name, {"id": mod, "title": title, "by": "t", "version": "1"})
+            target = root / "texture-packs/mods" / mod
+            for path, body in files.items():
+                (target / path).parent.mkdir(parents=True, exist_ok=True)
+                (target / path).write_bytes(body)
+            (root / "goldeneye-vr.ini").write_text("[VR]\nPlayMode=1\nCampaign=0\nCampaignMod=%s\n" % mod)
+            if (root / "gevr_campaign_failed.txt").exists():
+                (root / "gevr_campaign_failed.txt").unlink()
+            result, log = play(root, exe)
+            lines = "\n".join(l for l in log.splitlines() if re.search(r"\bmods?:|\brom:|did not", l))
+            assert result.returncode == 0, (title, result.returncode, result.stderr[-2000:], log[-4000:])
+            for pattern in (r"mods: playing %s 1 by t" % mod, r"mods: built %s's cartridge" % mod,
+                            r"rom: %s ready" % re.escape(title)):
+                assert re.search(pattern, log), (title, pattern, lines)
+            assert "did not start" not in log and "did not bind" not in log, (title, lines)
+            assert not (root / "gevr_campaign_failed.txt").exists(), (root / "gevr_campaign_failed.txt").read_text()
+            played.append("%s (%s)" % (title, name))
+            print("%s played Dam's slot from its pack" % title)
+    print("PASS: converted rom packs (Enemy Xenias%s) build their cartridges from ge.z64, bind by their layouts "
+          "and play; a changed patch falls back to GoldenEye with the launcher's note"
+          % "".join(", " + p for p in played))
 
 
 if __name__ == "__main__":

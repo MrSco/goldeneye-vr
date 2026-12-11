@@ -122,34 +122,57 @@ For each target, `audit` reports:
 ### 2. `convert` (implemented)
 
 ```sh
-python tools/gevr_romhack.py convert <base.z64> <patch_or_zip> -o <pack.zip> \
+python tools/gevr_romhack.py convert <base.z64> <hack> -o <pack.zip> \
     --title "Enemy Xenias" --by "Johnny Thunder" --site https://n64vault.com/ge-misc:enemy-xenias
 ```
 
-Makes a mod pack of `kind: "rom"` (`base: "ge"`) from a hack's patch, or from
-an n64vault zip holding one patch:
+Makes a mod pack of `kind: "rom"` (`base: "ge"`) from a hack in either form
+its players have it:
+
+- **Its patch** (`.xdelta`, `.bps`, `.ips`), loose or in its download's zip.
+  A download often holds several releases (n64vault's TND 64 zip has eleven
+  patches in two folders, Mario Characters' nine across three versions).
+  Convert takes the newest current one:
+  1. it skips anything in an `archived_releases` folder;
+  2. it ranks by the versions in the file or folder names when every one has
+     one (`V3.17` > `V3.1` > `V3.05`);
+  3. otherwise it ranks by the zip's dates.
+
+  It says which one it took and lists the others. `--pick <part of a path>`
+  chooses another; two releases that are equally new (Mario Characters
+  v2.001's Castle and Egyptian builds) need it.
+- **Its patched ROM** (`.z64`, `.v64`, `.n64`, loose or zipped). The pack
+  still never holds ROM bytes: convert makes a BPS patch against the
+  player's own retail ROM (`make_bps`: unchanged runs are SourceRead,
+  moved data SourceCopy, byte runs TargetCopy, the rest literal).
+
+Both forms of a hack make the same pack; only the patch file differs.
+`port/tests/test_rompack_convert.py` holds every hack to that.
 
 | File | Contents |
 | --- | --- |
 | `mod.json` | `kind: "rom"`, `base: "ge"`, `id`, `title`, `by`, `version`, `site`, `coop: true` |
-| `rom/patch.xdelta` (`.bps`, `.ips`) | The hack's own patch, as released. Never a ROM |
+| `rom/patch.xdelta` (`.bps`, `.ips`) | The hack's own patch, as released, or the BPS made from its ROM. Never a ROM |
 | `rom/layout.json` | The layout the game plays the patched cartridge by (below) |
-| `rom/report.json` | The audit's tier, counts, known patches, relocations and hooks: addresses only, no changed words |
+| `rom/report.json` | The audit's tier, counts, known patches, relocations and hooks: addresses only, no changed words. `unread`: layout fields convert couldn't read, which play as GoldenEye's |
 | `rom/features.json` | The known patch families found, and the image row size |
 | `files.sha256` | The mod system's checksum list |
+
+A `Playable` hack makes a pack too. The port plays a hack's levels, models
+and tables with GoldenEye's code and the hack patches it knows (Footsteps,
+head pools, the Expansion Pak loaders, ...). Convert says what of its own code
+won't run. Every hack the tests have converts: Goldfinger 64, TND 64 (V4 and
+Expanded), Mirror Mode, Multiplayer Mirror Mode, Mario Characters (V1, v2.001,
+V3.x) and Enemy Xenias.
 
 It refuses, with the reason:
 
 - a base that isn't the retail USA cartridge, or a patch made against a
   byte-swapped one;
-- a cartridge instead of a patch (a pack never carries ROM bytes);
-- tier `Playable` (its own code would not run), unless `--force`;
-- known patches a layout can't describe yet: the Expansion Pak loaders,
-  Footsteps, Goldfinger's head pools, the all-characters hat range. Those
-  hacks keep their hand-measured rows (Goldfinger 64, TND 64, Mario
-  Characters);
-- moved tables whose counts it can't read yet: characters, props, hats,
-  multiplayer characters.
+- code that moves a table to more than one place, or moves one convert
+  can't follow;
+- tables that don't read: an empty character or prop table, banks that run
+  into each other, a gunbarrel load that isn't GoldenEye's code.
 
 #### `rom/layout.json`
 
@@ -181,18 +204,30 @@ Addresses and sizes are hex strings, counts are numbers:
 - Required: `format` (1), `name`, `patch` (a file in `rom/`),
   `sourceSha256`, `targetSha256`, and the header the cartridge must carry:
   `title`, `code`, `crc`, `romsize`.
-- Optional, each a `gevrRomLayout` field: `images`, `imagesrom`,
-  `numimages`, `imagestride`, `imagemask`, `chrs`, `numchrs`, `animdata`,
-  `globalimages`, `globalbytes`, `props`, `numprops`, `explosions`, `hats`,
-  `hatfirst`, `hatcount`, `rarelogo`, `animtable1`, `animtable2`,
-  `memstrings`, `randomtracks`, `mpchars`, `mpcharcount`, `raw` (all 8
-  banks as `[rom, size]`) and `pieces` (up to 3 Expansion Pak pieces as
-  `[vram, rom, len]`).
+- Optional: every other `gevrRomLayout` field (`port/include/gevr_romlayout.h`),
+  so a pack describes anything a built-in row does.
+  - Tables and segments: `images`, `imagesrom`, `numimages`, `imagestride`,
+    `imagemask`, `chrs`, `numchrs`, `animdata`, `globalimages`,
+    `globalbytes`, `props`, `numprops`, `explosions`, `hats`, `hatfirst`,
+    `hatcount`, `rarelogo`, `animtable1`, `animtable2`, `memstrings`,
+    `randomtracks`, `mpchars`, `mpcharcount`, `headpools`, `headmask`,
+    `headwomen`, `footsteps`, `aihooks`, `raw` (all 8 banks as `[rom, size]`)
+    and `pieces` (up to 3 Expansion Pak pieces as `[vram, rom, len]`).
+  - From the hack's code: `bond` (9 rows of `[body, head]`), `heldprops`
+    (32, -1 for none), `nummissions`, `creditsafter`, `advancebelow`,
+    `watchtint`, `maleheads`, `nolaser`, `titlebody`, `titlehead`, `itemas`
+    (4 rows of `[item, as]`), `bgcradle`, `bgdam`, `gadgetuse` (2),
+    `autogunmask`, `glasspen` (2), `timedcase`, `caseammo`, `buttmelee`,
+    `cars`, `bonusmissions` (2).
+  - Lists have their exact length. Each number is checked at the field's
+    width.
 - Keys starting with `_` are notes, skipped. Any other key fails the pack:
   a layout this build can't read in full doesn't play.
 - Checked before a byte of the cartridge is read: 8 to 64 MB, every bank and
   piece inside it, 4- or 8-byte image rows, 1 to 4096 images, characters
-  and props not empty. The binder's own checks (tables inside the data
+  and props not empty. Bond's outfits and the title's Bond must be
+  characters inside the table, held props `-1` or inside theirs, the case's
+  ammo a real ammo type, and the hats must fit. The binder's own checks (tables inside the data
   segment, model headers GoldenEye's) follow when it binds.
 
 #### How convert measures a hack
@@ -210,11 +245,55 @@ Addresses and sizes are hex strings, counts are numbers:
   never into the next bank. That reproduces every hand-measured row (GE, TND,
   Mario, Mirror, Goldfinger), and gives Enemy Xenias its larger sound
   effects bank (`0x11b4d0`, up from `0xc2ab0`).
-- **Animation pair**: when the code moves `animdata` or `globalimages`, both
-  are written (`gevrVariantSeg` needs both), with GoldenEye's 2760-byte
-  global image table.
-- Converting Mirror Mode (with `--force`) gives its hand-measured row field
-  for field.
+- **Gunbarrel** (bank 7): the code's load length (`end - start` at
+  7F008E18), capped at GoldenEye's file where the hack kept its bytes.
+- **Tables and segments** (`tools/gevr_romhack_measure.py`, `measure_tables`):
+  - Expansion Pak pieces: the word-copy loops the hack's loader runs from
+    the data segment.
+  - Character and prop counts: rows up to the end row the game's loop stops
+    at.
+  - Hat range: chrRender's two `slti` immediates.
+  - Multiplayer characters: the hack's count and its table, when either
+    differs from GoldenEye's.
+  - Head pools: the code table changed code reads bytes from.
+  - Head offset: `bodyChooseHead`'s mask, and whether women skip it.
+  - Footsteps: the patch family.
+  - Random tracks: kept when they aren't right after the music table.
+  - Animation and global image segments: from the relocations, with the
+    global image table's code copy length.
+- **Values from the hack's code** (`measure_code`), each read at retail's code
+  site by instruction shape, with a few words of slack:
+  - Bond's outfits and the held props: a small MIPS interpreter runs
+    `solo_char_load` and `getPropForHeldItem` through the hack's jump tables.
+  - Mission counts, item rules and the title's Bond: the immediates.
+  - Items the hack retired (taser, watch laser) map to the US item with the
+    same held prop.
+  - Only fields that differ from what the same probe reads on retail are
+    written, so GoldenEye's row stands where the hack kept GoldenEye's code.
+  - A field that can't be read is listed in the report's `unread` and plays
+    as GoldenEye's.
+- **Against the hand-measured rows** (`test_rompack_convert.py`): Mirror
+  Mode's layout is its row field for field. Goldfinger 64, TND 64 and Mario
+  Characters match theirs but for these:
+  - **Expansion Pak piece lengths** (Goldfinger, Mario): convert writes what
+    the loader copies. The rows run each piece to the next, over `0xFF`
+    padding.
+  - **Gunbarrel length**: Goldfinger's DMA reads 10 bytes of padding more.
+    TND's code loads 107712 bytes of GoldenEye's file where its row reads
+    all of it.
+  - **Goldfinger's folder cuff** (`bond[8]`): its code (7F079E54) wears body
+    37 when the folder's Bond is Brosnan, which `fileGetBondForFolder`
+    always returns. The row has 5, the other Bonds' body.
+  - **Goldfinger's `glasspen`**: the same pair in the other order (an
+    unordered test).
+  - **TND's Footsteps**: TND carries the patch Mario Characters has (the same
+    boot and game words). The built-in campaign predates the port's
+    Footsteps interpreter and plays only its AI hooks (`aihooks`); a TND pack
+    plays the whole patch.
+
+  Every pack binds its cartridge as the built-in campaign does: the binder
+  reports the same files, models, images, levels, setups, fog, music, head
+  pools and hats.
 
 ## Engine: how a "rom" pack plays (implemented)
 
@@ -251,22 +330,35 @@ Addresses and sizes are hex strings, counts are numbers:
   for every hack. The Options menus still go by the campaign id before the
   game starts, so they show Bean as available for a pack. The game itself
   turns it off.
-- **Known gaps:**
-  - The Editor's split texture metadata table (`0x7F0E0D50`) isn't read;
-    hacks' image rows have no detail offsets (as for TND and Mario today).
-  - `texSelect`'s compiled `NUM_TEXTURES` (`0xBB9`) applies to every hack.
-  - The Editor's language-bank default case is GoldenEye's.
+- **Read from the cartridge, for packs and built-in hacks alike**
+  (`port/src/gevr_romcampaign.c`), rather than keyed on the campaign:
+  - **Detail tiles:** the Setup Editor's 4-byte image rows move an image's
+    detail tile flags (`image.h` flag3-flag6) into a split table. Its tex.c
+    reads that table through `lui`/`ori` at 7F0CCC70. The binder fills the
+    flags from it: images 21 and 22 in Enemy Xenias, TND 64 and Mario
+    Characters, as in GoldenEye's own rows. They were zero for every hack.
+  - **Images past 3001:** `texSelect` tells an image number from a loaded
+    texture's address at retail's count (`0xBB9`). The port uses `0x1000`
+    (hack tables run to 4096; Goldfinger has 3915), and the stage photos
+    are bounded by the loaded table.
+  - **Mirror Mode's watch clock**, which runs backwards: the `subu` at ROM
+    0xBBF14.
+  - **The intro cast table:** a pack reads its own; one that doesn't read
+    keeps the compiled table.
+- **Still GoldenEye's:**
+  - **The co-op ally** is a GoldenEye feature, off in every hack.
+  - **The language bank switch's default case:** the Editor hacks replace
+    retail's endless loop with `li v0,0x1E`, but the delay slot of the
+    `jr ra` after it overwrites `v0` with `v1`, so the hack returns whatever
+    `v1` held. No stage the switch covers reaches it, so the port keeps its
+    own default: no bank, and an error in the log.
 
 ## Engine changes still to come (generic)
 
-1. **Hacks on shared code patches.** Layout fields for what the Expansion
-   Pak loaders, Footsteps and head pools need (pieces, pools, hooks),
-   measured by `convert`, so Goldfinger 64, TND 64 and Mario Characters
-   could be packs too.
-2. **Lua hooks for hack logic.** Expose the hook points bespoke MIPS routines
+1. **Lua hooks for hack logic.** Expose the hook points bespoke MIPS routines
    need (AI command handlers, character/prop/weapon tick callbacks, stage load
    hooks, and bounds-checked reads/writes into the cartridge data window).
-3. **Per-file Bean / HD pack eligibility.** Generalise Mirror Mode's
+2. **Per-file Bean / HD pack eligibility.** Generalise Mirror Mode's
    campaign-wide `gevrCampaignRetailArt()` check to per-file content hashes so
    hacks that only alter a subset of models or textures keep Bean and HD packs
    active on untouched retail assets.
@@ -283,13 +375,16 @@ Addresses and sizes are hex strings, counts are numbers:
 4. ~~Enemy Xenias as the first zero-code ROM hack.~~ Done:
    `port/tests/test_romcampaign.py` binds its cartridge through the
    converted layout, and `port/tests/test_rompack_runtime.py` plays Dam
-   from the pack in the PC game, with Xenia Onatopp as its guards. Playing
-   it on the headset is the remaining check.
-5. Port the converter into C so players can install a hack's patch directly
+   from the pack in the PC game, with Xenia Onatopp as its guards.
+5. ~~Any hack: every layout field measured, Playable hacks as packs, a
+   patched ROM or a multi-release download as input.~~ Done: every hack the
+   tests have converts from its download and its ROM to the same pack, and
+   binds as its built-in campaign does.
+6. Port the converter into C so players can install a hack's patch directly
    inside **Options -> Mods** (the patch applier is already C).
-6. Wire up Lua logic packs for hacks with bespoke MIPS routines, using **Mario
+7. Wire up Lua logic packs for hacks with bespoke MIPS routines, using **Mario
    Characters** as the end-to-end validation target.
-7. Later: add a mod browser with an n64vault adapter (Wikidot category RSS
+8. Later: add a mod browser with an n64vault adapter (Wikidot category RSS
    feeds such as `/feed/pages/category/ge-misc` and
    `/feed/pages/category/ge-levels`) and support for multiplayer-map hacks.
 
@@ -302,14 +397,36 @@ Addresses and sizes are hex strings, counts are numbers:
   and the cartridge build's failures (another dump, a changed patch, no
   layout).
 - `port/tests/test_romcampaign.py`: Enemy Xenias converted, parsed by the
-  game's parser and bound; every table is the cartridge's.
+  game's parser and bound; every table is the cartridge's. Every hack's
+  detail tile flags and Mirror's watch clock, read from its cartridge.
+- `port/tests/test_rompack_convert.py`: every hack converted from its
+  download and from its ROM. For each one it checks:
+  - both forms make the same pack;
+  - the game's applier builds the ROM from each pack's patch;
+  - the layout is the hand-measured row but for the differences above;
+  - the pack binds the cartridge as the built-in campaign does.
+
+  It also checks how convert chooses a release in a multi-release download.
 - `port/tests/test_rompack_runtime.py`: the PC game installs the converted
   pack, builds the cartridge, binds it and plays Dam; with the patch changed
-  after install it starts GoldenEye with the launcher's note.
+  after install it starts GoldenEye with the launcher's note. Then the
+  Goldfinger 64, TND 64 and Mario Characters packs, each from its download,
+  play Dam's slot.
 - `port/tests/test_romhack_audit.py`: the audit.
-- The Xenias checks take `GEVR_GE_ROM` and `GEVR_XENIAS_PATCH` (the
-  `.xdelta` or n64vault's zip). `tools/gevr_run_tests.py` finds the zip as
-  `GE_Enemy_Xenias[johnnythunder].zip` in the test assets folder.
+- Assets (`tools/gevr_run_tests.py` finds them in the test assets folder):
+  - `GEVR_GE_ROM`;
+  - the hacks' ROMs (`GEVR_GF64_ROM`, `GEVR_TND64_ROM`, `GEVR_MARIO_ROM`,
+    `GEVR_MIRROR_ROM`);
+  - their downloads:
+    - `GEVR_XENIAS_PATCH`: `GE_Enemy_Xenias[johnnythunder].zip`;
+    - `GEVR_GF64_PATCH`: `goldfinger64.zip`;
+    - `GEVR_TND64_PATCH`: `tnd64.zip`, whose Expanded 06-22 builds
+      `tnd64.z64`;
+    - `GEVR_MARIO_PATCH`: `GE with Mario Characters V3.17.zip`, whose V3.17
+      builds `mario.z64`;
+    - `GEVR_MIRRORMULTI_PATCH`: `gemirrormulti.zip`, Multiplayer Mirror Mode
+      (2013), a different hack from `mirror.z64` (Wreck's August 2017 Mirror
+      Mode).
 
 ## Cartridge map note
 

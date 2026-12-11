@@ -240,6 +240,11 @@ int main(int argc, char **argv)
                    L.name, L.tag, L.variant, facts.patch, L.title, L.code, L.crc[0], L.crc[7], L.romsize, L.imagesrom,
                    L.numimages, L.imagestride, L.imagemask, L.raw[2][0], L.raw[2][1], L.raw[3][0], L.raw[3][1],
                    L.chrs, L.numchrs, L.pieces[0].vram, L.pieces[0].rom, L.pieces[0].len, L.mpcharcount);
+            /* the list fields, element by element at their widths */
+            printf("bond8=%u/%u held=%d/%d/%d itemas=%u/%u/%u/%u gadget=%u/%u caseammo=%u headpools=%x footsteps=%u\n",
+                   L.bond[8][0], L.bond[8][1], L.heldprops[0], L.heldprops[2], L.heldprops[31], L.itemas[0][0],
+                   L.itemas[0][1], L.itemas[1][0], L.itemas[1][1], L.gadgetuse[0], L.gadgetuse[1], L.caseammo,
+                   L.headpools, L.footsteps);
         }
         free(text);
         return 0;

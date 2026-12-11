@@ -471,13 +471,26 @@ def rom_packs(temp, run, z, mods, manifest):
         f.write_text(obj if isinstance(obj, str) else json.dumps(obj))
         return run("romlayout", f)
 
-    out = parse(layout)
+    out = parse(layout).split("\n")[0]
     check(out == "OK name=Test Hack tag=rom variant=1 patch=patch.ips title=GOLDENEYE code=NGEE crc=0108 romsize=800000 "
           "imagesrom=600000 numimages=2698 stride=4 mask=7fffff raw2=40ce70/43a0 raw3=411210/60fa0 chrs=8003de10/80 "
           "piece0=80700000/7f0000/1000 mpcharcount=5",
           "a layout is GoldenEye's row with what it names: " + out)
+    lists = dict(layout, bond=[[9, 74]] * 8 + [[37, 79]], heldprops=[-1, -1, 237] + [190] * 28 + [-1],
+                 itemas=[[31, 4], [23, 4], [0, 0], [0, 0]], gadgetuse=[49, 57], caseammo=5,
+                 headpools="0x7f023668", footsteps=1)
+    out = parse(lists).split("\n")
+    check(len(out) == 2 and out[1] == "bond8=37/79 held=-1/237/-1 itemas=31/4/23/4 gadget=49/57 caseammo=5 "
+          "headpools=7f023668 footsteps=1", "the list and code fields read at their widths: %s" % out)
     for name, change, why in (
-            ("unknown field", {"headpools": "0x7f023668"}, '"headpools" isn\'t a layout field'),
+            ("unknown field", {"bodyscale": 2}, '"bodyscale" isn\'t a layout field'),
+            ("short list", {"gadgetuse": [39]}, '"gadgetuse" must list 2 numbers'),
+            ("row shape", {"itemas": [[31, 4], [23], [0, 0], [0, 0]]}, '"itemas" rows are lists of 2'),
+            ("bond past the characters", {"bond": [[9, 74]] * 8 + [[80, 74]]}, '"bond" row 8 names a character'),
+            ("held prop past the props", {"heldprops": [-1] * 31 + [340]}, '"heldprops" 31 names a prop'),
+            ("held prop below -1", {"heldprops": [-2] + [-1] * 31}, '"heldprops" 0 names a prop'),
+            ("case ammo", {"caseammo": 30}, '"caseammo" must be an ammo type'),
+            ("signed range", {"heldprops": [40000] + [-1] * 31}, "-32768 to 32767"),
             ("missing crc", {"crc": None}, '"crc" is missing'),
             ("short sha", {"targetSha256": "abc"}, '"targetSha256" must be 64 hex digits'),
             ("bank past the end", {"raw": raw[:7] + [["0x7fffff", "0x10"]]}, '"raw" bank 7 reaches past'),
@@ -490,7 +503,7 @@ def rom_packs(temp, run, z, mods, manifest):
             ("negative", {"numimages": -1}, "whole number"),
             ("not a number", {"imagesrom": "0x60zz"}, "whole number"),
             ("patch in a folder", {"patch": "../patch.ips"}, '"patch" must name a file'),
-            ("byte field", {"mpcharcount": 300}, "below 256"),
+            ("byte field", {"mpcharcount": 300}, "0 to 255"),
             ("format", {"format": 2}, '"format" 2'),
             ("code", {"code": "NGE"}, '"code" must be')):
         bad = {k: v for k, v in {**layout, **change}.items() if v is not None}

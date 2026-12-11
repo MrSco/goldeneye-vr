@@ -142,6 +142,12 @@ ASSETS = {
     # Enemy Xenias as n64vault serves it (https://n64vault.com/ge-misc:enemy-xenias): a patch, not a
     # ROM; the "rom" pack checks build its cartridge (test_patch, test_romcampaign, test_romhack_audit)
     "GEVR_XENIAS_PATCH": "GE_Enemy_Xenias[johnnythunder].zip",
+    # the hacks' own downloads, as their players get them: convert takes the newest release in
+    # each (test_rompack_convert); Multiplayer Mirror Mode is a different hack from mirror.z64
+    "GEVR_GF64_PATCH": "goldfinger64.zip",
+    "GEVR_TND64_PATCH": "tnd64.zip",
+    "GEVR_MARIO_PATCH": "GE with Mario Characters V3.17.zip",
+    "GEVR_MIRRORMULTI_PATCH": "gemirrormulti.zip",
 }
 
 
