@@ -9,6 +9,7 @@ port/server/server_lobby.c): "Allow spectators" goes with its heartbeat once the
 the game as it is now (match|stage|weapons|scenario: the list's mode and map, docs/in-game-launcher.md
 step 9) too.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# pc_http.cpp's transport: WinHTTP and BCrypt on Windows, libcurl on Linux (as CMakeLists.txt links it)
+HTTP_LIBS = ['-lwinhttp', '-lbcrypt'] if os.name == 'nt' else ['-lcurl', '-lpthread']
 
 
 def bridge_heartbeats():
@@ -99,7 +102,7 @@ def main():
         built = subprocess.run([gxx, '-std=c++20', '-O1', '-I', str(ROOT / 'port/pc'), '-I', str(ROOT / 'port/include'),
                                 str(ROOT / 'port/tests/pc_lobby_native.cpp'), str(ROOT / 'port/pc/pc_http.cpp'),
                                 '-x', 'c', str(ROOT / 'port/src/gevr_sha256.c'), '-x', 'none',
-                                '-lwinhttp', '-lbcrypt', '-o', str(exe)], capture_output=True, text=True)
+                                *HTTP_LIBS, '-o', str(exe)], capture_output=True, text=True)
         if built.returncode != 0:
             print('FAIL: pc_lobby_native.cpp did not build: ' + built.stderr[-1500:])
             return 1

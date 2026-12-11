@@ -21,7 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 
 # five STARTs past the intros, then the file, single player, Dam, Agent, the

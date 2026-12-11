@@ -31,7 +31,8 @@ const [buildDir, rom, fake] = args.filter((a, i) => !a.startsWith('--') && args[
 const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
 if (!buildDir || !rom || !fake) { console.error('usage: sync_test.mjs <build-web dir> <ROM.z64> <fake Google URL> [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME = process.env.GEVR_CHROME || (process.platform === 'win32'
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');   // Linux: the one on PATH
 const ROM_SIZE = 12582912;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

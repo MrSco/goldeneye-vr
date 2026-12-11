@@ -105,7 +105,7 @@ def default_rom():
     return None
 
 
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 HOST_ONLY = ('padjoin',)   # scenarios played on the host alone
 # the run folders' copy: GEVR_PLAYTEST_EXE names it otherwise, so a script that
 # kills every GoldenEyeVR process (another test's cleanup) leaves this run alone

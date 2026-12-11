@@ -51,7 +51,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 W, H = 960, 540
 HZ = 144
 FRAMES = 96

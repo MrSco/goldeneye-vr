@@ -105,6 +105,7 @@ static void test_upstairs(void)
     CHECK(!gevrNavWalkable(&g, at(&g, 2.5f, 2.0f)));                  /* the bed */
     CHECK(gevrNavWalkable(&g, at(&g, 0.5f, 0.5f)) && g.room[at(&g, 0.5f, 0.5f)] == 2);
     CHECK(at(&g, 6.5f, 2.0f) < 0 || !gevrNavWalkable(&g, at(&g, 6.5f, 2.0f)));   /* no kitchen up here */
+    gevrNavFree(&g);   /* gevrNavBuild starts by clearing the grid: a built one is freed first */
     CHECK(gevrNavBuild(&g, &h, 9.0f, 0.25f) == -1);                   /* no floor there */
     gevrNavFree(&g);
     gevrHouseFree(&h);
