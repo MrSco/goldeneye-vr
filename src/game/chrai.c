@@ -948,6 +948,30 @@ static void gevrScriptSpawnLog(s32 body, s32 pad, s32 ailistid, s32 made)
     sysLogPrintf(made ? LOG_NOTE : LOG_WARNING, "script spawn: body %d at pad 0x%x, ai list 0x%04x %s (%d character slots free)",
                  body, pad, ailistid, made ? "made" : "refused", chrGetNumFree());
 }
+
+/*
+ * AI_ChrEquipObject's work: chr takes obj, in a hand (a gun not concealed) or out
+ * of sight. Co-op runs it twice: the host's list, and each teammate's copy of the
+ * guard when the host says so (net_coop.c gevrCoopChrEquippedObject), so the
+ * same guard holds the same setup object on every screen.
+ */
+void chraiEquipObject(ObjectRecord *obj, ChrRecord *chr)
+{
+    if (obj->prop->parent)
+    {
+        objDetach(obj->prop);
+    }
+    else
+    {
+        chrpropDeregisterRooms(obj->prop);
+        chrpropDelist(obj->prop);
+        chrpropDisable(obj->prop);
+    }
+    if (obj->type != PROPDEF_COLLECTABLE || !chrEquipWeapon((WeaponObjRecord *)obj, chr))
+    {
+        chrpropReparent(obj->prop, chr->prop);
+    }
+}
 #endif
 
 /**
@@ -1673,7 +1697,8 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     AiTRYFindCoverRecord *ai = AiListp + Offset;
 #ifdef GEVR
                     /* the Footsteps patch's pokes (gevr_footsteps.c; its code at 7F0360A0) */
-                    if (gevrRomFootsteps())
+                    /* and Tomorrow Never Dies 64's that the binder kept (gevrRomAiPrepareSetup, #400) */
+                    if (gevrRomFootsteps() || (gevrRomAiHooks() && (ai->GOTOLABEL == 0xfc || ai->GOTOLABEL == 0xfe)))
                     {
                         s32 gevrLabel = gevrFootstepsCommandIn((const u8 *)AiListp, (const u8 *)ai);
 
@@ -2569,6 +2594,10 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     {
                         TICKOP op = propPickupByPlayer(obj->prop, FALSE);
                         propExecuteTickOperation(obj->prop, op);
+#ifdef GEVR
+                        /* co-op: gone from every screen (Facility's decoder, from Dr. Doak) */
+                        netSendHostObjectPickup(obj, op);
+#endif
                     }
                     Offset += sizeof(AiBondCollectObjectRecord);
                     break;
@@ -2580,6 +2609,11 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     ChrRecord              *chr = chrFindById(ChrEntityp, ai->CHR_NUM);
                     if (obj && obj->prop && chr)
                     {
+#ifdef GEVR
+                        chraiEquipObject(obj, chr);
+                        /* co-op: the same guard holds it on every screen */
+                        gevrCoopChrEquippedObject(obj, chr);
+#else
                         if (obj->prop->parent)
                         {
                             objDetach(obj->prop);
@@ -2594,6 +2628,7 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                         {
                             chrpropReparent(obj->prop, chr->prop);
                         }
+#endif
                     }
                     Offset += sizeof(AiChrEquipObjectRecord);
                     break;

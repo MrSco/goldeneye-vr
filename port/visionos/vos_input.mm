@@ -89,6 +89,35 @@ static bool vosSyncSense(double t)
     return true;
 }
 
+/* port/pc/pc_testinput.c: a test script's pad (SDL's button numbers and axes) */
+extern "C" int pcTestInputPadState(int pad, unsigned *buttons, float *axes);
+
+/* a test script's pad, played as a real one is below */
+static bool vosScriptPad()
+{
+    unsigned b = 0;
+    float ax[6] = {};   /* leftx, lefty, rightx, righty, the triggers */
+    if (!pcTestInputPadState(0, &b, ax)) return false;
+    auto held = [b](int i) { return (b >> i) & 1u ? true : false; };
+    VosHand &l = s_hands[0], &r = s_hands[1];
+    l.stickX = ax[0];
+    l.stickY = -ax[1];   /* SDL's y is down */
+    l.trigger = ax[4];
+    l.squeeze = held(9) ? 1.0f : 0.0f;   /* leftshoulder */
+    l.a = held(2);                       /* x */
+    l.b = held(3);                       /* y */
+    l.menu = held(6);                    /* start */
+    l.stickClick = held(7);
+    r.stickX = ax[2];
+    r.stickY = -ax[3];
+    r.trigger = ax[5];
+    r.squeeze = held(10) ? 1.0f : 0.0f;  /* rightshoulder */
+    r.a = held(0);
+    r.b = held(1);
+    r.stickClick = held(8);
+    return true;
+}
+
 extern "C" void vosInputSync(double t, const simd_float4x4 *head)
 {
     s_senseActive = vosSyncSense(t);
@@ -107,6 +136,11 @@ extern "C" void vosInputSync(double t, const simd_float4x4 *head)
         v.grip = vosHandAtHead(*head, h);
         v.poseValid = pad != nil;
         v.active = pad != nil;
+    }
+    if (vosScriptPad()) {
+        /* a scripted run plays its own pad only, as on the other platforms */
+        for (int h = 0; h < 2; h++) s_hands[h].poseValid = s_hands[h].active = true;
+        return;
     }
     if (!pad) {
         s_saidPad = false;

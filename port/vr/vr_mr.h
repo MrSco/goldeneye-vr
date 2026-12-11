@@ -42,8 +42,10 @@ typedef enum GevrMrBackend {
 } GevrMrBackend;
 
 /* Stencil bit allocation in the multiview GL_DEPTH24_STENCIL8 attachment:
- *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal) */
+ *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal)
+ *   bit 1 (0x02): a house breach's hole, its slice drawn only there (gevr_portal_*) */
 #define GEVR_STENCIL_DECAL_BIT  0x01u
+#define GEVR_STENCIL_PORTAL_BIT 0x02u
 
 /* Clamped ranges for persisted MR settings */
 #define VR_MR_DIORAMA_SCALE_MIN   10.0f
@@ -52,6 +54,9 @@ typedef enum GevrMrBackend {
 #define VR_MR_DIORAMA_RADIUS_MAX  2.50f
 #define VR_MR_DIORAMA_ROOF_MIN    1.80f
 #define VR_MR_DIORAMA_ROOF_MAX   12.00f
+/* the spectator's board, from the table's middle (m, each axis): where a grip may put it (3 m
+ * from a head anywhere in a room) and what a saved one loads as, the one limit for both */
+#define VR_MR_SPECTATOR_BOARD_MAX 8.00f
 
 /* Persisted settings (defined in vr_mr.cpp, stubbed in flat_headset.c) */
 extern int   VrMixedReality;        /* GevrMrMode: 0 Off, 2 Diorama (1, the Window, plays as Off) */
@@ -60,6 +65,8 @@ extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metre
 extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
+extern int   VrMrSpectatorBoardPlaced; /* 1 = the spectator's board stands where it was put (by a grip) */
+extern float VrMrSpectatorBoard[3];    /* its top middle from the table's middle, in the table's turn, metres */
 extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
 
 /* Capability & backend state */
@@ -76,7 +83,10 @@ int  vr_mr_mode(void);
 int  vr_mr_active(void);
 int  vr_mr_wants_passthrough(void);
 int  vr_mr_needs_transparent_eye(void);
+int  vr_mr_house_round(void);   /* a Your House round on the headset: passthrough, the boundary off */
 int  vr_mr_skip_sky(void);
+/* a house round cuts guards behind the scanned walls and furniture (gevr_house_occlude.h) */
+int  vr_mr_house_holes(void);
 int  vr_mr_diorama_active(void);
 int  vr_mr_suppress_head_walk(void);
 int  vr_mr_wants_third_person(void);
@@ -119,13 +129,30 @@ void vr_mr_flat_view(float pitchRad, float distM);
  * then one a player; the pointed and followed ones with a stats line */
 enum { VR_MR_TAG_PLAIN = 0, VR_MR_TAG_POINTED = 1, VR_MR_TAG_FOLLOWED = 2, VR_MR_TAG_OFF_FLOOR = 3, VR_MR_TAG_HELD = 4 };
 void vr_mr_spectator_tags_clear(void);
-void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+/* health, armour: 0..1 (1 full), each a bar along the foot; health < 0 none */
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                             float health, float armour);
 int  vr_mr_spectator_tag_count(void);
 /* the standings' board beside the table, each frame: hidden, or a title and its rows */
 void vr_mr_spectator_board_hide(void);
 void vr_mr_spectator_board_title(const char *title, const char *clock);
-void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+/* after the title: the arena's floor ("Floor 1 of 2"; "" one floor), a line under the rows
+ * with the stick click that steps it */
+void vr_mr_spectator_board_floor(const char *floor);
+void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                               float health, float armour);
 int  vr_mr_spectator_board_rows(void);
+/* the controls of the view, lines under the rows (one HUD for the table) */
+void vr_mr_spectator_board_tips(const char *text);
+int  vr_mr_spectator_board_tip_count(void);
+const char *vr_mr_spectator_board_tip(int i);
+/* a hand's pointer on the board (1, the point and how far along); a grip on it holds it on
+ * the pointer and it stays where let go (hand -1 or grip 0 lets go); the hand holding it */
+int  vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
+int  vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
+int  vr_mr_spectator_board_held(void);
+/* the roofs' view: 0 off, 1 Dollhouse, 2 View (the watch's own while watching) */
+int  vr_mr_diorama_roof_cut(void);
 /* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
 void vr_mr_spectator_held(int slot, int hand);
@@ -154,10 +181,6 @@ void  vr_mr_scene_add_wall(float x0, float z0, float x1, float z1,
 int   vr_mr_scene_platform_count(void);
 int   vr_mr_scene_wall_count(void);
 unsigned int vr_mr_scene_version(void);
-int   vr_mr_scene_export_mesh(float unitsPerPlayM,
-                              float *outVerts, int maxVerts,
-                              int *outIndices, int maxTris,
-                              int *outVertCount, int *outTriCount);
 /* The scanned room mesh (Quest 3 global mesh), play-space metres, 3 indices a triangle;
  * replaces the boxes for support, walls and the ragdolls' room. NULL clears it. */
 void  vr_mr_scene_set_mesh(const float *verts, int numVerts, const uint32_t *indices, int numIndices);
@@ -173,7 +196,9 @@ int   vr_mr_diorama_base(float pos[3], int *onTable);
 float vr_mr_base_ring_nearness(void);
 
 /* ============================================================================
- * Plucked Room-Space Characters (Bond + Enemies running & fighting in room)
+ * Plucked Room-Space Characters: Bond and guards held, thrown and stood in the real room.
+ * Landed on its floor, each plays on as himself with the game's own AI
+ * (gevr_house_figures.c, docs/house-mixed-reality.md step 7).
  * ============================================================================ */
 #define VR_MR_ROOM_MAX_ACTORS    8
 #define VR_MR_HELD_FIGURE_M      0.30f   /* a figure in the hand: solo's plucked ones, a spectator's */
@@ -181,14 +206,6 @@ float vr_mr_base_ring_nearness(void);
 #define VR_MR_ROOM_ACTOR_FALLING 1
 #define VR_MR_ROOM_ACTOR_GROUND  2
 #define VR_MR_ROOM_ACTOR_DEAD    3
-
-#define VR_MR_GUARD_ACT_IDLE        0
-#define VR_MR_GUARD_ACT_RUN         1
-#define VR_MR_GUARD_ACT_FIRE_STAND  2
-#define VR_MR_GUARD_ACT_FIRE_CROUCH 3
-#define VR_MR_GUARD_ACT_ROLL_LEFT   4
-#define VR_MR_GUARD_ACT_ROLL_RIGHT  5
-#define VR_MR_GUARD_ACT_RELOAD      6
 
 typedef struct GevrMrRoomActor {
     int   active;
@@ -200,51 +217,39 @@ typedef struct GevrMrRoomActor {
     float vel[3];       /* velocity, m/s */
     float yaw;          /* facing radians: fwd = (-sin(yaw), 0, +cos(yaw)) */
     float heightM;      /* real height in metres (default 0.30 m) */
-    float hp;           /* 0..100 */
-    float moveSpeed;    /* 0..1 normalized walk/run speed */
-    float moveFwd;      /* -1..+1 forward velocity relative to facing */
-    float moveSide;     /* -1..+1 rightward strafe velocity relative to facing */
-    float shotDir[3];   /* unit direction of last incoming bullet in play space */
-    float woundPos[3];  /* 3D wound position in play space of last incoming bullet */
-    float hitBondDir[3];/* unit direction of guard bullet that hit Bond */
-    float hitFlash;     /* unused (kept for struct compat) */
-    float fireCooldown; /* seconds until next shot */
-    float fireAnim;     /* >0 while holding extended-arm aiming/shooting animation */
+    float hp;           /* 0..100: 0 once his chr has died */
     float deadTimer;    /* seconds since dying */
-    float aiTimer;      /* AI strafe/retarget timer */
-    float strafeDir;    /* -1 or +1 */
-    int   guardAction;  /* VR_MR_GUARD_ACT_* */
-    int   lastHitPart;  /* GoldenEye HIT_* body part of last hit (e.g. HIT_HEAD=8, HIT_CHEST=15) */
-    int   hatShotOff;   /* 1 once this guard's hat has been shot off */
-    int   firing;       /* 1 on frame actor fires */
-    int   justDamaged;  /* 1 on frame actor took a hit */
-    int   justDied;     /* 1 on frame actor died */
-    int   justLostHat;  /* 1 on frame guard's hat was shot off */
-    int   justReloaded; /* 1 on frame guard started reloading */
-    int   justHitBond;  /* 1 on frame guard bullet actually struck Bond */
+    int   real;         /* 1: his level chr in the room's house plays him (gevr_house_figures.c);
+                           his pose comes from there */
+    int   onPalm;       /* 1: standing on a hand's palm (vr_mr_room_get_actor fills it); he lands
+                           in the house only once he reaches the floor */
 } GevrMrRoomActor;
 
 void vr_mr_room_clear(void);
 unsigned int vr_mr_room_clear_count(void);
+
+/* The Diorama's figures on the game's own AI (docs/house-mixed-reality.md, step 7).
+ * vr_mr_diorama_chosen: the saved choice (solo, the Diorama), readable while a stage loads
+ * (vr_mr_diorama_active is 0 then). A landed figure's pose from its level chr each frame
+ * (play-space feet, yaw as GevrMrRoomActor's, dead or not); a slot let go (back on the
+ * table); entityId's chr runs its own AI (in the room, on the floor or dead there); a test
+ * hook dropping entityId at play, falling or (the PC rig: no hands, no room physics) stood
+ * there. */
+int  vr_mr_diorama_chosen(void);
+void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead);
+void vr_mr_room_release(int slot);
+int  vr_mr_room_actor_live(int entityId);
+int  vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling);
 void vr_mr_reset_scene(void);
 void vr_mr_pluck_begin_frame(void);
 void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                const float worldPos[3], const float viewPos[3],
                                float visScale);
-void vr_mr_pluck_set_aim(float aimX, float aimY);
-void vr_mr_pluck_input(int leftGrip, int rightGrip,
-                       float moveX, float moveY, float turnX, int fireBtn,
-                       float dt);
-void vr_mr_room_bond_fire_shot(float damage);
-void vr_mr_room_kill_bond(void);
-void vr_mr_room_set_guard_weapon(int slot, int isAuto, float shotIntervalSec,
-                                 int burstMin, int burstMax, float burstPauseSec,
-                                 int magSize);
+void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt);
 int  vr_mr_room_actor_count(void);
 int  vr_mr_room_bond_active(void);
 int  vr_mr_room_is_plucked(int entityId);
 int  vr_mr_room_get_actor(int slot, GevrMrRoomActor *out);
-void vr_mr_room_set_muzzle(int slot, const float muzzlePlay[3]);
 int  vr_mr_room_actor_view_mtx(int slot, float outMtx[16]);
 int  vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]);
 int  vr_mr_view_to_play(const float viewPos[3], float outPlay[3]);

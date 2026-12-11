@@ -670,6 +670,11 @@ void videoFreeCachedTextureRange(const void *start, const void *end)
     gfx_texture_cache_delete_range((const uint8_t *)start, (const uint8_t *)end);
 }
 
+void videoFrameMemoryReused(s32 index, const void *start, const void *end)
+{
+    gfx_texture_cache_frame_memory(index, (const uint8_t *)start, (const uint8_t *)end);
+}
+
 void videoShutdown(void)
 {
     free(vidModes);

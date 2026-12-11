@@ -357,6 +357,12 @@ void set_players_team_or_scenario_item_flag(int player, s32 flag);
 void frontCharSelectBegin(s32 slot, s32 chr, s32 count);
 s32 frontCharSelectTick(s32 slot, s32 count);
 s32 frontCharSelectShown(s32 slot);
+void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps);
+/* whose photo the slot's screen shows on the character they have (6b): a local seat 0..3, -1 none */
+void frontCharSelectSetPhotoSeat(s32 slot, s32 seat);
+void frontCharSelectSetFaces(s32 slot, s32 n, const s32 *faces, s32 worn);
+s32 frontCharSelectFaceAt(s32 slot, s32 tile);
+s32 frontCharSelectChoosing(s32 slot);
 Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Select Stage photo grid for one match slot (online, mpmenu.c): a tile
  * per stage the caller offers, filled each frame. level: the LEVELID, -1 the
@@ -376,6 +382,7 @@ s32 frontStageSelectStep(const FrontStageTile *tiles, s32 count, s32 cols, s32 c
 void frontStageSelectBegin(s32 slot, const FrontStageTile *tiles, s32 count, s32 cursor);
 s32 frontStageSelectTick(s32 slot, const FrontStageTile *tiles, s32 count);
 s32 frontStageSelectShown(s32 slot);
+void frontStageSelectOnFolder(void);   /* the next draw: the front end folder's, menu 12's place */
 Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 count, const char *title,
                           const char *verb, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Handicap and Teams screens for one match slot (online, mpmenu.c): the
@@ -390,11 +397,23 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_BACK  1001   /* its B word */
 #define FRONT_HIT_LEFT  1002   /* Handicap's < */
 #define FRONT_HIT_RIGHT 1003   /* and > */
-#define FRONT_HIT_UP    1004   /* the Select Stage grid's scroll arrows */
+#define FRONT_HIT_UP    1004   /* a list's scroll arrows (the folder's pages, the Select Stage grid) */
 #define FRONT_HIT_DOWN  1005
+#define FRONT_HIT_VIEW  1006   /* the FACE page's figure (a press there turns it) */
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
+#define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
+/* the mouse wheel over slot's screen this frame, as rows: -1 up, 1 down, 0 none */
+s32 frontPanelWheel(s32 slot);
+/* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:
+ * the START tab) kept on a row in view, returned */
+s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count);
+/* the same for slot's in-match list (front.c frontMpOptionsDraw: the folder, the Scenario list) */
+s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count);
+/* a screen drawn outside front.c (mpmenu.c's pause page): slot's notes begin, then each one */
+void frontPanelNoteBegin(s32 slot);
+void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b);
 typedef struct {
     const char *name;
     const char *label;   /* the health's short name ("-1 (Veteran)") */
@@ -440,6 +459,60 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
                         const char *start, s32 startdim, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
 Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const u8 *eligible, s32 count, s32 cursor,
                              s32 current, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
+/* the rows on the title's folder, written as its own pages are (the Online folder);
+ * title NULL: the folder's first page */
+Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
+                            const char *start, s32 startdim, const char *info);
+/* Multiplayer's first page: up to three big numbered rows, the mode select's, beside
+ * Bond's photo (GE32's Coop Campaign, Online and Local Multiplayer) */
+Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info);
+/* the next page's info line on the left, ending at right, in up to two lines (the FACE
+ * page's figure stands where it goes) */
+void frontFolderInfoBefore(s32 right);
+void frontFolderUnnumbered(void);
+/* the next page's rows end at right (their pointer's hits too): a box beside them */
+void frontFolderRowsBefore(s32 right);
+/* a hint line's keys named for the input in use: {A} {B} {START} {LR} {STICK}
+ * (port/src/input.c; docs/in-game-launcher.md step 9). gevrHint: the menus' (player 1's
+ * last device); gevrHintKeys: a match's player slot's */
+const char *gevrHint(const char *fmt);
+const char *gevrHintKeys(s32 slot, const char *fmt);
+/* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
+ * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
+ * FRONT_HIT_DOWN on "More" */
+Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
+                         const char *label);
+void frontFolderPortraitsLoad(void);
+Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b);
+void frontLookPreviewFree(void);
+void frontLookPreviewInput(void);
+void frontLookPreviewPhotos(s32 seat);   /* the preview wears seat's photos (-1: none) */
+/* the line-up's: the preview held still, turned degrees from facing the player, its head framed (on 0) */
+void frontLookPreviewHold(s32 on, f32 degrees);
+/* the FACE page's photos (6b): a kept picture drawn (gevr_photo.h's stand-ins), the line-up page */
+Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade);
+/* the line-up's tick: marking, 1 when a point is placed (u, v: 0..1 of the box); else the
+ * stick, a drag and L, R move and size the picture (0) */
+s32 frontPhotoLineupInput(s32 marking, f32 *u, f32 *v);
+/* its box: the cut's view and the points' crosses; next: the point being marked, -1 none */
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side, s32 next);
+void frontPhotoLineupMarkStart(void);
+/* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
+enum {
+    GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */
+    GEVR_MPFOLDER_STAY = 0,
+    GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
+    GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
+    GEVR_MPFOLDER_COUCH = 3,  /* Coop Campaign on this screen: the join page, co-op */
+    GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
+    GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
+};
+void gevrMpFolderOpen(void);
+void gevrMpFolderOpenCoop(void);
+/* hosting online co-op: its page (the code, the players, voice, stop), before the missions */
+void gevrMpFolderOpenHosting(void);
+/* once, after a co-op game hosted from the folder: the party's first file select goes to it */
+s32 gevrMpFolderTakeHosting(void);
 #endif
 
 #endif

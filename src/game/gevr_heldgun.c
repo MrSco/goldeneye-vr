@@ -238,11 +238,14 @@ static HeldGunFile *gevrHeldGunLoad(s32 item)
     return f;
 }
 
-/* A stage's guns, as the stage load meets them (bondview_r.c gevrPreloadStageGuns) */
-ModelFileHeader *gevrHeldGunPreload(s32 item)
+/* A stage's guns, as the stage load meets them (bondview_r.c gevrPreloadStageGuns), with the
+ * buffer their model and textures are in (the texture-pack warm-up reads nothing outside it) */
+ModelFileHeader *gevrHeldGunPreload(s32 item, u8 **buf, s32 *len)
 {
     HeldGunFile *f = gevrHeldGunLoad(item);
 
+    *buf = f != NULL ? f->buf : NULL;
+    *len = f != NULL ? HG_BUFSIZE : 0;
     return f != NULL ? &f->header : NULL;
 }
 

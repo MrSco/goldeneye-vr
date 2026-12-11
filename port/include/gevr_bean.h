@@ -137,6 +137,10 @@ void gevrBeanReset(void);
 
 /* Stand-in tile address -> decoded RGBA8. 1 when addr is one of ours. */
 int gevrBeanTexture(const void *addr, const uint8_t **rgba, int *w, int *h);
+/* Bean's Oddjob's hat for Oddjob Hats (gevr_oddjobhat.c): its corners (xyz in
+ * the mesh's space, Y up; s and t as the lists draw them; RGBA lit) and its
+ * picture decoded, copies the caller frees. 0 without Bean's Oddjob. */
+int gevrBeanOddjobHat(float **xyz, float **st, unsigned char **rgba, int *ntri, unsigned char **picture, int *w, int *h);
 
 /* Native texture address -> the release's picture painted over it (the
  * briefing folder, gevr_bean_folder.c). Bound while Bean is off too; the

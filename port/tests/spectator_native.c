@@ -54,8 +54,20 @@ int VrMrSpectatorCleanHud;
 bool netIsActive(void) { return true; }
 static int s_permanent = 1;
 bool netLocalIsPermanentSpectator(void) { return s_permanent; }
+int gevrLocalWatches(void) { return s_permanent; }
+int netSpectatorHides(int slot) { (void)slot; return 0; }
+const char *gevrSlotOutText(void) { return NULL; }
 int gevrSpectating(void) { return 1; }
-s32 bossGetStageNum(void) { return 27; }
+static s32 s_stageNum = 27;
+s32 bossGetStageNum(void) { return s_stageNum; }
+/* a house round's floors (gevr_house_level.c), world cm */
+static int s_houseFloors;
+static float s_houseFloorY[4];
+int gevrHouseRoundFloorsWorld(float *y, int max) {
+    int n = 0;
+    for (; n < s_houseFloors && n < max; n++) y[n] = s_houseFloorY[n];
+    return n;
+}
 int gevrSpecLocalReady(void) { return 1; }
 int gevrNativePauseOpen(void) { return 0; }
 int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive) {
@@ -63,6 +75,14 @@ int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive) {
     memcpy(eye, s_pos[slot], sizeof(float) * 3);
     *feetY = s_feet[slot];
     *alive = s_alive[slot];
+    return 1;
+}
+/* health and armour: Alpha full, Bravo hurt with half armour, Charlie past full (clamped) */
+static float s_health[4] = { 1.0f, 0.4f, 1.5f, 0.0f }, s_armour[4] = { 0.0f, 0.5f, -0.2f, 0.0f };
+int gevrSpecPlayerVitals(int slot, float *health, float *armour) {
+    if (slot < 0 || slot > 2) return 0;
+    *health = s_health[slot];
+    *armour = s_armour[slot];
     return 1;
 }
 void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k = 3 - slot; *l = slot; }
@@ -76,29 +96,40 @@ float *vr_mr_diorama_scale_ref(void) { return &VrMrDioramaScale; }
 float *vr_mr_diorama_radius_ref(void) { return &VrMrDioramaRadius; }
 static int s_mrEyes, s_vrReady, s_ptrHand = 1;
 /* the names over the figures this frame (vr_mr_spectator_tag_add) */
-static struct { char name[32], stats[32]; int style; } s_tags[8];
+static struct { char name[32], stats[32]; int style; float health, armour; } s_tags[8];
 static int s_tagCount;
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
 int gevrVrReady(void) { return s_vrReady; }
 int gevrVrPointerHand(void) { return s_ptrHand; }
 void vr_mr_spectator_tags_clear(void) { s_tagCount = 0; }
-void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team) {
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                             float health, float armour) {
     (void)team;
     if (!at || !name || s_tagCount >= 8) return;
     snprintf(s_tags[s_tagCount].name, sizeof(s_tags[0].name), "%s", name);
     snprintf(s_tags[s_tagCount].stats, sizeof(s_tags[0].stats), "%s", stats ? stats : "");
     s_tags[s_tagCount].style = style;
+    s_tags[s_tagCount].health = health;
+    s_tags[s_tagCount].armour = armour;
     s_tagCount++;
 }
 /* the standings' board beside the table (vr_mr_spectator_board_*) */
 static int s_boardRows = -1, s_boardStyle[8];
-static char s_boardName[8][32], s_boardTitle[32];
+static float s_boardHealth[8], s_boardArmour[8];
+static char s_boardName[8][32], s_boardTitle[32], s_boardFloor[32];
 void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
-void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardRows = 0; }
-void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team) {
+int vr_mr_spectator_board_rows(void) { return s_boardRows; }
+void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardFloor[0] = 0; s_boardRows = 0; }
+void vr_mr_spectator_board_floor(const char *f) { if (s_boardRows >= 0) snprintf(s_boardFloor, sizeof(s_boardFloor), "%s", f); }
+/* the view's controls under the standings (vr_mr_spectator_board_tips), as given */
+static char s_boardTips[512];
+void vr_mr_spectator_board_tips(const char *t) { snprintf(s_boardTips, sizeof(s_boardTips), "%s", s_boardRows >= 0 && t ? t : ""); }
+void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team, float health, float armour) {
     (void)k; (void)l; (void)p; (void)team;
     if (s_boardRows < 0 || s_boardRows >= 8) return;
     snprintf(s_boardName[s_boardRows], sizeof(s_boardName[0]), "%s", name);
+    s_boardHealth[s_boardRows] = health;
+    s_boardArmour[s_boardRows] = armour;
     s_boardStyle[s_boardRows++] = style;
 }
 /* the plucked player's copy in the hand (vr_mr_spectator_held) */
@@ -166,7 +197,38 @@ int vr_mr_world_to_play(const float w[3], float out[3]) { out[0] = w[0] / 100.0f
 int vr_mr_head_play(float out[3]) { memcpy(out, s_head, sizeof(s_head)); return 1; }
 int vr_mr_diorama_active(void) { return s_mrStereo == 1 || s_mrFlat == 1; }
 int trigger_haptic_vibration_c(int h, float a, float d) { (void)h; (void)a; (void)d; return 0; }
-void gevrNotifyModeChange(const char *t) { (void)t; }
+static char s_notified[64];   /* a headset's last toast */
+void gevrNotifyModeChange(const char *t) { snprintf(s_notified, sizeof(s_notified), "%s", t); }
+int gevrLocalIsPermanentSpectator(void) { return s_permanent; }
+int netSlotReady(int slot) { (void)slot; return 0; }
+int netGetLocalSlot(void) { return 3; }
+int netHordeActive(void) { return 0; }
+int netHordeHeldOut(int slot) { (void)slot; return 0; }
+/* the sticks' hands (vr_input.cpp) and the watch's roofs (vr_mr.cpp) */
+int VrSwapJoysticks, VrLeftHandedMode;
+static int s_roofCut = 1;
+int vr_mr_diorama_roof_cut(void) { return s_roofCut; }
+/* the board beside the table (vr_mr.cpp, whose geometry mixed_reality_native checks): here
+ * every pointer meets it s_boardAlong metres on while s_boardHit, and a grip on it holds it */
+static int s_boardHit, s_boardHand = -1, s_boardMoves, s_saves;
+static float s_boardAlong = 0.5f;
+int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t) {
+    if (!s_boardHit || !from || !dir) return 0;
+    for (int i = 0; i < 3; i++) at[i] = from[i] + dir[i] * s_boardAlong;
+    *t = s_boardAlong;
+    return 1;
+}
+int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip) {
+    if (!grip || !from || !dir) { if (hand == s_boardHand) s_boardHand = -1; return 0; }
+    if (s_boardHand < 0) { if (!s_boardHit) return 0; s_boardHand = hand; return 1; }
+    if (s_boardHand != hand) return 0;
+    s_boardMoves++;
+    return 1;
+}
+void vrSettingsSave(void) { s_saves++; }
+/* the HUD's messages from play cleared (bondview2.c): once as each watch begins */
+static int s_hudCleared;
+void gevrHudMessagesClear(void) { s_hudCleared++; }
 
 #define SPEC(ck) (1u << ((ck) - CK_SPEC_SELECT))
 
@@ -186,6 +248,12 @@ int main(void) {
     CHECK(s_mrFlat == 1 && s_mrStereo == 0, "a flat screen's Diorama, not a headset's");
     CHECK(gevrSpecWantsPointer(), "the mouse stays a pointer for picking players");
     CHECK(s_session == 1 && s_sessionStarts == 1, "a watch has its own table size from its first frame");
+    /* owner, 2026-12-10: "ghost left over ammo collected message" over the Diorama: the
+     * messages from play go as the watch begins, and only then (what the watch posts stays) */
+    CHECK(s_hudCleared == 1, "the HUD's messages from play are cleared as the watch begins");
+    frame();
+    frame();
+    CHECK(s_hudCleared == 1, "and not again while it goes on");
 
     /* 2. GoldenEye's handedness: look down -Y from above, up the screen = +Z */
     {
@@ -231,6 +299,12 @@ int main(void) {
         gevrSpecHudGet(&h);
         for (int i = 0; i < h.rows; i++) if (h.row[i].hovered) hovered = h.row[i].slot;
         CHECK(hovered == 2, "the pointer on Charlie's name label hovers Charlie");
+        {
+            float hp[4] = { -9, -9, -9, -9 }, ar[4] = { -9, -9, -9, -9 };
+            for (int i = 0; i < h.rows; i++) { hp[h.row[i].slot] = h.row[i].health; ar[h.row[i].slot] = h.row[i].armour; }
+            CHECK(fabsf(hp[0] - 1.0f) < 1e-4f && fabsf(hp[1] - 0.4f) < 1e-4f && fabsf(ar[1] - 0.5f) < 1e-4f
+                  && hp[2] == 1.0f && ar[2] == 0.0f, "the overlay's rows have each player's health and armour, 0..1");
+        }
         gevrSpecSetLabelRects(0, NULL, NULL);
         frame();
         gevrSpecHudGet(&h);
@@ -380,6 +454,22 @@ int main(void) {
         for (int i = 0; i < 240; i++) frame();
     }
 
+    /* 7d. a house round's floors are the scan's, before anyone stands on them (owner,
+     * 2026-12-09: the PC spectator's Diorama of the owner's two-floor house said one floor) */
+    {
+        char t[32];
+        float keepPos[4][3], keepFeet[4];
+        memcpy(keepPos, s_pos, sizeof(s_pos)); memcpy(keepFeet, s_feet, sizeof(s_feet));
+        s_stageNum = 28;   /* another stage: its floors afresh */
+        s_houseFloors = 2; s_houseFloorY[0] = 0.0f; s_houseFloorY[1] = 280.0f;
+        for (int i = 0; i < 3; i++) { s_feet[i] = 0; s_pos[i][1] = 60; }
+        for (int i = 0; i < 240; i++) frame();
+        CHECK(gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 1 OF 2"), "a house round: both its floors, though all stand on the lower");
+        s_houseFloors = 0; s_stageNum = 27;
+        memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
+        for (int i = 0; i < 240; i++) frame();
+    }
+
     /* 8. a headset: the Diorama whatever the Play mode, a figure brought to the face */
     {
         g_gevrStereo = 1;
@@ -412,6 +502,53 @@ int main(void) {
         CHECK(s_heldSlot == -1, "and the copy in the hand is gone");
         gevrSpecBack();
         CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
+        /* owner, 2026-12-10: "you should also be able to grab with a grip and move the hud
+         * panel around": the hand pointing at the board (Bravo further along its pointer)
+         * takes the board with its grip, not Bravo; held, the other grip takes neither the
+         * table nor a figure, and the trigger follows no one; let go, its place is saved */
+        {
+            static const float level[4] = LEVEL_Q;
+            float keep[3];
+            memcpy(keep, s_hand[1], sizeof(keep));
+            s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.8f;   /* 80 cm before Bravo */
+            memcpy(s_quat[1], level, sizeof(level));
+            s_boardHit = 1; s_boardAlong = 0.4f;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f,
+                  "the board in front of a figure: the pointer ends on the board, no figure pointed at");
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_heldSlot == -1 && gevrSpecView() == GEVR_SPEC_DIORAMA,
+                  "a grip on the board takes the board, and plucks no one");
+            s_hand[1][0] += 0.2f;
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_boardMoves == 1, "held, it goes with the pointer");
+            const int following = netSpectatorFollowing(), arena = gevrSpecArena();
+            gevrSpecVrHands(0, 1, 1, 1);
+            CHECK(s_boardHand == 1 && s_heldSlot == -1 && s_boardMoves == 2 && netSpectatorFollowing() == following
+                  && gevrSpecArena() == arena, "the other grip and the trigger while it is held: still the board's, no figure, no follow");
+            gevrSpecVrHands(0, 0, 0, 1);
+            const int saves = s_saves;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(s_boardHand == -1 && s_saves == saves + 1, "let go, it stays where it was put (saved)");
+            /* a figure nearer than the board along the pointer: the figure's */
+            s_hand[1][0] = 3.0f;
+            s_boardAlong = 2.0f;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == 1, "a figure nearer than the board is the one pointed at");
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == -1 && s_heldSlot == 1, "and the grip plucks it, not the board");
+            gevrSpecVrHands(0, 0, 0, 0);
+            /* a grip already held when the pointer comes onto the board takes nothing */
+            s_boardHit = 0;
+            s_hand[1][1] = 10.0f;   /* pointing at no one */
+            gevrSpecVrHands(0, 0, 0, 1);
+            s_boardHit = 1; s_boardAlong = 0.4f;
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == -1, "only a grip pressed on the board takes it");
+            gevrSpecVrHands(0, 0, 0, 0);
+            s_boardHit = 0;
+            memcpy(s_hand[1], keep, sizeof(keep));
+        }
         /* both grips are the table's own move: no figure taken */
         s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
         gevrSpecVrHands(0, 0, 1, 1);
@@ -474,6 +611,88 @@ int main(void) {
             CHECK(s_boardRows == 3 && !strcmp(s_boardTitle, "Bunker II") && !strcmp(s_boardName[0], "Alpha")
                   && !strcmp(s_boardName[1], "Bravo") && s_boardStyle[1] == 2 && s_boardStyle[0] == 0,
                   "the standings stand on a board beside the table, best first, the player followed in gold");
+            {
+                /* owner, 2026-12-09: "how do you switch the floor that you're looking at?": the
+                 * board names the arena's floor (its line names the stick click). Bravo and
+                 * Charlie a storey up long enough to be a floor, then all put back. */
+                float keepPos[4][3], keepFeet[4];
+                char ft[32] = "";
+                memcpy(keepPos, s_pos, sizeof(s_pos)); memcpy(keepFeet, s_feet, sizeof(s_feet));
+                s_feet[0] = 0; s_pos[0][1] = 60;
+                for (int k = 1; k < 3; k++) { s_feet[k] = 300; s_pos[k][1] = 360; }
+                for (int k = 0; k < 240; k++) frame();
+                gevrSpecVrHands(0, 0, 0, 0);
+                const int have = gevrSpecFloorText(ft, sizeof(ft));
+                int same = s_boardFloor[0] != 0 && strlen(s_boardFloor) == strlen(ft);
+                for (size_t c = 0; same && ft[c]; c++)
+                    same = (s_boardFloor[c] & ~0x20) == (ft[c] & ~0x20);   /* the board's own case */
+                CHECK(have && same, "the board names the arena's floor, two of them known");
+                /* owner, 2026-12-10: "the green text hud should be moved into it" and "redundant
+                 * r-stick and floor x of x tips": the controls stand on the board, under its
+                 * floor line, and say neither the floor nor its click again */
+                CHECK(strstr(s_boardTips, "FOLLOWING BRAVO") && strstr(s_boardTips, "GRIP + PULL, X: EYES")
+                      && strstr(s_boardTips, "#2 OF 3"), "following: the board has their card and the controls");
+                gevrSpecFocus(-1);
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(strstr(s_boardTips, "THE WHOLE ARENA\n") && strstr(s_boardTips, "POINT + TRIGGER: FOLLOW")
+                      && strstr(s_boardTips, "MENU: PLAY NEXT ROUND"), "the arena: the board has the table's controls");
+                CHECK(!strstr(s_boardTips, "FLOOR") && !strstr(s_boardTips, "STICK CLICK"),
+                      "the controls leave the floor and its click to the floor's line (said once)");
+                /* owner, 2026-12-10: "the tips in hud don't mention that you can two grip and
+                 * resize and change height and view types": input.c's two-grip controls */
+                CHECK(strstr(s_boardTips, "BOTH GRIPS: MOVE, RAISE, TWIST TO TURN\n") && strstr(s_boardTips, "SPREAD/PINCH: ZOOM  R-STICK: SIZE\n")
+                      && strstr(s_boardTips, "L-STICK: ROOF HEIGHT\n") && strstr(s_boardTips, "A: ROOFS (DOLLHOUSE)  B: RESET"),
+                      "the board tells both grips: move, raise, twist, zoom, the table's size, the roof's height, the roofs' view, reset");
+                CHECK(strstr(s_boardTips, "POINT AT THIS BOARD + GRIP: MOVE IT\n") != NULL, "and that a grip moves the board itself");
+                VrLeftHandedMode = 1;
+                s_roofCut = 2;
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(strstr(s_boardTips, "L-STICK: SIZE") && strstr(s_boardTips, "R-STICK: VIEW CUT SIZE") && strstr(s_boardTips, "A: ROOFS (VIEW)"),
+                      "left-handed, the sticks named on their own hands; the View roofs' cut named");
+                s_roofCut = 0;
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(!strstr(s_boardTips, "STICK: ROOF") && !strstr(s_boardTips, "CUT SIZE") && strstr(s_boardTips, "A: ROOFS (OFF)"),
+                      "roofs off: no roof stick to tell");
+                VrLeftHandedMode = 0;
+                s_roofCut = 1;
+                gevrSpecVrHands(0, 0, 0, 0);
+                s_notified[0] = 0;
+                gevrSpecFloorNext();
+                CHECK(s_notified[0] == 0, "a floor stepped in a headset: the board's line says it, no toast as well");
+                VrMrSpectatorCleanHud = 1;
+                gevrSpecFloorNext();
+                CHECK(strstr(s_notified, "Floor") != NULL, "with the clean HUD (no board), the toast says it");
+                VrMrSpectatorCleanHud = 0;
+                /* code review 2026-12-10: no board up (none this frame): the toast says the
+                 * floor, and the HUD label that stands in for the board says the floor and
+                 * its click, and no board to move */
+                vr_mr_spectator_board_hide();
+                s_notified[0] = 0;
+                gevrSpecFloorNext();
+                CHECK(strstr(s_notified, "Floor") != NULL, "with no board up, the toast says the floor");
+                {
+                    char label[512];
+                    gevrSpecVrTipsTextFor(label, sizeof(label), 0);
+                    CHECK(strstr(label, "FLOOR ") && strstr(label, "R-STICK CLICK: NEXT") && !strstr(label, "THIS BOARD"),
+                          "the no-board label: the floor and its click, no board to move");
+                    gevrSpecVrTipsTextFor(label, sizeof(label), 1);
+                    CHECK(!strstr(label, "STICK CLICK: NEXT") && strstr(label, "THIS BOARD + GRIP: MOVE IT"),
+                          "the board's own tips: the board's floor line says the floor, a grip moves it");
+                }
+                gevrSpecBack();   /* the players' floor again */
+                gevrSpecFocus(1);
+                memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
+                for (int k = 0; k < 240; k++) frame();
+                gevrSpecVrHands(0, 0, 0, 0);
+            }
+            /* owner, 2026-12-09: "why can't we see the health of players in spectator diorama
+             * views?... (armor too)": each row and each tag carries both, clamped to 0..1 */
+            CHECK(fabsf(s_boardHealth[0] - 1.0f) < 1e-4f && fabsf(s_boardHealth[1] - 0.4f) < 1e-4f
+                  && fabsf(s_boardArmour[1] - 0.5f) < 1e-4f && fabsf(s_boardHealth[2] - 1.0f) < 1e-4f
+                  && s_boardArmour[2] == 0.0f, "the board's rows carry each player's health and armour");
+            CHECK(tagOf("Bravo") >= 0 && fabsf(s_tags[tagOf("Bravo")].health - 0.4f) < 1e-4f
+                  && fabsf(s_tags[tagOf("Bravo")].armour - 0.5f) < 1e-4f && tagOf("Alpha") >= 0
+                  && s_tags[tagOf("Alpha")].health == 1.0f, "every tag carries its player's health and armour");
             VrMrSpectatorCleanHud = 1;
             gevrSpecVrHands(0, 0, 0, 0);
             CHECK(s_tagCount == 0 && s_boardRows < 0, "the clean HUD names no one but the figure pointed at, and no board");
@@ -484,6 +703,7 @@ int main(void) {
             char card[128];
             CHECK(gevrSpecCardText(1, card, sizeof(card)) && strstr(card, "PTS") && strstr(card, "KILLS")
                   && strstr(card, "PC") && strstr(card, "30 MS"), "their card: place, points, kills, device and ping");
+            CHECK(strstr(card, "HEALTH 40  ARMOR 50") != NULL, "and their health and armour");
         }
         gevrSpecVrHands(0, 0, 0, 0);
         /* the trigger off the players: the whole arena again */
@@ -554,6 +774,9 @@ int main(void) {
         gevrSpecWaitingKeys(keys, sizeof(keys));
         CHECK(strstr(keys, "NEXT") && strstr(keys, "KEY"), "its label names its own keys");
         s_permanent = 1;
+        const int cleared = s_hudCleared;
+        frame();
+        CHECK(gevrSpecActive() && s_hudCleared == cleared + 1, "a new watch clears the messages from play again");
     }
 
     if (fails) { printf("%d failed\n", fails); return 1; }

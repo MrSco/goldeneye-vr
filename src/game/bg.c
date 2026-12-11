@@ -32,10 +32,13 @@
 #include "explosion.h"
 #include "bgroomtrans.h"
 #include "gevr_stage.h"
+#include "gevr_house_level.h"
+#include "gevr_house_setup.h"
 #include "gevr_bean.h"
 #include "system.h"
 #include "platform.h"
 #include <stdlib.h>
+#include <string.h>
 
 
 #define BG_STACK_SIZE 20
@@ -1043,6 +1046,9 @@ void load_bg_file(LEVEL_INDEX levelid)
     sysLogPrintf(LOG_NOTE, "stage: converted BG metadata %s (%d cartridge bytes)",
             levelinfotable[levelentry_index].bg_seg_filename, size);
  
+    /* the scanned home's tiles go in while the stan loads (ob.c): they need the level's
+     * scale and its room count first (docs/house-mixed-reality.md) */
+    gevrHouseLevelPrepare(levelinfotable[levelentry_index].levelscale, gevrHouseBgRoomCount((u8 *)ptr_bg_data));
     gptr_stan = (uintptr_t) _fileNameLoadToBank(levelinfotable[levelentry_index].bg_stan_filename, 2, 0, 4);
  
     stanDetermineEOF((struct StanPrefixRecord *) gptr_stan, 0, (u8 *) gptr_stan);
@@ -1177,6 +1183,28 @@ void load_bg_file(LEVEL_INDEX levelid)
             g_BgRoomInfo[i].cur_room_totalsize = -1;
         }
  
+#ifdef GEVR
+        /*
+         * The scanned home's rooms come after the level's (docs/house-mixed-reality.md), past
+         * the end of the file's list. Each gets an entry here, empty: no lists, at the origin
+         * (the house's tiles are in world units). Bond's own room is one of them
+         * (bondviewUpdateCurrentRoomPosition): his model position came from past the list, a
+         * different number each run, and the openings' quads failed their range check, so a
+         * window showed no level through it (2026-12-08).
+         */
+        {
+            const s32 table = gevrHouseRoomTableSize(g_MaxNumRooms);
+            if (table > g_MaxNumRooms)
+            {
+                const s32 entries = table + 2;
+                bg_room_data *list = (bg_room_data *)mempAllocBytesInBank((entries * sizeof(bg_room_data) + 0xF) & ~0xF, MEMPOOL_STAGE);
+                memset(list, 0, entries * sizeof(bg_room_data));
+                memcpy(list, ptr_bgdata_room_fileposition_list, (g_MaxNumRooms + 1) * sizeof(bg_room_data));   /* the level's, less the end mark */
+                ptr_bgdata_room_fileposition_list = list;
+                sysLogPrintf(LOG_NOTE, "bg: the room list holds the house's rooms too, %d entries for the level's %d", entries, g_MaxNumRooms);
+            }
+        }
+#endif
         initializeRoomData();
  
         for (i = 1; i < g_MaxNumRooms; i++)
@@ -5102,6 +5130,7 @@ void bgDetermineVisibleRooms(void)
 #endif
     {
         extern int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+        extern int gevrDioramaRoomShown(s32 room);
         float dioMin[3], dioMax[3];
         if (vr_mr_diorama_bounds(dioMin, dioMax))
         {
@@ -5131,7 +5160,8 @@ void bgDetermineVisibleRooms(void)
             {
                 s_room_info *ri;
                 f32 rminx, rminy, rminz, rmaxx, rmaxy, rmaxz, cx, cz, dx, dz;
-                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0)
+                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0
+                    || !gevrDioramaRoomShown(var_s0))
                 {
                     continue;
                 }
@@ -5317,6 +5347,31 @@ void bgDetermineVisibleRooms(void)
     }
 
     gevrAddBeanRooms();
+    {
+        /* the scanned home's rooms have no BG to draw and no portals; their guards and props
+         * draw (and animate) every frame, and the house's see-through surfaces hide them
+         * behind real walls (gevr_house_setup.c). Into the drawn list, as a Bean room goes:
+         * marked rendered alone, only the room Bond stands in drew its props, so a guard in
+         * the next room did not show through the door between them. */
+        const GevrHouseStanPlace *house = gevrHouseLevelPlace();
+        if (house)
+        {
+            for (i = house->firstRoom; i < house->firstRoom + house->rooms && i < MAXROOMCOUNT; i++)
+            {
+                s_gevrPathN64 = 1;
+                sub_GAME_7F0B39BC(i, 1, &g_CurrentPlayer->screensize, 0);
+            }
+            /* the house in the level (step 10 part 3): the guards and things in the level's
+             * rooms round it draw where they stand, seen through its ways out; elsewhere the
+             * house's surfaces stand in front of them. Marked drawn only: those rooms' own walls
+             * and floors draw through the ways out alone (gevr_house_slice.c) */
+            for (i = 0; i < gevrHouseSliceRoomCount(); i++)
+            {
+                const s32 room = gevrHouseSliceRoom(i);
+                if (room > 0 && room < MAXROOMCOUNT) g_BgRoomInfo[room].room_rendered = 1;
+            }
+        }
+    }
 #endif
 }
 
@@ -6517,11 +6572,29 @@ next_portal:
 
 
 #ifdef GEVR
+/* A Your House round's Diorama (a spectator's table). A house beside the theme level is drawn
+ * alone, not the level its rooms were added next to (owner 2026-12-08: "it shows the facility
+ * map next to the model of my house"). A house standing in the level (step 10) is drawn in it,
+ * the level round it too (owner 2026-12-09: "should it frame it like it actual sits... in the
+ * map level geometry?"). Its stage (gevrHouseStageBoundsXZ) and the rooms it draws. */
+extern int gevrHouseLevelUsed(void);
+extern int gevrHouseLevelInLevel(void);
+extern int gevrHouseLevelIsRoom(int room);
+int gevrDioramaRoomShown(s32 room)
+{
+    return !gevrHouseLevelUsed() || gevrHouseLevelInLevel() || gevrHouseLevelIsRoom(room);
+}
+
 int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
 {
     s32 r;
     s32 found = 0;
     f32 loX = 1e30f, hiX = -1e30f, loZ = 1e30f, hiZ = -1e30f;
+    extern s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ);
+    if (gevrHouseLevelUsed())
+    {
+        return gevrHouseStageBoundsXZ(minX, maxX, minZ, maxZ);
+    }
     if (g_MaxNumRooms <= 1)
     {
         return 0;

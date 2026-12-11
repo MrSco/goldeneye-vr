@@ -1,7 +1,7 @@
 // Fit checks for the settings table's rows as gevr_settings_ui.h draws them
 // (gevrSettingsSection): each label fits its column, and each control with its
 // value or reason ("Host's choice") fits beside it. For the launcher's and the
-// in-game screens' fit tests (launcher_frame_native.cpp, ingame_fit_native.cpp).
+// in-game screens' fit tests (options_fit_native.cpp, ingame_fit_native.cpp).
 #ifndef GEVR_SETTINGS_FIT_H
 #define GEVR_SETTINGS_FIT_H
 #include "gevr_settings_ui.h"

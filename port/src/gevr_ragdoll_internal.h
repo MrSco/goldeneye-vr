@@ -80,6 +80,7 @@ typedef struct RdBody {
     float colroompos[3];
     int asleep, onscreen, crossed;
     int hiddenHead;
+    int restlogged;         /* its rest in the figures' house logged (rdHouseRestLog) */
     /* each part's place last tick, and how long each cut piece has lain still (rdRest) */
     float restpos[RD_PARTS][3];
     float still[RD_PARTS];
@@ -118,8 +119,6 @@ typedef struct RdBody {
     coord3d origin;
     u8 rooms[16];
     rgba_u8 shade;
-    int mrRoom;           /* 1 = Mixed Reality room-space ragdoll (collides with RD_MR_ROOM) */
-    float mrUnitsPerPlayM;/* scale converting OpenXR play metres to full-size human Jolt units */
 } RdBody;
 
 /* Row-vector affine convention used by GE and the CE C interface. */
@@ -168,6 +167,13 @@ void rdWorldReset(void);
 void rdWorldStats(int room, int *walled, int *flooronly, int *tris, int *state);
 void rdMoversUpdate(float dt, RdBody *bodies, int count);
 void rdMoversReset(void);
+/* the scanned home's walls (gevr_ragdoll_house.c) */
+void rdHouseReset(void);
+void rdHouseUpdate(void);
+int  rdHouseRoomWalled(int room);
+void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
+int  rdHouseFigureRoom(int room);
+void rdHouseRestLog(unsigned serial, const float world[3], const char *how);
 int rdCopyMeshes(RdBody *rd);
 int rdCut(RdBody *rd, int part);
 u32 rdPaintColour(void);

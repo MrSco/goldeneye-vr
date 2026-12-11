@@ -233,15 +233,16 @@ inline const char *gevrLauncherSubName(int tab, int visibleIndex, unsigned ctx =
 }
 
 // The two tab rows; page(tabId, subId) draws the open one (subId -1 where it has none).
+// hideTab: a tab left out (Options in the game: Online, which its folders have).
 template <class Page>
-inline void gevrLauncherTabRows(GevrLauncherTabs &tabs, Page page, unsigned ctx = 0) {
+inline void gevrLauncherTabRows(GevrLauncherTabs &tabs, Page page, unsigned ctx = 0, int hideTab = -1) {
     if (!ctx) ctx = gevrLauncherContext();
     int tn = 0;
     const GevrTabSpec *tabSpecs = gevrLauncherTabTable(tn);
     if (ImGui::BeginTabBar("launcher-tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
         for (int ti = 0; ti < tn; ti++) {
             const GevrTabSpec &ts = tabSpecs[ti];
-            if ((ts.contexts & ctx) == 0) continue;
+            if ((ts.contexts & ctx) == 0 || ts.id == hideTab) continue;
             const int t = ts.id;
             const ImGuiTabItemFlags open = t == tabs.openTop ? ImGuiTabItemFlags_SetSelected : 0;
             if (!ImGui::BeginTabItem(ts.name, nullptr, open)) continue;
@@ -338,5 +339,23 @@ inline void gevrLauncherBeginBody(const char *id) {
 inline void gevrLauncherBeginPage(const char *id, float footerH) {
     ImGui::BeginChild(id, ImVec2(0, std::fmax(1.0f, ImGui::GetContentRegionAvail().y - footerH)), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+}
+
+/* Options > Mods' Base ROM row (v0.5.34's ROM details offered Change... with a good ROM too):
+ * true when Change... is chosen, and the caller restarts at Add your ROM (gevr_resume.h
+ * GEVR_RESUME_ROM), where the ROM is picked as on a first run, every platform's picker */
+inline bool gevrBaseRomRow(const ImVec4 &gold, const char *rom, bool canChange) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(gold, "BASE ROM");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(rom);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!canChange);
+    const bool change = ImGui::SmallButton("Change...##baserom");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        gevrTooltip(canChange ? "Restarts at the Add your ROM screen to choose another GoldenEye 007 (USA) ROM file."
+                              : "Not during an online game.");
+    return change;
 }
 #endif

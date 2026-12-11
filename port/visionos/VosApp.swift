@@ -138,6 +138,25 @@ func vosKeyboardClose() {
     DispatchQueue.main.async { VosKeyboard.shared.active = false }
 }
 
+/// The test rig (port/pc/pc_testinput.c): its `text` types into the window's
+/// field and its `key Return` presses the field's Return, as a person would
+/// (the field's onChange and onSubmit send them to the game). Dropped when no
+/// keyboard window is open, as typing is.
+@_cdecl("vosKeyboardTestType")
+func vosKeyboardTestType(_ text: UnsafePointer<CChar>?) {
+    let t = text.map { String(cString: $0) } ?? ""
+    DispatchQueue.main.async {
+        let k = VosKeyboard.shared
+        guard k.active else { return }
+        if t == "\n" {
+            if !k.multiline { vosKeyboardSubmit() }
+            k.active = false
+        } else {
+            k.text += t
+        }
+    }
+}
+
 struct VosKeyboardView: View {
     @ObservedObject private var keyboard = VosKeyboard.shared
     @FocusState private var focused: Bool

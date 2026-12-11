@@ -2,16 +2,21 @@
  * The internet lobby for the PC game (docs/pc-platforms.md P3): a port of the
  * Quest's android/app/src/main/java/com/gevr/port/LobbyClient.java.
  *
- * The launcher (port/vr/vr_launcher.cpp) sends it one-line commands and reads
+ * The launcher (port/vr/vr_menus.cpp) sends it one-line commands and reads
  * one-line events, through pc_services.cpp as it reaches Java on the Quest:
  *
  *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]   CREATED|code|ownerToken
- *   resume|code|ownerToken|maxPlayers|phase|players[|name]     CREATED|code|ownerToken
+ *   resume|code|ownerToken|maxPlayers|phase|players[|name[|transport]]     CREATED|code|ownerToken
  *   refresh|players|open[|maxPlayers[|vrOnly[|flatPlayers]]]   devices|key@build,...   reload|handOnly|buttonPlayers
+ *   spectators|allow   (the host's "Allow spectators": allowSpectators with the heartbeat)
+ *   match|stage|weapons|scenario   (the game as it is now: stage, weapons and scenario with the
+ *       heartbeat, so the list shows the mode and the map the host changed in the lobby)
  *   phase|warmup|players   stop   leave
  *   list|version[|inputClass[|hideFlat[|transport]]]
- *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers, LIST_END
- *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport
+ *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators|scenario, LIST_END
+ *       (spectators: the row's allowSpectators, 1 or 0; -1 an older service did not say;
+ *        scenario: a deathmatch's scenario, -1 not said)
+ *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport|code
  *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
  *  flatPlayers and hideFlat: a VR player may hide games with flat players in them.
@@ -207,6 +212,11 @@ private:
     }
 
     static bool validTransport(const std::string &t) { return t == "juice" || t == "webrtc" || t == "both"; }
+    /* The lobby service refuses "in_progress" with fewer than 2 players (HTTP 400). */
+    static std::string effectivePhase(const std::string &phase, int players)
+    {
+        return phase == "in_progress" && players < 2 ? "warmup" : phase;
+    }
 
     // What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host,
     // "both" or "juice" for a native one. An older service or a failed look-up: juice,
@@ -244,12 +254,15 @@ private:
             flatPlayers_ = -1;
             handOnly_ = -1;
             buttonPlayers_ = -1;
+            spectators_ = -1;
+            matchStage_ = matchWeapons_ = matchScenario_ = -1;
             devicesKnown_ = false;
             if (vrOnly_ >= 0) pendingCreate_ += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
             if (f.size() >= 9) pendingCreate_ += ",\"campaign\":" + std::to_string(atoi(f[8].c_str()));
             // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
-            if (f.size() == 10 && validTransport(f[9])) pendingCreate_ += ",\"transport\":" + q(f[9]);
+            transport_ = f.size() == 10 && validTransport(f[9]) ? f[9] : "";
+            if (!transport_.empty()) pendingCreate_ += ",\"transport\":" + q(transport_);
             pendingCreate_ += "}";
             registerPending();
         } else if (c == "stop") {
@@ -257,11 +270,12 @@ private:
         } else if (c == "leave") {
             forget();   // a host leaving players behind: the lobby stays for the one they elect
         } else if (c == "resume") {
-            if (f.size() != 6 && f.size() != 7) return;
+            if (f.size() < 6 || f.size() > 8) return;
             pendingCreate_.clear();
             code_ = f[1];
             ownerToken_ = f[2];
-            name_ = f.size() == 7 ? f[6] : "";
+            name_ = f.size() >= 7 ? f[6] : "";
+            transport_ = f.size() >= 8 && validTransport(f[7]) ? f[7] : "";
             lastKeepalive_ = nowMs();
             heartbeatPaused_ = false;
             maxPlayers_ = atoi(f[3].c_str());
@@ -269,6 +283,8 @@ private:
             flatPlayers_ = -1;
             handOnly_ = -1;
             buttonPlayers_ = -1;
+            spectators_ = -1;
+            matchStage_ = matchWeapons_ = matchScenario_ = -1;
             devicesKnown_ = false;
             phase_ = f[4];
             players_ = atoi(f[5].c_str());
@@ -309,6 +325,28 @@ private:
                     nextHeartbeat_ = 0;
                 }
             }
+        } else if (c == "spectators") {
+            // the host's "Allow spectators": passed on when it changes
+            if (f.size() == 2) {
+                const int next = f[1] == "1" ? 1 : 0;
+                if (next != spectators_) {
+                    spectators_ = next;
+                    nextHeartbeat_ = 0;
+                }
+            }
+        } else if (c == "match") {
+            // the game as it is now (stage, weapon set, scenario): passed on when it changes
+            if (f.size() == 4) {
+                const int stage = std::max(0, std::min(atoi(f[1].c_str()), 255));
+                const int weapons = std::max(0, std::min(atoi(f[2].c_str()), 255));
+                const int scenario = std::max(0, std::min(atoi(f[3].c_str()), 255));
+                if (stage != matchStage_ || weapons != matchWeapons_ || scenario != matchScenario_) {
+                    matchStage_ = stage;
+                    matchWeapons_ = weapons;
+                    matchScenario_ = scenario;
+                    nextHeartbeat_ = 0;
+                }
+            }
         } else if (c == "devices") {
             // what each person runs: passed on with the next heartbeat when it changes
             const std::string next = f.size() >= 2 ? f[1] : "";
@@ -331,7 +369,7 @@ private:
             if (f.size() > 3 && f[3] == "1") input += "&hideFlat=1";
             if (f.size() > 4 && validTransport(f[4])) input += "&transport=" + f[4];
             const std::string reply = http("GET", base() + "?version=" + std::to_string(version) + input, nullptr, "");
-            jspan obj, rows, row;
+            jspan obj, rows, row, field;
             jsonParse(reply, &obj);
             push("LIST_BEGIN");
             int listed = 0;
@@ -345,7 +383,9 @@ private:
                          + "|" + std::to_string(jsonGetInt(row, "campaign", 0))
                          + "|" + (jsonGetBool(row, "dedicated", false) ? "1" : "0")
                          + "|" + (jsonGetBool(row, "handReloadOnly", false) ? "1" : "0")
-                         + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1)));
+                         + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1))
+                         + "|" + (!jsonGet(row, "allowSpectators", &field) ? "-1" : jsonGetBool(row, "allowSpectators", true) ? "1" : "0")
+                         + "|" + std::to_string(jsonGetInt(row, "scenario", -1)));
                 }
             }
             push("LIST_END");
@@ -370,7 +410,7 @@ private:
             joinId_ = jsonGetStr(obj, "id");
             joinToken_ = jsonGetStr(obj, "joinToken");
             code_ = requested;
-            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_) + "|" + hostTransport);
+            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_) + "|" + hostTransport + "|" + requested);
         } else if (c == "offer") {
             if (f.size() != 2 || joinId_.empty()) return;
             const std::string body = "{\"sdp\":" + q(decode64(f[1])) + "}";
@@ -479,13 +519,18 @@ private:
                 }
                 if (nowMs() >= nextHeartbeat_) {
                     std::string state = "{\"players\":" + std::to_string(players_) + ",\"open\":" + (open_ ? "true" : "false")
-                        + ",\"phase\":" + q(phase_) + ",\"maxPlayers\":" + std::to_string(maxPlayers_);
+                        + ",\"phase\":" + q(effectivePhase(phase_, players_)) + ",\"maxPlayers\":" + std::to_string(maxPlayers_);
                     if (vrOnly_ >= 0) state += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
                     if (flatPlayers_ >= 0) state += ",\"flatPlayers\":" + std::to_string(std::min(flatPlayers_, players_));
                     if (handOnly_ >= 0) state += std::string(",\"handReloadOnly\":") + (handOnly_ ? "true" : "false");
                     if (buttonPlayers_ >= 0) state += ",\"buttonPlayers\":" + std::to_string(std::min(buttonPlayers_, players_));
+                    if (spectators_ >= 0) state += std::string(",\"allowSpectators\":") + (spectators_ ? "true" : "false");
+                    if (matchStage_ >= 0)
+                        state += ",\"stage\":" + std::to_string(matchStage_) + ",\"weapons\":" + std::to_string(matchWeapons_) +
+                                 ",\"scenario\":" + std::to_string(matchScenario_);
                     if (devicesKnown_) state += ",\"devices\":" + devicesJson(devices_);
                     if (!name_.empty()) state += ",\"name\":" + q(name_);
+                    if (!transport_.empty()) state += ",\"transport\":" + q(transport_);
                     state += "}";
                     bool sent = false;
                     if (hostSocket_) {
@@ -703,6 +748,7 @@ private:
         code_.clear();
         ownerToken_.clear();
         name_.clear();
+        transport_.clear();
         lastKeepalive_ = 0;
         heartbeatPaused_ = false;
         joinId_.clear();
@@ -729,13 +775,15 @@ private:
     long long nextSocketTry_ = 0, lastSocketPing_ = 0, stateSentAt_ = 0;
     bool busy_ = false;
     std::set<std::string> seenRequests_;
-    std::string code_, ownerToken_, name_, joinId_, joinToken_, phase_ = "waiting", lastError_, pendingCreate_;
+    std::string code_, ownerToken_, name_, transport_, joinId_, joinToken_, phase_ = "waiting", lastError_, pendingCreate_;
     bool hosting_ = false, offerSent_ = false, answerReceived_ = false, open_ = true, heartbeatPaused_ = false;
     int players_ = 1, maxPlayers_ = 4;
     int vrOnly_ = -1;   // "VR players only" as the host last sent it; -1 not known (a resume before its refresh)
     int flatPlayers_ = -1;   // how many play flat, as the host last counted them; -1 not known
     int handOnly_ = -1;      // "Hand reload only" as the host last sent it; -1 not known
     int buttonPlayers_ = -1; // how many reload with the button; -1 not known
+    int spectators_ = -1;    // "Allow spectators" as the host last sent it; -1 not known
+    int matchStage_ = -1, matchWeapons_ = -1, matchScenario_ = -1;   // match|...: the game now; -1 not said
     std::string devices_;     // devices|key@build,... as the host last sent it
     bool devicesKnown_ = false;
     long long nextHeartbeat_ = 0, nextRequests_ = 0, lastKeepalive_ = 0;

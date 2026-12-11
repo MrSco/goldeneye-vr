@@ -26,6 +26,8 @@ typedef struct {
     uint8_t  flat_players;  /* how many play flat; 0xFF: an older host did not say */
     uint8_t  hand_only;     /* the host's "Hand reload only" */
     uint8_t  button_players;/* how many reload with the button; 0xFF: an older host did not say */
+    uint8_t  spectators;    /* the host's "Allow spectators"; 0xFF: an older host did not say */
+    uint8_t  scenario;      /* a deathmatch's scenario; 0xFF: co-op, Horde, or an older host */
     uint32_t last_seen_ms;
 } NetDiscoveredServer;
 
@@ -34,7 +36,7 @@ void netDiscoveryShutdown(void);
 void netDiscoveryUpdate(uint32_t current_time_ms);
 
 /* Host beacon control */
-void netDiscoveryStartBroadcasting(const char *server_name, uint16_t game_port);
+void netDiscoveryStartBroadcasting(const char *server_name);   /* each beacon names the port the host holds (netGetHostPort) */
 void netDiscoveryStopBroadcasting(void);
 void netDiscoveryAlsoSendTo(const char *ip);   /* each beacon to this address too (a server in WSL2) */
 

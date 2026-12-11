@@ -27,6 +27,11 @@ launcher.
     edges and the front end is pillarboxed.
   - Flat builds default to 16:9; the headset's virtual screen stays 4:3 until
     its cost is measured.
+  - **Fit window** (flat games only, opt-in): a window wider than 16:9, a
+    phone held sideways or an ultrawide monitor, is filled edge to edge, up
+    to 64:27 (`port/include/gevr_screen_fit.h`). It is saved as its own key,
+    `ScreenFit`, with `ScreenShape` kept at 16:9, so an older build reads
+    16:9. Tested by `tools/gevr_fit_playtest.py` (Dam at 21:9 and 32:9).
 - **In-game panel:** hold the on-screen START (a tap is still START), or on a
   PC F10 or a pad's Back, for the headset's panel (settings, Friends, back to
   the launcher); a solo mission pauses under it.
@@ -94,6 +99,13 @@ launcher.
   its phase asked each poll, as perfect-dark-ios's D-034 watchdog does; a new
   finger also takes over the stick or a held button, and the oldest gives
   way when all ten slots are taken (Android too).
+- **A tap chooses on its own screen** (every touch screen: phones, tablets,
+  the browser): in a menu a tap's A goes in 120 ms after the lift, once the
+  crosshair is there. If the screen changes first, the tap chooses nothing:
+  GoldenEye's logo goes on to the file select by itself, and a tap on the
+  logo just then put its A into the file select's first frame, where the
+  cursor starts on folder 1, so folder 1 opened
+  (`flat_touch.cpp` flatTouchScreen; `test_web_touch_playtest.py`).
 - **Online against a Quest** (user, 2026-11-09: the Quest on test.32
   hosting, the iPhone joining by code): play, look and aim, voice both
   ways, the match's volume rows. Two bugs found and fixed for every flat
@@ -145,7 +157,7 @@ Shared pieces every new target reuses, in the order PC creates them:
   same virtual controller that `port/src/input.c` (SDL2 GameController, 27
   call sites) already reads.
 - The C services layer (below), which replaces `gevrJavaCommand` /
-  `gevrJavaString` in `vr_launcher.cpp` 505-560.
+  `gevrJavaString` in `vr_menus.cpp` 505-560.
 
 ## Per target
 
@@ -415,7 +427,7 @@ services; **new** = needs work here; **n/a**.
 
 Today the launcher talks to Java over one-line commands (`lobbyCommand`,
 `lobbyEvent`, `modsCommand`, `modsStatus`, `reportCommand`, `reportStatus`,
-`updaterCommand`, `updaterStatus`, `friendsCommand`; `vr_launcher.cpp`
+`updaterCommand`, `updaterStatus`, `friendsCommand`; `vr_menus.cpp`
 505-560 and call sites). The dedicated server already replaces Java with
 pipes to `tools/gevr_lobby_bridge.py` using the same lines
 (`port/server/server_lobby.c` header). Keep the line protocol and move the
@@ -479,7 +491,7 @@ crash/log upload". Do it once, in P3, with the backends above in mind.
     (every older client) is let through, as the host's own check does.
   - The game sends them: `create|...|vrOnly`, `refresh|...|vrOnly`,
     `list|version|inputClass`, `join|code|version|inputClass`
-    (`vr_launcher.cpp`, `LobbyClient.java`, `pc_lobby.cpp`).
+    (`vr_menus.cpp`, `LobbyClient.java`, `pc_lobby.cpp`).
   - Flat players (2026-11-10, Worker version ea914842, also backwards
     compatible): the heartbeat takes `flatPlayers` (0 to `players`; without
     it the last count stays, lowered to `players`), the reads return it,
@@ -513,9 +525,17 @@ crash/log upload". Do it once, in P3, with the backends above in mind.
     games with any button-reload player. A button-reload player never sees "Hand reload
     only" games. Each game's note says "hand reload only" or "N button reload".
   - Online, the game sends `reload|handOnly|buttonPlayers` with the heartbeat
-    (`vr_launcher.cpp`, `LobbyClient.java`, `pc_lobby.cpp`). The dedicated server sends it
+    (`vr_menus.cpp`, `LobbyClient.java`, `pc_lobby.cpp`). The dedicated server sends it
     through `gevr_lobby_bridge.py`. The lobby service keeps and lists `handReloadOnly` and
     `buttonPlayers` (-1 until the host says). On LAN, the beacon gets a tail tagged 'R'.
+- **Allow spectators** (2026-12-05, additive, no protocol bump). Can play (VR players only,
+  Hand reload only) and can watch (the host's `MpAllowSpectators`) are decided apart: a game
+  is listed when either holds, and "Watch only" is offered only where the host takes watchers.
+  - Online, the game (and `server_lobby.c`) sends `spectators|allow` with the heartbeat;
+    `LobbyClient.java`, `pc_lobby.cpp`, `app.js` and `gevr_lobby_bridge.py` put
+    `allowSpectators` (bool) in it. The lobby service is to keep it and list it per game as
+    `allowSpectators`; the clients make it LOBBY's 15th field (1, 0, or -1 when not listed,
+    taken as allowed, the host default). On LAN, the beacon gets a tail tagged 'S'.
 - **Aim data:**
   - Flat clients already have to fill `PLAYER_STATE`'s barrel
     (`UCMD_AIMVALID`) from the camera ray so VR peers draw them aiming

@@ -16,6 +16,7 @@ class Store;
 
 struct LocalFile {
     std::string path;      // a ROM: its name in the ROM folder ("ge.z64"); a pack: "texture-packs/hd" in the save folder
+    std::string local;     // a ROM: where it is here, the ROM folder or its data/ (the game's names, gevr_romload.c)
     bool pack = false;
     long long bytes = 0;
     std::string stamp;     // changes when it does (size and time; a pack's count too)
@@ -42,9 +43,11 @@ std::string filesIndexName(const std::string &deviceId);   // "files-<id>.txt"
 bool filesIndexNameId(const std::string &name, std::string *id);
 std::string filesIndexText(const FilesIndex &ix);
 bool filesIndexParse(const std::string &text, FilesIndex *out);
-/* The ROMs sit where the launcher looks for them, the game's folder ($B: the
- * Quest's files/data, the PC's exe folder); the packs in the save folder's
- * texture-packs ($S). A ROM is known by its name alone, so the layouts meet. */
+/* The ROMs sit where the game looks for them, the game's folder ($B: the
+ * Quest's files/data, the PC's exe folder) or its data/ (gevr_romload.c tries
+ * both, $B first, and so does this); the packs in the save folder's
+ * texture-packs ($S). A ROM is known by its name alone, so the layouts meet;
+ * one that arrives goes in $B. */
 std::vector<LocalFile> localFiles(const std::string &root, const std::string &romDir, bool packs);
 std::string localPathOf(const std::string &root, const std::string &romDir, const std::string &path, bool pack);
 

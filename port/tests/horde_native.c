@@ -170,7 +170,14 @@ int main(void)
     for(unsigned t=0;t<100;t++) assert(!hordeHoldTick(&hold,1,0,1,15)); /* holding while approaching */
     hordeHoldTick(&hold,0,0,0,0);hordeHoldTick(&hold,1,1,1,0);
     for(unsigned t=0;t<100;t++) assert(!hordeHoldTick(&hold,1,0,1,0)); /* paused */
-    puts("PASS: 1.5-second holds, release latch, target changes and pause");
+    hordeHoldTick(&hold,0,0,0,0);hordeHoldTick(&hold,1,1,1,0);
+    for(unsigned t=0;t<45;t++) assert(!hordeHoldTick(&hold,1,0,1,1));
+    for(unsigned t=0;t<60;t++) assert(!hordeHoldTick(&hold,0,0,1,1)); /* the hand off it: kept, not counted */
+    assert(hold.target==1 && hold.ticks==45);
+    for(unsigned t=0;t<44;t++) assert(!hordeHoldTick(&hold,1,0,1,1)); /* back on it: goes on */
+    assert(hordeHoldTick(&hold,1,0,1,1));
+    for(unsigned t=0;t<200;t++) assert(!hordeHoldTick(&hold,t&1,0,1,1)); /* bought once, in and out of reach */
+    puts("PASS: 1.5-second holds, release latch, target changes, pause, out of reach and back");
     HordeState powers;hordeInit(&powers,3);powers.instakill_ticks=HORDE_INSTAKILL_TICKS;
     assert(hordeStateValid(&powers));hordeAdvance(&powers,0,1);assert(powers.instakill_ticks==HORDE_INSTAKILL_TICKS);
     for(unsigned t=0;t<120;t++) hordeAdvance(&powers,15,1);
@@ -180,5 +187,44 @@ int main(void)
     for (uint32_t id=1;id<=3000;id++) { drops+=hordeDropsAmmo(id,0)!=0; assert(hordeDropsAmmo(id,1)); }
     assert(drops>800 && drops<1200);
     puts("PASS: Horde ammo drop rate");
+    /* A crate buys the same kills on every wave (owner 2026-12-09: out of ammo by wave 3):
+     * wave 1's 48 pistol rounds (16 a death at one in three), then up with the guards' health */
+    assert(hordeCrateRounds(48,1)==48 && hordeCrateRounds(36,1)==36 && hordeCrateRounds(9,1)==9);
+    assert(hordeCrateRounds(48,3)==63 && hordeCrateRounds(48,5)==77 && hordeCrateRounds(48,50)==192);
+    assert(hordeCrateRounds(12,3)==16 && hordeCrateRounds(0,9)==0);
+    for (uint32_t w=1;w<60;w++) {
+        const int r=hordeCrateRounds(48,w);
+        assert(r*100>=48*(int)hordeEnemyHealthPercent(w) && hordeCrateRounds(48,w+1)>=r);
+    }
+    puts("PASS: a Horde crate's rounds grow with the guards' health");
+    /* the house's off-stage way round (rooms joined only through unscanned space): the
+     * nearest way in that is not ruled out, at a run's time, never under 2 s */
+    {
+        const float none[3]={-1.0f,-1.0f,-1.0f}, ways[4]={-1.0f,900.0f,350.0f,1200.0f};
+        const unsigned char unseen[4]={0,0,0,0}, near_seen[4]={0,0,1,0}, all_seen[4]={1,1,1,1};
+        assert(hordeOffstagePick(none,unseen,3)==-1 && hordeOffstagePick(ways,unseen,0)==-1);
+        assert(hordeOffstagePick(ways,unseen,4)==2);
+        assert(hordeOffstagePick(ways,near_seen,4)==1);    /* the nearest no player sees */
+        assert(hordeOffstagePick(ways,all_seen,4)==2);     /* all in sight: the nearest */
+        assert(hordeOffstageTicks(0.0f)==HORDE_OFFSTAGE_MIN_TICKS && hordeOffstageTicks(-5.0f)==HORDE_OFFSTAGE_MIN_TICKS);
+        assert(hordeOffstageTicks(300.0f)==HORDE_OFFSTAGE_MIN_TICKS);   /* 3 m: 1 s, held to 2 s */
+        assert(hordeOffstageTicks(1200.0f)==240);                       /* 12 m at 3 m/s: 4 s */
+        assert(hordeOffstageTicks(1e9f)==3600);                         /* a bad distance: a minute at most */
+    }
+    puts("PASS: the house's off-stage way round picks the nearest open way in, at a run's time");
+    /* the house's last resort: the farthest spot from every player no player sees, never
+     * within arm's reach (owner 2026-12-08: every way in stood within 2.5 m of him) */
+    {
+        const float none[3]={-1.0f,-1.0f,-1.0f}, spots[5]={-1.0f,60.0f,300.0f,700.0f,450.0f};
+        const float reach[3]={0.0f,119.0f,121.0f};
+        const unsigned char unseen[5]={0,0,0,0,0}, far_seen[5]={0,0,0,1,0}, all_seen[5]={1,1,1,1,1};
+        assert(hordeLastResortPick(none,unseen,3)==-1 && hordeLastResortPick(spots,unseen,0)==-1);
+        assert(hordeLastResortPick(spots,unseen,5)==3);      /* the farthest */
+        assert(hordeLastResortPick(spots,far_seen,5)==4);    /* the farthest no player sees */
+        assert(hordeLastResortPick(spots,all_seen,5)==3);    /* all in sight: the farthest */
+        assert(hordeLastResortPick(reach,unseen,2)==-1);     /* within arm's reach: never */
+        assert(hordeLastResortPick(reach,unseen,3)==2);
+    }
+    puts("PASS: the house's last resort picks the farthest spot no player sees, past arm's reach");
     return 0;
 }

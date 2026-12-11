@@ -8,6 +8,8 @@
 #include <string.h>
 #include "settings_table_stubs.h"
 #include "net/net_rules.h"
+#include "gevr_screen_fit.h"
+#include "settings_builtins.h"   /* settings_stub_dir.py: the game's own initial values, this flavour's */
 
 static void check(int ok, const char *message) { if (!ok) { fprintf(stderr, "FAIL: %s\n", message); exit(1); } }
 
@@ -23,9 +25,75 @@ static int find(const char *label)
 
 static void text(int id, char *buf) { gevrSettingText(id, -1, buf, 64); }
 
+/* Screen shape: 4:3, 16:9 and, in a flat game's window, Fit window, its own key
+ * (ScreenFit) with ScreenShape kept at 16:9, so an older build reads 16:9. The
+ * flat build (test_settings_table.py) runs only this. */
+static void screenShape(void)
+{
+    const int shape = find("Screen shape");
+    VrScreenShape = 1; VrScreenFit = 0;
+#ifdef GEVR_FLAT
+    char t[64];
+    check(gevrSettingPositions(shape) == 3 && gevrSettingDefault(shape) < 0,
+          "a flat game's screen shape: 4:3, 16:9, Fit window; reset to the built-in (16:9)");
+    gevrSettingSet(shape, 2); text(shape, t);
+    check(VrScreenFit == 1 && VrScreenShape == 1 && gevrSettingIndex(shape) == 2 && strstr(t, "Fit window"),
+          "Fit window keeps ScreenShape at 16:9 for older builds");
+    gevrSettingSet(shape, 0);
+    check(VrScreenFit == 0 && VrScreenShape == 0, "4:3 turns Fit window off");
+    gevrSettingSet(shape, 2); gevrSettingSet(shape, 1);
+    check(VrScreenFit == 0 && VrScreenShape == 1, "16:9 turns Fit window off");
+#else
+    check(gevrSettingPositions(shape) == 2, "a headset's screen shape: 4:3 or 16:9, no Fit window");
+    VrScreenFit = 1;
+    check(gevrSettingIndex(shape) == 1, "a headset reads a saved Fit window as 16:9");
+    gevrSettingSet(shape, 0);
+    check(VrScreenFit == 0 && VrScreenShape == 0, "a headset's 4:3 clears a saved Fit window");
+#endif
+    /* the shape a window gets: 16:9 or narrower draws 16:9; wider up to 64:27 */
+    check(gevrScreenFitAspect(4.0f / 3.0f) == 16.0f / 9.0f && gevrScreenFitAspect(16.0f / 9.0f) == 16.0f / 9.0f,
+          "Fit window: a 4:3 or 16:9 window draws 16:9");
+    check(gevrScreenFitAspect(20.0f / 9.0f) == 20.0f / 9.0f && gevrScreenFitAspect(2560.0f / 1080.0f) == 2560.0f / 1080.0f,
+          "Fit window: a phone's 20:9 and a 21:9 monitor fill the window");
+    check(gevrScreenFitAspect(32.0f / 9.0f) == GEVR_SCREEN_FIT_MAX && GEVR_SCREEN_FIT_MAX < 2.4f,
+          "Fit window: a 32:9 window stops at the cap, under the fork's 2.4");
+    check(gevrScreenFitAspect(0.0f / 0.0f) == 16.0f / 9.0f, "Fit window: no window draws 16:9");
+    VrScreenShape = 0; VrScreenFit = 0;
+}
+
+/* Reset all settings gives a row its named default (Reset's), else its built-in value: on a
+ * fresh start, with the game's own initial values (settings_builtins.h), each named default is
+ * where the row already is, on this flavour; and Reset all settings leaves a fresh start as it
+ * is (found in review: Screen shape's 16:9 on a headset, whose screen starts at 4:3). */
+static void builtInDefaults(void)
+{
+    gevrTestApplyBuiltIns();
+    gevrSettingsReadBuiltIn();   /* vrSettingsLoad's, before the ini (a headset's run read it before) */
+    int wrong = 0;
+    for (int id = 0; id < gevrSettingCount(); id++) {
+        GevrSettingInfo info;
+        const int def = gevrSettingDefault(id);
+        if (def < 0 || !gevrSettingInfo(id, &info) || gevrSettingIndex(id) == def) continue;
+        fprintf(stderr, "  \"%s\": a fresh start at %d, its default %d\n", info.label, gevrSettingIndex(id), def);
+        wrong++;
+    }
+    check(!wrong, "every named default is the built-in value on this flavour");
+    const int shape = find("Screen shape"), fresh = gevrSettingIndex(shape);
+    gevrSettingSet(shape, fresh ? 0 : 1);
+    gevrSettingResetAll();
+    check(gevrSettingIndex(shape) == fresh, "Reset all settings: the screen shape a fresh start has (4:3 in a headset, 16:9 flat)");
+}
+
 int main(void)
 {
     char t[64];
+#ifdef GEVR_FLAT
+    screenShape();
+    builtInDefaults();
+    (void)t;
+    puts("PASS: settings table, a flat game's: Screen shape and Fit window");
+    return 0;
+#endif
     /* every row shown and open: flat screen, third person, the ally, the switches others need */
     VrRagdolls = VrDismemberment = VrThirdPerson = 1;
     VrPlayMode = 0;
@@ -261,6 +329,9 @@ int main(void)
         check(gevrSettingPositions(pm) == 3, "Play mode has 3 views: Flat screen, Stereo VR, Diorama");
         gevrSettingSet(pm, 2);
         check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 2 selects Diorama");
+        /* mid-mission too: the figures' room is in every solo headset stage (gevr_house_level.c),
+         * so the switch plucks at once and says nothing of a restart */
+        check(s_lastToast && !strcmp(s_lastToast, "View: Diorama"), "...and says just that");
         check(gevrSettingBlocked(find("Third person")) != NULL, "Diorama is third person by itself (the row is flat-screen only)");
         VrMixedReality = 1;
         check(gevrSettingIndex(pm) == 1, "A saved Window shows as Stereo VR");
@@ -429,7 +500,7 @@ int main(void)
     {
         int ids[48];
         check(gevrSettingSectionRows(GEVR_LSEC_MP_FUN, GEVR_SET_LAUNCHER, ids, 48) == 7, "Fun: five switches, hit immunity, gun size");
-        check(gevrSettingSectionRows(GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER, ids, 48) == 5, "Audio: the mic, three volumes, the voice mode (music and effects on Play too)");
+        check(gevrSettingSectionRows(GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER, ids, 48) == 7, "Audio: the mic, Talk, Mute everyone, three volumes, the voice mode (music and effects on Play too)");
         int dk = -1, immunity = -1, gun = -1, music = -1, sfx = -1;
         for (int id = 0; id < gevrSettingCount(); id++) {
             GevrSettingInfo info;
@@ -488,6 +559,8 @@ int main(void)
     }
     for (int s = 0; s < GEVR_LSEC_COUNT; s++)
         check(gevrSettingSectionRows(s, GEVR_SET_LAUNCHER, ids, 48) <= 16, "a launcher place fills at most two columns of eight");
+    screenShape();
+    builtInDefaults();
     puts("PASS: settings table: every row round-trips, Reset, hidden and blocked rows, the host's online rules, "
          "the launcher's places and the ally, each section fits two columns, Reset all settings");
     return 0;

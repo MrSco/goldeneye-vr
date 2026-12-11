@@ -16,6 +16,18 @@ void vr_log(const char* format, ...) {
     va_end(ap);
     return;
 #endif
+#ifdef __EMSCRIPTEN__
+    /* the browser: the page's log (stdout: app.js appendLog, the log panel, ?debuglog=1's
+     * console), where the engine's own lines go; a file here was in memory, never seen */
+    {
+        va_list ap;
+        va_start(ap, format);
+        vprintf(format, ap);
+        va_end(ap);
+        printf("\n");
+        return;
+    }
+#endif
 		FILE* logfile = fopen("vr_debug.txt", "a");
 		if (!logfile) {
 				return;

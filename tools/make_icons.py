@@ -230,7 +230,7 @@ def main():
         save(reticle(adaptive), 'mipmap-' + name, 'ic_launcher_monochrome.png')
     save(art_icon(512).convert('RGB'), 'drawable-nodpi', 'ic_launcher_quest.png')
     save(art_icon(512).convert('RGB'), '@', 'android', 'app', 'src', 'main', 'play_store_512.png')
-    # the headers' logo, 3:1 (vr_launcher.cpp, vr_pause_menu.cpp), and the PC window's icon
+    # the headers' logo, 3:1 (vr_menus.cpp, vr_pause_menu.cpp), and the PC window's icon
     logo = wordmark(384, 128)
     write_raw(logo, ('android', 'app', 'src', 'main', 'assets', 'gevr_logo.rgba'),
               ('port', 'pc', 'package', 'gevr_logo.rgba'))

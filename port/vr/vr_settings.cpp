@@ -86,6 +86,11 @@ int VrScreenShape = 1;   // a phone or a PC window: 16:9
 #else
 int VrScreenShape = 0;   // the headset's virtual screen: 4:3 until its cost is measured
 #endif
+/* Fit window (Screen shape's third choice on a flat screen): the picture takes
+ * a window wider than 16:9's shape, up to a cap (fast3d gfx_pc.cpp
+ * gevr_screen_shape_aspect). Its own key, with ScreenShape left at 16:9, so a
+ * build without it reads 16:9. Never in a headset: it has no window. */
+int VrScreenFit = 0;
 
 extern "C" float inputRumbleGetStrength(int playernum);
 extern "C" void inputRumbleSetStrength(int playernum, float strength);   // input.c takes an f32
@@ -336,6 +341,12 @@ extern "C" void vrSettingsAsyncSaves(int on)
     s_asyncSaves = on != 0;
 }
 
+// the player's file has been read (gevr_photo.c's saved faces wait for it)
+extern "C" int vrSettingsLoaded(void)
+{
+    return s_settingsLoaded ? 1 : 0;
+}
+
 extern "C" void vrSettingsSave(void)
 {
     if (!s_settingsLoaded) return;
@@ -434,6 +445,9 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; at LiveSplitHost (empty: this computer; on a headset, the PC's address).\n");
     iniPrintf(f, "LiveSplit=%d\n", VrLiveSplit ? 1 : 0);
     iniPrintf(f, "LiveSplitHost=%s\n", VrLiveSplitHost);
+    iniPrintf(f, "; 1 = health, armor, radar, ammo and objectives to the GoldenEye VR app on an Apple Watch\n");
+    iniPrintf(f, "; (an iPhone's own watch; elsewhere through the iPhone app on this network).\n");
+    iniPrintf(f, "WatchCompanion=%d\n", VrWatchCompanion ? 1 : 0);
     iniPrintf(f, "; 1 = Application SpaceWarp: the game renders at half the display rate and the\n");
     iniPrintf(f, "; headset makes the frames between from motion vectors. 0 = off, -1 = on with Bean.\n");
     iniPrintf(f, "SpaceWarp=%d\n", VrSpaceWarp < 0 ? -1 : VrSpaceWarp ? 1 : 0);
@@ -498,6 +512,12 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "DismemberDamage=%.1f\n", VrDismemberDamage);
     iniPrintf(f, "DismemberChance=%d\n", VrDismemberChance);
     iniPrintf(f, "MicMuted=%d\n", VrMicMuted ? 1 : 0);
+    iniPrintf(f, "; Voice chat: 0 open mic, 1 push to talk (hold Talk), 2 toggle (press Talk, again to stop).\n");
+    iniPrintf(f, "VoiceTalk=%d\n", VrVoiceTalk);
+    iniPrintf(f, "; A headset's Talk: a hand held at the mouth. 0 the off hand, 1 the gun hand, 2 either, 3 none.\n");
+    iniPrintf(f, "TalkGesture=%d\n", VrTalkGesture);
+    iniPrintf(f, "; Mute everyone: 1 silences the other players' voices here (they still hear you).\n");
+    iniPrintf(f, "MuteOthers=%d\n", VrMuteOthers ? 1 : 0);
     iniPrintf(f, "MasterVolume=%.2f\n", VrMasterVolume);
     iniPrintf(f, "MusicVolume=%.2f\n", VrMusicVolume);
     iniPrintf(f, "VoiceVolume=%.2f\n", VrVoiceVolume);
@@ -507,14 +527,27 @@ extern "C" void vrSettingsSave(void)
     for (int g = 0; g < 3; g++) {
         iniPrintf(f, "Guest%dName=%s\n", g + 2, VrGuestName[g]);
         iniPrintf(f, "Guest%dChr=%d\n", g + 2, VrGuestChr[g]);
+        iniPrintf(f, "Guest%dOutfit=%d\nGuest%dHead=%d\n", g + 2, VrMpOutfit[g + 1], g + 2, VrMpHead[g + 1]);
+        iniPrintf(f, "Guest%dFace=%d\n", g + 2, VrSeatFace[g + 1]);
         for (int k = 0; k < 4; k++) iniPrintf(f, "Guest%dLoadout%d=%d\n", g + 2, k + 1, VrGuestLoadout[g][k]);
     }
+    iniPrintf(f, "; Your look over your character: 0 the character's own, else an outfit or a head of the FACE page's lists.\n");
+    iniPrintf(f, "MpOutfit=%d\nMpHead=%d\n", VrMpOutfit[0], VrMpHead[0]);
+    iniPrintf(f, "; Other players' photos on their heads and portraits: 1 shown, 0 hidden (their heads their own).\n");
+    iniPrintf(f, "OthersFaces=%d\n", VrOthersFaces);
+    iniPrintf(f, "; Saved faces (FACE > Face): a name (empty: a free place), the character, outfit and head they\n");
+    iniPrintf(f, "; wear; their photos are photos/face<N>.png. MpFace: the face you wear, -1 none.\n");
+    for (int i = 0; i < VR_FACES; i++)
+        iniPrintf(f, "Face%dName=%s\nFace%dChr=%d\nFace%dOutfit=%d\nFace%dHead=%d\n", i, VrFaceName[i], i, VrFaceChr[i], i,
+                  VrFaceOutfit[i], i, VrFaceHead[i]);
+    iniPrintf(f, "MpFace=%d\n", VrSeatFace[0]);
     iniPrintf(f, "; The multiplayer page's last choices. MpStage is the level id; the sets,\n");
     iniPrintf(f, "; scenario, length and health are the launcher's list positions; the guns are\n");
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
     iniPrintf(f, "MpStage=%d\nMpWeaponSet=%d\nMpChr=%d\nMpVisibility=%d\nMpVrOnly=%d\nMpHideFlat=%d\n", VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat);
     iniPrintf(f, "; The host's \"Hand reload only\", and the Join list's \"Hide games with button reload\".\n");
     iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\nMpAllowSpectators=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0, VrMpAllowSpectators ? 1 : 0);
+    iniPrintf(f, "MpFaces=%d\n", VrMpFaces ? 1 : 0);
     iniPrintf(f, "MpServerFilter=%d\nMpCustomServers=%s\n", VrMpServerFilter, VrMpCustomServers);
     iniPrintf(f, "MpScenario=%d\nMpLength=%d\nMpHealth=%d\nMpDual=%d\nMpLoadouts=%d\nMpNextRound=%d\n",
             VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound);
@@ -523,6 +556,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; The host's Lobby rule: 1 gathers everyone in the pre-match lobby before each match, 0 drops them into the warmup.\n"
             "; MpWarmup: the practice after the lobby's START, 0 off, 1 30 s, 2 60 s, 3 2 min.\nMpLobby=%d\nMpWarmup=%d\n",
             VrMpLobby ? 1 : 0, VrMpWarmup);
+    iniPrintf(f, "; The host's music: 0 the level's own, 1 random, 2 and up a track (a server's --list names them).\nMpMusic=%d\n", VrMpMusic);
     iniPrintf(f, "FriendsShowDetail=%d\nFriendsAppearOffline=%d\nFriendsRestoreNoted=%d\n",
             VrFriendsShowDetail, VrFriendsAppearOffline, VrFriendsRestoreNoted);
     iniPrintf(f, "FriendsSidebar=%d\nFriendsSearchable=%d\n", VrFriendsSidebar, VrFriendsSearchable);
@@ -530,9 +564,20 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeFriendlyFire=%d\n", VrHordeFriendlyFire);
     iniPrintf(f, "HordeStage=%d\n", VrHordeStage);
     iniPrintf(f, "HordeStartWave=%d\n", VrHordeStartWave);
+    iniPrintf(f, "PracticeMode=%d\n", VrPracticeMode);
+    iniPrintf(f, "HordeHouse=%d\n", VrHordeHouse);
+    iniPrintf(f, "; The house: 1 = the headset's depth of the room hides guards behind people, pets and moved things.\n");
+    iniPrintf(f, "HouseDepth=%d\n", VrHouseDepth ? 1 : 0);
+    iniPrintf(f, "; The house: 1 = a glow where the real floor drops away ahead of the feet (stairs, a landing).\n");
+    iniPrintf(f, "HouseStairs=%d\n", VrHouseStairs ? 1 : 0);
+    iniPrintf(f, "HouseWarned=%d\n", VrHouseWarned ? 1 : 0);
     iniPrintf(f, "HostEqualization=%d\nHostLatencyCapMs=%d\n", VrHostEqualization, VrHostLatencyCapMs);
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
+    iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */
     iniPrintf(f, "MpBotMode=%d\nMpBotCount=%d\nMpBotDifficulty=%d\n", VrMpBotMode, VrMpBotCount, VrMpBotDifficulty);
+    iniPrintf(f, "MpBotFace=%d\n", VrMpBotFace);
+    iniPrintf(f, "MpBotPersonality=%d\n", VrMpBotPersonality);
+    for (int b = 0; b < 7; b++) iniPrintf(f, "MpBot%dLook=%d\nMpBot%dPersonality=%d\n", b + 1, VrMpBotLook[b], b + 1, VrMpBotPers[b]);
     iniPrintf(f, "; 1 = guards and other players hold the detailed first-person gun models, 0 = the game's own.\n");
     iniPrintf(f, "DetailedGuns=%d\n", VrDetailedGuns ? 1 : 0);
     iniPrintf(f, "; 1 = GoldenEye X's first-person guns from data/gex.z64 (experimental, docs/gex-weapons.md).\n");
@@ -540,9 +585,9 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "GexGuns=%d\n", (VrGexGuns || gevrGexCampaignOff) ? 1 : 0);
     iniPrintf(f, "; Campaign at Start: 0 GoldenEye, 1 Goldfinger 64, 2 Tomorrow Never Dies, 3 Mirror Mode.\n");
     iniPrintf(f, "; The four ROMs stay installed together (docs/rom-hacks.md).\n");
-    iniPrintf(f, "Campaign=%d\n", VrCampaign);
+    iniPrintf(f, "Campaign=%d\n", VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign);
     iniPrintf(f, "; A mod campaign's id (texture-packs/mods/<id>), played on Campaign's cartridge; empty: none.\n");
-    iniPrintf(f, "CampaignMod=%s\n", VrCampaignMod);
+    iniPrintf(f, "CampaignMod=%s\n", VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod);
     iniPrintf(f, "; 1 = in the headset GoldenEye X's arms are every arm, the left wearing the watch; 0 = the watch arm.\n");
     for (int i = 0; i < 4; i++) iniPrintf(f, "MpCustom%d=%d\n", i + 1, VrMpCustom[i]);
     for (int i = 0; i < 4; i++) iniPrintf(f, "MpLoadout%d=%d\n", i + 1, VrMpLoadout[i]);
@@ -564,10 +609,16 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
               VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
     iniPrintf(f, "MrSpectatorCleanHud=%d\n", VrMrSpectatorCleanHud ? 1 : 0);
+    iniPrintf(f, "; The spectator's board where a grip put it: its top middle from the table's middle,\n");
+    iniPrintf(f, "; in the table's own turn (metres); 0 = beside the table.\n");
+    iniPrintf(f, "MrSpectatorBoardPlaced=%d\nMrSpectatorBoardX=%.3f\nMrSpectatorBoardY=%.3f\nMrSpectatorBoardZ=%.3f\n",
+              VrMrSpectatorBoardPlaced ? 1 : 0, VrMrSpectatorBoard[0], VrMrSpectatorBoard[1], VrMrSpectatorBoard[2]);
     iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
     iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
+    iniPrintf(f, "; A flat screen: 1 = Fit window, the picture as wide as a window wider than 16:9 (up to 64:27).\n");
+    iniPrintf(f, "ScreenFit=%d\n", VrScreenFit ? 1 : 0);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
     iniPrintf(f, "TouchHaptics=%d\nGyroAim=%d\nGyroSpeed=%.2f\n", VrTouchHaptics, VrGyroAim, VrGyroSpeed);
     iniPrintf(f, "; 0 = no on-screen touch controls, for a mouse and keyboard whose clicks arrive\n");
@@ -1060,6 +1111,14 @@ extern "C" void vrSettingsLoad(void)
             VrPlayerName[strcspn(VrPlayerName, "\r\n")] = '\0';
             continue;
         }
+        if (strncmp(line, "Face", 4) == 0 && line[4] >= '0' && line[4] - '0' < VR_FACES &&
+            strncmp(line + 5, "Name=", 5) == 0) {   /* a saved face's name: text, as PlayerName */
+            const int i = line[4] - '0';
+            strncpy(VrFaceName[i], line + 10, sizeof(VrFaceName[i]) - 1);
+            VrFaceName[i][sizeof(VrFaceName[i]) - 1] = '\0';
+            VrFaceName[i][strcspn(VrFaceName[i], "\r\n")] = '\0';
+            continue;
+        }
 
         // Custom Haptics line (Intensity,Duration)
         char kbuf[64] = {}, vbuf[128] = {};
@@ -1132,6 +1191,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "SpeedrunTimer") == 0) VrSpeedrunTimer = (ival != 0);
             else if (strcmp(key, "GhostRace") == 0) VrGhostRace = (ival != 0);
             else if (strcmp(key, "LiveSplit") == 0) VrLiveSplit = (ival != 0);
+            else if (strcmp(key, "WatchCompanion") == 0) VrWatchCompanion = (ival != 0);
             else if (strcmp(key, "SpaceWarp") == 0) VrSpaceWarp = ival < 0 ? -1 : ival != 0;
 #ifdef GEVR_PCVR
             else if (strcmp(key, "EyeMsaa") == 0) VrEyeMsaa = ival >= 8 ? 8 : ival >= 4 ? 4 : ival >= 2 ? 2 : 1;
@@ -1162,15 +1222,35 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "DismemberChance") == 0) VrDismemberChance = ival < 0 ? 0 : ival > 100 ? 100 : ival;
             else if (strcmp(key, "DismemberDamage") == 0) VrDismemberDamage = ival < 1 ? 0.5f : ival > 10 ? 10.0f : (float)ival;
             else if (strcmp(key, "MicMuted") == 0) VrMicMuted = ival != 0;
+            else if (strcmp(key, "VoiceTalk") == 0) VrVoiceTalk = ival < 0 || ival > 2 ? 0 : ival;
+            else if (strcmp(key, "TalkGesture") == 0) VrTalkGesture = ival < 0 || ival > 3 ? 0 : ival;
+            else if (strcmp(key, "MuteOthers") == 0) VrMuteOthers = ival != 0;
             else if (strcmp(key, "MpStage") == 0) VrMpStage = ival;
             else if (strcmp(key, "MpWeaponSet") == 0) VrMpWeaponSet = ival;
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;
+            else if (strcmp(key, "MpOutfit") == 0) VrMpOutfit[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "MpHead") == 0) VrMpHead[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "OthersFaces") == 0) VrOthersFaces = ival != 0;
+            else if (strcmp(key, "MpFace") == 0) VrSeatFace[0] = ival >= 0 && ival < VR_FACES ? ival : -1;
+            else if (strncmp(key, "Face", 4) == 0 && key[4] >= '0' && key[4] - '0' < VR_FACES) {
+                /* the saved faces (gevr_photo.c): Face<N>Name, Chr, Outfit, Head */
+                const int i = key[4] - '0';
+                const char *rest = key + 5;
+                if (strcmp(rest, "Chr") == 0) {   /* the name is read above, as text */
+                    VrFaceChr[i] = ival >= 0 ? ival : 0;
+                } else if (strcmp(rest, "Outfit") == 0) {
+                    VrFaceOutfit[i] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Head") == 0) {
+                    VrFaceHead[i] = ival >= 0 && ival <= 64 ? ival : 0;
+                }
+            }
             else if (strcmp(key, "MpVisibility") == 0) VrMpVisibility = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "MpVrOnly") == 0) VrMpVrOnly = ival != 0;
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
             else if (strcmp(key, "MpHandReloadOnly") == 0) VrMpHandReloadOnly = ival != 0;
             else if (strcmp(key, "MpHideButton") == 0) VrMpHideButton = ival != 0;
             else if (strcmp(key, "MpAllowSpectators") == 0) VrMpAllowSpectators = ival != 0;
+            else if (strcmp(key, "MpFaces") == 0) VrMpFaces = ival != 0;
             else if (strcmp(key, "MpServerFilter") == 0) VrMpServerFilter = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "FriendsShowDetail") == 0) VrFriendsShowDetail = ival != 0;
             else if (strcmp(key, "FriendsAppearOffline") == 0) VrFriendsAppearOffline = ival != 0;
@@ -1181,12 +1261,24 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "HostLatencyCapMs") == 0) VrHostLatencyCapMs = ival < 0 ? 0 : ival > 80 ? 80 : ival;
             else if (strcmp(key, "MpFriendlyFire") == 0) VrMpFriendlyFire = ival != 0;
             else if (strcmp(key, "HordeFriendlyFire") == 0) VrHordeFriendlyFire = ival != 0;
-            else if (strcmp(key, "HordeStage") == 0) VrHordeStage = netHordeStageValid((unsigned)ival) ? ival : NET_HORDE_STAGE;
+            else if (strcmp(key, "HordeStage") == 0) VrHordeStage = netHordeStageValid((unsigned)ival) && !netStageIsHouse((unsigned)ival) ? ival : NET_HORDE_STAGE;
             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
+            else if (strcmp(key, "PracticeMode") == 0) VrPracticeMode = ival == 2 ? 2 : 0;   /* NET_MODE_DEATHMATCH or NET_MODE_HORDE */
+            else if (strcmp(key, "HordeHouse") == 0) VrHordeHouse = ival != 0;
+            else if (strcmp(key, "HouseDepth") == 0) VrHouseDepth = ival != 0;
+            else if (strcmp(key, "HouseStairs") == 0) VrHouseStairs = ival != 0;
+            else if (strcmp(key, "HouseWarned") == 0) VrHouseWarned = ival != 0;
             else if (strcmp(key, "MpFunFlags") == 0) VrMpFunFlags = ival >= 0 && !(ival & ~NET_FUN_MASK) ? ival : 0;
+            else if (strcmp(key, "PracticeCheats") == 0) VrPracticeCheats = ival & NET_PRACTICE_SAVED;
             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;
             else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 8 ? ival : 4;
             else if (strcmp(key, "MpBotMode") == 0) VrMpBotMode = ival >= 0 && ival <= 2 ? ival : 0;
+            else if (strcmp(key, "MpBotFace") == 0) VrMpBotFace = ival >= 0 && ival <= 10 ? ival : 0;
+            else if (strcmp(key, "MpBotPersonality") == 0) VrMpBotPersonality = ival >= 0 && ival <= 4 ? ival : 0;
+            else if (strncmp(key, "MpBot", 5) == 0 && key[5] >= '1' && key[5] <= '7' && strcmp(key + 6, "Look") == 0)
+                VrMpBotLook[key[5] - '1'] = (ival >= 0 && ival <= 10) || (ival >= 100 && ival < 164) ? ival : 0;
+            else if (strncmp(key, "MpBot", 5) == 0 && key[5] >= '1' && key[5] <= '7' && strcmp(key + 6, "Personality") == 0)
+                VrMpBotPers[key[5] - '1'] = ival >= 0 && ival <= 5 ? ival : 0;
             else if (strcmp(key, "MpBotCount") == 0) VrMpBotCount = ival >= 1 && ival <= 7 ? ival : 3;
             else if (strcmp(key, "MpBotDifficulty") == 0) VrMpBotDifficulty = ival >= 0 && ival <= 5 ? ival : 2;
             else if (strcmp(key, "DetailedGuns") == 0) VrDetailedGuns = ival != 0;
@@ -1202,6 +1294,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHandicaps") == 0) VrMpHandicaps = ival != 0;
             else if (strcmp(key, "MpLobby") == 0) VrMpLobby = ival != 0;
             else if (strcmp(key, "MpWarmup") == 0) VrMpWarmup = ival >= 0 && ival <= 3 ? ival : 0;
+            else if (strcmp(key, "MpMusic") == 0) VrMpMusic = ival >= 0 && ival < NET_MUSIC_CHOICES ? ival : 0;
             else if (strcmp(key, "MpNextRound") == 0) VrMpNextRound = ival;
             else if (strcmp(key, "MpFavStages") == 0) VrMpFavStages = strtoull(eq + 1, NULL, 10); /* past 32 bits */
             else if (strcmp(key, "MpFavSets") == 0) VrMpFavSets = (unsigned)ival;
@@ -1219,6 +1312,12 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestName[g][strcspn(VrGuestName[g], "\r\n")] = '\0';
                 } else if (strcmp(rest, "Chr") == 0) {
                     VrGuestChr[g] = ival >= 0 ? ival : 0;
+                } else if (strcmp(rest, "Outfit") == 0) {
+                    VrMpOutfit[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Head") == 0) {
+                    VrMpHead[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Face") == 0) {
+                    VrSeatFace[g + 1] = ival >= 0 && ival < VR_FACES ? ival : -1;
                 } else if (strncmp(rest, "Loadout", 7) == 0 && rest[7] >= '1' && rest[7] <= '4') {
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }
@@ -1230,8 +1329,10 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
+            else if (strcmp(key, "MrSpectatorBoardPlaced") == 0) VrMrSpectatorBoardPlaced = ival != 0;
             else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
+            else if (strcmp(key, "ScreenFit") == 0) VrScreenFit = ival != 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;
             else if (strcmp(key, "TriggerFeedback") == 0) VrTriggerFeedback = ival == 1 ? 100 : ival < 0 ? 0 : ival > 100 ? 100 : ival;
@@ -1345,6 +1446,9 @@ extern "C" void vrSettingsLoad(void)
                 if (fval > VR_MR_DIORAMA_RADIUS_MAX) fval = VR_MR_DIORAMA_RADIUS_MAX;
                 VrMrDioramaRadius = fval;
             }
+            else if (strncmp(key, "MrSpectatorBoard", 16) == 0 && key[16] >= 'X' && key[16] <= 'Z' && !key[17])
+                VrMrSpectatorBoard[key[16] - 'X'] = fval < -VR_MR_SPECTATOR_BOARD_MAX ? -VR_MR_SPECTATOR_BOARD_MAX
+                    : fval > VR_MR_SPECTATOR_BOARD_MAX ? VR_MR_SPECTATOR_BOARD_MAX : fval;   /* as a grip may put it (vr_mr.cpp) */
             else if (strcmp(key, "MrDioramaRoofHeight") == 0) {
                 if (fval < VR_MR_DIORAMA_ROOF_MIN) fval = VR_MR_DIORAMA_ROOF_MIN;
                 if (fval > VR_MR_DIORAMA_ROOF_MAX) fval = VR_MR_DIORAMA_ROOF_MAX;

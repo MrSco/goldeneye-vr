@@ -290,7 +290,8 @@ std::string presenceLine(bool inGame) {
                          gevrFriendsCampaignName(VrCampaign),
                          inGame ? gevrCoopStageLabel((uint8_t)bossGetStageNum()) : "lobby", players, max);
             else if (cfg->mode == NET_MODE_HORDE)
-                snprintf(text, sizeof(text), "Horde, %s, %d/%d", netHordeStageName(cfg->stage), players, max);
+                snprintf(text, sizeof(text), "Horde, %s%s, %d/%d", netHordeStageName(cfg->stage),
+                         netStageIsHouse(cfg->stage) ? " (Your House)" : "", players, max);
             else
                 snprintf(text, sizeof(text), "%s, %s, %d/%d", cfg->scenario ? netScenarioName(cfg->scenario) : "Deathmatch",
                          netStageName(netStageIndexOf(cfg->stage)), players, max);
@@ -507,7 +508,7 @@ bool gevrFriendsSavePendingJoin(const std::string &lobbyCode) {
     if (!f) return false;
     fprintf(f, "%s %lld\n", lobbyCode.c_str(), (long long)time(nullptr));
     fclose(f);
-    vr_log("friends: joining lobby %s from a mission; back to the launcher", lobbyCode.c_str());
+    vr_log("friends: joining lobby %s from a mission; to the Online folder", lobbyCode.c_str());
     s_joinCode.clear();
     return true;
 }

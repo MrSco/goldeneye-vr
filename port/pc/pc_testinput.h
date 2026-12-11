@@ -19,6 +19,7 @@ s32 pcTestInputPointer(s32 *x, s32 *y);
 s32 pcTestInputMouse(f32 *fx, f32 *fy);
 s32 pcTestInputLeftDown(void);
 s32 pcTestInputTakePick(char *out, s32 outLen);
+s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes);
 
 #ifdef __cplusplus
 }

@@ -1,11 +1,13 @@
-"""The launcher's mod packs (docs/mod-system.md, plan step 2b), cut from vr_launcher.cpp.
+"""Options > Mods' mod packs (docs/mod-system.md, plan step 2b), cut from vr_menus.cpp.
 
-Drives gevrLauncherModsTick, the Mods page row's state and the campaign list's
-mods against the real installer (port/src/gevr_modpack.c, gevr_sha256.c,
-miniz), with the PC's picker stood in for: a pick handed over as an open
-file, a cancel, a failure, a cancelled install, a temporary copy deleted
-after, removal, a mod campaign staying on its own cartridge, and a mod made
-for one play mode listed but not started in the other (built as PC VR, so
+Drives gevrLauncherModsTick, the MODS row's state, the CAMPAIGN list's mods
+and the campaign choice (gevrCampaignChoose: this start's before the game
+boots, the next start's once it runs) against the real installer
+(port/src/gevr_modpack.c, gevr_sha256.c, miniz), with the PC's picker stood
+in for: a pick handed over as an open file, a cancel, a failure, a cancelled
+install, a temporary copy deleted after, removal (never the mod the running
+game plays), a mod campaign staying on its own cartridge, and a mod made for
+one play mode listed but not choosable in the other (built as PC VR, so
 Play mode switches it; docs/mod-system.md, Play modes).
 Run: python port/tests/test_launcher_modpacks.py
 """
@@ -30,11 +32,16 @@ def balanced_end(text, opening):
     return end
 
 
-source = (ROOT / "port/vr/vr_launcher.cpp").read_bytes().decode().replace("\r\n", "\n")
-state = source[source.index("// Installed campaign mods, listed after the hacks"):source.index("static int gevrLauncherStartRow(")]
+source = (ROOT / "port/vr/vr_menus.cpp").read_bytes().decode().replace("\r\n", "\n")
+state = source[source.index("// Installed campaign mods, listed after the hacks"):
+               source.index("// The campaign combo: GoldenEye or an installed hack campaign")]
 start = source.index("/*\n * Mod packs (docs/mod-system.md; the installer is port/src/gevr_modpack.c).")
 online = source.index("static bool gevrLauncherCampaignOnline()", start)
 machinery = source[start:balanced_end(source, source.index("{", online))]
+# the choice itself: a campaign and its mod, this start's or the next's
+choice_at = source.index("/* the campaign chosen: the running one, or the next start's (VrCampaignNext) */")
+choose = source.index("static void gevrCampaignChoose(int campaign, const char *mod)", choice_at)
+choice = source[choice_at:balanced_end(source, source.index("{", choose))]
 
 fixture = r'''
 #include <atomic>
@@ -52,7 +59,10 @@ fixture = r'''
 
 extern "C" {
 int VrCampaign;
+int VrCampaignNext = -1;
 char VrCampaignMod[GEVR_MOD_ID_MAX + 1];
+char VrCampaignModNext[GEVR_MOD_ID_MAX + 1];
+int VrCampaignModNextSet;
 int VrPlayMode = 1;   /* 1 stereo VR, 0 the flat screen (gevrModSessionPlayMode) */
 const char *fsFullPath(const char *rel)
 {
@@ -63,6 +73,8 @@ const char *fsFullPath(const char *rel)
 FILE *fsFileOpenWrite(const char *name) { return fopen(fsFullPath(name), "wb"); }
 void sysLogPrintf(int, const char *, ...) {}
 void gevrLauncherModPicked(FILE *f, const char *removeAfter);
+/* gevr_romload.c's: a cartridge's co-op, and the running mod's manifest says co-op */
+int gevrCampaignCoopOk(int campaign) { return gevrCampaignCoop(campaign) && (!gevrModActive() || gevrModActive()->m.coop); }
 }
 
 static bool s_campaignInstalled[GEVR_CAMPAIGN_COUNT] = { true, true, true, true, true };
@@ -71,8 +83,9 @@ static const char *gevrCampaignTitle(int c)
     static const char *const names[] = { "GoldenEye", "Goldfinger 64", "Tomorrow Never Dies", "Mirror Mode", "Mario Characters" };
     return c >= 0 && c < GEVR_CAMPAIGN_COUNT ? names[c] : "another campaign";
 }
-static int saves;
+static int saves, romSets;
 static void vrSettingsSave() { saves++; }
+void gevrRomCampaignSet(int) { romSets++; }   /* gevr_romlayout.h's: the cartridge this start loads */
 static void vr_log(const char *, ...) {}
 static std::string pickResult;
 static std::string gevrTakePickResult() { std::string r; r.swap(pickResult); return r; }
@@ -85,8 +98,11 @@ static bool gevrOpenPicker(const char *method)
     if (!nextPick.empty()) gevrLauncherModPicked(fopen(nextPick.c_str(), "rb"), nextPickIsCopy ? nextPick.c_str() : nullptr);
     return true;
 }
+static void gevrCampaignChoose(int campaign, const char *mod = "");
+static bool s_gameBooted;   /* the game has booted: a choice is the next start's */
 
 /* STATE */
+/* CHOICE */
 /* MACHINERY */
 
 static void settle()
@@ -129,33 +145,30 @@ int main(int argc, char **argv)
     pick(nullptr);
     CHECK(s_modsView.message.empty() && !s_modsView.busy);
 
-    /* a campaign mod installs and is listed beside START */
+    /* a campaign mod installs and is listed under CAMPAIGN */
     pick(good);
-    CHECK(s_modsView.message == "Installed Tactical 1.0.0. Choose it beside START." && !s_modsView.bad);
+    CHECK(s_modsView.message == "Installed Tactical 1.0.0. Choose it under CAMPAIGN." && !s_modsView.bad);
     CHECK(s_modsView.mods.size() == 1 && s_modsView.mods[0].campaign && s_modCampaigns.size() == 1);
     CHECK(s_modCampaigns[0].base == GEVR_CAMPAIGN_GF64 && s_modCampaigns[0].reason.empty());
 
-    /* its cartridge's ROM decides whether it can start */
-    VrCampaign = GEVR_CAMPAIGN_GF64;
-    strcpy(VrCampaignMod, "tactical");
-    /* online when its manifest offers co-op (the lobby's content check holds the party to it) */
-    CHECK(gevrLauncherModReady() && s_modCampaigns[0].coop && gevrLauncherCampaignOnline());
-    s_modCampaigns[0].coop = false;
-    CHECK(!gevrLauncherCampaignOnline());
-    s_modCampaigns[0].coop = true;
+    /* before the game boots, a choice is this start's: the cartridge and the mod */
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "tactical");
+    CHECK(VrCampaign == GEVR_CAMPAIGN_GF64 && !strcmp(VrCampaignMod, "tactical") && VrCampaignNext == -1 && !VrCampaignModNextSet);
+    CHECK(!strcmp(gevrCampaignModChosen(), "tactical") && gevrLauncherModFooter().find("Tactical by Kelly-D-Ripper: solo or co-op") == 0);
+    /* its cartridge's ROM decides whether it can be played */
     s_campaignInstalled[GEVR_CAMPAIGN_GF64] = false;
     gevrLauncherModsTick();
     CHECK(s_modCampaigns[0].reason == "needs Goldfinger 64" && s_modsView.mods[0].reason == "needs Goldfinger 64");
-    CHECK(!gevrLauncherModReady() && strcmp(VrCampaignMod, "tactical") == 0);
+    CHECK(gevrLauncherModFooter() == "Tactical needs Goldfinger 64: add its ROM with this menu.");
+    CHECK(!strcmp(VrCampaignMod, "tactical"));   /* still chosen: the ROM may come */
     s_campaignInstalled[GEVR_CAMPAIGN_GF64] = true;
     gevrLauncherModsTick();
-    CHECK(gevrLauncherModReady());
+    CHECK(s_modCampaigns[0].reason.empty());
 
-    /* another cartridge chosen (a hack's ROM adopted, a listed game joined): the mod is off */
+    /* another cartridge chosen (the list, a hack's ROM adopted, a listed game joined): the mod is off */
     const int before = saves;
-    VrCampaign = GEVR_CAMPAIGN_GE;
-    gevrLauncherModsTick();
-    CHECK(!VrCampaignMod[0] && saves == before + 1 && gevrLauncherCampaignOnline());
+    gevrCampaignChoose(GEVR_CAMPAIGN_GE);
+    CHECK(VrCampaign == GEVR_CAMPAIGN_GE && !VrCampaignMod[0] && saves == before + 1 && gevrLauncherModFooter().empty());
 
     /* a zip that fails a check: said, and nothing changes */
     pick(bad);
@@ -167,54 +180,71 @@ int main(int argc, char **argv)
     pick(copy, true);
     CHECK(!s_modsView.bad && !exists(copy));
 
-    /* a cancelled install: nothing changes, and START waited for it */
+    /* a cancelled install: nothing changes */
     nextPick = big;
     nextPickIsCopy = false;
     s_modsView.wantPick = true;
     gevrLauncherModsTick();
-    CHECK(s_modsView.busy && !gevrLauncherModReady());
+    CHECK(s_modsView.busy);
     s_modsView.wantCancel = true;
     settle();
     CHECK(s_modsView.message == "Install cancelled. Nothing changed." && s_modsView.mods.size() == 1);
     CHECK(s_modsView.mods[0].version == "1.0.0");
 
-    /* removing the chosen mod: its cartridge's own campaign stays */
-    VrCampaign = GEVR_CAMPAIGN_GF64;
-    strcpy(VrCampaignMod, "tactical");
-    gevrLauncherModsTick();
-    CHECK(VrCampaignMod[0]);
+    /* the game running (GoldenEye, no mod): a choice is the next start's, the running one stays */
+    s_gameBooted = true;
+    const int sets = romSets;
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "tactical");
+    CHECK(VrCampaign == GEVR_CAMPAIGN_GE && !VrCampaignMod[0] && romSets == sets);
+    CHECK(VrCampaignNext == GEVR_CAMPAIGN_GF64 && VrCampaignModNextSet && !strcmp(VrCampaignModNext, "tactical"));
+    CHECK(gevrCampaignChosen() == GEVR_CAMPAIGN_GF64 && !strcmp(gevrCampaignModChosen(), "tactical"));
+    /* chosen back: nothing waits for the next start */
+    gevrCampaignChoose(GEVR_CAMPAIGN_GE);
+    CHECK(VrCampaignNext == -1 && !VrCampaignModNextSet && !gevrCampaignModChosen()[0]);
+
+    /* removing the next start's mod: its cartridge's own campaign stays chosen */
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "tactical");
     s_modsView.wantRemove = "tactical";
     gevrLauncherModsTick();
-    CHECK(s_modsView.message == "Removed tactical." && !VrCampaignMod[0] && VrCampaign == GEVR_CAMPAIGN_GF64);
+    CHECK(s_modsView.message == "Removed tactical." && !gevrCampaignModChosen()[0] && gevrCampaignChosen() == GEVR_CAMPAIGN_GF64);
     CHECK(s_modsView.mods.empty() && s_modCampaigns.empty());
 
     /* a chosen mod that isn't installed (the ini names one since removed) */
+    s_gameBooted = false;
     strcpy(VrCampaignMod, "ghost");
     gevrLauncherModsTick();
     CHECK(!VrCampaignMod[0] && s_modsView.bad && s_modsView.message == "ghost is no longer installed, or can't start.");
 
-    /* play modes: a VR mod and a flat one, listed in both, started only in their own */
+    /* the mod the game plays: online with its manifest's co-op, and never removed under it */
+    pick(good);
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "tactical");
+    gevrModBoot();   /* the game's start (gevr_romload.c) */
+    s_gameBooted = true;
+    CHECK(gevrModActive() && VrCampaign == GEVR_CAMPAIGN_GF64 && gevrLauncherCampaignOnline());
+    s_modsView.wantRemove = "tactical";
+    gevrLauncherModsTick();
+    CHECK(s_modsView.bad && s_modsView.message == "Tactical is playing: choose another campaign and restart first.");
+    CHECK(s_modsView.mods.size() == 1 && exists("save/texture-packs/mods/tactical/mod.json"));
+
+    /* play modes: a VR mod and a flat one, listed in both, choosable only in their own */
     pick(vrOnly);
     CHECK(!s_modsView.bad);
     pick(flatOnly);
-    CHECK(!s_modsView.bad && s_modCampaigns.size() == 2 && s_modsView.mods.size() == 2);
+    CHECK(!s_modsView.bad && s_modCampaigns.size() == 3 && s_modsView.mods.size() == 3);
     const LauncherModCampaign *flat = gevrLauncherModCampaign("desk-job"), *vr = gevrLauncherModCampaign("hands-on");
     CHECK(flat && vr && vr->playModes == GEVR_MOD_PLAY_VR && flat->playModes == GEVR_MOD_PLAY_FLAT);
     VrPlayMode = 1;
     gevrLauncherModsTick();
     CHECK(vr->modeReason.empty() && flat->modeReason == "This mod is for flat screen" && flat->reason.empty());
-    /* the Mods page's rows say it too (sorted by id: desk-job, hands-on) */
+    /* the installed list's rows say it too (sorted by id: desk-job, hands-on, tactical) */
     CHECK(s_modsView.mods[0].reason == "This mod is for flat screen" && s_modsView.mods[1].reason.empty());
-    VrCampaign = GEVR_CAMPAIGN_GF64;
-    strcpy(VrCampaignMod, "hands-on");
-    CHECK(gevrLauncherModReady() && gevrLauncherCampaignOnline() && gevrLauncherModFooter().find("Hands On by") == 0);
-    /* Play mode switched to the flat screen: still chosen, but START and online wait, and say why */
+    gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "hands-on");
+    CHECK(!strcmp(gevrCampaignModChosen(), "hands-on") && gevrLauncherModFooter().find("Hands On by") == 0);
+    /* Play mode switched to the flat screen: still chosen, and the line says what to do */
     VrPlayMode = 0;
     gevrLauncherModsTick();
-    CHECK(!strcmp(VrCampaignMod, "hands-on") && vr->modeReason == "This mod is for VR" && flat->modeReason.empty());
-    CHECK(!gevrLauncherModReady() && !gevrLauncherCampaignOnline());
+    CHECK(!strcmp(gevrCampaignModChosen(), "hands-on") && vr->modeReason == "This mod is for VR" && flat->modeReason.empty());
     CHECK(gevrLauncherModFooter() == "Hands On: This mod is for VR. Set Play mode to Stereo VR, or choose another campaign.");
-    CHECK(gevrLauncherModOfflineWhy() == gevrLauncherModFooter());
     CHECK(s_modsView.mods[0].reason.empty() && s_modsView.mods[1].reason == "This mod is for VR");
     /* a missing cartridge is said before the play mode */
     s_campaignInstalled[GEVR_CAMPAIGN_GF64] = false;
@@ -222,22 +252,14 @@ int main(int argc, char **argv)
     CHECK(vr->reason == "needs Goldfinger 64" && s_modsView.mods[1].reason == "needs Goldfinger 64");
     CHECK(gevrLauncherModFooter() == "Hands On needs Goldfinger 64: add its ROM with this menu.");
     s_campaignInstalled[GEVR_CAMPAIGN_GF64] = true;
-    strcpy(VrCampaignMod, "desk-job");
-    gevrLauncherModsTick();
-    CHECK(gevrLauncherModReady() && gevrLauncherCampaignOnline());
-    /* a mod without co-op says so, not its play mode */
     VrPlayMode = 1;
-    gevrLauncherModsTick();
-    CHECK(!gevrLauncherModReady() && gevrLauncherModOfflineWhy().find("This mod is for flat screen") != std::string::npos);
-    s_modCampaigns[0].coop = s_modCampaigns[1].coop = false;
-    strcpy(VrCampaignMod, "hands-on");
-    CHECK(gevrLauncherModReady() && gevrLauncherModOfflineWhy() == "This mod campaign is for one player.");
 
-    puts("PASS: launcher mod packs: picks handed over, installs on their thread, cancel, failures, copies deleted, "
-         "removal, a mod campaign on its own cartridge, online when it offers co-op, play modes");
+    puts("PASS: Options > Mods' mod packs: picks handed over, installs on their thread, cancel, failures, copies "
+         "deleted, removal (not the running mod's), a mod campaign on its own cartridge, this start's or the next's, "
+         "online when it offers co-op, play modes");
     return 0;
 }
-'''.replace("/* STATE */", state).replace("/* MACHINERY */", machinery)
+'''.replace("/* STATE */", state).replace("/* CHOICE */", choice).replace("/* MACHINERY */", machinery)
 
 
 def main():

@@ -12,7 +12,7 @@ extern "C" {
 
 /* Every launcher frame (inGame 0) and every game tick (inGame 1, gevrLobbyGameTick). */
 void gevrFriendsTick(int inGame);
-/* vr_launcher.cpp: the hosted lobby's visibility ("public", "private", "friends"), or "" when not hosting. */
+/* vr_menus.cpp: the hosted lobby's visibility ("public", "private", "friends"), or "" when not hosting. */
 const char *gevrHostedLobbyVisibility(void);
 /* A new invite's line for the bottom of the view in a mission, for a few seconds; NULL otherwise. */
 const char *gevrFriendsNotice(void);
@@ -79,7 +79,7 @@ void gevrFriendsAnswerInvite(const GevrFriendInvite &invite, bool join);
  * data/gevr_pending_join.txt for the launcher the app restarts into. */
 const std::string &gevrFriendsJoinCode(void);
 bool gevrFriendsSavePendingJoin(const std::string &lobbyCode);
-/* The launcher's start: a join saved in a mission. */
+/* A join saved in a mission, or a link opened: the launcher's start, the game's title (the online engine). */
 void gevrFriendsLoadPendingJoin(void);
 /* The last notice or error while it is fresh (10 s), or "". */
 const char *gevrFriendsFreshMessage(void);

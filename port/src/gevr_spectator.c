@@ -31,6 +31,9 @@
 #endif
 extern bool netIsActive(void);
 extern bool netLocalIsPermanentSpectator(void);
+extern int gevrLocalWatches(void);          /* a spectator, or out of the round (net_core.c) */
+extern int netSpectatorHides(int slot);     /* the other side, from an out player's Diorama */
+extern const char *gevrSlotOutText(void);   /* bondview2.c: why this player is out, or NULL */
 extern bool netSlotOccupied(int slot);
 extern bool netSlotIsSpectator(int slot);
 extern const char *netGetSlotName(int slot);
@@ -43,6 +46,11 @@ extern int netSpectatorCanWatch(int slot);
 extern int netSpectatorFollowing(void);
 extern void netSpectatorFollow(int slot);
 extern void netSpectatorStep(int direction);
+extern int gevrLocalIsPermanentSpectator(void);
+extern int netSlotReady(int slot);
+extern int netGetLocalSlot(void);
+extern int netHordeActive(void);
+extern int netHordeHeldOut(int slot);
 
 /* the game's side */
 struct player;
@@ -51,9 +59,12 @@ extern s32 g_gevrStereo;
 extern s32 bossGetStageNum(void);
 extern int gevrNativePauseOpen(void);
 extern int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive);   /* bondview2.c */
+extern int gevrSpecPlayerVitals(int slot, float *health, float *armour);          /* bondview2.c */
+extern int gevrHouseRoundFloorsWorld(float *y, int max);                          /* gevr_house_level.c */
 extern int gevrSpecLocalReady(void);                                                 /* bondview2.c */
 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);    /* mpmenu.c */
 extern int gevrPauseMatchClock(char *text, unsigned size);                           /* mpmenu.c */
+extern void gevrHudMessagesClear(void);   /* bondview2.c: the HUD's messages left from play */
 extern int netLocalSeatOfSlot(int slot);
 /* the Diorama (vr_mr.cpp) */
 extern void vr_mr_spectator_diorama(int stereo, int flat);
@@ -117,6 +128,7 @@ static u64 s_floorCandidateUs;
 #define SPEC_STOREY 150.0f    /* world units (cm): two floors closer than this are one */
 static float s_floors[SPEC_FLOORS];
 static int s_floorCount, s_floorsStage = -1;
+static int s_floorsHouse;   /* this stage's house floors noted (a house round) */
 static float s_standY[GEVR_MAX_PLAYERS];
 static u64 s_standUs[GEVR_MAX_PLAYERS];
 static int s_floorPicked;     /* the spectator chose the floor */
@@ -142,9 +154,11 @@ static void specToast(const char *text) {
     s_toastUs = sysGetMicroseconds();
 }
 
-/* this machine's permanent spectator, in a level (not the menus, not the lobby) */
+/* this machine's spectator (for good, or late for the round) or its player out of the
+ * round (bondview2.c gevrSlotOut: S&D's dead, YOLT's out of lives), in a level (not the
+ * menus, not the lobby): the whole of watching (GE32's audit, 2026-12-05) */
 static int specLive(void) {
-    if (!netIsActive() || !netLocalIsPermanentSpectator()) return 0;
+    if (!netIsActive() || !gevrLocalWatches()) return 0;
     if (bossGetStageNum() == LEVELID_TITLE_STAGE) return 0;
     return gevrSpecLocalReady();
 }
@@ -351,10 +365,20 @@ extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration)
 extern void gevrNotifyModeChange(const char *text);
 extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
 extern void vr_mr_spectator_tags_clear(void);
-extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                                    float health, float armour);
 extern void vr_mr_spectator_board_hide(void);
+extern int vr_mr_spectator_board_rows(void);   /* -1: no board up */
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
-extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+extern void vr_mr_spectator_board_floor(const char *floor);
+extern void vr_mr_spectator_board_tips(const char *text);
+extern int vr_mr_diorama_roof_cut(void);   /* the watch's roofs: 0 off, 1 Dollhouse, 2 View */
+extern int VrSwapJoysticks, VrLeftHandedMode;   /* vr_input.cpp: the sticks' hands */
+extern int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
+extern int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
+extern void vrSettingsSave(void);
+extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                                      float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
 enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3, SPEC_TAG_HELD = 4 };   /* vr_mr.h VR_MR_TAG_* */
 
@@ -451,6 +475,7 @@ static int specVrChest(int slot, float out[3]) {
 }
 
 static float s_vrGrabFrom[2];   /* how far from the head the hand took hold */
+static int s_vrBoardHand = -1;  /* the hand holding the board beside the table */
 
 /* where a ray from the hand meets the arena's floor on the table (the floor the cutaway
  * is taken at); else a point SPEC_RAY_IDLE along it. 1 when it met the floor. */
@@ -466,6 +491,21 @@ static int specVrFloorHit(const float from[3], const float f[3], float out[3]) {
     if (t <= 0.0f || t > SPEC_RAY_REACH) return 0;
     for (int i = 0; i < 3; i++) out[i] = from[i] + f[i] * t;
     return 1;
+}
+
+/* a player's health and armour, 0..1 (1 full), -1 both unknown: their bars on the
+ * labels, the boards and the cards (owner, 2026-12-09: "seems like an important stat
+ * about their status (armor too)") */
+static void specVitals(int slot, float *health, float *armour) {
+    float h = -1.0f, a = -1.0f;
+    if (gevrSpecPlayerVitals(slot, &h, &a)) {
+        h = h < 0.0f ? 0.0f : h > 1.0f ? 1.0f : h;
+        a = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+    } else {
+        h = a = -1.0f;
+    }
+    *health = h;
+    *armour = a;
 }
 
 /* a player's stats for their tag: kills, deaths, points */
@@ -513,7 +553,9 @@ static void specVrHeld(int ok, float head[3]) {
         const float right[3] = { d[1], 0.0f, -d[0] };   /* the head looks along -d: its right */
         const float at[3] = { grip[0] + right[0] * 0.16f, grip[1] - 0.03f, grip[2] + right[2] * 0.16f };
         const char *name = netGetSlotName(slot);
-        vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1);
+        float vh, va;
+        specVitals(slot, &vh, &va);
+        vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1, vh, va);
     }
 }
 
@@ -532,11 +574,22 @@ static void specVrTags(int ok) {
         GevrSpecHud hud;
         gevrSpecHudGet(&hud);
         vr_mr_spectator_board_title(hud.stage, hud.clock);
+        /* the floor the arena is cut at, and the key for the next (owner, 2026-12-09: "how
+         * do you switch the floor... there doesn't seem to be a way"; the right stick's
+         * short click did it, told nowhere in the headset) */
+        vr_mr_spectator_board_floor(hud.floor);
+        /* and the view's controls under it, the one HUD of the table (owner, 2026-12-10: "the
+         * grey with yellow accent should be the standard and the green text hud should be
+         * moved into it"); the floor and its click are said once, on the floor's line */
+        char tips[512];
+        gevrSpecVrTipsText(tips, sizeof(tips));
+        vr_mr_spectator_board_tips(tips);
         for (int i = 0; i < hud.rows; i++) {
             const GevrSpecRow *r = &hud.row[i];
             vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,
                                       r->slot == pointed ? SPEC_TAG_POINTED : r->followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN,
-                                      r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1);
+                                      r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1,
+                                      r->health, r->armour);
         }
     }
     const int followed = s_arena ? -1 : netSpectatorFollowing();
@@ -555,9 +608,11 @@ static void specVrTags(int ok) {
         char stats[28] = "";
         if (style != SPEC_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
         const int team = netGetActiveSlotTeam(slot);
+        float vh, va;   /* every tag: their health and armour bars */
+        specVitals(slot, &vh, &va);
         top[1] += 0.02f;
         vr_mr_spectator_tag_add(top, name, stats, style,
-                                team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1);
+                                team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1, vh, va);
     }
 }
 
@@ -591,8 +646,36 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             for (int i = 0; i < 3; i++) s_vrHandAt[h][i] = hp[i];
         }
         s_vrHover[h] = hand ? specVrReach(hp, f, at) : -1;
+        /* the board beside the table (owner, 2026-12-10: "you should also be able to grab with
+         * a grip and move the hud panel around maybe since it could hinder users view of map at
+         * times"): pointed at, it is in front of any figure further along; a grip on it holds
+         * it on the pointer (vr_mr.cpp vr_mr_spectator_board_hold) and plucks no one, and
+         * while it is held both grips are not the table's (input.c). Let go, it stays. */
+        float boardAt[3], boardT = 0.0f;
+        int onBoard = hand && s_vrHeld[h] < 0 && vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        if (onBoard && s_vrHover[h] >= 0) {
+            const float d[3] = { at[0] - hp[0], at[1] - hp[1], at[2] - hp[2] };
+            if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < boardT) onBoard = 0;   /* the figure is nearer */
+        }
+        if (onBoard) s_vrHover[h] = -1;
+        {
+            const int press = grip[h] && !s_vrGripWas[h] && !(gripL && gripR);
+            const int had = s_vrBoardHand == h;
+            if (had || (press && onBoard)) {
+                const int holds = hand ? vr_mr_spectator_board_hold(h, hp, f, grip[h]) : vr_mr_spectator_board_hold(h, NULL, NULL, 0);
+                s_vrBoardHand = holds ? h : -1;
+                if (holds && !had) trigger_haptic_vibration_c(h, 0.35f, 0.04f);
+                if (had && !holds) vrSettingsSave();   /* where it was let go, kept */
+            }
+        }
+        if (s_vrBoardHand == h) {
+            s_vrHover[h] = -1;
+            onBoard = vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        }
         if (s_vrHover[h] >= 0 && s_vrHover[h] != was && s_vrHeld[h] < 0) trigger_haptic_vibration_c(h, 0.12f, 0.02f);
-        if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
+        if (s_vrBoardHand == h) {
+            /* it has the board: no figure, no trigger, its pointer on the board */
+        } else if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
             s_vrHeld[h] = -1;
         } else if (grip[h] && !s_vrGripWas[h] && s_vrHover[h] >= 0) {
             const float d[3] = { hp[0] - head[0], hp[1] - head[1], hp[2] - head[2] };
@@ -619,7 +702,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 return;
             }
         }
-        if (ok && trig[h] && !s_vrTrigWas[h] && s_vrHeld[h] < 0) {
+        if (ok && trig[h] && !s_vrTrigWas[h] && s_vrHeld[h] < 0 && !onBoard && s_vrBoardHand != h) {
             const int pointed = s_vrHover[h];
             if (pointed < 0 && s_arena) {
                 /* the arena already: framed afresh, as it was at the start */
@@ -647,6 +730,9 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             int mode = 0;
             if (hand && s_vrHeld[h] >= 0 && specVrChest(s_vrHeld[h], end)) {
                 mode = 3;
+            } else if (hand && onBoard) {
+                mode = 1;   /* the laser to where it meets the board */
+                for (int i = 0; i < 3; i++) end[i] = boardAt[i];
             } else if (hand && s_vrHover[h] >= 0) {
                 mode = 2;
                 for (int i = 0; i < 3; i++) end[i] = at[i];
@@ -703,13 +789,75 @@ int gevrSpecCardText(int slot, char *out, int size) {
         char dev[40];
         if (r->ping >= 0) snprintf(dev, sizeof(dev), "%s%s%d MS", plat, plat[0] ? "  " : "", r->ping);
         else snprintf(dev, sizeof(dev), "%s", plat);
-        snprintf(out, size, "#%d OF %d  %d PTS%s\n%d KILLS  %d DEATHS%s%s", i + 1, hud.rows, r->points,
-                 r->alive ? "" : "  DOWN", r->kills, r->losses, dev[0] ? "\n" : "", dev);
+        char vit[40] = "";
+        if (r->health >= 0.0f)
+            snprintf(vit, sizeof(vit), "\nHEALTH %d  ARMOR %d", (int)(r->health * 100.0f + 0.5f), (int)(r->armour * 100.0f + 0.5f));
+        snprintf(out, size, "#%d OF %d  %d PTS%s\n%d KILLS  %d DEATHS%s%s%s", i + 1, hud.rows, r->points,
+                 r->alive ? "" : "  DOWN", r->kills, r->losses, vit, dev[0] ? "\n" : "", dev);
         for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
         return 1;
     }
     return 0;
 }
+
+/* A headset's controls at the table, as lines (the board's, vr_mr.cpp; bondview2.c's HUD
+ * label while no board is up): the whole arena's, or the player followed's card and
+ * theirs. Never the floor or its stick click: the board's floor line says both (owner,
+ * 2026-12-10: "redundant r-stick and floor x of x tips"). */
+/* both grips at the table (input.c, vr_mr.cpp vr_mr_grab and vr_mr_grab_roof_height): the
+ * hands move, raise and twist it, spread or pinch zoom it; with them the sticks size it and
+ * cut its roofs, A steps the roofs' view and B resets (owner, 2026-12-10: "the tips in hud
+ * don't mention that you can two grip and resize and change height and view types").
+ * The table size is hand 1's stick, the roofs hand 0's, each on the hand its click goes with. */
+static void specVrGripTips(char *out, int size) {
+    const char *sizeStick = (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L";
+    const char *roofStick = sizeStick[0] == 'R' ? "L" : "R";
+    const int roofs = vr_mr_diorama_roof_cut();
+    char roofLine[40] = "";
+    if (roofs == 1) snprintf(roofLine, sizeof(roofLine), "  %s-STICK: ROOF HEIGHT\n", roofStick);
+    else if (roofs == 2) snprintf(roofLine, sizeof(roofLine), "  %s-STICK: VIEW CUT SIZE\n", roofStick);
+    snprintf(out, size, "BOTH GRIPS: MOVE, RAISE, TWIST TO TURN\n  SPREAD/PINCH: ZOOM  %s-STICK: SIZE\n%s  A: ROOFS (%s)  B: RESET",
+             sizeStick, roofLine, roofs == 1 ? "DOLLHOUSE" : roofs == 2 ? "VIEW" : "OFF");
+}
+
+/* onBoard 0: bondview2.c's HUD label while no board is up: no board to move, and the floor
+ * and its click said here, as the board's floor line would (code review 2026-12-10) */
+int gevrSpecVrTipsTextFor(char *out, int size, int onBoard) {
+    if (!out || size <= 0) return 0;
+    out[0] = '\0';
+    char grips[200];
+    specVrGripTips(grips, sizeof(grips));
+    const int following = netSpectatorFollowing();
+    const char *followed = netGetSlotName(following);
+    if (s_arena || !followed) {
+        /* out of the round: why, not the menu's PLAY. Horde switches at once (net_core.c
+         * netHordeMaySwitch): its PLAY NOW; one that went to watch in a wave plays again at
+         * the wave's end (netHordeHeldOut) */
+        const char *outWhy = gevrSlotOutText();
+        const int held = netHordeHeldOut(netGetLocalSlot());
+        const char *join = outWhy ? outWhy : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
+            : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
+            : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
+        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s\n"
+                 "%s%s", grips, onBoard ? "POINT AT THIS BOARD + GRIP: MOVE IT\n" : "", join);
+    } else {
+        /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get stats or follow") */
+        char card[160];
+        gevrSpecCardText(following, card, sizeof(card));
+        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s%s",
+                 followed, card, card[0] ? "\n" : "", grips, onBoard ? "\nPOINT AT THIS BOARD + GRIP: MOVE IT" : "");
+    }
+    {
+        char floor[24];
+        const size_t len = strlen(out);
+        if (!onBoard && gevrSpecFloorText(floor, sizeof(floor)) && len + 1 < (size_t)size)
+            snprintf(out + len, size - len, "\n%s   %s-STICK CLICK: NEXT", floor,
+                     (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L");
+    }
+    for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
+    return 1;
+}
+int gevrSpecVrTipsText(char *out, int size) { return gevrSpecVrTipsTextFor(out, size, 1); }
 
 /* ---- A flat screen's keys, mouse and pad ---- */
 
@@ -855,7 +1003,16 @@ static void specNoteFloor(float y) {
 static void specTrackFloors(void) {
     const int stage = bossGetStageNum();
     const u64 now = sysGetMicroseconds();
-    if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; }
+    if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; s_floorsHouse = 0; }
+    /* a house round's floors are the scan's, known before anyone stands on them (owner,
+     * 2026-12-09: the PC spectator's Diorama of the owner's two-floor house said one floor) */
+    if (!s_floorsHouse) {
+        float ys[SPEC_FLOORS];
+        const int n = gevrHouseRoundFloorsWorld(ys, SPEC_FLOORS);
+        for (int i = 0; i < n; i++) specNoteFloor(ys[i]);
+        s_floorsHouse = n > 0;
+        if (n > 0) sysLogPrintf(LOG_NOTE, "spectator: the house's %d floors, before anyone stands on them", n);
+    }
     for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
         float eye[3], feetY;
         int alive;
@@ -887,8 +1044,14 @@ void gevrSpecFloorNext(void) {
         if (!s_arena) gevrSpecFocus(-1);
         snprintf(note, sizeof(note), "Floor %d of %d", next + 1, s_floorCount);
     }
-    if (specHeadset()) gevrNotifyModeChange(note);
-    else specToast(note);
+    /* a headset's board says the floor (its floor line): a toast of it too was the floor said
+     * twice (owner, 2026-12-10); with the board off (the clean HUD, or none up) or one floor,
+     * the toast */
+    if (specHeadset()) {
+        if (s_floorCount < 2 || VrMrSpectatorCleanHud || vr_mr_spectator_board_rows() < 0) gevrNotifyModeChange(note);
+    } else {
+        specToast(note);
+    }
 }
 
 /* a player standing a storey or more over the floor cut at: their body is cut away
@@ -961,12 +1124,28 @@ static void specTrackPlayers(void) {
     }
 }
 
+/* each player's health and armour as the watch sees them, logged on a change (the
+ * tests: test_spectator_vitals.py): percent, health * 1000 + armour, -1 not yet */
+static int s_vitLogged[GEVR_MAX_PLAYERS];
+static void specLogVitals(int reset) {
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        float h, a;
+        if (reset || !netSlotOccupied(slot) || netSlotIsSpectator(slot)) { s_vitLogged[slot] = -1; continue; }
+        specVitals(slot, &h, &a);
+        if (h < 0.0f) continue;
+        const int hp = (int)(h * 100.0f + 0.5f), ap = (int)(a * 100.0f + 0.5f);
+        if (hp * 1000 + ap == s_vitLogged[slot]) continue;
+        s_vitLogged[slot] = hp * 1000 + ap;
+        sysLogPrintf(LOG_NOTE, "spectator: slot %d health %d armour %d", slot, hp, ap);
+    }
+}
+
 /* a late joiner waiting for the next round on a flat screen: the next and previous
  * players with the spectator's keys and pad (a headset's A and B: net_player_sync.c) */
 extern int gevrSpectating(void);
 static void specWaitingInput(void) {
     GevrSpecInput in;
-    if (g_gevrStereo || gevrNativePauseOpen() || !netIsActive() || netLocalIsPermanentSpectator() || !gevrSpectating()) return;
+    if (g_gevrStereo || gevrNativePauseOpen() || !netIsActive() || specLive() || !gevrSpectating()) return;
     inputSpecRead(&in);
     if (SPEC_PRESSED(&in, CK_SPEC_NEXT) || SPEC_PRESSED(&in, CK_SPEC_SELECT)) netSpectatorStep(1);
     if (SPEC_PRESSED(&in, CK_SPEC_PREV)) netSpectatorStep(-1);
@@ -1015,7 +1194,27 @@ void gevrSpecFrame(void) {
         s_floorCount = 0;
         s_floorsStage = -1;
         s_rightConsumed = 0;
+        /* the HUD's messages from play go with it: a pickup line stood over the Diorama for
+         * good once a Horde defeat stopped the game's clock (owner, 2026-12-10: "ghost left
+         * over ammo collected message"); what the watch posts from now on stays */
+        gevrHudMessagesClear();
+        specLogVitals(1);
         vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
+        const char *out = gevrSlotOutText();
+        if (out) {
+            /* the reason, a moment on the screen; and who it may watch, and see */
+            char text[48], shown[40] = "", hidden[40] = "";
+            snprintf(text, sizeof(text), "Out: %s", out);
+            for (char *c = text + 6; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+            specToast(text);
+            for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+                if (!netSlotOccupied(slot) || netSlotIsSpectator(slot)) continue;
+                char *list = netSpectatorHides(slot) ? hidden : shown;
+                const size_t n = strlen(list);
+                snprintf(list + n, 40 - n, " %d", slot);
+            }
+            sysLogPrintf(LOG_NOTE, "spectator: out of the round (%s): shows slots%s, hides slots%s", out, shown, hidden[0] ? hidden : " none");
+        }
         sysLogPrintf(LOG_NOTE, "spectator: watching, from the Diorama (%s)", g_gevrStereo ? "headset" : "flat screen");
     }
     /* a headset's, also while its virtual screen shows a player's eyes: back at the
@@ -1034,6 +1233,7 @@ void gevrSpecFrame(void) {
     specTrackPlayers();
     specTrackFloor(dt);
     specTrackFloors();
+    specLogVitals(0);
     if (dio) {
         float eye[3], feetY;
         int alive;
@@ -1126,11 +1326,12 @@ void gevrSpecHudGet(GevrSpecHud *h) {
         r->hovered = slot == s_hover;
         r->platform = netGetSlotPlatform(slot);
         r->ping = netGetSlotPing(slot);
+        specVitals(slot, &r->health, &r->armour);
         float eye[3], feetY;
         r->alive = 0;
         if (gevrSpecPlayerPos(slot, eye, &feetY, &r->alive)) {
             const float over[3] = { eye[0], eye[1] + 45.0f, eye[2] };
-            r->shown = s_view == GEVR_SPEC_DIORAMA && r->alive && gevrSpecProject(over, &r->u, &r->v);
+            r->shown = s_view == GEVR_SPEC_DIORAMA && r->alive && !netSpectatorHides(slot) && gevrSpecProject(over, &r->u, &r->v);
             r->above = s_view == GEVR_SPEC_DIORAMA && specAboveCut(feetY);
         }
     }

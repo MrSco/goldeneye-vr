@@ -773,8 +773,38 @@ size_t gevrConvertSetup(uint8_t *data, size_t size, size_t capacity) {
          * copy until 4-byte aligned run of zeros of length 4 after at least 1 byte,
          * or until next list pointer in the file. */
         size_t code_start = dstpos = align8(dstpos);
+        /*
+         * Where each object record starts in the file: a ROM hack's hooks name
+         * records by their offset there (gevrRomAiPrepareSetup; Tomorrow Never
+         * Dies 64's Bazaar jet and Parkhaus BMW).
+         */
+        struct gevrRomSetupRecords recs = { src, (uint32_t)size, NULL, 0 };
+        uint32_t *rec_start = NULL;
+        if (gevrRomIsVariant() && hdr[3]) {
+            size_t pp = hdr[3];
+            uint32_t count = 0, k;
+            while (pp + 4 <= size) {
+                const uint8_t type = src[pp + 3];
+                const int n64w = n64_prop_words(type);
+                if (!n64w || pp + (size_t)n64w * 4 > size) break;
+                pp += (size_t)n64w * 4;
+                count++;
+                if (type == 48) break;
+            }
+            rec_start = malloc((count + 1) * sizeof(uint32_t));
+            if (rec_start) {
+                pp = hdr[3];
+                for (k = 0; k < count; k++) {
+                    rec_start[k] = (uint32_t)pp;
+                    pp += (size_t)n64_prop_words(src[pp + 3]) * 4;
+                }
+                rec_start[count] = (uint32_t)pp;
+                recs.start = rec_start;
+                recs.count = count;
+            }
+        }
         uintptr_t *host_list_ofs = calloc(nlists, sizeof(uintptr_t));
-        if (!host_list_ofs) { g_setup_fail = 22; free(src); return 0; }
+        if (!host_list_ofs) { free(rec_start); g_setup_fail = 22; free(src); return 0; }
         for (size_t li = 0; li + 1 < nlists; li++) {
             uint32_t list = read32(src + table_src + li * 8);
             if (!list) break;
@@ -786,19 +816,22 @@ size_t gevrConvertSetup(uint8_t *data, size_t size, size_t capacity) {
             }
             if (list >= size || end > size || end < list) {
                 free(host_list_ofs);
+                free(rec_start);
                 g_setup_fail = 26; free(src); return 0;
             }
             size_t len = end - list;
             if (dstpos + len > capacity) {
                 free(host_list_ofs);
+                free(rec_start);
                 g_setup_fail = 27; free(src); return 0;
             }
             host_list_ofs[li] = dstpos;
             memcpy(dst + dstpos, src + list, len);
             if (gevrRomIsVariant())
-                gevrRomAiPrepare(dst + dstpos, (uint32_t)len, gevrRomAiHooks());
+                gevrRomAiPrepareSetup(dst + dstpos, (uint32_t)len, gevrRomAiHooks(), &recs);
             dstpos = align8(dstpos + len);
         }
+        free(rec_start);
         ail_ofs = dstpos = align8(dstpos);
         for (size_t li = 0; li < nlists; li++) {
             uint32_t list = read32(src + table_src + li * 8);

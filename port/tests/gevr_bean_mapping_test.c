@@ -49,6 +49,11 @@ void *gevrBeanWorldRoom(void *g, int r, int *replaced)
 }
 int gevrBeanWorldAuthoredView(void) { return 0; }
 int gevrHatOwnsNode(const void *node) { (void)node; return 0; } /* Oddjob's hat (PR #196): off */
+/* a player's photos over a Bean head (gevr_photohead.c): none here */
+void *gevrPhotoHeadOverlay(void *model, const void *key, const float (*corner)[3], const void *like, const unsigned char *moves,
+                           int ntris, const struct GevrPhotoHeadPose *pose)
+{ (void)model; (void)key; (void)corner; (void)like; (void)moves; (void)ntris; (void)pose; return 0; }
+void gevrPhotoHeadForget(const void *key) { (void)key; }
 /* gevr_bean_world.c: no level in this fixture */
 int gevrBeanWorldRoomHidden(int room) { (void)room; return 0; }
 int gevrBeanWorldHidesProp(const float pos[3], const unsigned char *rooms, int nrooms, int camRoom) { (void)pos; (void)rooms; (void)nrooms; (void)camRoom; return 0; }

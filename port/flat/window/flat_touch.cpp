@@ -52,6 +52,16 @@ extern SDL_Window *wnd;   // flat_window.cpp
 extern "C" int gevrNativePauseOpen(void);   // port/src/input.c: the in-game panel or the online pause is up
 extern "C" int VrTouchHaptics, VrGyroAim, VrTouchControls;   // vr_settings.cpp
 extern "C" float VrGyroSpeed;
+#ifdef GEVR_WEB
+#include <emscripten.h>
+/* A phone or tablet's browser (a coarse pointer and touch events), as
+ * GE32's page asks: the controls show from the start, as in the phone apps,
+ * where a desktop browser waits for a finger. */
+EM_JS(int, gevr_js_touch_device, (void), {
+    if (typeof window === 'undefined') return 0;
+    return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && 'ontouchstart' in window) ? 1 : 0;
+});
+#endif
 #ifdef GEVR_IOS
 extern "C" void gevrIosHaptic(void);   // port/ios/ios_app.m: the Taptic Engine's light tap
 extern "C" int gevrIosTouchIsLive(long long fingerId);   // ios_app.m: UIKit still has it down
@@ -66,9 +76,10 @@ enum {
     TOUCH_CROUCH = 1 << 4,
     TOUCH_WEAPON = 1 << 5,
     TOUCH_START = 1 << 6,
+    TOUCH_TALK = 1 << 7,     // voice chat's Talk: flatTouchTalkHeld, never a pad bit
 };
 
-enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START };
+enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START, G_TALK };
 
 struct TouchButton {
     const char *name;
@@ -90,6 +101,10 @@ static const TouchButton kButtons[] = {
     { "CROUCH", TOUCH_CROUCH, 0.9443f, 0.9175f, 28.0f, false, G_CROUCH },
     { "WEAPON", TOUCH_WEAPON, 0.9554f, 0.7214f, 28.0f, false, G_WEAPON },
     { "START",  TOUCH_START,  0.9400f, 0.0992f, 20.0f, true,  G_START },
+    /* voice chat's Talk (push to talk / toggle, net_voice.c): only while a mode needs it in
+     * an online match; under START, clear of it, the right thumb's buttons and the layout
+     * editor's bar on a phone, a tablet and a wide window (port/tests/test_talk_binds.py) */
+    { "TALK",   TOUCH_TALK,   0.9400f, 0.3000f, 22.0f, false, G_TALK },
 };
 static const int kCount = (int)(sizeof(kButtons) / sizeof(kButtons[0]));
 static const int kLeftFire = kCount;   // the aim-mode left FIRE's index
@@ -105,7 +120,7 @@ static const float kHitSlop = 1.25f;          // fingers land short of what they
 static const float kOpacity = 0.28f;
 static const float kPi = 3.14159265f;
 
-enum Role { R_NONE, R_STICK, R_LOOK, R_BUTTON };
+enum Role { R_NONE, R_STICK, R_LOOK, R_BUTTON, R_POINT };
 
 struct Finger {
     SDL_TouchID touch;
@@ -134,6 +149,22 @@ static unsigned s_tapped;
 static const Uint32 kPanelHoldMs = 700;
 static bool s_panelRequest;
 static bool s_menu;                  // the game's last word: a menu is up
+static bool s_pointMenu;             // and it takes a pointer (the front end, the online menus)
+/*
+ * The menus' pointer (GE32's touch controls): in a menu that takes one, a
+ * finger anywhere but on a button is the mouse. The crosshair goes where it
+ * lands and follows it; lifted where it landed (a tap, not a drag), it
+ * chooses there: A a moment later, after the game has moved its crosshair.
+ * port/src/input.c inputTouchMenuPointer reads it as the mouse's spot.
+ */
+static int s_pointFinger = -1;
+static float s_pointX, s_pointY, s_pointOX, s_pointOY;   // pixels; where it landed
+static Uint32 s_pointTapAt;          // when the tap's A goes in (0: none due)
+static Uint32 s_pointHoldUntil;      // the spot is still reported until then
+static bool s_pointNoTap;            // the screen changed under the pointing finger: its lift chooses nothing
+static int s_screen = -1;            // the screen the game shows (flatTouchScreen)
+static const Uint32 kPointTapDelayMs = 120;   // GE32 waits 250; two of our ticks are plenty
+static const float kPointTapSlop = 18.0f;     // points: further is a drag, not a tap
 #if (defined(GEVR_MOBILE) || defined(GEVR_IOS)) && !defined(GEVR_TVOS)
 static bool s_shown = true;          // drawn and taking touches: from the start on a phone
 #else
@@ -175,9 +206,12 @@ static void touchMeasure(void)
     s_ptPx = pt;
 }
 
+extern "C" int netVoiceTalkWanted(void);   // net_voice.c: Push to talk or Toggle, online, a mic to send
+
 static bool buttonVisible(int i)
 {
     if (i == kLeftFire) return !s_menu && aimHeld();
+    if (kButtons[i].action == TOUCH_TALK) return !s_menu && netVoiceTalkWanted();
     return s_menu ? kButtons[i].inMenu : true;
 }
 
@@ -362,6 +396,10 @@ static void releaseAll(void)
 {
     memset(s_fingers, 0, sizeof(s_fingers));
     s_stickFinger = -1;
+    s_pointFinger = -1;
+    s_pointTapAt = 0;
+    s_pointHoldUntil = 0;
+    s_pointNoTap = false;
 }
 
 static void fingerUp(const SDL_TouchFingerEvent &e);
@@ -391,7 +429,8 @@ static void sweepLostFingers(void)
         if (!down) {
             sysLogPrintf(LOG_NOTE, "touch: let go of a finger the system lost (%s)",
                          f.role == R_STICK ? "the stick" : f.role == R_LOOK ? "a look"
-                         : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : "none");
+                         : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name
+                         : f.role == R_POINT ? "the menu pointer" : "none");
             SDL_TouchFingerEvent up = {};
             up.touchId = f.touch;
             up.fingerId = f.id;
@@ -405,7 +444,7 @@ static void dropFinger(int k, const char *why)
 {
     const Finger &f = s_fingers[k];
     sysLogPrintf(LOG_NOTE, "touch: let go of %s (%s)", f.role == R_STICK ? "the stick" : f.role == R_LOOK ? "a look"
-                 : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : "a finger", why);
+                 : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : f.role == R_POINT ? "the menu pointer" : "a finger", why);
     SDL_TouchFingerEvent up = {};
     up.touchId = f.touch;
     up.fingerId = f.id;
@@ -459,6 +498,18 @@ static void fingerDown(const SDL_TouchFingerEvent &e)
         touchBuzz();
         return;
     }
+    if (s_menu && s_pointMenu) {
+        // a menu that takes a pointer: the finger is its mouse, wherever it
+        // lands (no stick: the crosshair goes straight to the finger)
+        if (s_pointFinger >= 0 && s_pointFinger != idx) dropFinger(s_pointFinger, "a new finger on the menu");
+        f.role = R_POINT;
+        s_pointFinger = idx;
+        s_pointNoTap = false;
+        s_pointX = s_pointOX = f.x;
+        s_pointY = s_pointOY = f.y;
+        s_pointTapAt = 0;
+        return;
+    }
     if (s_stickFinger >= 0 && s_stickFinger != idx && e.x < kStickRegionFrac) {
         dropFinger(s_stickFinger, "a new thumb on the stick");
     }
@@ -485,6 +536,11 @@ static void fingerMotion(const SDL_TouchFingerEvent &e)
         s_stickY = f.y;
         return;
     }
+    if (idx == s_pointFinger) {
+        s_pointX = f.x;
+        s_pointY = f.y;
+        return;
+    }
     // A finger that slides off its button keeps holding it, as a real button
     // does; AIM and FIRE turn the view meanwhile.
     if (f.role == R_LOOK || (f.role == R_BUTTON && f.dragsLook)) {
@@ -504,6 +560,16 @@ static void fingerUp(const SDL_TouchFingerEvent &e)
     const int idx = findFinger(e.touchId, e.fingerId);
     if (idx < 0) return;
     if (idx == s_stickFinger) s_stickFinger = -1;
+    if (idx == s_pointFinger) {
+        s_pointFinger = -1;
+        const float dx = (s_pointX - s_pointOX) / s_ptPx, dy = (s_pointY - s_pointOY) / s_ptPx;
+        const Uint32 now = SDL_GetTicks();
+        if (!s_pointNoTap && dx * dx + dy * dy <= kPointTapSlop * kPointTapSlop) {
+            s_pointTapAt = now + kPointTapDelayMs;
+            if (!s_pointTapAt) s_pointTapAt = 1;
+        }
+        s_pointHoldUntil = now + kPointTapDelayMs + 250;
+    }
     {
         const Finger &f = s_fingers[idx];
         if (f.role == R_BUTTON && f.button != kLeftFire && kButtons[f.button].action == TOUCH_START && !f.fired) {
@@ -755,11 +821,22 @@ extern "C" void flatTouchEvent(const SDL_Event *e)
  * stage, the watch, a multiplayer menu), so only FIRE, USE and START are up
  * and the stick moves the cursor. Nothing while hidden.
  */
-extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
+extern "C" unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy)
 {
     if (!s_editing) sweepLostFingers();
-    if (s_menu != (menu != 0)) {
+#ifdef GEVR_WEB
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        if (gevr_js_touch_device()) {
+            s_shown = true;
+            sysLogPrintf(LOG_NOTE, "touch: a touch screen's browser, controls shown");
+        }
+    }
+#endif
+    if (s_menu != (menu != 0) || s_pointMenu != (menu && pointMenu)) {
         s_menu = menu != 0;
+        s_pointMenu = menu && pointMenu;
         releaseAll();   // the buttons under the fingers changed
         s_tapped = 0;
     }
@@ -778,6 +855,12 @@ extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
     unsigned held = s_tapped;
     s_tapped = 0;
     const Uint32 now = SDL_GetTicks();
+    // the menus' pointer: a tap chooses where it landed (FIRE is A in a menu)
+    if (s_pointTapAt && (Sint32)(now - s_pointTapAt) >= 0) {
+        s_pointTapAt = 0;
+        held |= TOUCH_FIRE;
+        sysLogPrintf(LOG_NOTE, "touch: a tap chooses (screen %d)", s_screen);
+    }
     for (Finger &f : s_fingers) {
         if (!f.active || f.role != R_BUTTON) continue;
         const unsigned act = kButtons[f.button == kLeftFire ? 0 : f.button].action;
@@ -797,7 +880,58 @@ extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
     if (held & TOUCH_START) startUntil = now + 100;
     if ((Sint32)(startUntil - now) > 0) held |= TOUCH_START;
     stickResponse(sx, sy);
-    return held;
+    return held & ~(unsigned)TOUCH_TALK;   // Talk is no pad button: flatTouchTalkHeld
+}
+
+/* TALK held (voice chat's push to talk; a press of it toggles with Toggle): input.c inputTalkTick */
+extern "C" int flatTouchTalkHeld(void)
+{
+    if (!shown() || s_editing || gevrNativePauseOpen()) return 0;
+    for (int i = 0; i < kCount; i++) {
+        if (kButtons[i].action == TOUCH_TALK) return buttonVisible(i) && buttonHeld(i) ? 1 : 0;
+    }
+    return 0;
+}
+
+/*
+ * The menus' pointer: 1 with where the finger is (or a tap was, until its A
+ * has gone in) as fractions of the window, 0 when no finger points.
+ */
+extern "C" int flatTouchMenuPointer(float *fx, float *fy)
+{
+    if (!shown() || !s_menu || !s_pointMenu || s_winW <= 0 || s_winH <= 0) return 0;
+    if (s_pointFinger < 0 && !s_pointTapAt && (Sint32)(SDL_GetTicks() - s_pointHoldUntil) >= 0) return 0;
+    *fx = s_pointX / (float)s_winW;
+    *fy = s_pointY / (float)s_winH;
+    return 1;
+}
+
+/*
+ * The screen the game shows (input.c: the front end's menu on the title stage,
+ * else -1), each poll. A tap chooses on the screen it was made on: when the
+ * screen changes, a finger already pointing lifts without choosing, and an A
+ * still waiting for its moment (kPointTapDelayMs after the lift) is dropped.
+ * GoldenEye's logo goes on to the file select by itself (front.c
+ * interface_menu04_goldeneyelogo: 1.5 s after a press on it, 3 s after one
+ * earlier in the intro), and a tap on it just then put its A into the file
+ * select's first frame, where the cursor starts on folder 1: folder 1 opened
+ * (port/tests/test_web_touch_playtest.py).
+ */
+extern "C" void flatTouchScreen(int screen)
+{
+    static bool known;
+    if (known && screen == s_screen) return;
+    const bool changed = known;
+    known = true;
+    s_screen = screen;
+    if (!changed) return;
+    if (s_pointTapAt || s_pointFinger >= 0) {
+        sysLogPrintf(LOG_NOTE, "touch: the screen changed under a tap (%s): it chooses nothing there",
+                     s_pointFinger >= 0 ? "a finger down" : "its A waiting");
+    }
+    s_pointTapAt = 0;
+    s_pointHoldUntil = 0;
+    if (s_pointFinger >= 0) s_pointNoTap = true;
 }
 
 /* START held down long enough: open the in-game panel (once a press). */
@@ -940,6 +1074,15 @@ static void drawGlyph(ImDrawList *dl, Glyph g, ImVec2 c, float r, ImU32 col)
         dl->AddLine(ImVec2(c.x - w, y2), ImVec2(c.x + w, y2), col, t);
         dl->AddLine(ImVec2(c.x - w + s, y2 - s), ImVec2(c.x - w, y2), col, t);
         dl->AddLine(ImVec2(c.x - w + s, y2 + s), ImVec2(c.x - w, y2), col, t);
+        break;
+    }
+    case G_TALK: {   // a microphone: its head, the cradle under it and the stand
+        const float hw = r * 0.16f, top = c.y - r * 0.46f, bot = c.y + r * 0.06f;
+        dl->AddRectFilled(ImVec2(c.x - hw, top), ImVec2(c.x + hw, bot), col, hw);
+        dl->PathArcTo(ImVec2(c.x, c.y - r * 0.06f), r * 0.28f, 0.0f, kPi, 20);
+        dl->PathStroke(col, 0, t);
+        dl->AddLine(ImVec2(c.x, c.y + r * 0.22f), ImVec2(c.x, c.y + r * 0.40f), col, t);
+        dl->AddLine(ImVec2(c.x - r * 0.18f, c.y + r * 0.42f), ImVec2(c.x + r * 0.18f, c.y + r * 0.42f), col, t);
         break;
     }
     case G_START: {   // the menu's three lines

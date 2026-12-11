@@ -12,6 +12,9 @@
 #ifdef GEVR_FLAT
 #include "gevr_keybinds_ui.h"
 #endif
+#include "gevr_resume.h"   /* a match left: the Online folder */
+#include "gevr_online.h"   /* gevrInviteLink: what the header's code copies */
+extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clipboard (the browser's on the web) */
 #include "imgui/imgui_impl_opengl3.h"
 #include "vr_screen.h"
 #include "vr_log.h"
@@ -26,9 +29,10 @@
 #include "net_core.h"
 #include "net_game.h"
 #include "net_coop.h"
+#include "net_voice.h"   /* Mute everyone */
 #include "net_horde.h"
 extern "C" {
-void gevrLobbySessionStopped(void);void gevrRestartToLauncher(void);int bossGetStageNum(void);
+void gevrRestartToTitle(void);int bossGetStageNum(void);
 int gevrPanelIsOpen(void);                       /* input.c: hold Menu */
 int lvlGetSelectedDifficulty(void);
 }
@@ -47,8 +51,12 @@ extern "C" void gevrTeamSelOpen(int slot);                // mpmenu.c: the Teams
 extern "C" void gevrMpOptionsFromPause(int slot);         // mpmenu.c: the Multiplayer Options folder in the view (stereo: the HUD)
 extern "C" int gevrMpOptionsAvailable(int slot);
 extern "C" int gevrInMatchLobby(void);                    // mpmenu.c: the pre-match lobby, where this window is the screen
-// vr_launcher.cpp: the headset keyboard for text boxes, as in the launcher
+// vr_menus.cpp: the headset keyboard for text boxes, as in the launcher
 void gevrTextInputBegin();void gevrTextInputFeed(ImGuiIO&);void gevrTextInputShow(const ImGuiIO&);void gevrTextInputEnd();
+void gevrOptionsDraw(float footerH);   // vr_menus.cpp: Options, the launcher's tabs but Online
+extern "C" int gevrHouseNoticePending(void);   // vr_menus.cpp: Your House's safety warning, asked in the lobby too
+extern "C" int gevrTitleNoticePending(void);   // vr_menus.cpp: a question at the title (a crash report, a newer save...)
+extern "C" int gevrTitleNoticeDraw(void);
 namespace {
 ImGuiContext* context=nullptr;
 GLuint texture=0,framebuffer=0,icon=0;
@@ -60,6 +68,9 @@ GevrPanelUi panelUi;
 GevrFriendsUiState friendsUi;
 #ifdef GEVR_FLAT
 GevrKeybindUiState keybindUi;
+}
+void gevrOptionsKeybindFrameEnd();   // vr_menus.cpp: Options' binds pages' capture
+namespace {
 /* the pause has room for one binds table: the spectator's while watching a match (docs/spectator.md) */
 extern "C" int gevrSpecActive(void);
 void drawPauseKbm() {
@@ -71,17 +82,15 @@ void drawPauseGamepad() {
     gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign);
 }
 #endif
-// The Friends side panel here: joining leaves the mission (the launcher joins),
-// and inviting needs this match's lobby to be open.
+// The Friends side panel here: joining leaves the mission (the launcher joins);
+// inviting goes into this match's lobby, or at the title hosts a private one for it.
 void drawFriends() {
     const char*lobby=netIsActive()?netGetLobbyCode():"";
-    const bool open=lobby[0]&&netGetLivePlayerCount()<netGetMaxPlayers();
     GevrFriendsUiContext ctx;
     ctx.canJoin=gevrCampaignCoopOk(VrCampaign);   /* co-op in Goldfinger 64, TND and Mirror Mode too */
-    ctx.joinHint="A friend's party plays one campaign: choose theirs beside START in the launcher.";
-    ctx.canInvite=open;
-    ctx.inviteHint=!netIsActive()?"Invite from a lobby: host one on the launcher's Online page."
-        :!lobby[0]?"This game has no internet lobby to invite into.":!open?"This match is full.":"Invite them into this match.";
+    ctx.joinHint="A friend's party plays one campaign: choose theirs in Options > Mods.";
+    gevrFriendsPanelInvite(ctx,netIsActive(),lobby,netGetLivePlayerCount()>=netGetMaxPlayers(),
+                           bossGetStageNum()==90 /* LEVELID_TITLE */,gevrOnlineAvailable()!=0);
     ctx.lobby=lobby;ctx.netVersion=GEVR_NET_VERSION;ctx.message=gevrFriendsFreshMessage();
     ctx.canRename=!netIsActive();
     gevrFriendsSidePanel(friendsUi,ctx,ImVec4(.88f,.69f,.25f,1),ImVec4(.5f,.9f,.5f,1),ImVec4(.95f,.5f,.4f,1));
@@ -101,10 +110,15 @@ bool confirmJoin() {
     }
     return leave;
 }
-void leaveToLauncher() {
+/* a match left for the Online folder, a mission for the title (gevr_resume.h) */
+void leaveGame() {
     gevrNativePauseResume();
-    if(netIsActive())gevrLobbySessionStopped();   /* the goodbye: the host frees the slot at once */
-    gevrRestartToLauncher();
+    if(netIsActive())gevrLeaveMatch();else gevrRestartToTitle();
+}
+/* a friend's lobby: the join saved (gevrFriendsSavePendingJoin), the new run's Online folder makes it */
+void leaveForFriend() {
+    gevrNativePauseResume();
+    if(netIsActive())gevrLeaveMatch();else gevrRestartTo(GEVR_RESUME_ONLINE);
 }
 void initialize() {
     context=ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=nullptr;
@@ -146,19 +160,26 @@ int panelFrame() {
     gevrPauseLocalRadar(&v.radar);
     const int stage=bossGetStageNum();
     if(v.online) {
+        if(gevrHouseNoticePending())v.drawNotice=gevrTitleNoticeDraw;
         snprintf(v.session,sizeof(v.session),"%s",netCoopActive()?gevrCoopStageLabel((uint8_t)stage):netStageName(netStageIndexOf((uint8_t)netGetLobbyStage())));
         snprintf(v.status,sizeof(v.status),"%s",netCoopActive()?netDifficultyName(netGetMatchConfig()->difficulty):"Match continues while this menu is open");
-    } else if(stage==90)snprintf(v.session,sizeof(v.session),"In the menus");   /* LEVELID_TITLE */
+    } else if(stage==90) {   /* LEVELID_TITLE: Options, every setting (docs/in-game-launcher.md), or a question */
+        v.menus=true;
+        /* the header names it: the page below has no heading of its own (every row it has) */
+        if(gevrTitleNoticePending())v.drawNotice=gevrTitleNoticeDraw;
+        else v.drawOptions=gevrOptionsDraw;
+        snprintf(v.session,sizeof(v.session),"%s",v.drawOptions?"Options":"In the menus");
+    }
     else {
         const char*mission=gevrCoopStageLabel((uint8_t)stage);
         if(mission&&mission[0])snprintf(v.session,sizeof(v.session),"%s",mission);
         snprintf(v.status,sizeof(v.status),"%s",netDifficultyName(lvlGetSelectedDifficulty()));
     }
 #ifdef GEVR_IOS
-    /* iOS: the app closes, and opening it again shows the launcher */
-    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving closes the game; open it again for the launcher.":stage==90?"Closing the game: open it again for the launcher.":"Closing does not save this mission; open it again for the launcher.");
+    /* iOS: the app closes, and opening it again comes back at the title */
+    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving closes the game; open it again to play on.":stage==90?"":"Closing does not save this mission.");
 #else
-    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving disconnects you from this match.":stage==90?"":"Going back to the launcher does not save this mission.");
+    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving disconnects you from this match.":stage==90?"":"Leaving does not save this mission.");
 #endif
     return gevrDrawPanelWindow(v,panelUi,(ImTextureID)(intptr_t)icon);
 }
@@ -166,19 +187,32 @@ int panelFrame() {
 extern "C" void gevrNativePauseRender(void) {
     const bool open=gevrNativePauseOpen()!=0;
     vr_screen_set_overlay(open);
-    if(!open){
+    /* Drawn with the eyes only (vr_end_eye_render): a window shut and opened again while no eye
+     * was drawn (a stage load: Retry, a host's next map) never saw itself close, so it opened
+     * where it was last placed, not in front of the head (owner 2026-12-09, Your House: the
+     * pause after he died came up where he had stood at the start). Unseen for half a second
+     * counts as closed. */
+    static Uint32 shownAt;
+    const Uint32 nowMs=SDL_GetTicks();
+    const bool unseen=wasOpen&&nowMs-shownAt>500;
+    if(unseen&&open)vr_log("pause: open again after %u ms unseen; placed in front of the head",(unsigned)(nowMs-shownAt));
+    if(open)shownAt=nowMs;
+    if(!open||unseen){
         if(wasOpen){
 #ifdef GEVR_FLAT
             gevrKeybindCancelCapture(gevrKeybindLive(), keybindUi);
+            gevrOptionsKeybindFrameEnd();
 #endif
             vr_screen_set_width_scale(1.0f);gevrTextInputEnd();
             gevrModUiOpened();   /* a mod's page asked for and not yet shown: the screen closed first */
         }   /* the game's own screen is 4:3 */
-        wasOpen=false;return;
+        wasOpen=false;
+        if(!open)return;
     }
     /* hold Menu: solo, the panel; online, the match screen on its Settings tab (one screen) */
     const bool hold=gevrPanelIsOpen()!=0;
-    const bool panel=hold&&!netIsActive();
+    /* Your House's safety warning takes the panel online too (asked in the Horde lobby) */
+    const bool panel=(hold&&!netIsActive())||gevrHouseNoticePending();
     GLint drawFbo,readFbo,viewport[4],scissor[4],boundTexture;GLfloat clear[4];
     const bool scissorOn=glIsEnabled(GL_SCISSOR_TEST);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);
@@ -210,6 +244,8 @@ extern "C" void gevrNativePauseRender(void) {
         panelAction=panelFrame();
         drawFriends();
         joinFriend=confirmJoin();
+        /* Invite at the title: the private lobby it hosts comes up (gevrOnlineTick), not the panel */
+        if(!netIsActive()&&gevrFriendsHostRequested()){vr_log("friends: inviting from the title: hosting a private lobby");panelAction=GEVR_PANEL_RESUME;}
 #ifdef GEVR_FLAT
         if(!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))panelAction=GEVR_PANEL_RESUME;
 #else
@@ -218,7 +254,8 @@ extern "C" void gevrNativePauseRender(void) {
     } else {
     GevrPauseView view;view.horde=netHordeActive()!=0;view.hordeDefeated=gevrHordeDefeated()!=0;view.coop=netCoopActive()!=0;view.host=netIsHost();view.capacity=view.coop?4:netGetMaxPlayers();
     view.canStart=!view.coop&&gevrPauseActionAvailable("START MATCH");
-    view.soloWarmup=!view.coop&&netGetContenderCount()==1;
+    view.hordeAlone=view.horde&&(netHordeSoloActive()||netGetHumanPlayerCount()<=1);
+    view.soloWarmup=!view.coop&&netGetContenderCount()==1;view.practice=netPracticeActive()!=0;
     view.startRequested=netHostStartRequested()!=0;view.rosterReady=netRoundRosterReady()!=0;
     view.voting=gevrNetConfigGet(CFG_NEXT_ROUND)==NET_NEXT_VOTE;view.warmup=netGetPhase()==NET_PHASE_WARMUP;
     view.canReturn=!view.coop&&gevrPauseActionAvailable("RETURN TO LOBBY");view.countdown=netCountdownSecondsLeft();view.localReady=netLocalReady()!=0;
@@ -232,6 +269,8 @@ extern "C" void gevrNativePauseRender(void) {
 #endif
     view.portraits=true;   /* the game's own screens: in the view, or in stereo on the head-locked HUD (mpmenu.c) */
     view.lobby=!view.coop&&gevrInMatchLobby()!=0;
+    snprintf(view.code,sizeof(view.code),"%s",netGetLobbyCode());   /* every online game's, private ones above all */
+    view.voice=!view.practice;view.muteOthers=netVoiceMuteOthers()!=0;   /* Practice's others are bots */
     view.friendsReady=gevrFriends().status=="ready";   /* Add friend / Accept on a player's name (as the ghosts page) */
     /* a split screen's setup is each player's folder; one player's is this window (mpmenu.c gevrMpOptionsAsMenu) */
     view.setup=gevrMpOptionsAvailable(netGetLocalSlot())!=0 && netLocalSlotCount()>1;
@@ -242,7 +281,8 @@ extern "C" void gevrNativePauseRender(void) {
     if(view.lobby)snprintf(view.session,sizeof(view.session),"%s",netStageName(netStageIndexOf((uint8_t)gevrNetConfigGet(CFG_STAGE))));
     snprintf(view.status,sizeof(view.status),"%s",view.coop?netDifficultyName(netGetMatchConfig()->difficulty):view.countdown>0?"Match is starting":netGetPhase()==NET_PHASE_IN_PROGRESS?"Match continues while this menu is open":"Warmup / next round");
     if(view.horde) {
-        snprintf(view.session,sizeof(view.session),"Horde: %s",netHordeStageName((unsigned)bossGetStageNum()));
+        snprintf(view.session,sizeof(view.session),"Horde: %s%s",netHordeStageName((unsigned)bossGetStageNum()),
+                 netRoundHouse()?" (Your House)":"");
         gevrHordeText(view.status,sizeof(view.status));
         const HordeState *s=gevrHordeState();
         int me=netGetLocalSlot();
@@ -265,7 +305,13 @@ extern "C" void gevrNativePauseRender(void) {
         snprintf(view.status,sizeof(view.status),"%s",view.host?"Lobby: set up, then start":"Lobby: ready up");
     if(!view.coop && !view.countdown) {
         int seconds=netWarmupSecondsLeft();
-        if(view.startRequested)snprintf(view.status,sizeof(view.status),"Waiting for ready / loading players");
+        if(view.startRequested) {
+            /* the gate the START waits on: a side short or over is no one's READY */
+            const int wait=netHostStartWaitReason();
+            snprintf(view.status,sizeof(view.status),"%s",wait==NET_START_WAIT_TEAMS?"Waiting for teams: a side is over or short":
+                     wait==NET_START_WAIT_LOADING?"Waiting for players to load":
+                     wait==NET_START_WAIT_CLOCKS?"Waiting for players' connections":"Waiting for ready / loading players");
+        }
         else if(seconds>0)snprintf(view.status,sizeof(view.status),"Warmup %d:%02d - host can start early",seconds/60,seconds%60);
     }
     gevrPauseLocalGauges(view.gauges);
@@ -304,6 +350,11 @@ extern "C" void gevrNativePauseRender(void) {
         ImGui::GetForegroundDrawList()->AddCircle(io.MousePos,11,IM_COL32(255,255,255,255));
     }
 #endif
+#ifdef GEVR_FLAT
+    /* a binds page not drawn this frame (another tab, another window) ends its capture */
+    gevrKeybindFrameEnd(gevrKeybindLive(), keybindUi);
+    gevrOptionsKeybindFrameEnd();
+#endif
     ImGui::Render();gevrTextInputShow(io);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,canvasW,kGevrSurfaceH);glDisable(GL_SCISSOR_TEST);
     glClearColor(.06f,.06f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     vr_screen_present_tex2d(texture,canvasW,kGevrSurfaceH);
@@ -312,9 +363,9 @@ extern "C" void gevrNativePauseRender(void) {
     if(scissorOn)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
     glClearColor(clear[0],clear[1],clear[2],clear[3]);glBindTexture(GL_TEXTURE_2D,(GLuint)boundTexture);
     vr_pointer_draw();ImGui::SetCurrentContext(previous);
-    if(joinFriend){leaveToLauncher();return;}
+    if(joinFriend){leaveForFriend();return;}
     if(panelAction==GEVR_PANEL_RESUME)gevrNativePauseResume();
-    if(panelAction==GEVR_PANEL_LAUNCHER){vr_log("panel: back to the launcher");leaveToLauncher();return;}
+    if(panelAction==GEVR_PANEL_LEAVE){vr_log("panel: back to the title");leaveGame();return;}
 #ifdef GEVR_FLAT
     if(panelAction==GEVR_PANEL_TOUCH_LAYOUT){vr_log("panel: touch layout editor");flatTouchEditBegin();}
 #endif
@@ -331,7 +382,12 @@ extern "C" void gevrNativePauseRender(void) {
     if(action==GEVR_PAUSE_TEAMSEL){gevrNativePauseResume();gevrTeamSelOpen(netGetLocalSlot());}
     /* the folder; its PREVIOUS comes back to this window */
     if(action==GEVR_PAUSE_SETUP){gevrNativePauseResume();gevrMpOptionsFromPause(netGetLocalSlot());}
-    if(action==GEVR_PAUSE_LEAVE)leaveToLauncher();
+    if(action==GEVR_PAUSE_LEAVE)leaveGame();
+    if(action==GEVR_PAUSE_COPY_CODE){   /* the invite link, as v0.5.34's Copy Invite Link */
+        char link[96];gevrInviteLink(netGetLobbyCode(),link,sizeof(link));
+        inputCopyText(link);vr_log("pause: invite link %s copied",link);
+    }
+    if(action==GEVR_PAUSE_MUTE_OTHERS)netVoiceSetMuteOthers(!netVoiceMuteOthers());
     if(action==GEVR_PAUSE_ABORT&&netIsHost()&&netCoopActive()){gevrNativePauseResume();netCoopMissionEnded(NET_COOP_RESULT_ABORTED);}
     if(action==GEVR_PAUSE_REQUEST_VOTES)netHostRequestVotes();
     if(action>=GEVR_PAUSE_KICK_BASE && action<GEVR_PAUSE_KICK_BASE+8)netHostKickPlayer(action-GEVR_PAUSE_KICK_BASE);

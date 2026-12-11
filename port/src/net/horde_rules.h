@@ -37,13 +37,17 @@ typedef struct {
     uint32_t kind;
 } HordePowerDrop;
 #define HORDE_HOLD_TICKS 90u
-/* A fresh press starts one hold. Losing the target cancels until release. */
+/* A fresh press starts one hold, and buys once. Out of reach a moment (owner 2026-12-07:
+ * buying "kinda janky": a hand drifting off the gun mid-hold ended it unseen, until let go)
+ * pauses it, the time kept; back at the same station it goes on. Another station cancels
+ * it until release. */
 typedef struct { unsigned target, ticks, down; } HordeHold;
 static inline int hordeHoldTick(HordeHold *h, unsigned target, int pressed, int held, unsigned ticks) {
     if (!held) { *h=(HordeHold){0}; return 0; }
     if (pressed && !h->down) { h->down=1; h->target=target; h->ticks=0; return 0; }
     if (!h->down) { h->down=1; return 0; }
-    if (!target || target!=h->target) { h->target=0; return 0; }
+    if (!h->target || !target) return 0;   /* cancelled or bought; or paused */
+    if (target!=h->target) { h->target=0; return 0; }
     if (ticks>15) ticks=15;
     h->ticks+=ticks;
     if (h->ticks<HORDE_HOLD_TICKS) return 0;
@@ -129,6 +133,17 @@ static inline unsigned hordeEnemyKind(uint32_t wave, uint32_t serial, unsigned s
 static inline int hordeDropsAmmo(uint32_t id, int boss) {
     if (boss) return 1;
     return ((id * 2654435761u) >> 16) % HORDE_AMMO_DROP_EVERY == 0;
+}
+/* What a crate gives an owned ammo pool of `base` rounds a crate at wave 1 (gevr_horde.c
+ * hordeApplyAmmo: 48 pistol/SMG, 36 rifle, 12 shells, 9 magnum, 15 laser). Owner 2026-12-09:
+ * "there doesn't seem to be enough ammo in the ammo drops. i run out too easily by wave 3".
+ * A crate was a fixed 32 pistol rounds while the guards' health grows 15% a wave, so the same
+ * crate bought fewer kills each wave, and one in three at twice the old amounts was two thirds
+ * of the 16 a death before (2026-10-22). Now half again (that 16 a death back), times the
+ * wave's health scaling: a crate is worth the same kills on every wave. */
+static inline int hordeCrateRounds(int base, uint32_t wave) {
+    if (base <= 0) return 0;
+    return (int)(((unsigned)base * hordeEnemyHealthPercent(wave) + 99u) / 100u);
 }
 
 static inline unsigned hordeEnemyKindHealthPercent(unsigned kind, unsigned players) {
@@ -416,6 +431,50 @@ static inline void hordePlayerStatus(const HordeState *s, unsigned slot, char *t
         snprintf(text, size, "%s %u - %u ENEMIES LEFT - %u PTS", kinds[hordeWaveKind(s->wave)], s->wave,
                  s->remaining + s->alive, pts);
     } else snprintf(text, size, "WAVE %u IN %u - %u PTS", s->wave == UINT32_MAX ? s->wave : s->wave + 1, (s->timer + 59) / 60, pts);
+}
+/*
+ * Your House (docs/house-mixed-reality.md): rooms the scan joins only through space it never
+ * read (an unscanned hallway, the outside) are separate walks, and no pad links them. A guard
+ * whose walk does not reach the player he chases goes round off stage, out of every player's
+ * sight, as GoldenEye moves the guards nobody sees: he takes his straight way's time at a run
+ * (never under 2 s) and comes in by the way in nearest him that reaches the player.
+ */
+#define HORDE_OFFSTAGE_CM_PER_SEC 300.0f
+#define HORDE_OFFSTAGE_MIN_TICKS 120
+static inline int hordeOffstageTicks(float cm) {
+    float ticks = cm > 0.0f ? cm * 60.0f / HORDE_OFFSTAGE_CM_PER_SEC : 0.0f;
+    if (ticks > 60.0f * 60.0f) ticks = 60.0f * 60.0f;
+    return ticks < (float)HORDE_OFFSTAGE_MIN_TICKS ? HORDE_OFFSTAGE_MIN_TICKS : (int)ticks;
+}
+/* the way in he comes back by: of the candidates, each its distance from him in cm or below 0
+ * when ruled out (shut, beside a player, no way to the player), the nearest no player sees;
+ * when a player sees them all (a small room: its door, its window), the nearest, as Horde's
+ * spawns come in at a door in view when no other is left. -1 none */
+static inline int hordeOffstagePick(const float *cm, const unsigned char *seen, int count) {
+    int best = -1;
+    for (int i = 0; i < count; i++)
+        if (cm[i] >= 0.0f && (best < 0 || (seen[best] && !seen[i]) || (seen[best] == seen[i] && cm[i] < cm[best])))
+            best = i;
+    return best;
+}
+/*
+ * Your House's last resort (owner 2026-12-08: a Horde round in the house with no guard all
+ * wave): the player's walk is a few small rooms, and every way into it can stand within the
+ * spawn's 2.5 m of him (a window's climb-in spot under the headset), or it has none open (a
+ * room whose only way in is a breach still shut). After 5 s with no way in passing, a guard
+ * comes in on whichever spot of that walk, way in or plain floor, is farthest from every
+ * player, no player seeing it first, never within arm's reach. Of the candidates, each its
+ * distance in cm to the nearest player (below 0: ruled out: shut, no way to a player).
+ * -1 none.
+ */
+#define HORDE_HOUSE_LAST_CLEAR_CM 120.0f
+static inline int hordeLastResortPick(const float *cm, const unsigned char *seen, int count) {
+    int best = -1;
+    for (int i = 0; i < count; i++)
+        if (cm[i] >= HORDE_HOUSE_LAST_CLEAR_CM
+            && (best < 0 || (seen[best] && !seen[i]) || (seen[best] == seen[i] && cm[i] > cm[best])))
+            best = i;
+    return best;
 }
 static inline void hordeStatus(const HordeState *s, char *text, unsigned size) {
     hordePlayerStatus(s, 0, text, size);

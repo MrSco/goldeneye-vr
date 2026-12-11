@@ -52,8 +52,19 @@ public class MainActivity extends SDLActivity {
 
         Log.i(TAG, "MainActivity onCreate");
 
+        // The Steam Frame's APK on a Meta headset (report ce009aee): say which build
+        // to install, and never start the game. Finished here, before onResume, SDL
+        // starts no game thread.
+        if (WrongDevice.refuses(BuildConfig.FLAVOR, android.os.Build.MANUFACTURER, android.os.Build.BRAND,
+                android.os.Build.MODEL)) {
+            // its own task: in the immersive launch's, Horizon OS waited in its loading space
+            startActivity(new Intent(this, WrongDeviceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            finish();
+            return;
+        }
+
         // The app never leaves VR, even without a ROM: the in-VR launcher
-        // (port/vr/vr_launcher.cpp) shows where to copy one and picks it up.
+        // (port/vr/vr_menus.cpp) shows where to copy one and picks it up.
         // A 2D activity here stranded Quest's shell in the loading space. Make
         // the folder now so it is there to copy into over USB.
         File dataDir = new File(getExternalFilesDir(null), "data");
@@ -107,7 +118,7 @@ public class MainActivity extends SDLActivity {
     static final int REQUEST_INSTALLER = 0x70;
     private UpdateChecker updater;
 
-    /** Tab-separated state for port/vr/vr_launcher.cpp; see UpdateChecker.status. */
+    /** Tab-separated state for port/vr/vr_menus.cpp; see UpdateChecker.status. */
     public String updaterStatus() {
         return updater != null ? updater.status() : "";
     }
@@ -160,7 +171,7 @@ public class MainActivity extends SDLActivity {
     public String friendsEvent() { return friends != null ? friends.event() : ""; }
     public void friendsCommand(String cmd) { if (friends != null) friends.command(cmd); }
 
-    /** One tab-separated line per pack for port/vr/vr_launcher.cpp; see ModManager.status. */
+    /** One tab-separated line per pack for port/vr/vr_menus.cpp; see ModManager.status. */
     public String modsStatus() {
         return mods != null ? mods.status() : "";
     }
@@ -205,11 +216,11 @@ public class MainActivity extends SDLActivity {
         });
     }
 
-    // --- ROM file picker (called from the in-VR launcher, port/vr/vr_launcher.cpp) ---
+    // --- ROM file picker (called from the in-VR launcher, port/vr/vr_menus.cpp) ---
     private static final int REQUEST_PICK_ROM = 0x6e;
     private static final int REQUEST_PICK_XBLA = 0x71;
     private static final int REQUEST_PICK_CE = 0x72;
-    private static final int REQUEST_PICK_MOD = 0x73;
+    private static final int REQUEST_PICK_MOD = 0x74;
 
     /** What happened to the last pick, for the launcher to show; it reads and clears it. */
     public static volatile String pickResult = null;
@@ -290,8 +301,44 @@ public class MainActivity extends SDLActivity {
         openDocument(REQUEST_PICK_MOD);
     }
 
-    /** vr_launcher.cpp: the picked zip's descriptor, which the install reads and closes. */
+    /** vr_menus.cpp: the picked zip's descriptor, which the install reads and closes. */
     private static native void nativeModPicked(int fd);
+    // --- a picture for the FACE page's photos (src/game/gevr_online.c, port/src/gevr_photo.c) ---
+    private static final int REQUEST_PICK_PHOTO = 0x73;
+
+    /**
+     * The system picker for one picture, copied to data/photo-pick; then
+     * data/photo-pick.state holds "1" (copied) or "-1" (none, or it failed),
+     * which the game polls (vr_menus.cpp gevrPhotoPickPoll).
+     */
+    public void openPhotoPicker() {
+        File data = new File(getExternalFilesDir(null), "data");
+        new File(data, "photo-pick.state").delete();
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            try {
+                startActivityForResult(intent, REQUEST_PICK_PHOTO);
+            } catch (Exception e) {
+                Log.e(TAG, "No picture picker available", e);
+                photoPickState(data, "-1");
+            }
+        });
+    }
+
+    private void photoPickState(File data, String state) {
+        // written whole, then renamed into place: the game polls from its own thread, and
+        // a state file seen before its byte was written read as empty, a cancel
+        File tmp = new File(data, "photo-pick.state.tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+            out.write(state.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (java.io.IOException e) {
+            Log.e(TAG, "photo pick state", e);
+            return;
+        }
+        if (!tmp.renameTo(new File(data, "photo-pick.state"))) Log.e(TAG, "photo pick state: rename failed");
+    }
 
     private void openDocument(int request) {
         openDocument(request, false);
@@ -331,6 +378,25 @@ public class MainActivity extends SDLActivity {
             // the Mods page shows the import's progress; no pick, nothing to do
             if (resultCode == RESULT_OK && data != null && data.getData() != null && mods != null) {
                 mods.importOwn("ge007-bean", data.getData());
+            }
+            comeBackToVr();
+            return;
+        }
+        if (requestCode == REQUEST_PICK_PHOTO) {
+            final File dir = new File(getExternalFilesDir(null), "data");
+            final Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (picked == null) {
+                photoPickState(dir, "-1");
+            } else {
+                new Thread(() -> {
+                    try {
+                        copyUri(picked, new File(dir, "photo-pick"));
+                        photoPickState(dir, "1");
+                    } catch (Exception e) {
+                        Log.e(TAG, "photo pick copy", e);
+                        photoPickState(dir, "-1");
+                    }
+                }).start();
             }
             comeBackToVr();
             return;
@@ -501,7 +567,7 @@ public class MainActivity extends SDLActivity {
         }
         // Handed on before the pick ends, so what could not be is said with the
         // ROMs: a note goes in with them for the sort's summary. Their progress
-        // is on the Play page beside the ROM (vr_launcher.cpp gevrBeanImportLine).
+        // is on the Play page beside the ROM (vr_menus.cpp gevrBeanImportLine).
         boolean bean = false, ceStarted = false;
         if (xbla != null && mods != null) {
             bean = mods.importOwn("ge007-bean", xbla);

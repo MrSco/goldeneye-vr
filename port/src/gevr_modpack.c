@@ -1492,7 +1492,7 @@ static void note(const char *fmt, ...)
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
     sysLogPrintf(LOG_ERROR, "mods: %s", text);
-    /* the launcher shows it next and deletes it (vr_launcher.cpp) */
+    /* the launcher shows it next and deletes it (vr_menus.cpp) */
     f = fsFileOpenWrite(GEVR_CAMPAIGN_FAILED_FILE);
     if (f) {
         fputs(text, f);

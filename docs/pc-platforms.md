@@ -133,7 +133,7 @@ found with the user in the headset, and what the game does about it
   (`vr_openxr.cpp vr_eye_fbo_own_image_completes`), and logs the GPU and what GL
   makes of the image. Not tested on such a PC: the next report from one settles it.
 
-**Launcher:** `port/vr/vr_launcher.cpp` itself, the Quest's, drawn in the
+**Launcher:** `port/vr/vr_menus.cpp` itself, the Quest's, drawn in the
 window (`port/pc/pc_launcher.cpp`: its texture letterboxed into the window,
 mouse mapped onto its canvas, arrows/Return/Escape/Tab and a pad for ImGui
 navigation). The seven calls it makes into Java have PC bodies beside the
@@ -149,8 +149,9 @@ port/tests/pc_lobby_native.cpp). Checked against lobbies.goldeneyevr.com:
 the public list, a private lobby hosted and removed on quit, and a second PC
 copy joining it by code (ICE, ENet, slot, clock sync, voice open). The
 other services follow it (see **Services** below); LAN and direct-address
-play need no Java. `--boot-stage` and `--no-launcher` skip
-the launcher. Open: the Play page still offers "Stereo VR" (meaningless
+play need no Java. The game boots straight in (docs/in-game-launcher.md);
+`--boot-stage` and `--no-launcher` skip the launcher's checks too, and
+`--launcher` opens it (the tools that drive its net hook or pointer). Open: the Play page still offers "Stereo VR" (meaningless
 until PCVR); the Haptics page is empty (no Touch controllers).
 
 **Services** (P3): the Java services ported line for line into `port/pc/`,
@@ -193,7 +194,15 @@ policy cases, the redaction patterns, the gzip member, the crash record, the upd
   handler was never built (nothing defines `PLATFORM_WIN32`) and now is on PC;
   with sysFatalError it writes `gevr_crash.txt` (time, exception, address in
   the exe, the stack walk: `llvm-addr2line -e GoldenEyeVR.exe 0x140000000+offset`
-  or the release's .debug) in place of the exit record and tombstone. The
+  or the release's .debug) in place of the exit record and tombstone. A stack
+  overflow's report runs on a helper thread (the crashed one has a page of
+  stack left; before 8242bd72 such runs ended with nothing written, reports
+  #70 and #71) and ends with the overflow's code, no message box
+  (test_crash_windows.py). A stall: the frame watchdog (gevr_engine_shim.c)
+  logs "no retrace for 5 s" and the game thread's stack as
+  `watchdog stack #N 0xPC (module+offset)`, again at 30 s, and "frames again
+  after N s" if it ends (gevr_crashtest.txt saying `hang` stops a frame for
+  9 s: test_pc_watchdog.py). The
   foreground marker lives in `gevr_prefs.txt`, cleared on a clean exit and
   before a restart, so a killed or hung run is offered too; the install time is
   the exe's write time; boot detection uses `GetTickCount64` (no boot count on
@@ -259,7 +268,9 @@ policy cases, the redaction patterns, the gzip member, the crash record, the upd
 - Keyboard and mouse: W/S walk, A/D strafe (the C buttons), arrows look,
   left mouse or Space fires, right mouse or Z aims, Q or the wheel changes
   weapon (A), E or R uses and reloads (B), F or X is L, Enter is Start.
-  Click in the window to capture the mouse for looking, Escape releases it;
+  Click in the window to capture the mouse for looking, Escape releases it
+  and is START in play too, opening and closing the pause (owner, 2026-12-08:
+  a PC joiner looked for the pause's Watch with Escape; test_house_door_out);
   it is held only in play (gepc-ref's click-to-lock, D345/D544). In the
   front end the free mouse is the folders' pointer (front.c's laser hook,
   flat_headset.c gevrVrScreenPointer -> input.c inputMenuPointer), left click
@@ -378,7 +389,7 @@ We need clang too: GCC can't build our tree (token pasting; see
 | Renderer (`port/fast3d`) | GLES `300 es` and desktop `330 core` shader paths, glad | Small, except stereo without `GL_OVR_multiview2` |
 | OpenXR (`port/vr/vr_openxr.cpp`, 5,680 lines) | Android EGL + `XR_KHR_opengl_es_enable` | Medium: port PDVR's WGL + `XR_KHR_opengl_enable` binding (`other_projects/pdvr/port/vr/vr_openxr.cpp` 747) |
 | Platform interface | `port/server/server_headset.c` stubs every `vr_*`/`gfx_*` call the game makes | Make it a header and give it a flat implementation |
-| Launcher | ImGui (`vr_launcher.cpp`), `imgui_impl_sdl2` already vendored | Small: draw to the window in flat mode |
+| Launcher | ImGui (`vr_menus.cpp`), `imgui_impl_sdl2` already vendored | Small: draw to the window in flat mode |
 | Java-only parts | LobbyClient (HTTPS polling), Bean/CE import by fd, updater, LogReporter, restart | Medium: C lobby client over WinHTTP, path-based import |
 | Steam Audio | `android-armv8/libphonon.so` only | Small: SDK's Windows/Linux libraries |
 | Controllers | Touch profile | Add Index, Vive, WMR, simple profiles |
@@ -494,8 +505,13 @@ running Android 10+ APKs, Touch-style controllers and an OpenXR runtime.
      `adb logcat`. Lepton is Android 11; the APK asks for 7 (API 24).
    - Untested: multiview eye arrays, UDP discovery in Lepton, the
      microphone, the keyboard, exit (Lepton gives no `onPause`).
-   - Release asset: `GoldenEyeVR-X.Y.Z-frame.apk` (the phone/tablet one
-     `GoldenEyeVR-X.Y.Z-android.apk`). Never `GoldenEye-VR-*`: an older Quest
+   - Release asset: `GoldenEyeVR-X.Y.Z-steam-frame.apk` (`-frame.apk` up to
+     0.5.34, renamed after a Quest 3S player installed it, reports #69; the
+     updater and the site's button match the `-frame.apk` end). On a Meta
+     headset it shows WrongDeviceActivity, a flat panel naming the Quest's
+     build, and never starts the game (the frame manifest drops `vr_only` so
+     Horizon OS shows the panel). The phone/tablet one is
+     `GoldenEyeVR-X.Y.Z-android.apk`. Never `GoldenEye-VR-*`: an older Quest
      updater takes the first APK of that name. The updater picks by the end
      of the name (`UpdateVersion.apkDevice`), so each device takes its own.
    Sources: [frame-control PR #20](https://github.com/saphid/frame-control/pull/20),

@@ -35,6 +35,35 @@ void sysFatalError(const char *fmt,...) {(void)fmt;abort();}
 s32 gevrMpRules(void) {return 0;}
 int netRoundFullMap(void) {return 0;}
 void gevrBotNavForget(void) {}
+/* gevr_house_setup.c: no house in these runs (port/tests/test_house_horde.py plays one) */
+s32 gevrHouseSetupPadCount(void) {return 0;}
+s32 gevrHouseHordePads(s32 *floorPads,s32 maxFloor,s32 *spawnPads,s32 maxSpawn,s32 *spawnCount,
+                       s32 *insidePads,s32 maxInside,s32 *insideCount)
+{(void)floorPads;(void)maxFloor;(void)spawnPads;(void)maxSpawn;(void)insidePads;(void)maxInside;*spawnCount=*insideCount=0;return 0;}
+void gevrHouseGuardCameIn(s32 pad) {(void)pad;}
+s32 gevrHouseWindowPad(s32 pad) {(void)pad;return 0;}
+s32 gevrHouseSpawnPadShut(s32 pad) {(void)pad;return 0;}
+/* the house's off-stage way round (gevr_horde.c hordeHouseOffstage): house rounds only */
+void sub_GAME_7F03D058(PropRecord *p,bool unset) {(void)p;(void)unset;assert(0);}
+bool chrAdjustPosForSpawn(coord3d *pos,StandTile **stan,f32 facing,bool b) {(void)pos;(void)stan;(void)facing;(void)b;assert(0);return 0;}
+void setsubroty(Model *m,f32 angle) {(void)m;(void)angle;assert(0);}
+void setsuboffset(Model *m,coord3d *pos) {(void)m;(void)pos;assert(0);}
+void chrDetectRooms(ChrRecord *chr) {(void)chr;assert(0);}
+/* the house's stations (gevr_house_station.c, step 6): no house here */
+s32 gevrHouseHordeStations(s32 startPad,s32 *box,s32 boxCount,s32 *wall,s32 wallCount)
+{(void)startPad;(void)box;(void)boxCount;(void)wall;(void)wallCount;return 0;}
+s32 gevrHouseStationWorld(s32 pad,f32 out[3],f32 *yaw,s32 *kind) {(void)pad;(void)out;(void)yaw;(void)kind;return 0;}
+u32 gevrHouseStationRevision(void) {return 0;}
+s32 gevrHouseStationGrabbable(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;return 0;}
+void gevrHouseStationCarry(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;}
+void gevrHouseStationLetGo(s32 pad) {(void)pad;}
+void gevrHouseStationTestMove(void) {}
+/* a joiner takes the host's house start (gevr_horde.c hordeHostStart): no house, so no start */
+s32 gevrHouseSetupFirstPad(void) {return 0;}
+int gevrHouseLevelNetStart(void) {return -1;}
+int gevrHouseLevelDoorsJoined(void) {return 0;}
+s32 gevrHouseHeadWorld(f32 out[3]) {(void)out;return 0;}
+void gevrTeleportPlace(const coord3d *pos,StandTile *stan) {(void)pos;(void)stan;assert(0);}
 static f32 unreachable_x=-1;
 s32 gevrBotNavCanReach(StandTile *a,const coord3d *from,StandTile *b,const coord3d *to)
 {(void)a;(void)from;(void)b;return to->x!=unreachable_x;}
@@ -91,7 +120,17 @@ void give_cur_player_ammo(s32 ammo,s32 count) {assert(ammo>0 && ammo<AMMOTYPE_MA
 void hudmsgTopShow(char *text) {(void)text;}
 static int shown,live_shown;
 void hudmsgBottomShow(char *text) {(void)text;shown++;}
-void gevrHudmsgBottomLive(char *text) {(void)text;live_shown++;}
+static char live_text[128];
+void gevrHudmsgBottomLive(char *text) {snprintf(live_text,sizeof(live_text),"%s",text);live_shown++;}
+/* a station's prompt, drawn over the station (gunfire.c gevrDrawWorldLabel): what and where */
+static char label_text[200];static f32 label_at[3];static int labels;
+f32 getinstsize(Model *m) {return 30.0f*m->scale;}   /* the markers here have no model file: no box */
+struct ModelRoData_BoundingBoxRecord *chrobjGetBboxFromObjectRecord(ObjectRecord *o) {(void)o;assert(0);return NULL;}
+Gfx *gevrDrawWorldLabel(Gfx *gdl,const char *text,const f32 at[3],f32 range,u32 panel,s32 *laid)
+{(void)range;(void)panel;snprintf(label_text,sizeof(label_text),"%s",text);memcpy(label_at,at,sizeof(label_at));labels++;
+ if(laid){laid[0]=(s32)strlen(text);laid[1]=1;}return gdl;}
+int gevrHordePrompt(int slot,char *text,unsigned size,float at[3]);
+Gfx *gevrHordeDrawPrompt(Gfx *gdl);
 /* station markers: uncollectable objects, counted and placed */
 static ObjectRecord markers[128];static PropRecord marker_props[128];static Model marker_models[128];
 static int marker_count, marker_rooms;
@@ -256,7 +295,8 @@ int main(void)
     owned_items[ITEM_WPPK]=1;
     player_prop.pos=(coord3d){0};path_clear=0;
     gevrHordeTick(1);assert(supplies==1);
-    gevrHordeTick(1);assert(supplies==1 && supply_amount[AMMO_9MM]==32); /* snapshot grant applied once */
+    gevrHordeTick(1);assert(supplies==1 && supply_amount[AMMO_9MM]==hordeCrateRounds(48,gevrHordeState()->wave)
+                            && supply_amount[AMMO_9MM]>=48); /* snapshot grant applied once: a crate's rounds on this wave */
     /* Horde requests nearby route-blocking doors without re-triggering one
      * already opening, and never opens a distant door. */
     door_prop.type=PROP_TYPE_DOOR;door_prop.door=&test_door;
@@ -268,6 +308,29 @@ int main(void)
     assert(door_opens==opened);door_blocking=0;
     /* Walk to pad 2 (Wall Buy) and buy Klobb (500 pts), then walk to pad 1 (Mystery Box). */
     player_prop.pos.x=4000;
+    {   /* too poor: the hold never fills and the prompt says how many points are missing
+         * (owner 2026-12-09: the percentage went all the way up, then nothing bought) */
+        HordeState had=*gevrHordeState(),poor=had;poor.revision++;poor.credits[0]=120;
+        gevrHordeApplyState(&poor);
+        gevrHordeOnUse();
+        for(int i=0;i<200;i++){gevrHordeHoldInput(0,0,1,NULL,1);gevrHordeTick(1);
+            char said[200];assert(gevrHordePrompt(0,said,sizeof(said),NULL) && !strstr(said,"HOLD TO BUY"));}
+        /* over the Klobb, not on the bottom line (owner 2026-12-10: "pinned in my view", and cut
+         * off at "NEED"): the whole reason on a line of its own, drawn above the marker */
+        {   char said[200];float at[3];Gfx dl[4];
+            assert(gevrHordeState()->grant_seq[0]==0 && gevrHordePrompt(0,said,sizeof(said),at));
+            assert(strstr(said,"\nNEED 380 MORE PTS") && strstr(said,"WALL BUY: KLOBB\n") && !strstr(live_text,"NEED"));
+            for(char *l=said;l;l=strchr(l,'\n')?strchr(l,'\n')+1:NULL){const char *e=strchr(l,'\n');
+                assert((e?e-l:(long)strlen(l))<=24);}   /* no line long enough to run off a view */
+            const ObjectRecord *klobb=&markers[1];   /* the box's marker first, then the wall buys */
+            assert(at[0]==klobb->prop->pos.x && at[2]==klobb->prop->pos.z && at[1]>klobb->prop->pos.y+30.0f*klobb->model->scale);
+            labels=0;assert(gevrHordeDrawPrompt(dl)==dl && labels==1 && !strcmp(label_text,said)
+                            && !memcmp(label_at,at,sizeof(at)));}
+        gevrHordeHoldInput(0,0,0,NULL,0);
+        had.revision=gevrHordeState()->revision+1;gevrHordeApplyState(&had);
+        gevrHordeTick(1);
+        {char said[200];assert(gevrHordePrompt(0,said,sizeof(said),NULL) && strstr(said,"HOLD B/GRIP 1.5s") && !strstr(said,"NEED"));}
+    }
     gevrHordeOnUse();assert(gevrHordeState()->grant_seq[0]==0); /* tap reloads, buys nothing */
     gevrHordeHoldInput(0,0,0,NULL,0);
     gevrHordeOnUse();
@@ -341,11 +404,16 @@ int main(void)
     owned_items[ITEM_RUGER]=owned_items[ITEM_ROCKETLAUNCH]=1;
     int before_ammo[AMMOTYPE_MAX];memcpy(before_ammo,supply_amount,sizeof(before_ammo));
     HordeState ammo_state=*gevrHordeState();ammo_state.revision++;ammo_state.ammo_grants[0]=4;
+    ammo_state.wave=5;   /* the crates' rounds grow with the wave's guard health */
     gevrHordeApplyState(&ammo_state);gevrHordeTick(1);
-    assert(supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==128);
-    assert(supply_amount[AMMO_RIFLE]-before_ammo[AMMO_RIFLE]==96);
-    assert(supply_amount[AMMO_SHOTGUN]-before_ammo[AMMO_SHOTGUN]==32);
-    assert(supply_amount[AMMO_MAGNUM]-before_ammo[AMMO_MAGNUM]==24);
+    {   /* four crates on this wave (hordeCrateRounds; 48/36/12/9 a crate on wave 1) */
+        const uint32_t wave=gevrHordeState()->wave;
+        assert(supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==4*hordeCrateRounds(48,wave));
+        assert(supply_amount[AMMO_RIFLE]-before_ammo[AMMO_RIFLE]==4*hordeCrateRounds(36,wave));
+        assert(supply_amount[AMMO_SHOTGUN]-before_ammo[AMMO_SHOTGUN]==4*hordeCrateRounds(12,wave));
+        assert(supply_amount[AMMO_MAGNUM]-before_ammo[AMMO_MAGNUM]==4*hordeCrateRounds(9,wave));
+        assert(wave==5 && supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==4*77);
+    }
     assert(supply_amount[AMMO_ROCKETS]-before_ammo[AMMO_ROCKETS]==2);
     /* Full players leave crates for teammates. */
     ammo_state=*gevrHordeState();ammo_state.revision++;ammo_state.phase=HORDE_PREPARE;
@@ -424,9 +492,33 @@ int main(void)
     for(int i=0;i<89;i++)gevrHordeHoldInput(1,0,1,hand,1);
     assert(gevrHordeState()->grant_seq[0]==grants);gevrHordeHoldInput(1,0,1,hand,1);
     assert(gevrHordeState()->grant_seq[0]==grants+1);gevrHordeHoldInput(1,0,0,NULL,0);
+    /* the Klobb is owned now: a grip there starts no hold (it said so only after filling) */
+    assert(!gevrHordeOnGrip(1,hand));
+    memcpy(hand,markers[2].prop->pos.f,sizeof(hand));   /* the shotgun, not owned */
     assert(gevrHordeOnGrip(1,hand));hand[0]+=1000;gevrHordeHoldInput(2,0,1,hand,15);hand[0]-=1000;
     for(int i=0;i<10;i++)gevrHordeHoldInput(2,0,1,hand,15);
     assert(gevrHordeState()->grant_seq[0]==grants+1);gevrHordeHoldInput(2,0,0,NULL,0);
+    /* full body armor: no hold either */
+    player_prop.pos=markers[1+5].prop->pos;memcpy(hand,player_prop.pos.f,sizeof(hand));
+    {f32 armour=g_playerPointers[0]->bondarmour;g_playerPointers[0]->bondarmour=1.0f;
+     assert(!gevrHordeOnGrip(0,hand));g_playerPointers[0]->bondarmour=0.5f;
+     assert(gevrHordeOnGrip(0,hand));gevrHordeHoldInput(1,0,0,NULL,0);g_playerPointers[0]->bondarmour=armour;}
+    /* a grip refused at a station the body is not at (code review 2026-12-10: the refusal is
+     * said only on the prompt, and the prompt went by the body): the body between stations,
+     * out of every one's reach, the hand on the armour; the prompt is the armour's, with why,
+     * over it; it goes again a while later */
+    {f32 armour=g_playerPointers[0]->bondarmour;g_playerPointers[0]->bondarmour=1.0f;
+     memcpy(hand,markers[1+5].prop->pos.f,sizeof(hand));
+     player_prop.pos=markers[1+5].prop->pos;player_prop.pos.x+=1000.0f;
+     for(int i=0;i<20;i++)gevrHordeTick(15);   /* the last grip's station shown out */
+     assert(!gevrHordePrompt(0,NULL,0,NULL));
+     assert(!gevrHordeOnGrip(0,hand));gevrHordeTick(1);
+     char said[200];float at[3];
+     assert(gevrHordePrompt(0,said,sizeof(said),at) && strstr(said,"BODY ARMOR ALREADY FULL"));
+     assert(at[0]==markers[1+5].prop->pos.x && at[2]==markers[1+5].prop->pos.z);
+     for(int i=0;i<20;i++)gevrHordeTick(15);
+     assert(!gevrHordePrompt(0,NULL,0,NULL));
+     g_playerPointers[0]->bondarmour=armour;player_prop.pos=markers[1+5].prop->pos;}
     /* Spawn identity distinguishes bosses from swarm Oddjobs. */
     feedback=*gevrHordeState();feedback.revision++;feedback.wave=20;feedback.phase=HORDE_WAVE;
     feedback.alive=3;feedback.remaining=0;gevrHordeApplyState(&feedback);

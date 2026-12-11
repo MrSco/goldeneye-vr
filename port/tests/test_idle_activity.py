@@ -9,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sync = (ROOT / "port/src/net/net_player_sync.c").read_text(encoding="utf-8")
 helper = block(sync, "static bool netSyncLocalActivity(")
 assert "if (netSyncLocalActivity(playernum, pl->speedforwards, pl->speedsideways, &move)) netTouchLocalActivity();" in sync
+# Nobody waits on a Practice seat (this machine's alone): a host who watches the bots is
+# not kicked to the Online folder after 5 minutes (Gun Game run, 2026-12-03).
+core = (ROOT / "port/src/net/net_core.c").read_text(encoding="utf-8")
+round_tick = block(core, "static void netRoundTick(void)")
+reset = round_tick[round_tick.index("if (s_last_local_activity_us == 0"):round_tick.index("s_last_local_activity_us = now;")]
+assert "s_practice" in reset and "s_dedicated" in reset, reset
 
 fixture = r"""
 #include <assert.h>
@@ -63,4 +69,4 @@ with tempfile.TemporaryDirectory(prefix="gevr-idle-activity-") as temp:
     if result.returncode:
         raise RuntimeError(result.stderr)
     subprocess.run([str(exe)], check=True)
-print("PASS: idle activity is input and movement, not the aim or crouch state")
+print("PASS: idle activity is input and movement, not the aim or crouch state; Practice never idles out")

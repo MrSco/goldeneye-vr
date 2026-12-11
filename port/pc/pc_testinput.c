@@ -16,15 +16,25 @@
  *
  *   30000 capture            take the mouse for looking, as a click would
  *   30500 click 120          left button held 120 ms (fires)
- *   30400 point 640 360      the launcher's pointer at that spot of its canvas
+ *   30400 point 640 360      the launcher's pointer at that spot of its canvas,
+ *                            or the in-game panel's (the pause window, the
+ *                            match lobby: its canvas, 960 high, the Friends
+ *                            panel's width added; flat_launcher.cpp)
  *   30400 mouse 500 250      the free mouse over the game's window, in
  *                            thousandths of its width and height (the front
  *                            end's pointer, input.c inputMenuPointer)
- *   31000 text ABCD1234      typed into whatever text box has the focus
+ *   31000 text ABCD1234      typed into whatever text box has the focus (one word;
+ *                            on Vision Pro into its keyboard window, whose field
+ *                            `key Return` ends while it is up)
+ *   31000 keyboard a.b:27007 the rest of the line as a keyboard window's whole text
+ *                            (input.c inputTextReplace, as Vision Pro's window and
+ *                            the web page's field hand it to the game's own box)
  *   30500 rclick 400         right button held 400 ms (aims)
+ *   30500 wheel -2           the mouse wheel turned two notches down (up positive),
+ *                            as SDL's wheel event (the menus' lists scroll by it)
  *   31000 move 15 0 40       15, 0 counts a frame for 40 frames
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
- *                            as '_': Left_Ctrl) 1200 ms
+ *                            as '_': Left_Ctrl) 1200 ms; its press is an event too
  *   33000 shot dam_turned    the window to shots/dam_turned.bmp
  *   33000 burst dam 48       the next 48 frames shown, every refresh (game
  *                            frames and the frames between them), kept in
@@ -43,7 +53,7 @@
  *                            a new device as a real pad's reconnect is (#393)
  *   40000 quit
  *   40000 crash              a deliberate access violation (the crash report test)
- *   40000 restart            the launcher's restart (gevrRestartToLauncher), once:
+ *   40000 restart            the restart to the title (gevrRestartToTitle), once:
  *                            it leaves restart.done in the folder, and the new
  *                            run, playing the same script, skips it then
  *   35000 pick C:/x/y z.zip  the answer of the next file picker (pc_launcher.cpp
@@ -64,6 +74,11 @@
 #include <PR/ultratypes.h>
 
 #include "system.h"
+#ifdef GEVR_VISIONOS
+extern void vosKeyboardTestType(const char *utf8);   /* port/visionos/VosApp.swift */
+extern s32 inputKeyboardShown(void);                 /* input.h */
+#endif
+extern void inputTextReplace(const char *utf8, s32 submit);   /* input.h */
 
 /*
  * "windowdump <name>": a hack campaign's window (its data segment and
@@ -109,7 +124,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL };
 
 struct ticmd {
 	u32 at;
@@ -156,6 +171,9 @@ static char s_picks[TI_MAXPICKS][400];   /* pick commands' paths */
 static s32 s_pickCount;
 static char s_pickPending[400];
 static s32 s_pickWaiting;
+#define TI_MAXWHOLE 8
+static char s_whole[TI_MAXWHOLE][256];   /* keyboard commands' texts */
+static s32 s_wholeCount;
 
 /*
  * Script lines from f, each at base + its time, into the commands still to
@@ -182,6 +200,7 @@ static void tiReadLines(FILE *f, u32 base)
 		else if (!strcmp(word, "release")) c->kind = TI_RELEASE;
 		else if (!strcmp(word, "click")) { c->kind = TI_CLICK; c->a = n >= 3 ? atoi(arg) : 100; }
 		else if (!strcmp(word, "rclick")) { c->kind = TI_RCLICK; c->a = n >= 3 ? atoi(arg) : 100; }
+		else if (!strcmp(word, "wheel")) { c->kind = TI_WHEEL; c->a = n >= 3 ? atoi(arg) : -1; }
 		else if (!strcmp(word, "move")) { c->kind = TI_MOVE; c->a = atoi(arg); if (n < 5) c->c = 1; }
 		else if (!strcmp(word, "key")) {
 			c->kind = TI_KEY;
@@ -227,6 +246,21 @@ static void tiReadLines(FILE *f, u32 base)
 			c->kind = TI_PICK;
 			c->a = s_pickCount;
 			memcpy(s_picks[s_pickCount++], rest, len + 1);
+		}
+		else if (!strcmp(word, "keyboard")) {
+			/* the rest of the line, as pick's */
+			char *rest = strstr(line, "keyboard") + 8;
+			size_t len;
+			while (*rest == ' ' || *rest == '\t') rest++;
+			len = strlen(rest);
+			while (len > 0 && (rest[len - 1] == '\n' || rest[len - 1] == '\r' || rest[len - 1] == ' ')) rest[--len] = '\0';
+			if (s_wholeCount >= TI_MAXWHOLE || len >= sizeof(s_whole[0])) {
+				sysLogPrintf(LOG_ERROR, "input script: keyboard takes at most %d texts of %d", TI_MAXWHOLE, (s32)sizeof(s_whole[0]) - 1);
+				continue;
+			}
+			c->kind = TI_WHOLE;
+			c->a = s_wholeCount;
+			memcpy(s_whole[s_wholeCount++], rest, len + 1);
 		}
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
@@ -326,6 +360,27 @@ s32 pcTestInputPadAllowed(s32 jidx)
 }
 
 /*
+ * The script's pad as it is held now: buttons a bit each (SDL's numbers),
+ * axes -1..1 as SDL has them. Vision Pro's runtime plays it as its pad
+ * (port/visionos/vos_input.mm): SDL has no virtual pads there.
+ */
+s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes)
+{
+	u32 now;
+
+	if (!pcTestInputActive() || !s_started || pad < 0 || pad >= TI_PADS) return 0;
+	now = (u32)(SDL_GetTicks64() - s_start);
+	*buttons = 0;
+	for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
+		if (now < s_padUntil[pad][i]) *buttons |= 1u << i;
+	}
+	for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
+		axes[i] = now < s_axisUntil[pad][i] ? s_axisValue[pad][i] : 0.0f;
+	}
+	return 1;
+}
+
+/*
  * Once a frame from inputUpdate: this frame's scripted mouse motion and
  * buttons replace the real ones. *lock is set to 1 or 0 when the script
  * captures or releases the mouse, and left alone otherwise.
@@ -349,8 +404,37 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_RELEASE: *lock = 0; break;
 		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
+		case TI_WHEEL: {
+			/* as a mouse sends it: input.c's event loop reads the notches */
+			SDL_Event e;
+			memset(&e, 0, sizeof(e));
+			e.type = SDL_MOUSEWHEEL;
+			e.wheel.y = c->a;
+			e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+			SDL_PushEvent(&e);
+			break;
+		}
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
-		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); s_ownPresses++; break;
+		case TI_KEY:
+#ifdef GEVR_VISIONOS
+			/* Vision Pro's keyboard is its window (input.c inputKeyboardShow): Return
+			 * there while it is up, a menu's otherwise */
+			if (c->a == SDL_SCANCODE_RETURN && inputKeyboardShown()) { vosKeyboardTestType("\n"); break; }
+#endif
+			if (c->a > 0 && c->a < SDL_NUM_SCANCODES) {
+				SDL_Event e;
+				s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100);
+				/* and the press as an event, as a keyboard sends it: a text box's Return
+				 * and Backspace (input.c inputTextHandler) read the press, not the key held */
+				memset(&e, 0, sizeof(e));
+				e.type = SDL_KEYDOWN;
+				e.key.state = SDL_PRESSED;
+				e.key.keysym.scancode = (SDL_Scancode)c->a;
+				e.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)c->a);
+				SDL_PushEvent(&e);
+			}
+			s_ownPresses++;
+			break;
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
 		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
@@ -361,12 +445,23 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_TEXT: {
 			/* as a keyboard types it: SDL's text event (the launcher's keyboardWatch reads it) */
 			SDL_Event e;
+#ifdef GEVR_VISIONOS
+			vosKeyboardTestType(c->name);   /* into the keyboard window's field */
+			break;
+#endif
 			memset(&e, 0, sizeof(e));
 			e.type = SDL_TEXTINPUT;
 			snprintf(e.text.text, sizeof(e.text.text), "%s", c->name);
 			SDL_PushEvent(&e);
 			break;
 		}
+		case TI_WHOLE:
+#ifdef GEVR_VISIONOS
+			vosKeyboardTestType(s_whole[c->a]);   /* the window's field sends its whole text */
+#else
+			inputTextReplace(s_whole[c->a], 0);
+#endif
+			break;
 		case TI_AXIS: s_axisUntil[c->pad][c->a] = now + (u32)c->b; s_axisValue[c->pad][c->a] = c->value; break;
 		case TI_UNPLUG: {
 			SDL_Joystick *js = s_pad[c->pad];
@@ -403,8 +498,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			}
 			if ((done = fopen("restart.done", "wb")) != NULL) fclose(done);
 			sysLogPrintf(LOG_NOTE, "input script: restart");
-			extern void gevrRestartToLauncher(void);   /* port/vr/vr_launcher.cpp */
-			gevrRestartToLauncher();
+			extern void gevrRestartToTitle(void);   /* port/vr/vr_menus.cpp */
+			gevrRestartToTitle();
 			break;
 		}
 		}
@@ -412,6 +507,9 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	}
 
 	for (s32 k = 0; k < TI_PADS; k++) {
+#ifdef GEVR_VISIONOS
+		break;   /* no SDL virtual pads: the runtime reads the script's (pcTestInputPadState) */
+#endif
 		if ((s_wantPads & (1 << k)) && !s_pad[k]) {
 			/* SDL's virtual game controller, attached once the game has its
 			 * controller subsystem: input.c sees it as a pad plugged in, the

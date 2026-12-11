@@ -45,6 +45,7 @@ final class LobbyClient {
     private String code = "";
     private String ownerToken = "";
     private String name = "";
+    private String transport = "";
     private String joinId = "";
     private String joinToken = "";
     private boolean hosting;
@@ -56,11 +57,15 @@ final class LobbyClient {
     private int vrOnly = -1;
     /** How many of the players play flat, as the host last counted them; -1 not known. */
     private int flatPlayers = -1;
-    /** reload|handOnly|buttonPlayers (vr_launcher.cpp): "Hand reload only" (1, 0, -1 not known)
+    /** reload|handOnly|buttonPlayers (vr_menus.cpp): "Hand reload only" (1, 0, -1 not known)
      *  and how many reload with the button (-1 not known), for the Join list's filter. */
     private int handOnly = -1;
     private int buttonPlayers = -1;
-    // devices|key@build,...: what each person runs (vr_launcher.cpp); null not said since create/resume
+    /** spectators|allow (vr_menus.cpp): the host's "Allow spectators" (1, 0, -1 not known). */
+    private int spectators = -1;
+    /** match|stage|weapons|scenario (vr_menus.cpp): the game as it is now; -1 not said. */
+    private int matchStage = -1, matchWeapons = -1, matchScenario = -1;
+    // devices|key@build,...: what each person runs (vr_menus.cpp); null not said since create/resume
     private String devices = null;
     private boolean open = true;
     private String phase = "waiting";
@@ -115,24 +120,28 @@ final class LobbyClient {
                 flatPlayers = -1;
                 handOnly = -1;
                 buttonPlayers = -1;
+                spectators = -1;
+                matchStage = matchWeapons = matchScenario = -1;
                 devices = null;
                 if (vrOnly >= 0) pendingCreate.put("vrOnly", vrOnly == 1);
                 // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
                 if (fields.length >= 9) pendingCreate.put("campaign", Integer.parseInt(fields[8]));
                 // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
-                if (fields.length == 10 && validTransport(fields[9])) pendingCreate.put("transport", fields[9]);
+                transport = fields.length == 10 && validTransport(fields[9]) ? fields[9] : "";
+                if (!transport.isEmpty()) pendingCreate.put("transport", transport);
                 registerPending();
                 break;
             }
             case "stop": stop(); break;
             case "leave": forget(); break;   // a host leaving players behind: the lobby stays for the one they elect
             case "resume": {
-                // resume|code|ownerToken|maxPlayers|phase|players[|name]
-                if (fields.length != 6 && fields.length != 7) return;
+                // resume|code|ownerToken|maxPlayers|phase|players[|name[|transport]]
+                if (fields.length < 6 || fields.length > 8) return;
                 pendingCreate = null;
                 code = fields[1];
                 ownerToken = fields[2];
-                name = fields.length == 7 ? fields[6] : "";
+                name = fields.length >= 7 ? fields[6] : "";
+                transport = fields.length >= 8 && validTransport(fields[7]) ? fields[7] : "";
                 lastKeepalive = SystemClock.elapsedRealtime();
                 heartbeatPaused = false;
                 maxPlayers = Integer.parseInt(fields[3]);
@@ -140,6 +149,8 @@ final class LobbyClient {
                 flatPlayers = -1;
                 handOnly = -1;
                 buttonPlayers = -1;
+                spectators = -1;
+                matchStage = matchWeapons = matchScenario = -1;
                 devices = null;
                 phase = fields[4];
                 players = Integer.parseInt(fields[5]);
@@ -188,6 +199,28 @@ final class LobbyClient {
                 }
                 break;
             }
+            case "spectators": {
+                // spectators|allow: sent before each refresh, passed on when it changes
+                if (fields.length != 2) return;
+                int next = "1".equals(fields[1]) ? 1 : 0;
+                if (next != spectators) {
+                    spectators = next;
+                    nextHeartbeat = 0;
+                }
+                break;
+            }
+            case "match": {
+                // match|stage|weapons|scenario: sent before each refresh, passed on when it changes
+                if (fields.length != 4) return;
+                int stage = clampByte(fields[1]), weapons = clampByte(fields[2]), scenario = clampByte(fields[3]);
+                if (stage != matchStage || weapons != matchWeapons || scenario != matchScenario) {
+                    matchStage = stage;
+                    matchWeapons = weapons;
+                    matchScenario = scenario;
+                    nextHeartbeat = 0;
+                }
+                break;
+            }
             case "devices": {
                 // devices|key@build,...: sent before each refresh, passed on when it changes
                 String next = fields.length >= 2 ? fields[1] : "";
@@ -225,7 +258,9 @@ final class LobbyClient {
                             + row.optString("phase", "waiting") + "|"
                             + row.optInt("flatPlayers", -1) + "|" + (row.optBoolean("vrOnly", false) ? "1" : "0") + "|"
                             + row.optInt("campaign", 0) + "|" + (row.optBoolean("dedicated", false) ? "1" : "0") + "|"
-                            + (row.optBoolean("handReloadOnly", false) ? "1" : "0") + "|" + row.optInt("buttonPlayers", -1));
+                            + (row.optBoolean("handReloadOnly", false) ? "1" : "0") + "|" + row.optInt("buttonPlayers", -1) + "|"
+                            + (!row.has("allowSpectators") ? "-1" : row.optBoolean("allowSpectators", true) ? "1" : "0") + "|"
+                            + row.optInt("scenario", -1));
                 }
                 events.add("LIST_END");
                 break;
@@ -242,13 +277,14 @@ final class LobbyClient {
                 int version = Integer.parseInt(fields[2]);
                 JSONObject body = new JSONObject().put("version", version);
                 if (fields.length == 4 && !fields[3].isEmpty()) body.put("inputClass", Integer.parseInt(fields[3]));
-                // JOINED's last field: what the host speaks, so the launcher picks the link
+                // JOINED's fifth field: what the host speaks, so the launcher picks the link;
+                // its sixth the code asked for, so the game drops a cancelled join's late answer
                 String hostTransport = lobbyTransport(requestedCode, version);
                 JSONObject result = http("POST", BASE + "/" + requestedCode + "/joins", body, "");
                 joinId = result.getString("id");
                 joinToken = result.getString("joinToken");
                 code = requestedCode;
-                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken) + "|" + hostTransport);
+                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken) + "|" + hostTransport + "|" + clean(requestedCode));
                 break;
             }
             case "quickplay": {
@@ -354,14 +390,17 @@ final class LobbyClient {
                 }
                 if (SystemClock.elapsedRealtime() >= nextHeartbeat) {
                     JSONObject state = new JSONObject()
-                            .put("players", players).put("open", open).put("phase", phase)
+                            .put("players", players).put("open", open).put("phase", effectivePhase(phase, players))
                             .put("maxPlayers", maxPlayers);
                     if (vrOnly >= 0) state.put("vrOnly", vrOnly == 1);
                     if (flatPlayers >= 0) state.put("flatPlayers", Math.min(flatPlayers, players));
                     if (handOnly >= 0) state.put("handReloadOnly", handOnly == 1);
                     if (buttonPlayers >= 0) state.put("buttonPlayers", Math.min(buttonPlayers, players));
+                    if (spectators >= 0) state.put("allowSpectators", spectators == 1);
+                    if (matchStage >= 0) state.put("stage", matchStage).put("weapons", matchWeapons).put("scenario", matchScenario);
                     if (devices != null) state.put("devices", devicesJson(devices));
                     if (!name.isEmpty()) state.put("name", name);
+                    if (!transport.isEmpty()) state.put("transport", transport);
                     boolean sent = false;
                     if (hostSocket != null) {
                         try {
@@ -563,6 +602,7 @@ final class LobbyClient {
         code = "";
         ownerToken = "";
         name = "";
+        transport = "";
         lastKeepalive = 0;
         heartbeatPaused = false;
         joinId = "";
@@ -605,6 +645,11 @@ final class LobbyClient {
 
     private static boolean validTransport(String t) { return "juice".equals(t) || "webrtc".equals(t) || "both".equals(t); }
 
+    /** The lobby service refuses "in_progress" with fewer than 2 players (HTTP 400). */
+    private static String effectivePhase(String phase, int players) {
+        return "in_progress".equals(phase) && players < 2 ? "warmup" : phase;
+    }
+
     /** What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host, "both"
      *  or "juice" for a native one. An older service or a failed look-up: juice, as every host
      *  spoke before. */
@@ -628,6 +673,11 @@ final class LobbyClient {
     private void error(String message) {
         Log.w(TAG, message);
         events.add("ERROR|" + clean(message));
+    }
+
+    /** A command's number field as a byte (0..255); a bad number is 0. */
+    private static int clampByte(String value) {
+        try { return Math.max(0, Math.min(Integer.parseInt(value.trim()), 255)); } catch (NumberFormatException e) { return 0; }
     }
 
     private static String clean(String value) { return value.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').replace('\t', ' '); }

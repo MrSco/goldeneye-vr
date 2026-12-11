@@ -75,7 +75,8 @@ def main():
             continue
         compile_args.append(a)
     test_src = ROOT / "port" / "tests" / "net_ice_webrtc_native.cpp"
-    r = subprocess.run([cxx] + compile_args + ["-I" + str(ROOT / "port" / "src" / "net"), "-c", str(test_src), "-o", str(obj)],
+    asan = ["-fsanitize=address", "-fno-omit-frame-pointer"]   # a callback on a freed peer aborts the run
+    r = subprocess.run([cxx] + compile_args + asan + ["-I" + str(ROOT / "port" / "src" / "net"), "-c", str(test_src), "-o", str(obj)],
                        cwd=entry.get("directory", str(build)), capture_output=True, text=True)
     if r.returncode:
         print(r.stdout + r.stderr)
@@ -91,13 +92,14 @@ def main():
             return 1
         libs.append(str(found[0]))
     system = ["-lws2_32", "-lwinmm", "-lbcrypt", "-liphlpapi", "-lpthread"] if os.name == "nt" else ["-lpthread"]
-    r = subprocess.run([cxx, str(obj)] + libs + system + ["-o", str(exe)], capture_output=True, text=True)
+    r = subprocess.run([cxx, str(obj)] + asan + libs + system + ["-o", str(exe)], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout + r.stderr)
         print("FAIL: link")
         return 1
     env = dict(os.environ)
     env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")   # the toolchain's runtime DLLs
+    env["ASAN_OPTIONS"] = "detect_leaks=0"   # libdatachannel's threads outlive main (std::_Exit)
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=180)
     print(r.stdout.strip() + r.stderr.strip())
     return r.returncode

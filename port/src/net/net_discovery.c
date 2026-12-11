@@ -1,6 +1,7 @@
 #include "net_discovery.h"
 #include "net_core.h"
 #include "platform.h"
+#include "system.h"   /* sysLogPrintf */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,14 +66,30 @@ typedef struct {
     uint8_t hand_only;
     uint8_t button_players;
 } NetDiscoveryBeaconReload;
+/* Additive, no bump: after the reload tail, the host's "Allow spectators", so a player is
+ * offered Watch only where the host takes a watcher. An older build reads up to the above. */
+#define NET_BEACON_SPECTATORS_TAG 0x53u   /* 'S' */
+typedef struct {
+    NetDiscoveryBeaconReload reload;
+    uint8_t spectators_tag;
+    uint8_t spectators;
+} NetDiscoveryBeaconSpectators;
+/* Additive, no bump: after the spectators tail, a deathmatch's scenario, for the list's mode
+ * column (GE32's "Ops CTF Streets 0/16"); 0xFF co-op and Horde. An older build reads up to the above. */
+#define NET_BEACON_SCENARIO_TAG 0x43u   /* 'C' */
+typedef struct {
+    NetDiscoveryBeaconSpectators spectators;
+    uint8_t scenario_tag;
+    uint8_t scenario;
+} NetDiscoveryBeaconScenario;
 #pragma pack(pop)
 
 extern int VrMpVrOnly;   /* the host's "VR players only" (vr_settings_defaults.c) */
 extern int VrMpHandReloadOnly;   /* the host's "Hand reload only" */
+extern int VrMpAllowSpectators;   /* the host's "Allow spectators" */
 
 static SOCKET s_disc_socket = INVALID_SOCKET;
 static bool s_broadcasting = false;
-static uint16_t s_broadcast_port = GEVR_DEFAULT_PORT;
 static char s_broadcast_name[GEVR_MAX_NAME_LEN] = "GoldenEye VR Host";
 static uint32_t s_last_broadcast_ms = 0;
 
@@ -146,9 +163,8 @@ void netDiscoveryShutdown(void) {
     s_server_count = 0;
 }
 
-void netDiscoveryStartBroadcasting(const char *server_name, uint16_t game_port) {
+void netDiscoveryStartBroadcasting(const char *server_name) {
     s_broadcasting = true;
-    s_broadcast_port = game_port ? game_port : GEVR_DEFAULT_PORT;
     if (server_name) {
         snprintf(s_broadcast_name, GEVR_MAX_NAME_LEN, "%s", server_name);
     }
@@ -173,13 +189,22 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
     if (s_disc_socket == INVALID_SOCKET) return;
     
     /* 1. Broadcast beacon if hosting */
-    if (s_broadcasting && (current_time_ms - s_last_broadcast_ms >= 1000)) {
+    /* the port the host's socket holds, read at each beacon: 27007, or the fallback when another
+     * program held it (net_core.c netCreateHost), and a host that took a match over */
+    if (s_broadcasting && netGetHostPort() && (current_time_ms - s_last_broadcast_ms >= 1000)) {
         s_last_broadcast_ms = current_time_ms;
         
         NetDiscoveryBeacon beacon;
         beacon.magic = PD_LE32(GEVR_NET_MAGIC);
         beacon.version = PD_LE16(GEVR_NET_VERSION);
-        beacon.port = PD_LE16(s_broadcast_port);
+        beacon.port = PD_LE16(netGetHostPort());
+        {
+            static uint16_t logged;   /* the port each beacon names, logged when it changes */
+            if (netGetHostPort() != logged) {
+                logged = netGetHostPort();
+                sysLogPrintf(LOG_NOTE, "lan: beacons name port %u", (unsigned)logged);
+            }
+        }
         snprintf(beacon.name, GEVR_MAX_NAME_LEN, "%s", s_broadcast_name);
         beacon.player_count = (uint8_t)netGetHumanPlayerCount();   /* a joiner takes a bot's place */
         beacon.max_players = (uint8_t)netGetMaxPlayers();
@@ -204,6 +229,14 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
             const int button = netGetButtonReloadCount();
             sentReload.button_players = (uint8_t)(button < beacon.player_count ? button : beacon.player_count);
         }
+        NetDiscoveryBeaconSpectators sentAll;
+        sentAll.reload = sentReload;
+        sentAll.spectators_tag = NET_BEACON_SPECTATORS_TAG;
+        sentAll.spectators = VrMpAllowSpectators ? 1 : 0;
+        NetDiscoveryBeaconScenario sentScenario;
+        sentScenario.spectators = sentAll;
+        sentScenario.scenario_tag = NET_BEACON_SCENARIO_TAG;
+        sentScenario.scenario = netGetLobbyScenario();
         
         struct sockaddr_in broadcast_addr;
         memset(&broadcast_addr, 0, sizeof(broadcast_addr));
@@ -211,10 +244,10 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         broadcast_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
         broadcast_addr.sin_addr.s_addr = INADDR_BROADCAST;
         
-        sendto(s_disc_socket, (const char *)&sentReload, sizeof(sentReload), 0,
+        sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                (struct sockaddr *)&broadcast_addr, sizeof(broadcast_addr));
         if (s_also_to.sin_family == AF_INET) {
-            sendto(s_disc_socket, (const char *)&sentReload, sizeof(sentReload), 0,
+            sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                    (struct sockaddr *)&s_also_to, sizeof(s_also_to));
         }
     }
@@ -277,6 +310,17 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
                     srv->hand_only = 0;
                     srv->button_players = 0xFF;   /* an older host: not said */
                 }
+                if (bytes >= (int)sizeof(NetDiscoveryBeaconSpectators) &&
+                    ((const NetDiscoveryBeaconSpectators *)buffer)->spectators_tag == NET_BEACON_SPECTATORS_TAG) {
+                    srv->spectators = ((const NetDiscoveryBeaconSpectators *)buffer)->spectators != 0;
+                } else {
+                    srv->spectators = 0xFF;   /* an older host: not said */
+                }
+                if (bytes >= (int)sizeof(NetDiscoveryBeaconScenario) &&
+                    ((const NetDiscoveryBeaconScenario *)buffer)->scenario_tag == NET_BEACON_SCENARIO_TAG)
+                    srv->scenario = ((const NetDiscoveryBeaconScenario *)buffer)->scenario;
+                else
+                    srv->scenario = 0xFF;   /* an older host: not said */
                 srv->last_seen_ms = current_time_ms;
             }
         }

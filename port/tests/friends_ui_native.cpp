@@ -142,6 +142,25 @@ int main() {
     check(widestItem(sidebar) <= 76 + 1, "the folded strip's label fits it");
     VrFriendsSidebar = 1;
 
+    // Invite in the game's panel (vr_pause_menu.cpp drawFriends): at the title with no session it
+    // hosts a private lobby first (v0.5.34's launcher did), in a match into its lobby while a seat
+    // is free, never from a mission
+    {
+        GevrFriendsUiContext c;
+        gevrFriendsPanelInvite(c, false, "", false, true, true);
+        check(c.canInvite && strstr(c.inviteHint, "private lobby"), "at the title, Invite hosts a private lobby for it");
+        gevrFriendsPanelInvite(c, false, "", false, true, false);
+        check(!c.canInvite && strstr(c.inviteHint, "ROM"), "a campaign with no online play: no lobby to host");
+        gevrFriendsPanelInvite(c, false, "", false, false, true);
+        check(!c.canInvite, "in a mission there is no lobby to host");
+        gevrFriendsPanelInvite(c, true, "ABCDEFGH", false, false, true);
+        check(c.canInvite, "in a match with a seat free, into its lobby");
+        gevrFriendsPanelInvite(c, true, "ABCDEFGH", true, false, true);
+        check(!c.canInvite && strstr(c.inviteHint, "full"), "a full match takes no one");
+        gevrFriendsPanelInvite(c, true, "", false, true, true);
+        check(!c.canInvite, "a LAN game at the title: no code to invite into, nor a second lobby");
+    }
+
     // An invite's Join joins its lobby.
     gevrFriendsAnswerInvite(model.invites[0], true);
     check(joined == "ABCDEFGH", "an invite's Join joins its lobby");
@@ -154,7 +173,7 @@ int main() {
     v.settings.defaultIndex = fakeDefault; v.settings.set = fakeSet; v.settings.text = fakeText; v.settings.blocked = fakeBlocked;
     snprintf(v.session, sizeof(v.session), "Bunker II");
     snprintf(v.status, sizeof(v.status), "00 Agent");
-    snprintf(v.note, sizeof(v.note), "Going back to the launcher does not save this mission.");
+    snprintf(v.note, sizeof(v.note), "Leaving does not save this mission.");
     int action = 0;
     auto panelFrame = [&]() {
         ImGui::NewFrame();
@@ -192,7 +211,7 @@ int main() {
         check(tabs->Tabs[t].Width + 0.5f >= tabs->Tabs[t].ContentWidth, "no section's tab is cut short");
     check(tabs->WidthAllTabsIdeal <= tabs->BarRect.GetWidth() + 1, "all seven section tabs fit without scrolling or shrinking");
     check(ImGui::FindWindowByName("##friends-sidebar")->Pos.x == 1280, "the panel has the same Friends side panel as the launcher");
-    check(panel->ContentSize.y + panel->WindowPadding.y <= 960, "the footer (Resume, Back to launcher) stays on the canvas");
+    check(panel->ContentSize.y + panel->WindowPadding.y <= 960, "the footer (Resume, Back to title) stays on the canvas");
     ImGui::DestroyContext();
     // A pad's way into the side panel and back (gevrFriendsNavCross, #260):
     // right on the surface's right-most item crosses into the panel, right on
@@ -244,6 +263,40 @@ int main() {
         for (int i = 0; i < 12 && navRoot() == sideWin; i++) press(ImGuiKey_GamepadDpadLeft);
         check(navRoot() == launcherWin && GImGui->NavId == idB, "left out of the panel comes back to where the cursor was");
         ImGui::DestroyContext(nav);
+        ImGui::SetCurrentContext(prev);
+    }
+
+    // A blocked toggle's reason goes beside it only where it fits the width it is given: the
+    // Match tab's YOUR HOUSE row (gevr_pause_widgets.h, 290 wide) ran past the window's edge
+    // (owner 2026-12-08, "Host's ch" cut off). Its tooltip says it either way.
+    {
+        int id = -1;
+        for (int i = 0; i < 16 && id < 0; i++) if (fakeRow(i).kind == GEVR_SET_TOGGLE && fakeRow(i).blocked) id = i;
+        check(id >= 0, "a blocked toggle to draw");
+        ImGuiContext *prev = ImGui::GetCurrentContext(), *fit = ImGui::CreateContext();
+        ImGui::SetCurrentContext(fit);
+        ImGuiIO &fio = ImGui::GetIO();
+        fio.IniFilename = nullptr; fio.DeltaTime = 1.f / 60; fio.FontGlobalScale = 2.2f;
+        ImGui::StyleColorsDark(); ImGui::GetStyle().ScaleAllSizes(2.2f);
+        { unsigned char *fpx; int fw, fh; fio.Fonts->GetTexDataAsRGBA32(&fpx, &fw, &fh); }
+        for (float width : {380.0f, 2000.0f}) {
+            float startX = 0, right = 0;
+            for (int f = 0; f < 2; f++) {
+                fio.DisplaySize = ImVec2(2600, 960);
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(2600, 400));
+                ImGui::Begin("##fit-row", nullptr, ImGuiWindowFlags_NoDecoration);
+                ImGui::SetCursorPos(ImVec2(100, 100));
+                startX = ImGui::GetCursorScreenPos().x;
+                gevrSettingControl(v.settings, id, width);
+                right = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x;
+                ImGui::End();
+                ImGui::Render();
+            }
+            if (width < 1000) check(right - startX <= width, "a narrow row: the toggle and its words stay in its width, the reason left to its tooltip");
+            else check(right - startX >= 380, "a wide row: the reason shows beside the toggle");
+        }
+        ImGui::DestroyContext(fit);
         ImGui::SetCurrentContext(prev);
     }
 

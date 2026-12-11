@@ -104,8 +104,8 @@ files.sha256        checksum list of every other file
 
 ## Installing
 
-- **v1: install from file** on the Mods page (zip picker; adb push or a file
-  manager on the Quest). We don't distribute mod content.
+- **v1: install from file** on Options > Mods (zip picker; adb push or a
+  file manager on the Quest). We don't distribute mod content.
 - **Later: a mod browser.** A `mods.json` index in the public
   goldeneye-vr-mods repo, holding only names, authors, descriptions,
   screenshots links and release URLs (no assets). The launcher's Mods page
@@ -127,10 +127,12 @@ files.sha256        checksum list of every other file
     where it is.
   - iPhone and iPad, Apple TV (its upload page) and Vision Pro: the
     system's copy, deleted once installed. Klepton: its staged copy, the same.
-- The Mods page's MODS row: **Install from file...**, the install's
+- Options > Mods' MODS row: **Install from file...**, the install's
   progress with Cancel, its outcome on the line, and **Installed (n)...**,
   which lists each mod (version, author, campaign or overlay, why it can't
-  run) with Remove.
+  run) with Remove. The mod the running game plays isn't removed: its
+  files are in use, so the row says to choose another campaign and restart
+  first.
 - Install checks, all before anything is in place: the manifest (above),
   `api` in the range this build runs, every file against `files.sha256` as
   it unpacks, the names (above), and the limits: 10,000 files, 256 MB a
@@ -141,15 +143,22 @@ files.sha256        checksum list of every other file
 - Update: same as packs today (a newer release in the index or a newer zip).
 - Today's own packs (HD, Bean, GE-X, Oddjob's hat) don't change.
 
-## Launcher
+## Choosing a mod campaign
 
-- Installed `campaign` mods appear in the campaign list after the hack
-  campaigns, titled from the manifest, with "(mod)" and the author in the
-  tooltip. One whose cartridge's ROM is missing is listed greyed, "needs
-  Goldfinger 64". Choosing it sets both the cartridge and the mod.
+- Installed `campaign` mods appear in Options > Mods' CAMPAIGN list after
+  the hack campaigns (docs/in-game-launcher.md), titled from the manifest,
+  with "(mod)" and the author in the tooltip. One whose cartridge's ROM is
+  missing is listed greyed, "needs Goldfinger 64". Choosing it sets both the
+  cartridge and the mod.
+- As a cartridge campaign, a mod chosen while the game runs is the next
+  start's (`VrCampaignModNext`, saved as `CampaignMod=`): its scripts start
+  with the game, so Restart now applies it, and the running game keeps the
+  mod it started with until then.
 - A mod campaign stays on its own cartridge: choosing another campaign,
   adopting a hack's ROM, a missing ROM's fallback or joining a listed game
-  of another campaign turns the mod off. START waits while an install runs.
+  of another campaign turns the mod off (from the next start), as does
+  removing the chosen mod. The line beside CAMPAIGN names the chosen mod,
+  its author and its terms, or what it needs.
 - A mod whose base ROM is missing, or whose `api` this build doesn't
   support, shows as unavailable with the reason. Starting it never falls
   back silently to another campaign without a note (as the hacks do today).
@@ -158,11 +167,11 @@ files.sha256        checksum list of every other file
   goldeneye-vr.ini names the mod. The tables keyed by cartridge (ROM
   layouts, names, the lobby's campaign part) don't change. Only what sets
   a mod campaign apart reads the id: the save file, the ghost tag, the
-  launcher's list, the friends and lobby names, the content check. No
+  campaign list, the friends and lobby names, the content check. No
   per-mod entries in our code.
 - At start (`romdataInit`) the chosen mod is checked again: its manifest,
   its `api`, every listed file present, and its play modes (below). One that
-  can't run is off for that run, and the launcher says why
+  can't run is off for that run, and the title's notice says why
   (`gevr_campaign_failed.txt`, as for the hacks). If its cartridge doesn't
   load, the mod is off too and GoldenEye starts, with a note naming both.
 
@@ -186,20 +195,19 @@ work in both where it can. A mod that doesn't name any runs in both.
   no seat of its own, so every mod starts there; its joiners are checked.
   This is the same split as the lobby's input class (`NET_INPUT_VR` plays
   in VR, keyboard and mouse, a pad and touch play flat).
-- **Launcher** (every platform's; the flat launcher is the same code): a
-  campaign mod that doesn't run in this Play mode stays listed beside START
-  but greyed, "Hands On (mod): This mod is for VR" (or "...for flat
-  screen"). Already chosen (an ini from another device, or Play mode
-  changed after choosing it), it stays chosen, START and online play wait,
-  and the line under START says what to do: "Set Play mode to Stereo VR, or
-  choose another campaign." on a headset, "Play it on a headset, or choose
-  another campaign." on a flat build. A missing cartridge is said first. The
-  Mods page's installed list shows the same reason on the mod's row. Choosing
-  the mode back makes it startable at once.
+- **Options > Mods** (every platform's): a campaign mod that doesn't run in
+  this Play mode stays listed under CAMPAIGN but greyed, "Hands On (mod):
+  This mod is for VR" (or "...for flat screen"). Already chosen (an ini from
+  another device, or Play mode changed after choosing it), it stays chosen,
+  and the line beside CAMPAIGN says what to do: "Set Play mode to Stereo VR,
+  or choose another campaign." on a headset, "Play it on a headset, or
+  choose another campaign." on a flat build. A missing cartridge is said
+  first. The installed list shows the same reason on the mod's row. Choosing
+  the mode back makes it choosable at once.
 - **Start:** if the ini names a mod that doesn't run in this session's play
   mode, it doesn't start, as a missing mod doesn't: `CampaignMod` is cleared
   for the run, the cartridge's own campaign starts, the log says why, and
-  the launcher shows "Hands On did not start: This mod is for VR."
+  the title's notice shows "Hands On did not start: This mod is for VR."
 - **While it runs:** neither a headset's hold-the-right-stick switch
   (Stereo VR, Diorama, Flat screen) nor the in-game Play mode setting
   switches into a play mode the running mod leaves out. Diorama plays in
@@ -213,14 +221,13 @@ work in both where it can. A mod that doesn't name any runs in both.
   for is turned away: the host sends `NET_MSG_MOD_REQUIRED` (the mod's
   title), then disconnects with `NET_DISCONNECT_MOD_PLAY | the mod's
   GEVR_MOD_PLAY_* bits` (`'GES'` in the top three bytes; additive on
-  protocol 32, which has no release before it). The joiner reads "Cannot
+  protocol 33, which has no release before it). The joiner reads "Cannot
   join: this party's mod Hands On is for VR only. Set Play mode to Stereo VR
   to join." (a headset) or "...Join from a headset." (a flat build), and the
   same for flat screen. A class the host doesn't know (an older or headless
   client) is let in, as "VR players only" does. A class changed after the
   join isn't checked again; the running mod keeps its own headset's mode
-  (above), and a joiner whose Play mode is switched in the launcher while it
-  waits in the party leaves it, with the launcher's reason.
+  (above).
 
 ## Saves and records
 
@@ -241,17 +248,17 @@ work in both where it can. A mod that doesn't name any runs in both.
   content ID. The host refuses a joiner without the same mod, and says
   which mod and version is needed.
   - The part (`NET_CONTENT_MOD`) is the content ID's first 8 bytes, or 1
-    for "no mod". Every peer sends it (protocol 32), since a part that is 0
+    for "no mod". Every peer sends it (protocol 33), since a part that is 0
     on either side counts as unknown and is let through.
   - A host with a mod refuses a joiner without it or with another build;
     a host without one refuses a joiner with one. The mod is named before
     the campaign, as it names its cartridge too.
   - Before the refusal the host sends `NET_MSG_MOD_REQUIRED` (its mod's id,
     title and version), so the joiner reads "this party plays the mod
-    Tactical 1.0.0: install it on the Mods page", "...and yours is 0.9", "a
+    Tactical 1.0.0: install it on Options > Mods", "...and yours is 0.9", "a
     different build", or "this party plays without a mod".
-  - Before the game starts, the launcher's chosen mod is the one checked
-    (`gevrModPlay`), as the chosen cartridge is.
+  - The mod the game started is the one checked (`gevrModPlay`), as its
+    cartridge is.
   - A joiner with the same mod but in a play mode the mod leaves out is
     turned away too, with `NET_DISCONNECT_MOD_PLAY` (see "Play modes").
 - The internet lobby lists a mod campaign's game under its cartridge (the
@@ -259,9 +266,10 @@ work in both where it can. A mod that doesn't name any runs in both.
 - An `overlay` mod that changes only looks is not checked: like Bean or HD
   today, it doesn't matter what another player sees. An overlay that changes
   rules declares `"affectsPlay": true` and is checked like a campaign mod.
-- Mods with `"coop": false` aren't offered in online co-op: the Online
-  page says the campaign is for one player, and neither Friends panel
-  joins or invites. A mod campaign plays co-op only, like a hack's.
+- Mods with `"coop": false` aren't offered in online co-op: like a hack
+  without co-op, the game has no Multiplayer folder online
+  (`gevrOnlineAvailable`), and friends' joins and invites aren't taken. A
+  mod campaign plays co-op only, like a hack's.
 - A dedicated server's mod campaign comes from `CampaignMod=` in its
   goldeneye-vr.ini, checked at its start like any other.
 - Deathmatch and Horde: campaign mods stay out (those modes use GoldenEye's
@@ -1074,7 +1082,7 @@ in-game screen). We maintain the adapters, not the mods.
   - Not built: bullet impacts. `explosionCreateBulletImpact()` marks a
     surface a shot hit, with its normal and room; a mod has no shot's hit
     to give it.
-- **Network.** One message, `NET_MSG_MOD` (protocol 32), sent and
+- **Network.** One message, `NET_MSG_MOD` (protocol 33), sent and
   checked in `net_core.c` (`netSendModMessage()`, `netReceiveMod()`);
   the calls and the held messages are in `gevr_modapi.c`.
   - `mod.net.send(channel, data [, to])`: `data` is a string of any

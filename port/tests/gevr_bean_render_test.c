@@ -58,6 +58,12 @@ int gevrBeanWorldAuthoredView(void) { return 0; }
 /* Oddjob's hat (PR #196): off, so the knife draws as Bean's */
 int gevrHatOwnsNode(const void *node) { (void)node; return 0; }
 int gevrHatNodeGdl(struct ModelNode *node, struct Model *model, void **gdl) { (void)node; (void)model; (void)gdl; return 0; }
+/* a player's photos on an N64 head (gevr_photohead.c): none here */
+void *gevrPhotoHeadGdl(void *node, void *model, void *current, int secondary) { (void)node; (void)model; (void)secondary; return current; }
+void *gevrPhotoHeadOverlay(void *model, const void *key, const float (*corner)[3], const void *like, const unsigned char *moves,
+                           int ntris, const struct GevrPhotoHeadPose *pose)
+{ (void)model; (void)key; (void)corner; (void)like; (void)moves; (void)ntris; (void)pose; return 0; }
+void gevrPhotoHeadForget(const void *key) { (void)key; }
 /* GoldenEye's own guns' magazines (gevr_n64mag.c): none here, every list as the model has it */
 void *gevrN64MagGdl(void *node, void *current, int secondary) { (void)node; (void)secondary; return current; }
 

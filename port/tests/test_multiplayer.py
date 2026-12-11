@@ -19,7 +19,7 @@ from gevr_testcc import host_libc  # the C library's bcopy, not os.h's, where it
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_SHA = "4a0aa5ec1176f38f0b0993a37c2259d9e86f27e22d5e24f83ec4c3cb9a1d5449"
-CACHE = Path(tempfile.gettempdir())
+CACHE = Path(os.environ.get("GEVR_TEST_CACHE") or tempfile.gettempdir())   # kept from run to run (gevr_run_tests)
 ARCHIVE = CACHE / "gevr-steamaudio-4.8.1.zip"
 NATIVE = CACHE / "gevr-steamaudio-test"
 WINDOWS = os.name == "nt"
@@ -57,18 +57,22 @@ def build():
     dll.test_spatial_render.argtypes = [C.c_uint,C.POINTER(C.c_float),C.c_uint,C.POINTER(C.c_float),C.c_int,C.POINTER(C.c_float)]
     return dll
 
+UNKEPT_CALLS=[]   # build_core: kept functions' calls into value-returning bodies it empties
+
 def build_core():
     # Leave production types, state, and tested functions intact. Replace only
     # unrelated game/world function bodies: the headless fixture has no renderer.
     source=(ROOT/"port/src/net/net_core.c").read_text(encoding="utf-8")
     masked=re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',lambda m:"".join("\n" if c=="\n" else " " for c in m.group()),source,flags=re.S)
     keep={"netResetLobbyState","netIsHost","netGetState","netGetConnectedPlayerCount","netGetContenderCount","netGetMaxPlayers","netPlayerInRound","netVoiceSameGroup","netVoiceModeForPair","netTeamRosterReady","netGetSlotTeam","netGetSlotPing","netSlotIsSpectator","netVoiceSlotSpectating","netTeamScore","netSetSlotTeam","netLobbySetConfig","netLobbySetReady","netHostRoundEnded","netStageEligible","netLatchRoundSettings","netValidConfig","netWriteRoundSettings","netReadRoundSettings","netSendMatchSnapshot","netHostLost","netForgetPlayerScore","netClearVotes","netBroadcastBuf","netBroadcastPacket","netBroadcastLobbyState","netCancelRound","netSendCountdown"}
-    keep.update({"netLobbyCanLaunch","netRoundRosterReady","netLocalReady","gevrNetSetReady","netActiveFunFlags","netActiveLineMode","netActiveGunSize","netActiveMovementSpeed","gevrNetConfigGet","gevrNetConfigSet","netConfigTakeScenario","gevrNetScenarioAccepted","netSessionCount","netStageLoadCount","netLobbyReturnCount","netVoteRequested","netWarmupSettingsPending","netScheduleRound","netAllLoaded","netReadyProgress","netHostStartRoundNow","netHostContinue","netIsActive","netDamageAllowed","netSetSlotChoosing","netSlotChoosing","netSlotChoosingSeen","netApplyAmmoPacket","netObjectByIndex","netSnapshotObjectType","netSendAmmoState"})
+    keep.update({"netLobbyCanLaunch","netRoundRosterReady","netLocalReady","gevrNetSetReady","netActiveFunFlags","netActiveLineMode","netActiveGunSize","netActiveMovementSpeed","gevrNetConfigGet","netConfigFieldOf","gevrNetConfigSet","netMatchConfigFromSettings","netClampChoice","netPracticeActive","netPracticeConfig","netPracticeBotCount","netPracticeValue","netPracticeStep","netCycle","netPracticeCheat","netPracticeToggleCheat","netPracticeTurbo","netPracticeWatchFor","netPracticeWatching","netPracticeScenarioName","netGunGameActive","netGunGameRung","netOddjobHatsActive","netScenarioLive","netCatchReset","netCatchScenario","netCatchPlaying","netCatchOddjob","netCatchRound","netCatchResult","netCatchEscapes","netCatchMsLeft","netCatchMsIn","netCatchHeadStart","netCatchSend","netCatchReceive","netCatchHostRound","netCatchHostKeepSending","netCtfReset","netCtfScenario","netCtfPlaying","netCtfShown","netCtfState","netCtfLogEvent","netCtfSend","netCtfReceive","netCtfOfferBases","netCtfHostStep","netSndReset","netSndScenario","netSndPlaying","netSndShown","netSndState","netSndMsLeft","netSndLogEvent","netSndSend","netSndReceive","netSndOfferSites","netSndHostStep","netSndHostAct","netSndAsk","netSndTakeAsk","netSndReceiveAsk","gevrNetSlotChr","gevrNetBotFoes","netActiveLoadoutItem","netActiveMusic","netActiveMusicTrack","netMatchFacesShown","netHostOptionsConfig","netHostValue","netHostStep","netMatchConfigText","netGetLobbyScenario","netTakeJoinedInProgress","netSyncLocalLooks","netReceiveLobbyLook","netSyncLocalPhotos","netHousePack","netHouseBeforeStart","netSyncHouse","netReceiveLobbyPhoto","netPhotoResetAll","netPhotoApply","netPhotoPut","netPhotoSendTo","gevrNetSlotLook","netWriteLobbySlot","netReadLobbySlot","netConfigTakeScenario","gevrNetScenarioAccepted","netSessionCount","netStageLoadCount","netLobbyReturnCount","netVoteRequested","netWarmupSettingsPending","netScheduleRound","netAllLoaded","netReadyProgress","netHostStartRoundNow","netHostContinue","netIsActive","netDamageAllowed","netSetSlotChoosing","netSlotChoosing","netSlotChoosingSeen","netApplyAmmoPacket","netObjectByIndex","netSnapshotObjectType","netSendAmmoState","netPhotoSlotLeft","netPhotoSlotAttached","netHouseSend","netHousePut"})
     keep.update({"netInvalidateHitSlot","netClearHostHits","netSetHostEqualization","netGetHostEqualization","netHostBaseDelayMs","netGetSlotHostDelayMs","netHostEqualizationText","netTransitionRoundPhase","netBroadcastRoundPhase","netObserveHitMove","netHitReportAllowed","netProcessHitReport","netExecuteHostHit","netQueueHostHit","netDrainHostHits","netSlotOccupied","netSendHitReport"})
     keep.update({"netStartPad","netStartPadShare","netBroadcastVotes","netClearVotes","netTeamScore","netGetSlotTeam","netSetSlotTeam","netVoiceModeForPair"})
     keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements", "netActiveDualWield", "netActiveCopiesPair"})
     keep.update({"netJoinStartsSpectating", "netReceiveStageReady", "netLobbyHostLaunchMatch", "netSendMatchStartTo", "netHordeActive", "netHordeRunning", "netAllPlayersLoaded", "netHordeAdmitPlayers", "netMpPlayerCount", "netGetPlayingCount",
-                 "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeHostStart", "netHordeStartWave"})
+                 "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeSomeonePlays", "netHordeHostStart", "netHordeStartWave",
+                 "netHordeMaySwitch", "netHordeSwitchTick", "netHordeHeldOut",
+                 "netIsVirtualIceIp", "netSlotAddress", "netHordeNoteLeftDown", "netHordeRejoinHeld"})
     keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
     keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netWatcherWantsIn","netWatcherRoom","netAdmitWatchers","netSlotMayWatch","netSlotWantsToWatch","netPlayerWantsOut","netSetSlotWatch","netLobbySetWatchSlot","netRetireWatchers","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
     keep.update({"netApplyLoadingTimeouts","netSlotLoading","netPeerTimeouts","netNoteStall","netAnnounceSlotLeft","netGetSlotName"})
@@ -79,11 +83,30 @@ def build_core():
     keep.update({"netSlotInputNow","netHostInputTableTick","netReceiveInputClasses","netGetSlotInputClass"})
     keep.update({"netLocalPlatform","netSlotPlatformNow","netReceivePlatforms","netGetSlotPlatform","netDeviceKey","netGetSlotDeviceKey",
                  "netGetLocalDeviceKey","netGetSlotDeviceName","netBuildOf","netGetSlotBuild","netGetLocalBuild","netGetSlotAppVersion"})
-    keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable"})
+    keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netTeamHumansBut","netSideHuman","netSlotSideChoice","netBalanceSides","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable","netHostSetBotCharacter",
+                 "netBotFreeCharacter","netBotFaceValid","netBotFaceWanted","netBotWearFace","netBotTakeOffFace","netHostSetBotFace","netBotFaceOf","netHostSetBotsFace","netPhotoOf",
+                 "netBotName","netBotOwnLook","netBotPersonality","netBotPersonalityName","netBotsPersonalityName",
+                 "netBotsPersonalityStep","netBotEditorCount","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
+                 "netBotLookStep","netBotPersonalityStep","netBotLookSet","netBotsPersonalitySet","netBotsPersonalityMixed","netBotsLookMixed"})
+    keep.update({"netSlotOwnsItself","netSlotReady"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
-    keep.update({"netLobbyRule","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
+    keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
     keep.update({"netPeerSlotMask","netPeerOwnsSlot","netPeerAttachSlot","netPeerDetachSlot","netPeerPrimarySlot","netPeerSeenBefore","netSlotSyncIndex","netPeerVoiceSameGroup","netLocalSlotCount","netSlotIsLocalHuman","gevrNetSlotIsLocalHuman","netLocalSeatOfSlot","netSlotOfLocalSeat","netGetSlotOwner","gevrLocalViewCount","gevrLocalViewIndex","netSetLocalDesiredCount","netSetLocalSeatConfig","netTakeLocalGuestNotice","netLobbySetReadySlot","netLobbySetCharacterSlot","netLobbySetLoadoutSlot","netLobbySetTeamSlot","netSetVoteSlot","netRemoveLocalSlotEntry","netLocalGuestStartsSpectating","netHostDropSingleSlot","netSendLocalGuestReply","netRequestAddLocalGuest","netRequestRemoveLocalGuest","netReceiveLocalGuest","netCleanName","netSetJoinerName"})
+    # a kept function that calls one emptied here gets garbage back (3dcff395's netBotsPersonalitySet and
+    # 40341de7's netBotLookSet, new beside the kept step that calls each): every value-returning
+    # function a kept one calls must be kept too (test_core_fixture_keeps_what_kept_functions_call)
+    bodies={}
+    for m in re.finditer(r"^([A-Za-z_][A-Za-z_ \t*]*?)\s+([A-Za-z_]\w*)\([^;]*?\)\s*\{",masked,re.M):
+        start=m.end();depth=1;end=start
+        while depth:
+            if masked[end]=="{":depth+=1
+            elif masked[end]=="}":depth-=1
+            end+=1
+        bodies[m.group(2)]=(m.group(1).split()[-1]!="void",masked[start:end-1])
+    UNKEPT_CALLS[:]=sorted({f"{name} calls {callee}" for name in keep if name in bodies
+                            for callee in re.findall(r"\b([A-Za-z_]\w*)\s*\(",bodies[name][1])
+                            if callee in bodies and callee not in keep and bodies[callee][0]})
     replacements=[]
     for m in re.finditer(r"^[A-Za-z_][A-Za-z_ \t*]*?\s+([A-Za-z_]\w*)\([^;]*?\)\s*\{",masked,re.M):
         if m.group(1) in keep: continue
@@ -335,6 +358,21 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_clock_exchange_authentication(self): self.assertEqual(self.core.test_core_clock_exchange(),0)
     def test_lobby_returns_votes_and_pending_settings(self): self.assertEqual(self.core.test_core_lobby_returns(),0)
     def test_pre_match_lobby_start_warmup_and_return(self): self.assertEqual(self.core.test_core_match_lobby(),0)
+    def test_practice_config_cheats_and_rounds(self): self.assertEqual(self.core.test_core_practice(),0)
+    def test_gun_game_rules_and_ladder(self): self.assertEqual(self.core.test_core_gun_game(),0)
+    def test_oddjob_hats_rules(self): self.assertEqual(self.core.test_core_oddjob_hats(),0)
+    def test_catch_oddjob_rules(self): self.assertEqual(self.core.test_core_catch_oddjob(),0)
+    def test_ctf_rules(self): self.assertEqual(self.core.test_core_ctf(),0)
+    def test_team_balance(self): self.assertEqual(self.core.test_core_team_balance(),0)
+    def test_snd_rules(self): self.assertEqual(self.core.test_core_snd(),0)
+    def test_kill_feed_dead_code(self): self.assertEqual(self.core.test_core_dead_code(),0)
+    def test_music_choice(self): self.assertEqual(self.core.test_core_music(),0)
+    def test_host_faces_rule(self): self.assertEqual(self.core.test_core_faces(),0)
+    def test_host_options_page(self): self.assertEqual(self.core.test_core_host_options(),0)
+    def test_look(self): self.assertEqual(self.core.test_core_look(),0)
+    def test_photo(self): self.assertEqual(self.core.test_core_photo(),0)
+    def test_house(self): self.assertEqual(self.core.test_core_house(),0)
+    def test_practice_watch_scenarios(self): self.assertEqual(self.core.test_core_practice_watch(),0)
     def test_shot_timestamp_replay_and_respawn_validation(self): self.assertEqual(self.core.test_core_timed_hits(),0)
     def test_late_join_round_and_migration_identity(self): self.assertEqual(self.core.test_core_combat_identity(),0)
     def test_host_delay_timing_and_trades(self): self.assertEqual(self.core.test_core_host_delay(),0)
@@ -424,7 +462,12 @@ class MultiplayerNativeTests(unittest.TestCase):
                 self.assertEqual(self.lib.test_damage(scenario,0,0,0,1),1)
     def test_late_join_snapshot(self): self.assertEqual(self.core.test_core_late_join_snapshot(),0)
     def test_eight_slots_packets_teams_and_pads(self): self.assertEqual(self.core.test_core_eight_slots(),0)
+    def test_team_spectator_place(self): self.assertEqual(self.core.test_core_team_spectator_place(),0)
     def test_bot_roster(self): self.assertEqual(self.core.test_core_bot_roster(),0)
+    def test_bot_character_host_pick(self): self.assertEqual(self.core.test_core_bot_character(),0)
+    def test_bot_in_a_saved_face(self): self.assertEqual(self.core.test_core_bot_face(),0)
+    def test_bot_personalities_and_editor(self): self.assertEqual(self.core.test_core_bot_personality(),0)
+    def test_core_fixture_keeps_what_kept_functions_call(self): self.assertEqual(UNKEPT_CALLS,[])
     def test_bot_join_and_election(self): self.assertEqual(self.core.test_core_bot_join(),0)
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
     def test_bot_owner(self): self.assertEqual(self.core.test_core_bot_owner(),0)
@@ -456,6 +499,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_watcher_ready_plays_next_round(self): self.assertEqual(self.core.test_core_watcher_joins(),0)
     def test_spectator_is_no_one_to_play(self): self.assertEqual(self.core.test_core_spectator_not_a_player(),0)
     def test_player_watches_next_round(self): self.assertEqual(self.core.test_core_player_watches(),0)
+    def test_horde_switches_at_once(self): self.assertEqual(self.core.test_core_horde_switch_now(),0)
     def test_packet_roundtrip_and_all_truncations(self): self.assertEqual(self.lib.test_protocol(),0)
     def test_invalid_config_and_player_counts(self): self.assertEqual(self.lib.test_config_validation(),0)
     def test_proximity_falls_silent(self):
@@ -483,6 +527,20 @@ class MultiplayerNativeTests(unittest.TestCase):
             self.assertEqual(self.lib.test_roster(mode,connected,chosen),1)
             chosen[0]=2; self.assertEqual(self.lib.test_roster(mode,connected,chosen),0)
             chosen[0]=1; self.assertEqual(self.lib.test_roster(mode,connected,chosen),0)
+    def test_rosters_short_by_watchers(self):
+        slots = self.lib.test_max_players()
+        # a watcher holds a place the sides need: that many may stay empty, on either side, none over
+        for teams,held,want in (([0,0,0,0,1,1,1],1,1),([0,0,0,1,1,1,1],1,1),([0,0,0,0,1,1],1,0),([0,0,0,0,1,1],2,1),([0,0,0,0,0,1,1],1,0),([0,0,0,0],4,0)):
+            connected = (C.c_uint8*slots)(*([1]*len(teams)+[0]*(slots-len(teams))))
+            chosen = (C.c_uint8*slots)(*(teams+[2]*(slots-len(teams))))
+            self.assertEqual(self.lib.test_roster_held(9,connected,chosen,held,0),want,(teams,held))
+    def test_rosters_filled_by_the_latchs_bots(self):
+        slots = self.lib.test_max_players()
+        # bots still to come go to the side with more room; a side over stays refused
+        for mode,teams,held,fill,want in ((9,[0,1],0,6,1),(9,[0,1],0,5,0),(9,[0,1],1,5,1),(9,[0,0,0,0,0],0,3,0),(6,[1],0,3,1),(6,[1,1],0,2,0),(5,[],0,4,1)):
+            connected = (C.c_uint8*slots)(*([1]*len(teams)+[0]*(slots-len(teams))))
+            chosen = (C.c_uint8*slots)(*(teams+[2]*(slots-len(teams))))
+            self.assertEqual(self.lib.test_roster_held(mode,connected,chosen,held,fill),want,(mode,teams,held,fill))
     def test_team_capacity_and_friendly_fire(self):
         for mode,red,blue in ((5,2,2),(6,3,1),(7,2,1),(8,3,3),(9,4,4)):
             self.assertEqual(self.lib.test_capacity(mode,0),red); self.assertEqual(self.lib.test_capacity(mode,1),blue)

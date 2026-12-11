@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-source = (ROOT / "port/vr/vr_launcher.cpp").read_text()
+source = (ROOT / "port/vr/vr_menus.cpp").read_text()
 start = source.index("static std::vector<std::string> gevrSplit(")
 end = source.index("// Names: printable ASCII", start)
 page = source[start:end].replace("ImGui::RadioButton(", "radio(").replace("ImGui::Button(label)", "download(label)")
@@ -43,6 +43,7 @@ void gevrBeanInit(){}
 void gevrBeanSetEnabled(int on){enabled=on;}
 void vrSettingsSave(){}
 int fsFileSize(const char*){return 0;}
+const char *gevrGexRomFile(){return "";}
 bool gevrOpenPicker(const char* method){commands.emplace_back(method);return true;}
 static int gevrRomImportReplace(const char *from, const char *to){return rename(from, to) == 0;}   /* gevr_romimport.c */
 std::string gevrTakePickResult(){return "";}

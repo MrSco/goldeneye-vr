@@ -1,8 +1,8 @@
 /*
  * The dedicated server in the internet lobby (docs/dedicated-server.md, P2).
  *
- * On a headset the launcher (vr_launcher.cpp gevrMultiplayerPage) and the
- * Java LobbyClient trade one-line messages: the launcher sends "create",
+ * On a headset the game (vr_menus.cpp gevrOnlineTick) and the
+ * Java LobbyClient trade one-line messages: the game sends "create",
  * "refresh", "phase" and "answer" commands, and LobbyClient, which talks HTTPS
  * to lobbies.goldeneyevr.com, sends back CREATED, LOBBY_LOST, HOST_PEER and
  * ERROR events. Here the same lines go over two pipes to
@@ -113,6 +113,7 @@ static void lobbyCommand(const char *line)
 
 extern int VrMpVrOnly;   /* goldeneye-vr.ini MpVrOnly: net_core.c turns flat joiners away */
 extern int VrMpHandReloadOnly;   /* MpHandReloadOnly: net_core.c turns button-reload joiners away */
+extern int VrMpAllowSpectators;  /* MpAllowSpectators: net_core.c turns watchers away without it */
 
 static void lobbyCreate(void)
 {
@@ -252,7 +253,7 @@ void serverLobbyTick(void)
 			s_lastPhase = phase;
 			s_nextRefreshMs = lobbyNowMs() + 5000;
 		} else if (lobbyNowMs() >= s_nextRefreshMs) {
-			/* what each person runs (vr_launcher.cpp gevrLobbyDevicesCommand); the server's
+			/* what each person runs (vr_menus.cpp gevrLobbyDevicesCommand); the server's
 			 * own seat and bots have no key */
 			char devices[8 * 40 + 16] = "devices|";
 			for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
@@ -264,10 +265,16 @@ void serverLobbyTick(void)
 						devices[8] ? "," : "", key, build);
 			}
 			lobbyCommand(devices);
-			/* "Hand reload only" and how many reload with the button (vr_launcher.cpp
+			/* "Hand reload only" and how many reload with the button (vr_menus.cpp
 			 * gevrLobbyReloadCommand): the Join list's reload filter */
 			const int button = netGetButtonReloadCount();
 			snprintf(line, sizeof(line), "reload|%d|%d", VrMpHandReloadOnly ? 1 : 0, button < players ? button : players);
+			lobbyCommand(line);
+			/* "Allow spectators" (vr_menus.cpp gevrLobbySpectatorsCommand): Watch offered only where taken */
+			snprintf(line, sizeof(line), "spectators|%d", VrMpAllowSpectators ? 1 : 0);
+			lobbyCommand(line);
+			/* the game as it is now (vr_menus.cpp gevrLobbyMatchCommand): the list's mode and map */
+			snprintf(line, sizeof(line), "match|%d|%d|%d", netGetLobbyStage(), netGetLobbyWeaponSet(), netGetLobbyScenario());
 			lobbyCommand(line);
 			const int flat = netGetFlatPlayerCount();
 			/* "VR players only" and how many play flat, as the launcher's heartbeat */

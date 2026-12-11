@@ -1,6 +1,6 @@
 """The AI ally's goldeneye-vr.ini lines, cut from vr_settings.cpp: round trip and bounds.
 
-Its launcher rows are the settings table's (test_settings_table.py, test_launcher_frame.py)."""
+Its launcher rows are the settings table's (test_settings_table.py, test_options_fit.py)."""
 from pathlib import Path
 import shutil
 import subprocess

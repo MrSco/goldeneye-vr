@@ -43,6 +43,10 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #ifdef GEVR
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
 #include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
+#include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
+#include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
+#include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
+#include "gevr_house_eye.h"   /* Your House: the eye is the real head while paused */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -295,6 +299,9 @@ extern float VrGunOffX, VrGunOffY, VrGunOffZ;   /* goldeneye-vr.ini grip trim, c
 extern float VrGexGunOff[3];        /* the same for GoldenEye X's models (GexGunOff) */
 extern s32 gevrGexHeld(s32 hand);   /* gun.c: the hand's gun is a GoldenEye X model */
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;   /* launcher Comfort: being hit in stereo (#95) */
+extern int gevrLocalWatches(void);          /* net_core.c: a spectator, or out of the round (gevrSlotOut) */
+extern int netSpectatorHides(int slot);     /* net_player_sync.c: the other side, from an out player's Diorama */
+extern int gevrSpecDioramaWanted(void);     /* gevr_spectator.c */
 
 s32 g_gevrStereo;                       /* this frame is drawn in stereo (fr.c, input.c) */
 
@@ -313,9 +320,51 @@ int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive)
     *alive = !pl->bonddead;
     return 1;
 }
+/* and their health and armour, 1 full (owner, 2026-12-09: "why can't we see the health
+ * of players in spectator diorama views?... (armor too)"); a copy carries its owner's,
+ * from each move (net_player_sync.c) */
+int gevrSpecPlayerVitals(int slot, float *health, float *armour)
+{
+    struct player *pl;
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL) return 0;
+    *health = pl->bonddead ? 0.0f : pl->bondhealth;
+    *armour = pl->bonddead ? 0.0f : pl->bondarmour;
+    return 1;
+}
 int gevrSpecLocalReady(void)
 {
     return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL;
+}
+/*
+ * A player of this machine out of the round (GE32's, 2026-12-05 audit): dead, the
+ * fall and its fade done, and not coming back in it: Search and destroy's dead wait
+ * for the next round (gevr_snd.c), You Only Live Twice's are out of lives. They
+ * watch as a spectator does (docs/spectator.md): the Diorama, the players (their own
+ * side's alone in a team game: net_player_sync.c netCanFollow), their eyes.
+ */
+extern s32 gevrSndHoldsDead(void);
+s32 gevrSlotOut(s32 slot)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    struct player *pl;
+    s32 i, deaths = 0;
+    if (!netIsActive() || slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()
+        || !gevrNetSlotIsLocalHuman(slot) || netPlayerIsSpectator(slot)) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL || pl->prop == NULL || !pl->bonddead || !pl->deathanimfinished || pl->colourfadetimemax60 >= 0.0f
+        || g_stopPlayFlag || g_gameOverFlag) return 0;
+    if (gevrSndHoldsDead()) return 1;
+    if (get_scenario() != SCENARIO_YOLT) return 0;
+    for (i = 0; i < getPlayerCount(); i++) deaths += g_playerPlayerData[i].kill_counts[slot];
+    return deaths >= 2;
+}
+/* why this machine's player watches, for its label and the spectator's note; NULL: in play */
+const char *gevrSlotOutText(void)
+{
+    if (!gevrSlotOut(netGetLocalSlot())) return NULL;
+    return gevrSndHoldsDead() ? "BACK NEXT ROUND" : "OUT OF LIVES";
 }
 s32 g_gevrFlatScreen = 1;               /* the game is played on a flat screen: no headset, or its screen mode
                                          * (not a pause, a cutscene or a death, which leave stereo for a moment) */
@@ -716,6 +765,101 @@ static void gevrSoftPlayerCollision(struct coord3d *move_offset)
     move_offset->z += pz;
 }
 
+/*
+ * "Your House" (docs/house-mixed-reality.md): Bond is the head. In a house round in
+ * the headset he stands where the player's head is in the scanned home
+ * (gevr_house_setup.c), placed each tick with no collision to push him, no stick
+ * moves and no turns: the house is the real room, and a wrong scan must never shove
+ * the player. The view lines up with the room while the body yaw stays 180 degrees
+ * from the play space's yaw offset (gevrVrYawOffset; the head's raw X and Z are
+ * negated, a half turn).
+ */
+extern s32 gevrHouseHeadWorld(f32 out[3]);   /* gevr_house_setup.c */
+extern f32 gevrVrYawOffset(void);            /* vr_openxr.cpp */
+extern f32 gevrHouseLevelYawFromPlay(void);  /* gevr_house_level.c: the house turned from the play space */
+static s32 s_gevrHouseHeadSeated;
+static f32 s_gevrHouseHeadLast[3];
+
+/*
+ * The view's lock: the house stays lined up with the room and the eye is the real head,
+ * down, dead or with the run lost (the world stopped, checkGamePaused) as much as playing.
+ * Owner 2026-12-06: when he died "enemies and gunshots just froze and pinned to my
+ * movement instead of pinned to the world". The body's lock (gevrHouseHeadLock) lets go
+ * while down: a downed Bond stays where he fell for a teammate to revive.
+ */
+static s32 gevrHouseViewLock(f32 at[3])
+{
+    f32 spare[3];
+    return g_gevrStereo && g_CurrentPlayer != NULL && !gevrSpectating()
+        && !(netIsActive() && get_cur_playernum() != netGetLocalSlot())
+        && gevrHouseHeadWorld(at != NULL ? at : spare);
+}
+
+static s32 gevrHouseHeadLock(f32 at[3])
+{
+    return g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead && !gevrCoopLocalDowned()
+        && gevrHouseViewLock(at);
+}
+
+/* MoveBond, after the floor height and before the position fields (as the Dam boat's seat) */
+static void gevrHouseHeadSeat(void)
+{
+    struct player *pl = g_CurrentPlayer;
+    struct StandTile *found;
+    struct coord3d probe;
+    f32 at[3], groundy = 0.0f;
+    s32 incentre = 0;
+
+    /* online each player's MoveBond runs here: a teammate's tick is not this headset's, and
+     * its failed lock unseated Bond, so every frame re-seated him (a teleport a tick, the
+     * smoothing cut). Owner 2026-12-07, a PC joined his house: "Bond is the head" each frame. */
+    if (netIsActive() && get_cur_playernum() != netGetLocalSlot())
+    {
+        return;
+    }
+    if (!gevrHouseHeadLock(at))
+    {
+        s_gevrHouseHeadSeated = FALSE;
+        return;
+    }
+    if (s_gevrHouseHeadSeated)
+    {
+        /* the camera's smoothing takes the step as tracked, as the head walk's (gevr_locomotion.c) */
+        s_gevrPhysicalWalk[0] += at[0] - s_gevrHouseHeadLast[0];
+        s_gevrPhysicalWalk[2] += at[2] - s_gevrHouseHeadLast[2];
+    }
+    else
+    {
+        gevrNotifyTeleport();
+        s_gevrHouseHeadSeated = TRUE;
+        sysLogPrintf(LOG_NOTE, "house: Bond is the head, at %.0f %.0f %.0f", at[0], at[1], at[2]);
+    }
+    s_gevrHouseHeadLast[0] = at[0];
+    s_gevrHouseHeadLast[1] = at[1];
+    s_gevrHouseHeadLast[2] = at[2];
+    pl->field_488.collision_position.f[0] = at[0];
+    pl->field_488.collision_position.f[2] = at[2];
+    pl->speedforwards = 0.0f;
+    pl->speedsideways = 0.0f;
+    probe.x = at[0];
+    probe.y = at[1];
+    probe.z = at[2];
+    found = stanFindGroundAtCyl(&probe, 0.0f, NULL, pl->field_488.current_tile_ptr, &groundy, &incentre);
+    if (found != NULL && incentre)
+    {
+        /* off the scan (a step outside it) he keeps the last tile */
+        pl->field_70 = groundy;
+        pl->stanHeight = groundy;
+        pl->field_7C = 0.0f;
+        if (found != pl->field_488.current_tile_ptr)
+        {
+            pl->field_488.current_tile_ptr = found;
+            bondviewUpdatePlayerRoom(pl);
+            objectivestatusCheckRoomEntered(found->room);
+        }
+    }
+}
+
 void gevrStereoHeadWalk(struct coord3d *move_offset)
 {
     s_gevrPhysicalStep[0] = s_gevrPhysicalStep[1] = s_gevrPhysicalStep[2] = 0;
@@ -761,6 +905,12 @@ void gevrStereoHeadWalk(struct coord3d *move_offset)
     s_gevrLastHead[1] = head[1];
     s_gevrLastHead[2] = head[2];
 
+    /* Your House: placed, not walked (gevrHouseHeadSeat) */
+    if (gevrHouseHeadLock(NULL))
+    {
+        return;
+    }
+
     /* the watch is up: the game is paused, leaning to read it moves nobody */
     if (g_CurrentPlayer->watch_animation_state != 0 ||
         (netIsActive() && g_CurrentPlayer->mpmenuon))
@@ -795,7 +945,8 @@ static f32 gevrStereoHeadHeight(void)
     f32 dy;
 
     if (!g_gevrStereo || !s_gevrHeadValid || vr_mr_suppress_head_walk() ||
-        (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
+        (netIsActive() && get_cur_playernum() != netGetLocalSlot()) ||
+        gevrHouseHeadLock(NULL))   /* Your House: the eye is the head itself */
     {
         return 0.0f;
     }
@@ -916,11 +1067,154 @@ void cheatButtonHandleCheatsTurnedOn(CHEAT_ID cheat_id);
 static s32 gevrHandSelected(s32 hand);   /* below: the gun or item a hand is on or switching to */
 s32 check_cur_player_ammo_amount_in_inventory(AMMOTYPE ammotype);   /* gunfire.c */
 s32 get_ammo_type_for_weapon(ITEM_IDS weapon);                       /* gunfire.c */
+
+/*
+ * gevr_cheat.txt "aimwatch<N>": for the next 180 frames, the torso twist
+ * (aimendsideback) of each guard firing within 15 m of player N, as this
+ * machine runs it: its range, and how fast it turns while he aims, in
+ * degrees a game tick between two frames in a row, so a slow frame (a busy
+ * computer: more ticks a frame) does not count as a fast turn. Then one line
+ * per guard and a summary (#410: on the co-op host a guard firing at the
+ * guest swung his torso from one aim limit to the other, 80 degrees in a
+ * frame, several times a second; the game's own sway is a one-second sine
+ * of at most 7 degrees, under a degree a tick). Outside the firing
+ * animation's aim frames the game sets the twist to nothing
+ * (chraction.c chrlvResetAimend) and back to the aim inside them, at once
+ * (the drawn twist eases there over ten ticks, chr.c): those snaps are
+ * counted apart, not as turns.
+ */
+#define GEVR_AIMWATCH_GUARDS 16
+#define GEVR_AIMWATCH_FAST (20.0f / 57.29578f)   /* a tick: the sway turns under 1, a body or target 7 at most seen */
+static struct
+{
+    s32 frames;   /* left to sample; 0: off */
+    s32 frame;    /* this sample's frame, counting up */
+    s32 slot;
+    s32 n;
+    s32 told;     /* fast turns logged one by one */
+    struct
+    {
+        ChrRecord *chr;
+        s32 entity, samples, aiming, jumps, snaps, lastframe, lasttimer, lastaiming;
+        f32 last, lo, hi, rate;
+    } g[GEVR_AIMWATCH_GUARDS];
+} s_gevrAimWatch;
+
+static void gevrAimWatchTick(s32 inlevel)
+{
+    s32 i, k;
+    PropRecord *me;
+
+    if (s_gevrAimWatch.frames <= 0)
+    {
+        return;
+    }
+    s_gevrAimWatch.frame++;
+    me = inlevel && s_gevrAimWatch.slot >= 0 && s_gevrAimWatch.slot < 4 && g_playerPointers[s_gevrAimWatch.slot]
+             ? g_playerPointers[s_gevrAimWatch.slot]->prop : NULL;
+    for (i = 0; me != NULL && i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx, dz, a;
+        s32 aiming;
+
+        if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype != ACT_ATTACK)
+        {
+            continue;
+        }
+        dx = chr->prop->pos.x - me->pos.x;
+        dz = chr->prop->pos.z - me->pos.z;
+        if (dx * dx + dz * dz > 1500.0f * 1500.0f)
+        {
+            continue;
+        }
+        for (k = 0; k < s_gevrAimWatch.n && s_gevrAimWatch.g[k].chr != chr; k++) {}
+        if (k == s_gevrAimWatch.n)
+        {
+            if (k == GEVR_AIMWATCH_GUARDS)
+            {
+                continue;
+            }
+            s_gevrAimWatch.n++;
+            memset(&s_gevrAimWatch.g[k], 0, sizeof(s_gevrAimWatch.g[k]));
+            s_gevrAimWatch.g[k].chr = chr;
+            s_gevrAimWatch.g[k].entity = -1;
+        }
+        a = chr->aimendsideback;
+        /* chrlvResetAimend leaves all four at nothing; an aim's own are never all exactly that */
+        aiming = !(a == 0.0f && chr->aimendback == 0.0f && chr->aimendlshoulder == 0.0f && chr->aimendrshoulder == 0.0f);
+        if (aiming)
+        {
+            if (s_gevrAimWatch.g[k].aiming == 0 || a < s_gevrAimWatch.g[k].lo) s_gevrAimWatch.g[k].lo = a;
+            if (s_gevrAimWatch.g[k].aiming == 0 || a > s_gevrAimWatch.g[k].hi) s_gevrAimWatch.g[k].hi = a;
+            s_gevrAimWatch.g[k].aiming++;
+        }
+        if (s_gevrAimWatch.g[k].samples > 0 && s_gevrAimWatch.g[k].entity == chr->act_attack.entityid
+            && s_gevrAimWatch.g[k].lastframe == s_gevrAimWatch.frame - 1)
+        {
+            if (aiming != s_gevrAimWatch.g[k].lastaiming)
+            {
+                s_gevrAimWatch.g[k].snaps++;   /* into or out of the aim frames */
+            }
+            else if (aiming)
+            {
+                s32 ticks = (s32) (g_GlobalTimer - s_gevrAimWatch.g[k].lasttimer);
+                f32 step = a - s_gevrAimWatch.g[k].last;
+                f32 rate;
+
+                if (step > M_PI_F) step -= M_TAU_F;
+                if (step < -M_PI_F) step += M_TAU_F;
+                rate = fabsf(step) / (f32) (ticks > 0 ? ticks : 1);
+                if (rate > s_gevrAimWatch.g[k].rate) s_gevrAimWatch.g[k].rate = rate;
+                if (rate > GEVR_AIMWATCH_FAST)
+                {
+                    s_gevrAimWatch.g[k].jumps++;
+                    if (s_gevrAimWatch.told++ < 8)
+                    {
+                        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d turns %.1f to %.1f deg in %d ticks",
+                                     s_gevrAimWatch.slot, i, (double) (s_gevrAimWatch.g[k].last * 57.29578f),
+                                     (double) (a * 57.29578f), ticks);
+                    }
+                }
+            }
+        }
+        s_gevrAimWatch.g[k].entity = chr->act_attack.entityid;
+        s_gevrAimWatch.g[k].last = a;
+        s_gevrAimWatch.g[k].lastaiming = aiming;
+        s_gevrAimWatch.g[k].lastframe = s_gevrAimWatch.frame;
+        s_gevrAimWatch.g[k].lasttimer = (s32) g_GlobalTimer;
+        s_gevrAimWatch.g[k].samples++;
+    }
+    if (--s_gevrAimWatch.frames == 0)
+    {
+        s32 samples = 0, aiming = 0, jumps = 0, snaps = 0;
+        f32 worst = 0.0f;
+
+        for (k = 0; k < s_gevrAimWatch.n; k++)
+        {
+            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d aiming %d range %.1f..%.1f deg "
+                         "fastest %.2f deg/tick jumps %d snaps %d",
+                         s_gevrAimWatch.slot, (s32) (s_gevrAimWatch.g[k].chr - g_ChrSlots), s_gevrAimWatch.g[k].samples,
+                         s_gevrAimWatch.g[k].aiming, (double) (s_gevrAimWatch.g[k].lo * 57.29578f),
+                         (double) (s_gevrAimWatch.g[k].hi * 57.29578f), (double) (s_gevrAimWatch.g[k].rate * 57.29578f),
+                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps);
+            samples += s_gevrAimWatch.g[k].samples;
+            aiming += s_gevrAimWatch.g[k].aiming;
+            jumps += s_gevrAimWatch.g[k].jumps;
+            snaps += s_gevrAimWatch.g[k].snaps;
+            if (s_gevrAimWatch.g[k].rate > worst) worst = s_gevrAimWatch.g[k].rate;
+        }
+        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d",
+                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps);
+    }
+}
+
 static void gevrCheatProbe(s32 inlevel)
 {
     static const struct { const char *name; s32 id; } names[] = {
         { "allguns", CHEAT_ALLGUNS }, { "invincible", CHEAT_INVINCIBILITY },
         { "maxammo", CHEAT_MAXAMMO }, { "infammo", CHEAT_INFINITE_AMMO },
+        { "armor", CHEAT_2X_ARMOR },
     };
     static u32 tick;
 #ifdef GEVR_PC
@@ -932,6 +1226,7 @@ static void gevrCheatProbe(s32 inlevel)
     FILE *fp;
     s32 i, id;
 
+    gevrAimWatchTick(inlevel);
     if (!inlevel || g_CurrentPlayer == NULL || (++tick % 30) != 0)
     {
         return;
@@ -950,14 +1245,14 @@ static void gevrCheatProbe(s32 inlevel)
             sysSleep(70000000);
             continue;
         }
-        /* "relaunch": the menu-hold restart into the launcher (issue #16) */
+        /* "relaunch": the menu-hold restart, back to the title (issue #16) */
         if (strcasecmp(word, "relaunch") == 0)
         {
-            extern void gevrRestartToLauncher(void);
+            extern void gevrRestartToTitle(void);
 
             fclose(fp);
             unlink(path);
-            gevrRestartToLauncher();
+            gevrRestartToTitle();
             return;
         }
         /* "ghostsave": keep the run so far as this mission's ghost (gevr_ghost.c) */
@@ -1094,6 +1389,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: down: %d", gevrCoopGoDown());
             continue;
         }
+        /* "kill V K": player V takes a killing shot from player K, through the
+         * game's own damage (record_damage_kills: the kill counts, the drop, the
+         * respawn), so a test knows a Vengeful bot's killer (gevr_bot.c) */
+        if (strcasecmp(word, "kill") == 0)
+        {
+            s32 victim, killer;
+
+            if (fscanf(fp, "%d %d", &victim, &killer) == 2 && victim >= 0 && victim < getPlayerCount() &&
+                killer >= 0 && killer < getPlayerCount() && g_playerPointers[victim] != NULL)
+            {
+                const s32 was = get_cur_playernum();
+
+                set_cur_player(victim);
+                record_damage_kills(1000.0f, 0.0f, 1.0f, killer, FALSE);
+                sysLogPrintf(LOG_NOTE, "cheathook: kill %d by %d: dead %d", victim, killer, g_CurrentPlayer->bonddead);
+                set_cur_player(was);
+            }
+            continue;
+        }
         /* "spawn<N>": N guards (6 if none) standing in rows in front of Bond, a
          * guard of the level's body and head, so kill<R> leaves the pile where
          * he looks */
@@ -1201,6 +1515,52 @@ static void gevrCheatProbe(s32 inlevel)
          * is shot by Bond as objHit's bounce knocks it, as "knock" for a guard's gun;
          * "list<ID>": every command of AI list ID; "objdone": the mission's objectives
          * count as complete for its lists (a test's way to its ending scene) */
+        /* "props[N]": every object within 400 (or N) units of Bond, collectable or not: its setup type,
+         * model (PROP_*), shade, setup index, health, damage taken and the shots its shade counts,
+         * and the model file it draws (#404's coloured boxes: test_pickup_shade_play.py) */
+        if (strncasecmp(word, "props", 5) == 0)
+        {
+            extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+            extern s32 objGetShotsTaken(ObjectRecord *obj);      /* propobj.c */
+            PropRecord *near;
+            const f32 radius = word[5] != 0 ? (f32) atoi(word + 5) : 400.0f;
+
+            if (g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
+            {
+                continue;   /* no Bond yet to measure from */
+            }
+            for (near = g_ActivePropsHead; near != NULL; near = near->next)
+            {
+                ObjectRecord *o = near->obj;
+                const f32 dx = near->pos.x - g_CurrentPlayer->prop->pos.x;
+                const f32 dz = near->pos.z - g_CurrentPlayer->prop->pos.z;
+
+                if ((near->type != PROP_TYPE_OBJ && near->type != PROP_TYPE_WEAPON) || o == NULL || dx * dx + dz * dz > radius * radius)
+                {
+                    continue;
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: props: type %d model %d setup %d at %.0f %.0f %.0f shade %02x%02x%02x%02x flags 0x%x"
+                             " health %.0f taken %.0f shots %d",
+                             o->type, o->obj, netSetupObjectIndex(o), (double) near->pos.x, (double) near->pos.y,
+                             (double) near->pos.z, o->shadecol.r, o->shadecol.g, o->shadecol.b, o->shadecol.a, o->flags,
+                             (double) o->damage, (double) o->maxdamage, objGetShotsTaken(o));
+                {
+                    extern struct ItemModelFileRecord *PitemZ_entries;
+                    extern s32 g_GevrPropCount;
+                    const ModelFileHeader *hdr = o->model != NULL ? o->model->obj : NULL;
+                    const char *file = "?";
+                    s32 k;
+
+                    for (k = 0; hdr != NULL && k < g_GevrPropCount; k++)
+                    {
+                        if (PitemZ_entries[k].header == hdr) { file = PitemZ_entries[k].filename; break; }
+                    }
+                    sysLogPrintf(LOG_NOTE, "cheathook: props:   draws %s (prop %d), %d textures, %d switches",
+                                 file, (int) k, hdr ? hdr->numtextures : -1, hdr ? hdr->numSwitches : -1);
+                }
+            }
+            continue;
+        }
         if (strcasecmp(word, "guns") == 0)
         {
             extern void gevrLogLyingPickups(void);
@@ -1264,6 +1624,15 @@ static void gevrCheatProbe(s32 inlevel)
                 n++;
             }
             sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
+            continue;
+        }
+        /* "aimwatch<N>": the torso twist of the guards firing near player N (above) */
+        if (strncasecmp(word, "aimwatch", 8) == 0)
+        {
+            memset(&s_gevrAimWatch, 0, sizeof(s_gevrAimWatch));
+            s_gevrAimWatch.slot = atoi(word + 8);
+            s_gevrAimWatch.frames = 180;
+            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: watching", s_gevrAimWatch.slot);
             continue;
         }
         /* "players": every player's place and facing, and whether this machine seats it
@@ -1379,6 +1748,58 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogTagged(atoi(word + 3));
             continue;
         }
+        /* "hurt<N>": this machine's player takes N hundredths of damage from no
+         * one, a hit's flash with it; "fade": the screen's colour fade in the log
+         * (#404's frozen flash, for a test script) */
+        if (strncasecmp(word, "hurt", 4) == 0 && word[4] >= '0' && word[4] <= '9')
+        {
+            const s32 prev = get_cur_playernum();
+            const s32 me = netIsActive() ? netGetLocalSlot() : prev;
+
+            set_cur_player(me);
+            record_damage_kills((f32) atoi(word + 4) / 100.0f, 0.0f, 0.0f, -1, TRUE);
+            sysLogPrintf(LOG_NOTE, "cheathook: hurt %d: player %d, health %.2f, show time %d", atoi(word + 4), me,
+                         (double) g_CurrentPlayer->bondhealth, (s32) g_CurrentPlayer->damageshowtime);
+            set_cur_player(prev);
+            continue;
+        }
+        if (strcasecmp(word, "fade") == 0)
+        {
+            sysLogPrintf(LOG_NOTE, "cheathook: fade %d,%d,%d %.3f, show time %d, dead %d, red blood %d, fading %d",
+                         (s32) g_CurrentPlayer->colourscreenred, (s32) g_CurrentPlayer->colourscreengreen,
+                         (s32) g_CurrentPlayer->colourscreenblue, (double) g_CurrentPlayer->colourscreenfrac,
+                         (s32) g_CurrentPlayer->damageshowtime, (s32) g_CurrentPlayer->bonddead,
+                         (s32) g_CurrentPlayer->redbloodfinished, g_CurrentPlayer->colourfadetimemax60 >= 0.0f);
+            continue;
+        }
+        /* "die": this machine's player dies with no attacker (a fall's death);
+         * "suicide": by their own hand; "killedby<N>": player N kills them. The kill
+         * feed's three lines (gevr_killfeed.c), for a test script */
+        if (strcasecmp(word, "die") == 0 || strcasecmp(word, "suicide") == 0 || strncasecmp(word, "killedby", 8) == 0)
+        {
+            const s32 prev = get_cur_playernum();
+            const s32 me = netIsActive() ? netGetLocalSlot() : prev;
+            const s32 by = (word[0] | 0x20) == 'd' ? -1 : (word[0] | 0x20) == 's' ? me : atoi(word + 8);
+
+            set_cur_player(me);
+            record_damage_kills(100.0f, 0.0f, 0.0f, by, TRUE);
+            set_cur_player(prev);
+            sysLogPrintf(LOG_NOTE, "cheathook: %s: player %d, by %d", word, me, by);
+            continue;
+        }
+        /* "crate<D>": Horde's host drops an ammo crate D cm ahead of Bond (80 if none), as a
+         * death does (gevr_horde.c gevrHordeTestCrate) */
+        if (strncasecmp(word, "crate", 5) == 0)
+        {
+            extern s32 gevrHordeTestCrate(f32 dist);
+            const f32 d = word[5] ? (f32) atoi(word + 5) : 80.0f;
+
+            const s32 r = gevrHordeTestCrate(d);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: crate %.0f: %s", (double) d,
+                         r > 0 ? "dropped" : r < 0 ? "no floor there" : "not a running Horde's host");
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */
@@ -1435,6 +1856,20 @@ static void gevrCheatProbe(s32 inlevel)
             }
             give_cur_player_ammo(id, atoi(strchr(word, '_') + 1));
             sysLogPrintf(LOG_NOTE, "cheathook: ammo type %d -> %d", id, check_cur_player_ammo_amount_in_inventory(id));
+            continue;
+        }
+        /* "drymag": the gun hand's magazine empty and kept empty (its pool kept, no reload by
+         * itself), so the gun stays in hand and its trigger only clicks, as a headset's does
+         * under hand reload until the reload (test_net_dry_fire.py) */
+        if (strcasecmp(word, "drymag") == 0)
+        {
+            extern s32 g_gevrTestDryHold;
+            const s32 type = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(GUNRIGHT));
+
+            g_gevrTestDryHold = 1;
+            g_CurrentPlayer->hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: drymag: item %d, magazine %d, pool %d", getCurrentPlayerWeaponId(GUNRIGHT),
+                         get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
             continue;
         }
         /* "cycle" / "cycleback": the gun hand's cycle tap (input.c), without a controller */
@@ -2108,8 +2543,35 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
+    if ((strcmp(word, "slot") == 0 || strcmp(word, "front") == 0) && fscanf(fp, "%d %f", &model, &reach) != 2)
+    {
+        word[0] = 0;
+    }
     fclose(fp);
     unlink(path);
+    if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
+    {
+        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py);
+         * "front N reach": that far in front, facing their face, in one step (test_bot_face_play.py:
+         * a bot walks on while a second warp waits for the first) */
+        struct player *them = model >= 0 && model < MAX_PLAYER_COUNT ? g_playerPointers[model] : NULL;
+        const f32 side = strcmp(word, "front") == 0 ? -1.0f : 1.0f;
+        f32 theta;
+
+        if (them == NULL || them->prop == NULL || them == g_CurrentPlayer)
+        {
+            sysLogPrintf(LOG_WARNING, "warphook: no slot %d to stand behind", model);
+            return;
+        }
+        theta = them->vv_theta * (M_PI_F / 180.0f);   /* ahead is (-sin, cos): gevr_catch.c gevrHudDirection */
+        dish = them->prop->pos;
+        dish.x += sinf(theta) * reach * side;
+        dish.z -= cosf(theta) * reach * side;
+        at = side > 0.0f ? them->vv_theta : them->vv_theta >= 180.0f ? them->vv_theta - 180.0f : them->vv_theta + 180.0f;
+        sysLogPrintf(LOG_NOTE, "warphook: %s %d at %.0f %.0f %.0f facing %.1f", side > 0.0f ? "slot" : "front of slot", model,
+                     them->prop->pos.x, them->prop->pos.y, them->prop->pos.z, them->vv_theta);
+        strcpy(word, "at");
+    }
     if (strcmp(word, "sevdish") == 0)
     {
         padnum = gevrWarpNearDish(&dish, -1, 0.0f);
@@ -2127,18 +2589,20 @@ static void gevrWarpProbe(s32 inlevel)
     }
     else if (strcmp(word, "at") == 0)
     {
-        /* the floor tile under the spot: walked to from the nearest pad's on its level */
+        /* the floor tile under the spot: walked to from the nearest pad's on its level. Height
+         * counts four times: a floor straight overhead (a house's upstairs, 2.8 m) is not
+         * nearer than a pad across the same room */
         s32 p;
         f32 bestd = 1e30f;
 
         for (p = 0; p < 4000 && g_CurrentSetup.pads != NULL && g_CurrentSetup.pads[p].plink != NULL; p++)
         {
             PadRecord *cand = &g_CurrentSetup.pads[p];
-            f32 dx = cand->pos.x - dish.x, dz = cand->pos.z - dish.z;
+            f32 dx = cand->pos.x - dish.x, dz = cand->pos.z - dish.z, dy = 4.0f * (cand->pos.y - dish.y);
 
-            if (cand->stan != NULL && fabsf(cand->pos.y - dish.y) < 300.0f && dx * dx + dz * dz < bestd)
+            if (cand->stan != NULL && fabsf(cand->pos.y - dish.y) < 300.0f && dx * dx + dz * dz + dy * dy < bestd)
             {
-                bestd = dx * dx + dz * dz;
+                bestd = dx * dx + dz * dz + dy * dy;
                 padnum = p;
             }
         }
@@ -2271,7 +2735,7 @@ void gevrStereoFrame(s32 inlevel)
         && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
         && pl->cameramode != 1
         && (pl->pause_state == 0 || opening)
-        && !pl->bonddead;
+        && (!pl->bonddead || gevrSpecDioramaWanted());   /* out of the round: the Diorama (gevrSlotOut) */
 
     if (want && !s_gevrStereoWas)
     {
@@ -2461,6 +2925,12 @@ void gevrStereoFrame(s32 inlevel)
             s_gevrSnapArmed = TRUE;
         }
         s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw);
+        /* Your House: no turning; the house keeps lined up with the room (gevrHouseHeadSeat),
+         * down or not */
+        if (gevrHouseViewLock(NULL))
+        {
+            s_gevrBaseYaw = gevrWrapDegrees(gevrVrYawOffset() + 180.0f - gevrHouseLevelYawFromPlay());
+        }
 
         /* Pausing stops body movement, but never the six-degree head pose.
          * Keep this view offset separate from the collision/replicated body. */
@@ -3528,6 +3998,35 @@ extern float VrGexWatch[4];   /* vr_settings_defaults.c */
 static ModelNode *s_gevrWatchHandDl;   /* the watch arm's hand: its first unswitched list */
 static f32 s_gevrWatchPalmCm[3];       /* its centre from the wrist, in the wrist frame (cm) */
 static s32 s_gevrWatchPalmKnown;
+#define GEVR_PALM_FROM_WRIST_CM 8.2f       /* s_gevrWatchPalmCm[0] as measured (headset, 2026-12-07) */
+
+/*
+ * The empty off hand's wrist behind the controller's grip (cm, along the grip's back axis):
+ * the arm's palm on the grip, in every mode, as the Diorama's arm has it. The gun's fit
+ * (GunOffZ) moves the gun, not the empty hand: until 2026-12-09 the drawn arm took it too
+ * (wrist 6 cm behind the grip plus GunOffZ), and the owner's -12.35 cm put the palm 14 cm
+ * ahead of the real hand (owner, 2026-12-09, a house round: "the wrist is where my trigger
+ * finger is, and it should be where my hand is"; then solo VR: "my off hand is off position
+ * compared to controller... is the gun fit screwing things up?"). The arm drawn, the
+ * Diorama's and the watch raised take it, so the watch raised is the one drawn.
+ */
+static f32 gevrOffWristBackCm(void)
+{
+    return s_gevrWatchPalmKnown ? s_gevrWatchPalmCm[0] : GEVR_PALM_FROM_WRIST_CM;
+}
+
+/*
+ * ... and the off palm the saved holds are measured from: the bat's rifle end (BatOff,
+ * gevrBatOffPalm) and the Gun fit grab's free hand (gevrStereoTwoHandFollow). Those fits were
+ * set against the wrist 6 cm behind the grip plus GunOffZ, so it stays, and every hold the
+ * owner set stays where it was (owner, 2026-12-09: "I just hope this doesn't screw up any
+ * other gun fit positions I set"). A held arm is drawn onto its hold point (gevrWatchArmDraw
+ * `hold`, gevrBatOffHandPin), not from this.
+ */
+static f32 gevrOffFitWristBackCm(void)
+{
+    return GEVR_WRIST_BEHIND_CM + VrGunOffZ;
+}
 
 /* the hand: the first display list right under the wrist, not under a switch */
 static ModelNode *gevrWatchHandDl(void)
@@ -3892,7 +4391,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
             want.m[0][i] = x[i] * s;
             want.m[1][i] = y[i] * s;
             want.m[2][i] = z[i] * s;
-            want.m[3][i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * cm * gevrGunSizeFactor();
+            want.m[3][i] = pos[i] + gevrOffWristBackCm() * back[i] * cm * gevrGunSizeFactor();
         }
         want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
         want.m[3][3] = 1.0f;
@@ -4188,7 +4687,7 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
         want.m[0][i] = x[i] * s;
         want.m[1][i] = y[i] * s;
         want.m[2][i] = z[i] * s;
-        want.m[3][i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * cm;
+        want.m[3][i] = pos[i] + gevrOffWristBackCm() * back[i] * cm;
     }
     want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
     want.m[3][3] = 1.0f;
@@ -4532,7 +5031,7 @@ static s32 gevrWatchFaceFrame(f32 o[3], f32 x[3], f32 y[3], f32 z[3])
     }
     for (i = 0; i < 3; i++)
     {
-        o[i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * unit;
+        o[i] = pos[i] + gevrOffWristBackCm() * back[i] * unit;
         if (s_gevrWatchFaceKnown)
         {
             o[i] += (s_gevrWatchFaceCm[0] * x[i] + s_gevrWatchFaceCm[1] * y[i] + s_gevrWatchFaceCm[2] * z[i]) * unit;
@@ -4793,7 +5292,7 @@ static s32 gevrBatOffPalm(s32 gun, f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * b[i] * cm
+        out[i] = pos[i] + gevrOffFitWristBackCm() * b[i] * cm
                + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm
                + (side * fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
     }
@@ -6532,7 +7031,7 @@ s32 gevrStereoTwoHandFollow(f32 out[6])
         }
         for (i = 0; i < 3; i++)
         {
-            palm[i] = spos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * sb[i] * cm
+            palm[i] = spos[i] + gevrOffFitWristBackCm() * sb[i] * cm
                     + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm;
         }
     }
@@ -8158,7 +8657,12 @@ float gevrStereoVignette(void)
     f32 move;
     f32 turn;
 
-    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL && !vr_mr_suppress_head_walk())
+    /* Your House: the house stays lined up with the room and Bond is the head
+     * (gevrHouseViewLock), so the stick turns and snaps nothing: no ring for it.
+     * Owner 2026-12-08: "the right stick makes the vignette come up, even though it
+     * doesn't move me around." */
+    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL && !vr_mr_suppress_head_walk()
+        && !gevrHouseViewLock(NULL))
     {
         move = sqrtf(g_CurrentPlayer->speedforwards * g_CurrentPlayer->speedforwards
                      + g_CurrentPlayer->speedsideways * g_CurrentPlayer->speedsideways);
@@ -8228,7 +8732,10 @@ static void gevrStereoApplyHead(void)
     }
 
     /* Anything else that turned the player since (a teleport, a scripted facing) turns the body. */
-    s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta));
+    if (!gevrHouseViewLock(NULL))   /* Your House: the body never turns from the room */
+    {
+        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta));
+    }
 
     /*
      * In the tank (issue #28) the tank code sets vv_theta itself every tick
@@ -8671,6 +9178,10 @@ void solo_char_load(void)
         bondviewDeregisterPlayerRoom(g_CurrentPlayer);
 
         gevrSoloBondBodyHead(&body, &head);
+#ifdef GEVR
+        /* test_look_sync.py: each player dressed the same on every machine */
+        sysLogPrintf(LOG_NOTE, "look: player %d (look %d) wears body %d, head %d", get_cur_playernum(), gevrLookKey(get_cur_playernum()), body, head);
+#endif
 
         if (g_CameraMode == CAMERAMODE_SWIRL)
         {
@@ -8861,6 +9372,7 @@ s32 gevrIntroPlaying(void)
  * in gets, the pause menu's Character row: netLobbySetCharacterSlot) reaches
  * every machine in the lobby state, and each rebuilds that player's body the
  * way third person does (gevr_thirdperson.c), on the player's own tick (boss.c).
+ * A change of look (an outfit or a head: gevr_look.c) rebuilds it the same way.
  * The choice must hold half a second, so a player stepping through the list
  * does not rebuild a body at each step, and the player must be alive: one who
  * chose while dead takes the new body as they respawn. A body or head not yet
@@ -8878,21 +9390,26 @@ void gevrNetBodyFollowsCharacter(void)
     struct player *pl = g_CurrentPlayer;
     s32 p = get_cur_playernum();
     s32 chr;
+    s32 key;
+    s32 outfit;
+    s32 look;
     s32 body;
     s32 head;
     ChrRecord *self;
 
     if (!netIsActive() || p < 0 || p >= MAX_PLAYER_COUNT || pl == NULL || pl->prop == NULL) return;
     chr = gevrNetSlotChr(p);
-    if (chr < 0 || chr >= gevrMpCharRows || chr >= netCharacterCount() || chr == player_char[p])
+    key = chr | gevrLookKey(p) << 8;   /* the character and the look */
+    if (chr < 0 || chr >= gevrMpCharRows || chr >= netCharacterCount()
+        || (chr == player_char[p] && gevrLookKey(p) == gevrLookLoadedKey(p)))
     {
         s_held[p] = 0;
         s_skipped[p] = 0;
         return;
     }
-    if (chr != s_want[p])
+    if (key != s_want[p])
     {
-        s_want[p] = chr;
+        s_want[p] = key;
         s_held[p] = 0;
         return;
     }
@@ -8901,15 +9418,15 @@ void gevrNetBodyFollowsCharacter(void)
         s_held[p] += speedgraphframes;
         return;
     }
-    if (pl->bonddead || pl->prop->chr == NULL || pl->bodyModel == NULL || s_skipped[p] == chr + 1) return;
+    if (pl->bonddead || pl->prop->chr == NULL || pl->bodyModel == NULL || s_skipped[p] == key + 1) return;
 
-    body = mp_chr_setup[chr].body;
-    head = mp_chr_setup[chr].head;
+    gevrLookOf(p, &outfit, &look);
+    gevrLookModels(chr, outfit, look, &body, &head);
     if ((c_item_entries[body].header->RootNode == NULL
             || (!c_item_entries[body].hasHead && head >= 0 && c_item_entries[head].header->RootNode == NULL))
         && mempGetBankSizeLeft(MEMPOOL_STAGE) < 0x80000)
     {
-        s_skipped[p] = chr + 1;   /* chr 0 is a character: 0 means none */
+        s_skipped[p] = key + 1;   /* key 0 is a character: 0 means none */
         sysLogPrintf(LOG_WARNING, "mp body: slot %d keeps its body until the next load (stage heap low)", p);
         return;
     }
@@ -8933,7 +9450,8 @@ void gevrNetBodyFollowsCharacter(void)
     self->act_bondmulti.unk2c = NULL;
     sub_GAME_7F09B398(GUNLEFT);   /* solo_char_load hangs the right hand's item */
     bondviewUpdatePlayerRoom(pl);
-    sysLogPrintf(LOG_NOTE, "mp body: slot %d is now character %d", p, chr);
+    sysLogPrintf(LOG_NOTE, "mp body: slot %d is now character %d, look %d/%d (body %d, head %d)", p, chr, outfit, look,
+                 body, head);
 }
 
 static s32 gevrCoopIntroActive(void)
@@ -9227,8 +9745,12 @@ void bondviewSetCameraMode(s32 arg0)
         }
 
 #ifdef GEVR
-        /* co-op (#94): the solo mission's fog stays */
-        if (gevrMpRules())
+        /* co-op (#94): the solo mission's fog stays. A match of one (solo
+         * Horde, an online host still alone) loads the mission's own, as the
+         * solo intro would: else the near plane the front end left stood past
+         * the hands (bgfog.c gevrFogEnvLoaded) */
+        extern s32 gevrFogEnvLoaded(void);
+        if (gevrMpRules() || !gevrFogEnvLoaded())
 #else
         if (getPlayerCount() >= 2)
 #endif
@@ -9365,6 +9887,21 @@ void bondviewSetCameraMode(s32 arg0)
     {
         solo_char_load();
         g_CurrentPlayer->cameratile = NULL;
+#ifdef GEVR
+        /*
+         * #404: the outro's chr_hide_all hid every body, and solo has none to hide
+         * (bondviewRemovePlayerBody after the intro; solo_char_load builds a fresh,
+         * shown one here). With two or more players the body stays all match and
+         * solo_char_load keeps it hidden, and a hidden chr runs no AI list
+         * (chr.c chrTick): Bond's own outro list (jump_to_ai_list CHR_BOND) never
+         * ran. On Dam, Surface 1, Bunker 1, Depot, Streets and Bunker 2 that list
+         * fades back in and ends the stage, so co-op's outro stayed black.
+         */
+        if (g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->chr != NULL)
+        {
+            g_CurrentPlayer->prop->chr->chrflags &= ~CHRFLAG_HIDDEN;
+        }
+#endif
     }
     else if (g_CameraMode == CAMERAMODE_FP_NOINPUT)
     {
@@ -10871,6 +11408,7 @@ s32 bondviewTryMoveToStan(struct coord3d *arg0, StandTile **stan)
         {
             /* the player's own move: an object it already stands in lets it out (stan.c gevrInsideObjProp) */
             extern s32 g_gevrPlayerMoveTest;
+            extern int gevrHouseLevelTileIsStub(const void *tile);
             s32 lineok;
             s32 volumeok;
 
@@ -10881,6 +11419,20 @@ s32 bondviewTryMoveToStan(struct coord3d *arg0, StandTile **stan)
             gevrMoveLineOk = lineok;
             gevrMoveVolumeResult = lineok ? stanTestVolume(&sp90, arg0->f[0], arg0->f[2], collision_radius, cdtypes, height, always_30) : -2;
             volumeok = lineok && gevrMoveVolumeResult < 0;
+            /* the house's doors out are the guards' way in, never a player's way out
+             * (gevr_house_level.h gevrHouseLevelTileIsStub) */
+            if (volumeok && gevrHouseLevelTileIsStub(sp90))
+            {
+                static u64 s_stubLogUs;
+                const u64 now = sysGetMicroseconds();
+
+                volumeok = 0;
+                if (now >= s_stubLogUs)
+                {
+                    s_stubLogUs = now + 2000000;
+                    sysLogPrintf(LOG_NOTE, "house: player %d stopped at a door out of the house", get_cur_playernum());
+                }
+            }
             g_gevrPlayerMoveTest = FALSE;
             gevrMoveTestsOk = volumeok;
         }
@@ -13151,6 +13703,20 @@ void currentPlayerUpdateColourScreenProperties(void)
 {
     if (g_CurrentPlayer->colourfadetimemax60 >= 0)
     {
+#ifdef GEVR
+        /* The world stopped (a lost Horde run, checkGamePaused): a fade that clears the screen
+         * (the stage's opening fade from black) still runs, on the frames as they pass; a fade
+         * to black or red (a death) stays as it stopped. One who loaded the stage then sat
+         * behind black until the host retried. Owner 2026-12-09, a PC spectator joining a lost
+         * run: "the diorama spectator view is just a black void... we should be able to see it
+         * the same way" (test_horde_defeat_spectator.py). */
+        if (g_GlobalTimerDelta <= 0.0f && speedgraphframes > 0
+            && g_CurrentPlayer->colourfadefracnew < g_CurrentPlayer->colourfadefracold && checkGamePaused())
+        {
+            g_CurrentPlayer->colourfadetime60 += (f32)speedgraphframes;
+        }
+        else
+#endif
         g_CurrentPlayer->colourfadetime60 += g_GlobalTimerDelta;
 
         if (g_CurrentPlayer->colourfadetime60 < g_CurrentPlayer->colourfadetimemax60)
@@ -13530,10 +14096,16 @@ void bondviewUpdatePlayerCollisionPositionFields(void)
          * now (bondviewUpdateCameraMatrices' caller), the duck being in here.
          */
         f32 duck = gevrStereoHeadHeight();
+        f32 head[3];
 
         if (duck < 0.0f)
         {
             phi_f0 += duck;
+        }
+        /* Your House: the eye is the real head, over the real floor (gevrHouseHeadSeat) */
+        if (gevrHouseHeadLock(head))
+        {
+            phi_f0 = head[1] - g_CurrentPlayer->field_70;
         }
     }
 #endif
@@ -13544,6 +14116,14 @@ void bondviewUpdatePlayerCollisionPositionFields(void)
     }
 
     g_CurrentPlayer->field_488.collision_position.f[1] = g_CurrentPlayer->field_70 + phi_f0;
+#ifdef GEVR
+    /* out of the round, riding along a player (net_player_sync.c netSpectatorFrame):
+     * their eye, where the prop was put, not the head of the body on the floor */
+    if (g_CurrentPlayer->bonddead && gevrSlotOut(get_cur_playernum()))
+    {
+        g_CurrentPlayer->field_488.collision_position.f[1] = g_CurrentPlayer->prop->pos.f[1];
+    }
+#endif
 
     if (((g_CameraMode != CAMERAMODE_DEATH_CAM_SP) && (g_CameraMode != CAMERAMODE_DEATH_CAM_MP) && (g_CameraMode != CAMERAMODE_POSEND))
         || (g_CurrentPlayer->bodyModel == 0))
@@ -13746,6 +14326,7 @@ struct GevrFlatLook
     f32 yawPerDeg, pitchPerDeg;
     f32 yawRate, pitchRate;   /* degrees a sixtieth */
     u64 stampUs;
+    f32 tanX, tanY;           /* the view's half width and height a unit ahead (#401) */
 };
 struct GevrFlatLook g_gevrFlatLook;
 extern s32 VrThirdPerson;
@@ -13810,6 +14391,8 @@ static void gevrFlatLookRecord(void)
     l->yawPerDeg = aim ? 0.0f : ratio;
     l->pitchPerDeg = aim ? 0.0f : (get_cur_player_look_vertical_inverted() == 0 ? ratio : -ratio);   /* as moveData.invertPitch */
     l->stampUs = sysGetMicroseconds();
+    l->tanX = g_CurrentPlayer->c_halfwidth * g_CurrentPlayer->c_scalex;
+    l->tanY = g_CurrentPlayer->c_halfheight * g_CurrentPlayer->c_scaley;
     lastTheta = g_CurrentPlayer->vv_theta;
     lastVerta = g_CurrentPlayer->vv_verta;
     have = 1;
@@ -15647,6 +16230,20 @@ void bondviewPlayerTickDamageAndHealth(void)
             }
 #ifdef VERSION_US
             }
+#ifdef GEVR
+            /*
+             * #404: the cartridge stops drawing the flash at death but keeps
+             * its show time running, so a kill landing mid-flash (online a
+             * hit counts 15 ticks after the last, gevrNetHitCounts; the
+             * cartridge waited out the flash) froze the last hit's white over
+             * the dying view until the show time ran out, then it vanished.
+             * Dead and no death fade yet: no flash.
+             */
+            else if (!g_CurrentPlayer->redbloodfinished && g_CurrentPlayer->colourfadetimemax60 < 0.0f)
+            {
+                currentPlayerSetFadeColour(0xFF, 0xFF, 0xFF, 0);
+            }
+#endif
 #endif
 
             if (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x0)
@@ -17467,6 +18064,7 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     bondviewUpdatePlayerY(use_stanHeight, sp390);
 #ifdef GEVR
     gevrDamBoatApplySeat();
+    gevrHouseHeadSeat();   /* Your House: Bond is the head */
 #endif
     bondviewUpdatePlayerCollisionPositionFields();
     bondviewUpdatePlayerCollisionBounds();
@@ -17971,6 +18569,17 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
         bondviewFrozenMoveBond(stick_x, stick_y, buttons, (u16) g_CurrentPlayer->buttons_pressed);
     }
 #ifdef GEVR
+    {
+        extern void gevrGunGameTick(void);   /* mp_weapon.c: Gun Game's gun follows the player's rung */
+        extern void gevrCatchTick(void);     /* gevr_catch.c: Catch Oddjob's rounds; Oddjob unarmed */
+        extern void gevrCtfTick(void);       /* gevr_ctf.c: Capture the flag's host step and flags */
+        extern void gevrSndTick(void);       /* gevr_snd.c: Search and destroy's rounds, holds and bomb */
+
+        gevrGunGameTick();
+        gevrCatchTick();
+        gevrCtfTick();
+        gevrSndTick();
+    }
     /* the ghost race (gevr_ghost.c): this tick of the run recorded, the ghost posed */
     if (getPlayerCount() == 1)
     {
@@ -18063,6 +18672,18 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 void bondviewUpdateCurrentRoomPosition(s32 arg0)
 {
     getRoomPositionScaledByIndex(arg0, &g_CurrentPlayer->current_model_pos);
+#ifdef GEVR
+    {
+        /* a scanned home's room: its entry in the room list is empty (bg.c), the origin */
+        extern int gevrHouseLevelIsRoom(int room);
+        static s32 s_houseRoomLogged = -1;
+        if (gevrHouseLevelIsRoom(arg0) && arg0 != s_houseRoomLogged)
+            sysLogPrintf(LOG_NOTE, "house: Bond in its room %d, model position %g %g %g", arg0,
+                         g_CurrentPlayer->current_model_pos.f[0], g_CurrentPlayer->current_model_pos.f[1],
+                         g_CurrentPlayer->current_model_pos.f[2]);
+        s_houseRoomLogged = arg0;
+    }
+#endif
     g_CurrentPlayer->current_room_pos.f[0] = g_CurrentPlayer->current_model_pos.f[0] * get_room_data_float1();
     g_CurrentPlayer->current_room_pos.f[1] = g_CurrentPlayer->current_model_pos.f[1] * get_room_data_float1();
     g_CurrentPlayer->current_room_pos.f[2] = g_CurrentPlayer->current_model_pos.f[2] * get_room_data_float1();
@@ -18077,6 +18698,21 @@ void store_BONDdata_curpos_to_previous(void) {
     mtx4RotateVecInPlace(camGetWorldToScreenMtxf(), &g_CurrentPlayer->previous_model_pos);
 }
 
+
+#ifdef GEVR
+/*
+ * The yaw a stereo view keys the glass and chrome reflections to (bondviewUpdateCameraMatrices):
+ * the body's facing in play, so they change as the eye moves, not as the head turns (issue
+ * #30). The Diorama has no body: the camera is the head over the table, and the player's
+ * facing turns with whoever the spectator rides along with, or with Bond's stick in solo's.
+ * There the reflections stay with the world (owner, 2026-12-09: "the glass on Facility was
+ * doing the same stuff that it was doing on Dam, in the guard towers... and on the truck").
+ */
+static f32 gevrReflectYawDeg(void)
+{
+    return vr_mr_diorama_active() ? 0.0f : s_gevrBaseYaw;
+}
+#endif
 
 /**
  * Address: 7F0876C4
@@ -18129,6 +18765,12 @@ void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord
         cam_up->x, cam_up->y, cam_up->z);
 
 #ifdef GEVR
+    {
+        /* the rooms take the camera in their projection: fast3d figures their glass
+         * through it (gfx_pc.cpp gevr_reflect_mv), as the stereo axes below need */
+        extern void gfx_set_reflect_world(int on);
+        gfx_set_reflect_world(g_gevrStereo != 0);
+    }
     if (g_gevrStereo)
     {
         /*
@@ -18141,7 +18783,7 @@ void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord
          * Passing the world axes straight through still made the camera's
          * rotation sweep the reflection (issue #30 headset capture).
          */
-        f32 rad = s_gevrBaseYaw * (M_PI_F / 180.0f);
+        f32 rad = gevrReflectYawDeg() * (M_PI_F / 180.0f);
 
         guLookAtReflect(&sp108, lookat,
             scaledpos.x, scaledpos.y, scaledpos.z,
@@ -18382,8 +19024,19 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             {
                 /* the rise only: a duck is already in the body (issue #48) */
                 f32 rise = gevrStereoHeadHeight();
+                f32 house[3];
+                extern int gevrNativePauseOpen(void);
+                const s32 paused = g_CurrentPlayer->watch_animation_state != 0 || g_CurrentPlayer->mpmenuon
+                    || gevrNativePauseOpen();
 
-                if (netIsActive() && g_CurrentPlayer->mpmenuon) {
+                if (gevrHouseEyeIsHead(gevrHouseViewLock(house), gevrHouseHeadLock(NULL), paused)) {
+                    /* Your House, down, dead or paused (the world maybe stopped): the eye is
+                     * the real head, every frame; the house never follows the head
+                     * (gevr_house_eye.h). Playing, Bond is the head already (gevrHouseHeadSeat) */
+                    cam_pos.x = house[0];
+                    cam_pos.y = house[1];
+                    cam_pos.z = house[2];
+                } else if (netIsActive() && g_CurrentPlayer->mpmenuon) {
                     f32 openedRise = s_gevrMenuHead[1] - s_gevrHeadBaseY;
                     cam_pos.x += s_gevrMenuOffset.x;
                     cam_pos.z += s_gevrMenuOffset.z;
@@ -18456,9 +19109,17 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             extern void vr_mr_diorama_set_spectator_overview(int active);
             if (bgGetStageBoundsXZ(&sMinX, &sMaxX, &sMinZ, &sMaxZ))
             {
+                /* the stage the table frames, when it changes (a house round's: the house alone) */
+                static f32 s_stageLogged[4];
+                if (fabsf(sMinX - s_stageLogged[0]) > 20.0f || fabsf(sMaxX - s_stageLogged[1]) > 20.0f
+                    || fabsf(sMinZ - s_stageLogged[2]) > 20.0f || fabsf(sMaxZ - s_stageLogged[3]) > 20.0f)
+                {
+                    s_stageLogged[0] = sMinX; s_stageLogged[1] = sMaxX; s_stageLogged[2] = sMinZ; s_stageLogged[3] = sMaxZ;
+                    sysLogPrintf(LOG_NOTE, "diorama: the stage, x %.0f..%.0f z %.0f..%.0f", sMinX, sMaxX, sMinZ, sMaxZ);
+                }
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
-            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator());
+            vr_mr_diorama_set_spectator_overview(gevrLocalWatches());
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
@@ -19025,7 +19686,23 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
         matrix_4x4_7F058C64();
         matrix_4x4_f32_to_s32(&handmtx, finalmtx);
         matrix_4x4_7F058C88();
+#ifdef GEVR
+        {
+            /* #399: a split screen's watch. The pages' text, bars and clips are placed
+             * for the whole screen; the renderer scales them into this view, about its
+             * centre (VR_SCREEN_BOX_*, port/vr/vr_openxr.h), as the projections above
+             * shape the models (gevrWatchViewShape). The text ran off a half view's
+             * watch at its full-screen size. */
+            extern int gevrLocalViewCount(void);
+            const s32 box = gevrLocalViewCount() > 1;
+
+            if (box) gDPNoOpTag(gdl++, 0x566A0000);   /* VR_SCREEN_BOX_BEGIN */
+            gdl = draw_watch_current_page(gdl, finalmtx, (g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12));
+            if (box) gDPNoOpTag(gdl++, 0x566A0001);   /* VR_SCREEN_BOX_END */
+        }
+#else
         gdl = draw_watch_current_page(gdl, finalmtx, (g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12));
+#endif
         matrix_4x4_7F058C64();
         bondviewTransformManyPosToViewMatrix(g_CurrentPlayer->something_with_watch_object_instance.render_pos, objheader->numMatrices);
         matrix_4x4_7F058C88();
@@ -19218,6 +19895,25 @@ static Gfx *gevrRenderWatchStatusAt(Gfx *gdl, const Mtxf *transform)
             gSPVertex(gdl++, osVirtualToPhysical(dot), 4, 0);
             gSP1Triangle(gdl++, 0, 1, 2, 0);
             gSP1Triangle(gdl++, 0, 2, 3, 0);
+            if (blip->floor != 0)
+            {
+                /* a floor up or down (gevr_radar_floor.h): a little triangle over or under the dot */
+                struct damage_display_val *caret = dynAllocate(3 * sizeof(*caret));
+                const s32 cx = (s32)lroundf(blip->x * radarRadius), cy = (s32)lroundf(-blip->y * radarRadius);
+                const s32 dir = blip->floor > 0 ? 1 : -1;
+                for (s32 j = 0; j < 3; j++) {
+                    caret[j].pos.x = (s16)(cx + (j == 0 ? -dotRadius * 3 / 2 : j == 1 ? dotRadius * 3 / 2 : 0));
+                    caret[j].pos.y = (s16)(cy + dir * (j == 2 ? dotRadius * 3 : dotRadius * 3 / 2));
+                    caret[j].pos.z = 0;
+                    caret[j].normal.x = caret[j].normal.y = caret[j].normal.z = 0;
+                    caret[j].colour.r = blip->r;
+                    caret[j].colour.g = blip->g;
+                    caret[j].colour.b = blip->b;
+                    caret[j].colour.a = 255;
+                }
+                gSPVertex(gdl++, osVirtualToPhysical(caret), 3, 0);
+                gSP1Triangle(gdl++, 0, 1, 2, 0);
+            }
         }
     }
     gDPPipeSync(gdl++);
@@ -19301,6 +19997,15 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
     g_CurrentPlayer->gunammooff = 0;
     g_CurrentPlayer->gunsightmode = 2;
 #ifdef GEVR
+    /* #404: the new life starts clean, as the body is the last life's */
+    {
+        extern void gevrChrClearBloodStains(Model *model);   /* chr.c */
+
+        if (g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->type == PROP_TYPE_CHR && g_CurrentPlayer->prop->chr != NULL)
+        {
+            gevrChrClearBloodStains(g_CurrentPlayer->prop->chr->model);
+        }
+    }
     if (netIsActive() && get_cur_playernum() == netGetLocalSlot() &&
         get_mission_state() == MISSION_STATE_6)
     {
@@ -19318,6 +20023,13 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
     }
     else if ((getPlayerCount() >= 2) && (startpadcount > 0))
     {
+#ifdef GEVR
+        /* Capture the flag, Search and destroy: a pad on the player's own side (gevr_ctf.c) */
+        extern s32 gevrCtfRespawnPad(void);
+
+        var_v1 = gevrCtfRespawnPad();
+        if (var_v1 < 0)
+#endif
         var_v1 = bondviewGetRandomSpawnPadIndex();
     }
     else
@@ -19486,8 +20198,26 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
 
 void mp_respawn_handler(void)
 {
+#ifdef GEVR
+    extern s32 gevrSndHoldsDead(void);
+
+    /* Search and destroy's dead wait for the next round (gevr_snd.c), whatever asks: the death
+     * screen's own respawn, a button there or after the fall, a bot's. The round's is mp_respawn_handler_round. */
+    if (g_CurrentPlayer->bonddead && gevrSndHoldsDead())
+    {
+        return;
+    }
+#endif
     mp_respawn_handler_internal(-1, 0.0f);
 }
+
+#ifdef GEVR
+/* Search and destroy's round (gevr_snd.c): everyone back on their side, alive or not, past its hold on the dead */
+void mp_respawn_handler_round(void)
+{
+    mp_respawn_handler_internal(-1, 0.0f);
+}
+#endif
 
 void mp_respawn_handler_net(s32 pad_index, f32 theta)
 {
@@ -19869,10 +20599,13 @@ static Gfx *gevrDrawStatsText(Gfx *gdl, s32 x, s32 y, const char *text)
     return gdl;
 }
 
+static s32 s_gevrStatsFoot;   /* this view's stats box's foot, 0 none: the kill feed goes under it */
 static Gfx *gevrDrawStats(Gfx *gdl)
 {
     char buf[1024];
     s32 x, y, w = 0, h = 0;
+
+    s_gevrStatsFoot = 0;
 
     extern int VrMrSpectatorCleanHud;
     if (!VrShowStats || (gevrSpectating() && VrMrSpectatorCleanHud)
@@ -19913,6 +20646,7 @@ static Gfx *gevrDrawStats(Gfx *gdl)
         y = viGetViewTop() + 10;
     }
     gdl = microcode_constructor_related_to_menus(gdl, x - 3, y - 2, x + w + 3, y + h + 2, 0x000000A0);
+    s_gevrStatsFoot = y + h + 6;
     gdl = gevrDrawStatsText(gdl, x, y, buf);
     gdl = combiner_bayer_lod_perspective(gdl);
     if (g_gevrStereo)
@@ -19976,7 +20710,7 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     if (gevrSpecActive() && !g_gevrStereo && !gevrVrReady()) return gdl;
     extern bool netSlotOccupied(int slot);
     const char *name = netGetSlotName(netSpectatorTarget());
-    if (gevrLocalIsPermanentSpectator())
+    if (gevrLocalWatches())
     {
         /* a headset (docs/spectator.md): the controls of the view it is in; at the table
          * the standings stand on their own board beside it (vr_mr.cpp, the browser's
@@ -19985,29 +20719,15 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         const char *followed = netGetSlotName(netSpectatorFollowing());
         if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
-            /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
-            extern int gevrSpecCardText(int slot, char *out, int size);
-            extern int gevrSpecVrPointed(void);
-            extern int netSlotReady(int slot);
-            extern int netGetLocalSlot(void);
-            const char *join = netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
-            extern int gevrSpecFloorText(char *out, int size);
-            char floor[24];
-            const int floors = gevrSpecFloorText(floor, sizeof(floor));
-            if (gevrSpecArena() || !followed)
-                /* with floors over floors, which one the arena is cut at, and the click
-                 * that steps it (gevr_spectator.c gevrSpecFloorNext) */
-                snprintf(label, sizeof(label), "THE WHOLE ARENA%s%s\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s%s",
-                         floors ? " - " : "", floors ? floor : "", floors ? "R-STICK CLICK: NEXT FLOOR\n" : "", join);
-            else
-            {
-                /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get
-                 * stats or follow") */
-                char card[128];
-                gevrSpecCardText(netSpectatorFollowing(), card, sizeof(card));
-                snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
-                         followed, card, card[0] ? "\n" : "");
-            }
+            /* the table's controls stand on the standings' board beside it, the one HUD of
+             * the table (owner, 2026-12-10: "we also seem to have two fighting hud styles going
+             * on... the grey with yellow accent should be the standard and the green text hud
+             * should be moved into it"): here only while no board is up, the same lines
+             * (gevr_spectator.c gevrSpecVrTipsText) */
+            extern int vr_mr_spectator_board_rows(void);
+            extern int gevrSpecVrTipsTextFor(char *out, int size, int onBoard);
+            if (vr_mr_spectator_board_rows() >= 0) return gdl;
+            gevrSpecVrTipsTextFor(label, sizeof(label), 0);   /* no board: no board to move; the floor's line */
             /* every figure is named over its head (vr_mr.cpp vr_mr_spectator_tag_add), not
              * here: a line here moved the others (owner) */
         }
@@ -21620,9 +22340,14 @@ s32 gevrHandReloadGripUse(void)
     return gevrHandReloadBase();
 }
 
+/* the "drymag" test hook (above): the emptied gun stays empty, as a headset's hand reload keeps it
+ * until the reload, though the flat game has no hand reload */
+s32 g_gevrTestDryHold;
+
 s32 gevrManualReloadOn(s32 hand)
 {
-    return gevrHandReloadBase() && gevrReloadItemByHand(getCurrentPlayerWeaponId(hand));
+    return (gevrHandReloadBase() && gevrReloadItemByHand(getCurrentPlayerWeaponId(hand)))
+        || (g_gevrTestDryHold && gevrReloadGun(getCurrentPlayerWeaponId(hand)));
 }
 
 /* lv.c: B or Y is the hand reload's (a magazine drops out, gevrGexDropMagazine),
@@ -24681,9 +25406,10 @@ Gfx *gevrDrawReturnPrompt(Gfx *gdl)
 /* Respawn may skip the subsequent blood/fade wait, but the falling body must
  * have time to play. Otherwise an owner can respawn before sending a dead pose. */
 #ifdef GEVR
+extern s32 gevrSndHoldsDead(void);   /* gevr_snd.c: Search and destroy's dead wait for the next round */
 static s32 gevrOnlineRespawnReady(struct player *pl)
 {
-    return pl->bonddead && !pl->startnewbonddie
+    return pl->bonddead && !pl->startnewbonddie && !gevrSndHoldsDead()
         && modelGetAnimEndFrame(&pl->model) > 0
         && modelGetAnimFrame(&pl->model) >= modelGetAnimEndFrame(&pl->model);
 }
@@ -24760,7 +25486,21 @@ Gfx *maybe_mp_interface(Gfx *gdl)
      */
     if (g_gevrStereo)
     {
+        extern int gevrHouseRoundLive(void);   /* gevr_house_level.c */
+
         gDPNoOpTag(gdl++, 0x565B0000);
+        /*
+         * Your House: the scan's own surfaces (walls, furniture boxes, the room's mesh, drawn
+         * first and depth-written to hide the guards behind real things) sit within arm's
+         * reach, where a level never has any, and cut the hands, guns and watch arm into
+         * jagged holes of the room (owner 2026-12-07: "my hands have hollow mesh models").
+         * The real hands are where they are, in front of whatever they hold: the hands drawn
+         * on a cleared depth, as the flat game draws its guns (gunfire.c G_CLEAR_DEPTH_EXT).
+         */
+        if (gevrHouseRoundLive())
+        {
+            gDPParam(gdl++, 0x7E /* G_CLEAR_DEPTH_EXT */, 0);
+        }
     }
 #endif
 #ifdef GEVR
@@ -24895,6 +25635,11 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         for (s32 j=0;j<getPlayerCount();j++) deaths += g_playerPlayerData[j].kill_counts[get_cur_playernum()];
         if (get_scenario() != SCENARIO_YOLT || deaths < 2) mp_respawn_handler();
     }
+    /* out of the round (gevrSlotOut): the death screen's black lifts off the watch */
+    if (gevrSlotOut(get_cur_playernum()))
+    {
+        g_CurrentPlayer->colourscreenfrac = 0.0f;
+    }
 #endif
     if (g_CurrentPlayer->bonddead != 0)
     {
@@ -25004,7 +25749,7 @@ Gfx *maybe_mp_interface(Gfx *gdl)
                         {
                             if (
 #ifdef GEVR
-                                (netIsActive() && gevrNetOwnsSlot(get_cur_playernum())) ||
+                                (netIsActive() && gevrNetOwnsSlot(get_cur_playernum()) && !gevrSndHoldsDead()) ||
 #endif
                                 joyGetButtons(get_cur_playernum(), 0xB000)
 #ifdef GEVR
@@ -25036,9 +25781,11 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
         gdl = gevrDrawStats(gdl);
+        gdl = gevrKillFeedDraw(gdl, s_gevrStatsFoot);   /* under the stats, the same corner */
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         gdl = gevrDrawGunFit(gdl);
         gdl = gevrDrawSpectatorLabel(gdl);
+        gdl = gevrPressStartDraw(gdl);   /* a match's PRESS START (gevr_pressstart.c) */
         if (!cleanHud)
         {
             gunDrawSight(&gdl);
@@ -25095,7 +25842,15 @@ Gfx *maybe_mp_interface(Gfx *gdl)
     PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
     {
         extern Gfx *gevrSpeedrunTimerRender(Gfx *gdl);   /* gevr_speedrun.c: the mission time, lower left */
+        extern Gfx *gevrTalkIndicatorRender(Gfx *gdl);   /* gevr_talk.c: push to talk's "talking", over it */
         gdl = gevrSpeedrunTimerRender(gdl);
+        gdl = gevrTalkIndicatorRender(gdl);
+        {
+            extern void gevrCompanionFrame(void);   /* gevr_companion.c: this HUD to the Apple Watch */
+            extern Gfx *gevrCompanionModelDraw(Gfx *gdl);   /* gevr_companion_game.c: a model it asked for */
+            gevrCompanionFrame();
+            gdl = gevrCompanionModelDraw(gdl);
+        }
     }
 #endif
 #ifdef GEVR
@@ -25314,9 +26069,18 @@ static void gevrHitPushDir(f32 *x, f32 *z)
 }
 #endif
 
+#ifdef GEVR
+/* net_player_sync.c: a copy killed because its owner reported the death. The
+ * death is the owner's, already decided, so no damage rule of this machine's
+ * may refuse it: the rule can have changed since (Catch Oddjob's next round
+ * starts at the catch, and a hunter may not hurt the new round's hunters), and
+ * a refused kill left the copy standing, retried every frame (2026-12-04). */
+s32 g_gevrNetOwnerDeath;
+#endif
+
 void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 playerid, s32 affects_armor) {
 #ifdef GEVR
-    if (netPlayerIsSpectator(get_cur_playernum()) || !netDamageAllowed(playerid, get_cur_playernum())) return;
+    if (netPlayerIsSpectator(get_cur_playernum()) || (!g_gevrNetOwnerDeath && !netDamageAllowed(playerid, get_cur_playernum()))) return;
     /* co-op (#94): the host's guard hurting another player's copy: that player's headset takes it */
     if (gevrCoopForwardGuardDamage(damage_amount, vectorx, vectorz)) return;
     /* co-op revive: a downed player takes no more until a teammate brings them back */
@@ -25331,6 +26095,10 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
      * the victim's own, as SubDrag and Zoinkity's co-op patch has it
      * (GoldenEye 007 Plus; #94, #95).
      */
+    /* a player still at the match's PRESS START takes no harm (gevr_pressstart.c) */
+    if (gevrPressStartWaiting(get_cur_playernum())) return;
+    /* the kill feed's "died" (gevr_killfeed.c): no player did it */
+    const s32 gevrNoAttacker = playerid < 0 || playerid >= getPlayerCount();
     if (playerid < 0 || playerid >= getPlayerCount())
     {
         playerid = get_cur_playernum();
@@ -25488,7 +26256,21 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                                 sysLogPrintf(LOG_NOTE, "net: kill: player %d killed player %d: points %d / %d, bank %d / %d",
                                              playerid, sp2C, get_points_for_mp_player(playerid), get_points_for_mp_player(sp2C),
                                              g_playerPlayerData[playerid].gevr_score_bank, g_playerPlayerData[sp2C].gevr_score_bank);
+                                {
+                                    extern void gevrCatchNoteKill(s32 killer, s32 victim);   /* gevr_catch.c: who caught Oddjob */
+                                    extern void gevrBotNoteKill(s32 killer, s32 victim);     /* gevr_bot.c: a VengeSim's killer */
+
+                                    gevrCatchNoteKill(playerid, sp2C);
+                                    gevrBotNoteKill(playerid, sp2C);
+                                }
+                                {
+                                    /* the owner names its killer in its state (net_rules.h netDeadCode) */
+                                    extern void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker);
+
+                                    gevrNetNoteDeathCause(sp2C, playerid, gevrNoAttacker);
+                                }
                             }
+                            gevrKillFeedNote(playerid, sp2C, gevrNoAttacker);
 #endif
                         }
 
@@ -26152,6 +26934,17 @@ static struct font *gevrBottomCaptionFont(s32 index)
 
 #ifdef GEVR
 static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrapped);   /* below */
+/* a bottom line's width in its own font (gevrTextFlowStatus) */
+typedef struct { struct fontchar *chars; struct font *font; } GevrBottomFont;
+static int gevrBottomLineWidth(const char *line, void *ctx)
+{
+    GevrBottomFont *bf = (GevrBottomFont *) ctx;
+    s32 h = 0;
+    s32 w = 0;
+
+    textMeasure(&h, &w, (char *) line, bf->chars, bf->font, 0);
+    return w;
+}
 #endif
 
 /**
@@ -26329,6 +27122,34 @@ Gfx* hudmsgBottomRender(Gfx* arg0)
                     }
                 }
             }
+            if (gevrBotMode < 0)
+            {
+                /*
+                 * One or two views, or the headset's panel: a line wider than its view
+                 * breaks between its " - " parts (and by words in a part too wide), its
+                 * foot where it was, rather than run off the edge. Horde's buy prompt
+                 * read "WALL BUY: ... (500 PTS) - NEED" with the rest past it (owner
+                 * 2026-12-10); its swarm and game-over lines are as long. The room is
+                 * the view less the line's left margin on both sides: further right
+                 * its upper line ran into the ammo count.
+                 */
+                s32 room = viGetViewWidth() - 2 * 0x1E;
+                if (view_left_offset > room && room >= 60)
+                {
+                    GevrBottomFont bf;
+
+                    bf.chars = captionchars;
+                    bf.font = captionfont;
+                    gevrTextFlowStatus(gevrBotText, gevrBotWrapped, sizeof(gevrBotWrapped), room, gevrBottomLineWidth, &bf);
+                    gevrBotText = gevrBotWrapped;
+                    textMeasure(&view_top_offset, &view_left_offset, gevrBotText, captionchars, captionfont, 0);
+                    if (g_gevrStereo && (getPlayerCount() == 1 || netIsActive()))
+                    {
+                        view_left = viGetViewLeft() + (viGetViewWidth() - view_left_offset) / 2;
+                    }
+                    view_horiz = view_left + view_left_offset;
+                }
+            }
 #endif
             view_vert = view_top - view_top_offset;
             arg0 = draw_blackbox_to_screen(arg0, &view_left, &view_vert, &view_horiz, &view_top); /* PORT: addresses were cast to s32 */
@@ -26434,6 +27255,40 @@ void gevrHudTopReplace(const char *mess, const char *prefix)
         }
     }
     hudmsgTopShow((char *)mess);
+}
+
+/*
+ * A watch begins (gevr_spectator.c gevrSpecFrame, every way in: a spectator's arrival,
+ * WATCH NOW, out of the round): the messages left from play go. Their timers run on the
+ * game's clock, which stops in a Horde defeat and while a lone host's pause is open
+ * (mpmenu.c checkGamePaused), so a pickup line from play stood over the Diorama for good
+ * (owner, 2026-12-10, a Quest host who watched alone: "the diorama hud has ghost left
+ * over ammo collected message in it"). The top line is shared by the machine's seats;
+ * the bottom one is each local player's own.
+ */
+void gevrHudMessagesClear(void)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    char was[BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH] = "";
+    s32 slot;
+
+    if (display_upper_text_window > 0)   /* up, or queued to come up */
+    {
+        snprintf(was, sizeof(was), "%s", stringbuffer_top[upper_text_buffer_index]);
+        for (char *c = was; *c; c++) if (*c == '\n') *c = ' ';
+    }
+    upper_text_window_timer = -1;
+    display_upper_text_window = 0;
+    stringbuffer_top[0][0] = stringbuffer_top[1][0] = '\0';
+    for (slot = 0; slot < MAX_PLAYER_COUNT; slot++)
+    {
+        if (g_playerPointers[slot] != NULL && (!netIsActive() || gevrNetSlotIsLocalHuman(slot)))
+        {
+            g_playerPointers[slot]->bondmesscnt = -1;
+        }
+    }
+    display_statusbar = 0;   /* solo's queue of bottom lines */
+    sysLogPrintf(LOG_NOTE, "hud: the watch begins: the messages from play cleared (top \"%s\")", was);
 }
 #endif
 
@@ -27359,6 +28214,7 @@ s32 playerTick(PropRecord *prop)
     {
         extern int vr_mr_diorama_active(void);
         if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass && !vr_mr_diorama_active())
+            || gevrSlotOut(index) || (vr_mr_diorama_active() && netSpectatorHides(index))   /* out of the round */
             || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
             goto clear_and_return;
     }

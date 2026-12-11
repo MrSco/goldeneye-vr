@@ -1,5 +1,9 @@
 # Launcher screens: one frame, one settings table (v0.5.15 batch)
 
+2026-12-04: the launcher frame is gone (docs/in-game-launcher.md). Its pages
+are Options in the in-game panel at the title, checked by
+`port/tests/test_options_fit.py`; the rest below is how it was.
+
 Status (2026-11-07): all five phases done, first in v0.5.15-test.17; the
 online Match/Rules/Player/Audio tabs moved onto the settings renderer in
 test.20. Owed: a two-headset round as host and client (live rules, Fun,
@@ -21,7 +25,7 @@ scroll inside its own box, as the friends, lobbies and players lists do.
 A survey on 2026-11-05 found:
 
 - **Each setting is written twice.**
-  - The launcher draws it in `port/vr/vr_launcher.cpp`, as ImGui checkboxes, sliders
+  - The launcher draws it in `port/vr/vr_menus.cpp`, as ImGui checkboxes, sliders
     and radios.
   - The hold-Menu panel draws it from `src/game/options.c`, as stepper rows. The same
     rows also feed the watch's VR page.
@@ -288,7 +292,7 @@ Each test runs in four states:
 
 | Test | What it draws |
 |---|---|
-| `test_launcher_frame.py` | Every launcher settings page, plus Multiplayer's Host > Fun and Audio, cut from `gevrMultiplayerPage` (44 pages) |
+| `test_options_fit.py` (was `test_launcher_frame.py`) | Every Options page in the in-game panel, cut from `gevrOptionsDraw` (98: 14 pages in seven states) |
 | `test_ingame_fit.py` | Every section of the solo panel and of the online Settings tab (28) |
 
 Each test checks that:

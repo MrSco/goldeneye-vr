@@ -45,8 +45,27 @@ multiplayer for other campaigns.
 - **Call of Duty Mystery Box (`950 PTS`):**
   - Located at one of four candidate box pads in the arena, shown by an ammo crate that moves with it. Stand near the crate and hold **B / Reload-Activate** for **1.5 seconds**, or reach a hand to it and hold **Grip** for **1.5 seconds**, to spend `950 PTS`. A grip away from a station (a holster, a pickup, a door) buys nothing.
   - Claiming a rolled weapon, wall guns, armour and explosive buys use the
-    same hold. A tap still reloads. Each hold buys once and requires release;
-    leaving the station, losing tracking, opening a menu or being downed cancels it.
+    same hold. A tap still reloads. Each hold buys once and requires release.
+    Out of reach a moment (the hand off the gun, a step back) pauses it, the time
+    kept, and back at the same station it goes on (owner 2026-12-07: buying felt
+    "kinda janky"). Another station, losing tracking, opening a menu or being
+    downed cancels it. The game log has each hold: `horde: hold on ...`, where it
+    paused and how far the hand was, and what a station answered (`horde: station
+    says ...`). Ammo crates log as they drop, are reached, and are taken or refused
+    with the reason (`horde: crate N ...`).
+  - The prompt, B, the grip and a hold all take the nearest station in reach, so the
+    prompt names the station B or a grip would buy (the box used to come first: beside a
+    wall buy it showed the box). A body is measured to the station's pad, from 150 cm below
+    to 150 above it on a level. Your House's pads lie on its floor, so there it counts from
+    30 below to 250 above: a standing player's eyes are ~167 up, and with 150 a player
+    standing at a station lost its prompt, B and the host's yes (the test headset lay on a
+    desk). A hand in Your House is measured to the thing it sees, the marker on its wall,
+    table or floor, within 50 cm across and from 50 below to 80 above it. The host takes a
+    buy from a body within the prompt's reach and a quarter, or a hand's reach plus a
+    metre of arm, whichever is more, and logs a refusal (`horde: KLOBB for slot 0 refused:
+    ...`). The prompt's station is logged as it comes and goes (`horde: slot 0 at ...`). A grip at no station logs the nearest one and
+    how far the hand was (`horde: the gun hand's grip at no station: ...`), and each
+    station's pad and marker are logged when placed (`horde: station N, ...`).
   - Cycles through 12 GoldenEye weapons (Cougar Magnum, ZMG 9mm, Phantom, RC-P90, Auto Shotgun, Sniper Rifle, Silver PP7, Gold PP7, Moonraker Laser, Golden Gun, Grenade Launcher, Rocket Launcher) for 3 seconds, then presents the rolled weapon for 8 seconds for the buyer to claim.
   - **Teddy Bear relocation:** After 4+ uses at a location, rolls have a 20% chance (guaranteed by the 10th use) to trigger a Teddy Bear relocation, refunding `950 PTS` to the buyer and moving the Mystery Box to another room's box location.
 - **Wall Buys:** Eight stations sell weapons, full Body Armor or explosives: Klobb
@@ -72,7 +91,10 @@ multiplayer for other campaigns.
   per pool: 32 pistol/SMG rounds, 24 rifle rounds, 8 shells or 6 magnum rounds.
   Special ammo grants one round per two crates collected. A crate goes to
   one player; both players cannot claim it. The host validates distance,
-  doors and floor connectivity. At most 24 crates exist, expiring after 60
+  doors and floor connectivity; objects do not stop it (they once did, so a player in a
+  house desk's box, or a level crate or station marker on the way, was refused unseen).
+  The `crate<D>` cheat hook (gevr_cheat.txt) drops a test crate D cm from Bond
+  (test_house_horde.py). At most 24 crates exist, expiring after 60
   gameplay seconds; old crates give way to new ones. There is no automatic
   intermission resupply or purchasable ammo refill. These quantities are
   initial tuning values pending multiplayer balance testing.
@@ -83,18 +105,25 @@ multiplayer for other campaigns.
   health. Horde checks intervening scenery/doors and floor height. Everyone
   down ends the run; a solo down ends it immediately.
 - A HUD message announces each wave with its enemy count, player points and defeat;
-  during a break the countdown stays on screen until it ends, and standing near
-  the Mystery Box or a Wall Buy displays a live interaction prompt (during a
-  break it carries the countdown too). Each Wall Buy is marked by its gun,
+  during a break the countdown stays on screen until it ends. Standing near
+  the Mystery Box or a Wall Buy shows its prompt in the world, over the station
+  (gunfire.c `gevrDrawWorldLabel`), facing you, not on the screen's bottom line:
+  the thing and its price on top, what B or the grip does, or why not (`NEED 250
+  MORE PTS`), on a line of its own, every line wrapped to fit (owner 2026-12-10:
+  "pinned in my view" and cut off at "NEED"). Each view draws its own player's,
+  a headset's in the room at the station; the log has each one as drawn (`horde:
+  slot 0 prompt over SHOTGUN at ..., 3 lines, 41 of 41 letters: ...`). Each Wall Buy is marked by its gun,
   enlarged and turning above its pad; body armour by a vest. Station models
   cannot be picked up.
   The pause menu shows points, cleared waves, time, total kills and revives. Once the
   run ends, the host can select **Retry Horde**. **Leave party** returns to the
   launcher. Campaign saves, completion times and unlocks are not awarded.
 - Players in the launcher party enter the setup break together; a countdown
-  waits for their maps to load. Arrivals during the setup break, preparation or a
-  wave break can play immediately after loading. A combat-time arrival watches until
-  the next break (including one whose load finishes during that break). The
+  waits for their maps to load. An arrival plays as soon as its map has loaded,
+  mid-wave too (it watches while loading; owner, 2026-12-08: "be able to join at any
+  time"). A player can watch and play again at any time (docs/spectator.md); one
+  that was down when it went to watch, or quit the game while down and joined
+  again, plays again only at the wave's end. The
   wave's player scaling is fixed when that wave begins. A player leaving does
   not reset the run.
 - A solo host's pause menu freezes gameplay. With teammates, gameplay continues

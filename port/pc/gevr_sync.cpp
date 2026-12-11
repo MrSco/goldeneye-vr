@@ -52,6 +52,7 @@ extern "C" {
 #include "system.h"
 }
 #include "gevr_icloud.h"
+#include "gevr_photo.h"   // gevrPhotoReload: photos the sync brought
 #include <SDL.h>   // SDL_OpenURL: the sign-in page in the device's browser
 #endif
 #include "gevr_sync.h"
@@ -124,11 +125,16 @@ static bool writeFileAtomic(const std::string &path, const std::string &data)
     if (!f) return false;
     bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
     ok = fflush(f) == 0 && ok;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(GEVR_WEB)   // the browser's: webStoreFilesSoon (pc_http.h)
     ok = fsync(fileno(f)) == 0 && ok;
 #endif
     ok = fclose(f) == 0 && ok;
-    if (ok && replaceFile(tmp, path)) return true;
+    if (ok && replaceFile(tmp, path)) {
+#ifdef GEVR_WEB
+        pcnet::webStoreFilesSoon();
+#endif
+        return true;
+    }
     removeFile(tmp);
     return false;
 }
@@ -410,6 +416,8 @@ const char *buildKind()
     return "quest";
 #elif defined(GEVR_PCVR)
     return "pcvr";
+#elif defined(GEVR_WEB)
+    return "web";
 #else
     return "pc";
 #endif
@@ -424,6 +432,7 @@ const char *kindLabel(const std::string &k)
     if (k == "ios") return "iPhone or iPad";
     if (k == "tv") return "Apple TV";
     if (k == "vision") return "Vision Pro";
+    if (k == "web") return "Browser";
     return "Device";
 }
 
@@ -477,6 +486,14 @@ LocalState readLocal()
         if (readFile(g_root + "/" + n, &data)) {
             l.saves[n] = data;
             l.saveTimes[n] = fileTimeMs(g_root + "/" + n);
+        }
+    }
+    for (const std::string &f : listDir(g_root + "/photos")) {
+        const std::string n = "photos/" + f;
+        std::string data;
+        if (isPhotoName(n) && readFile(g_root + "/" + n, &data) && !data.empty()) {
+            l.photos[n] = data;
+            l.photoTimes[n] = fileTimeMs(g_root + "/" + n);
         }
     }
     return l;
@@ -570,7 +587,8 @@ void launchSync()
         return;
     }
     g_saveCheckedMs = steadyMs();
-    if (g_mine.files[0].empty() && g_mine.files[1].empty() && g_mine.saves.empty() && !storedMine.empty()) {
+    if (g_mine.files[0].empty() && g_mine.files[1].empty() && g_mine.saves.empty() && g_mine.photos.empty() &&
+        !storedMine.empty()) {
         DeviceRecord r;
         if (recordParse(storedMine, &r) && r.id == g_mine.id) {   // our cache was lost
             r.kind = g_mine.kind;
@@ -600,13 +618,46 @@ void launchSync()
         if (w.backup && l != local.saves.end()) backupSave(w.name, l->second);
         if (!writeFileAtomic(path, w.data)) {
             syncLog("could not write %s", w.name.c_str());
-            o.base.saveHash.erase(w.name);   // compared again next time
+            // the file stays as it was, and so does the baseline: the save here, as last
+            // synced, so the next launch tries the download again. None would make the old
+            // save this device's edit, stamped newer than the download, and send it back.
+            if (l != local.saves.end()) o.base.saveHash[w.name] = hashText(l->second);
+            else o.base.saveHash.erase(w.name);
+            auto wasT = g_base.saveT.find(w.name);
+            if (wasT != g_base.saveT.end()) o.base.saveT[w.name] = wasT->second;
+            else o.base.saveT.erase(w.name);
             continue;
         }
         setFileTimeMs(path, w.t);
         notifyWritten(path);
         syncLog("%s from %s (written %lld)", w.name.c_str(), w.fromDevice.c_str(), w.t);
     }
+    // the players' photos (6b): set, changed or removed on another device
+    for (const PhotoWrite &w : o.photos) {
+        const std::string path = g_root + "/" + w.name;
+        bool ok;
+        if (w.data.empty()) {
+            FILE *was = openFile(path, "rb");
+            if (was) fclose(was);
+            ok = !was || removeFile(path);
+        } else {
+            makeDir(g_root + "/photos");
+            ok = writeFileAtomic(path, w.data);
+            if (ok) setFileTimeMs(path, w.t);
+        }
+        if (!ok) {
+            syncLog("could not %s %s", w.data.empty() ? "remove" : "write", w.name.c_str());
+            // the file stays as it was, and so does the baseline (as the saves' above): the
+            // next launch tries again, never sending the old photo back as this device's edit
+            auto l = local.photos.find(w.name);
+            o.base.photoHash[w.name] = l != local.photos.end() ? hashText(l->second) : std::string("-");
+            continue;
+        }
+        syncLog("%s %s from %s (%lld)", w.name.c_str(), w.data.empty() ? "removed" : "written", w.fromDevice.c_str(), w.t);
+    }
+#ifndef GEVR_SYNC_TEST
+    if (!o.photos.empty()) gevrPhotoReload();   // read again at the next ask
+#endif
 
     o.mine.seen = now;
     g_mine = o.mine;
@@ -884,6 +935,12 @@ void fileSaved(const std::string &path)
     const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     bool interesting = isSaveName(name);
     for (int f = 0; f < FILE_COUNT; f++) interesting = interesting || name == kFileNames[f];
+    // a saved face's photos (photos/face<i>.png)
+    if (slash != std::string::npos && isPhotoName("photos/" + name)) {
+        const std::string dir = path.substr(0, slash);
+        const size_t up = dir.find_last_of("/\\");
+        interesting = interesting || dir.substr(up == std::string::npos ? 0 : up + 1) == "photos";
+    }
     if (!interesting) return;
     std::lock_guard<std::mutex> hold(g_lock);
     if (!g_active || g_pushQueued) return;
@@ -918,6 +975,8 @@ static bool cloudWatches()
 /* the Drive (or folder) part, on its own thread; the answer only if still wanted */
 static void saveCheckThread(unsigned attempt, DeviceRecord mine, Baseline base)
 {
+    if (const char *slow = getenv("GEVR_SYNC_SAVECHECK_SLOW_MS"))   // a test's slow network: the boot never waits
+        std::this_thread::sleep_for(std::chrono::milliseconds(atoi(slow)));
     std::unique_ptr<Store> store = linkedStore();
     std::vector<DeviceRecord> others;
     std::string why;
@@ -1149,8 +1208,10 @@ extern "C" void gevrSyncSaveCheckBegin(void)
 extern "C" int gevrSyncSaveCheckPoll(GevrSyncSaveCheck *out)
 {
     std::lock_guard<std::mutex> hold(gsync::g_lock);
-    // no answer in time (a slow network): as good as none
-    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > 8000) {
+    // no answer in time (a slow network): as good as none. A test's longer time
+    // (GEVR_SYNC_SAVECHECK_TIMEOUT_MS) keeps it looking while the player goes on
+    static const long long timeoutMs = getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS") ? atoll(getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS")) : 8000;
+    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > timeoutMs) {
         gsync::g_checkAttempt++;
         gsync::g_checkState = GEVR_SAVECHECK_FAILED;
     }

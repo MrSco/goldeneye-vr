@@ -1,5 +1,5 @@
 /*
- * The Quest launcher (port/vr/vr_launcher.cpp) in the PC window
+ * The Quest launcher (port/vr/vr_menus.cpp) in the PC window
  * (docs/pc-platforms.md, P1).
  *
  * The launcher draws itself with ImGui into a texture and hands it to the
@@ -237,7 +237,7 @@ static PickResult pcChooseFiles(const char *title, const char *patterns, std::ve
 
 bool pcModsImportOwn(const char *id, const std::string &path);   // pc_mods.cpp: false when Mods is busy
 void pcModsApplyCe(const std::string &path);
-extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter);   // vr_launcher.cpp
+extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter);   // vr_menus.cpp
 int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 2 busy
 
 // What the launcher says when a pick left nothing for its ROM check (MainActivity.pickResult).
@@ -289,7 +289,7 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
     }
     // Handed on before the pick ends, so what could not be is said with the
     // ROMs: a note goes in with them for the sort's summary. Their progress is
-    // on the Play page beside the ROM (vr_launcher.cpp gevrBeanImportLine).
+    // on the Play page beside the ROM (vr_menus.cpp gevrBeanImportLine).
     const bool bean = !xbla.empty() && pcModsImportOwn("ge007-bean", xbla);
     if (!xbla.empty() && !bean) gevrRomImportTakeNote(data.c_str(), xbla.c_str(), GEVR_ROM_IMPORT_NOTE_MODS_BUSY);
     const int ceResult = ce.empty() ? -1 : pcModsApplyCeWhenReady(ce);   // drops a picked-ce.zip it can't use
@@ -305,6 +305,39 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
     }
     sysLogPrintf(0, "launcher: main pick: %d file(s), %d for the sort%s%s", (int)files.size(), staged,
                  bean ? ", the XBLA copy" : "", ceResult == 0 ? ", the Community Edition" : "");
+}
+
+/*
+ * A picture for the FACE page's photos (vr_menus.cpp gevrPhotoPickOpen): the
+ * chooser above, answered at once; the poll hands the answer over. Read where
+ * it is: gevr_photo.c only reads it.
+ */
+static int s_photoPick;            /* 0 none waiting, 1 chosen, -1 cancelled */
+static std::string s_photoPickPath;
+
+extern "C" s32 pcPhotoPickOpen(void)
+{
+#ifdef _WIN32
+    std::wstring file;
+    const PickResult r = pcChooseFile(L"Pictures (JPEG, PNG, BMP, GIF)\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tga\0All files\0*.*\0",
+                                      L"Choose a picture of your face", &file);
+    if (r == PICK_CHOSEN) s_photoPickPath = pcNarrow(file);
+#else
+    std::string file;
+    const PickResult r = pcChooseFile("Choose a picture of your face", "*.jpg *.jpeg *.png *.bmp *.gif *.tga", &file);
+    if (r == PICK_CHOSEN) s_photoPickPath = file;
+#endif
+    s_photoPick = r == PICK_CHOSEN ? 1 : -1;
+    sysLogPrintf(0, "face: photo picker %s", r == PICK_CHOSEN ? "chose a file" : r == PICK_CANCELLED ? "cancelled" : "failed");
+    return r != PICK_FAILED;
+}
+
+extern "C" s32 pcPhotoPickPoll(char *path, s32 size)
+{
+    const int r = s_photoPick;
+    s_photoPick = 0;
+    if (r == 1) snprintf(path, (size_t)size, "%s", s_photoPickPath.c_str());
+    return r;
 }
 
 /*
@@ -351,7 +384,7 @@ bool pcOpenPicker(const char *method)
 #endif
     // A mod's zip (the Mods page, docs/mod-system.md): opened here, so a Windows
     // path in any letters works, and installed from the open file by the
-    // launcher (vr_launcher.cpp gevrLauncherModsTick). Nothing is copied, except
+    // launcher (vr_menus.cpp gevrLauncherModsTick). Nothing is copied, except
     // that iOS, Apple TV and Vision Pro hand over a copy of their own, deleted
     // once it is installed.
     if (!strcmp(method, "openModPicker")) {

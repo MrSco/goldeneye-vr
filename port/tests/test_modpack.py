@@ -66,7 +66,8 @@ def settings_round_trip(temp):
 #include <cassert>
 #include <cstdio>
 #include <cstring>
-char VrCampaignMod[33];
+char VrCampaignMod[33], VrCampaignModNext[33];   /* the next start's (chosen in a running game) */
+int VrCampaignModNextSet;
 static void save(FILE *f) {
 SAVE}
 static void loadLine(const char *line) { for (int once = 0; once < 1; once++) { LOAD } }
@@ -78,6 +79,15 @@ int main() {
     loadLine("CampaignMod=1942\r\n"); assert(!strcmp(VrCampaignMod, "1942"));
     loadLine("CampaignMod=a-mod \t\n"); assert(!strcmp(VrCampaignMod, "a-mod"));
     loadLine("CampaignMod=\n"); assert(!VrCampaignMod[0]);
+    /* a mod chosen in a running game is what the ini keeps, for the next start; and its none too */
+    strcpy(VrCampaignMod, "tactical"); strcpy(VrCampaignModNext, "desk-job"); VrCampaignModNextSet = 1;
+    f = tmpfile(); assert(f); save(f); rewind(f); VrCampaignMod[0] = 0;
+    while (fgets(line, sizeof(line), f)) loadLine(line); fclose(f);
+    assert(!strcmp(VrCampaignMod, "desk-job"));
+    strcpy(VrCampaignMod, "tactical"); VrCampaignModNext[0] = 0;
+    f = tmpfile(); assert(f); save(f); rewind(f);
+    while (fgets(line, sizeof(line), f)) loadLine(line); fclose(f);
+    assert(!VrCampaignMod[0]);
     puts("ok");
 }
 '''.replace("SAVE", save).replace("LOAD", load)

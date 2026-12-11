@@ -48,9 +48,33 @@ void netBeginLocalShot(void);
 void netEndLocalShot(void);
 
 /* Session Management */
-bool netHostStart(uint16_t port);
+bool netHostStart(uint16_t port);   /* port 0: the game's, 27007 or a free fallback when another program holds it */
+uint16_t netGetHostPort(void);      /* the UDP port this host holds (the LAN beacon's), 0 when not hosting */
+const char *netHostError(void);     /* why the last host start failed ("" when it did not) */
 bool netCouchCoopStart(int seats);   /* couch co-op: a co-op party on this machine only, its seats the players */
 int netCouchCoopActive(void);
+/* Practice: a deathmatch against bots on this machine only (net_core.c). Host, then the
+ * player's character and loadout, then Launch; int returns (net_core's bool is 4 bytes) */
+int netPracticeHost(void);
+int netPracticeLaunch(void);
+int netPracticeActive(void);
+int netHordeSoloHost(void);   /* the folder's solo Horde: Practice's loopback, Horde's saved choices */
+int netHordeSoloLaunch(void);
+int netHordeSoloActive(void);
+/* the config Practice plays (the saved choices, Fixed bots), and how many bots it seats */
+NetMatchConfig netPracticeConfig(void);
+int netPracticeBotCount(const NetMatchConfig *c);
+/* the Practice page's left and right on a CFG_* choice (net_game.h), by the host's rules, saved; whether it changed */
+int netPracticeStep(int field, int dir);
+/* the Practice page's value of a CFG_* choice: the stage as its list index, the bots it seats */
+int netPracticeValue(int field);
+/* its Cheats page (net_rules.h NET_PRACTICE_CHEATS): on, toggled; and Turbo mode now */
+int netPracticeCheat(int bit);
+void netPracticeToggleCheat(int bit);
+int netPracticeTurbo(void);
+/* Watch bots / Watch gun game (net_rules.h NET_PRACTICE_WATCH): the host watches; the Scenario row's name */
+int netPracticeWatching(void);
+const char *netPracticeScenarioName(void);
 bool netConnect(const char *host_addr, uint16_t port);
 bool netResolveHost(const char *name, char *ip, size_t cap);   /* blocks on DNS: off the frame thread */
 void netDisconnect(void);
@@ -85,6 +109,8 @@ void netSendOwnedMove(int slot, const struct netplayermove *input);
 int netGetMaxPlayers(void);
 int netLobbyMinPlayers(void);   /* the fewest players the host can pick with this lobby */
 NetPhase netGetPhase(void);
+/* the window's and the browser tab's title online: "GoldenEye VR lobby - 2/8 - <mode> - <map> - starting in 10 s"; "" offline */
+void netLobbyTitleText(char *out, int size);
 bool netSlotOccupied(int slot);
 bool netTakeRoundReset(void);
 void netStageLoaded(void);
@@ -119,6 +145,7 @@ const char *netGetSlotAppVersion(int slot); /* NULL or empty if not announced */
 const char *netTakeJoinRefusal(void);   /* why the host turned this join away (the content check), once; else NULL */
 uint8_t netGetLobbyStage(void);
 uint8_t netGetLobbyWeaponSet(void);
+uint8_t netGetLobbyScenario(void);   /* a deathmatch's scenario; 0xFF co-op and Horde */
 uint32_t netGetRandomSeed(void);
 uint32_t netGetWorldEpoch(void);
 
@@ -139,6 +166,7 @@ int netLobbyCanLaunch(void);
 const NetMatchConfig *netGetMatchConfig(void);
 const NetMatchConfig *netGetActiveMatchConfig(void);
 NetMatchConfig netMatchConfigFromSettings(void);   /* the host's saved choices: launcher and dedicated server */
+void netMatchConfigText(const NetMatchConfig *c, char *out, int size);   /* one line for the log */
 void netLobbySetConfig(const NetMatchConfig *config);   /* host: kept and told to everyone */
 void netApplyMatchConfig(void);             /* every headset, before each stage load */
 int netGetPlayingCount(void);               /* connected and not spectating */
@@ -150,6 +178,8 @@ bool netSlotIsSpectator(int slot);
 bool netLocalIsSpectator(void);
 bool netSlotIsPermanentSpectator(int slot);
 bool netLocalIsPermanentSpectator(void);
+int gevrLocalWatches(void);          /* a spectator, or out of the round (bondview2.c gevrSlotOut) */
+int netSlotsEnemies(int a, int b);   /* opposite sides of a team game in play */
 int  netGetSpectatorCount(void);
 int  netGetLeadSpectatorSlot(void);
 bool netLocalIsLeadSpectator(void);
@@ -183,7 +213,7 @@ void netSetLocalVote(int kind, int idx);    /* -1: no vote */
 void netSetVoteSlot(int slot, int kind, int idx);
 int netGetVote(int kind, int slot);         /* -1 none */
 
-/* Host migration (vr_launcher.cpp gevrLobbyGameTick drives the transports) */
+/* Host migration (vr_menus.cpp gevrLobbyGameTick drives the transports) */
 void netSetGameName(const char *name);              /* the LAN beacon's name, shared with the clients */
 void netSetLobbyHandoff(const char *code, const char *token);   /* the internet lobby, shared with the clients */
 const char *netGetGameName(void);
@@ -210,7 +240,7 @@ void netGetSlotBuild(int slot, char *out, size_t size);   /* "0.5.20" from the s
 const char *netGetLocalDeviceKey(void);     /* this player's device key, online or not */
 void netGetLocalBuild(char *out, size_t size);   /* this player's build, as netGetSlotBuild */
 bool netTakeHostTakeover(void);             /* once: this headset was elected host; set the transport, then netHostTakeOver */
-bool netHostTakeOver(uint16_t port);
+bool netHostTakeOver(uint16_t port);   /* port 0 as netHostStart's */
 bool netMigrationWantsRejoin(const char **old_host_ip);   /* a client still looking for the new host */
 bool netMigrationConnecting(void);          /* its ENet connection is under way */
 void netMigrationGiveUp(void);

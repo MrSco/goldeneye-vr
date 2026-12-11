@@ -10,10 +10,57 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_DUAL_WIELD, CFG_LOADOUTS, CFG_NEXT_ROUND, CFG_CUSTOM0, CFG_CUSTOM1,
        CFG_CUSTOM2, CFG_CUSTOM3, CFG_VOICE_MODE, CFG_FRIENDLY_FIRE, CFG_FUN_FLAGS, CFG_GUN_SIZE,
        CFG_MAX_PLAYERS, CFG_FAST_REINFORCEMENTS, CFG_BOT_MODE, CFG_BOT_COUNT, CFG_BOT_DIFFICULTY, CFG_MOVEMENT_SPEED,
-       CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP };
+       CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC,
+       CFG_HORDE_HOUSE, CFG_FACES };
+/* the host's Faces rule (NetMatchConfig.faces_off): 1 while players' photo faces are drawn in this
+ * session (always offline) */
+int netMatchFacesShown(void);
+int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: came into a running match */
+/* The Host Options page (gevr_online.c): the saved match hosting starts with, a row's value and its
+ * step by the host's rules, saved (net_core.c netHostStep: CFG_BOT_COUNT is the Bots row, 0 Off,
+ * 1 Fill, 2.. a fixed count; CFG_CUSTOM0..3 an item's list position; CFG_HORDE_STAGE Horde's map) */
+int netHostValue(int field);
+int netHostStep(int field, int dir);
+/* The folder's list and grid pages: a choice set straight to a value (a stage, Horde's map too, as
+ * its list index), by the steps' rules, saved; whether the config took it (net_core.c). Practice's
+ * scenario is a position, 2 * scenario + 1 for its Watch: its choices in the row's order, a name, the one set */
+int netHostSet(int field, int value);
+int netPracticeSet(int field, int value);
+int netPracticeScenarioChoices(int *pos, int max);
+const char *netPracticeScenarioPosName(int pos);
+int netPracticeScenarioPos(void);
 int gevrNetConfigGet(int field);
+/* Bot personalities (GE32's EDIT BOT; gevr_bot.c's header has each one's PD simulant) */
+enum { NET_PERS_NORMAL, NET_PERS_CAMPER, NET_PERS_SNIPER, NET_PERS_RUSHER, NET_PERS_VENGEFUL, NET_PERS_COUNT };
+int netBotPersonality(int slot);              /* the host's bot's, else Normal */
+const char *netBotPersonalityName(int personality);
+/* The bot editor (gevr_online.c's BOTS and EDIT BOT pages): bot n (0-based, the
+ * bots' order) and All looks / All personalities. Names; steps (whether it changed:
+ * the caller saves the settings). A hosted match takes a change at once. */
+int netBotEditorCount(int practice);
+const char *netBotLookName(int n);
+const char *netBotPersonalityOf(int n);
+int netBotLookStep(int n, int dir);
+int netBotPersonalityStep(int n, int dir);
+const char *netBotsPersonalityName(void);
+int netBotsPersonalityStep(int dir);
+/* a bot's Look page (gevr_online.c): bot n's look as VrMpBotLook has it (0 as All looks,
+ * 100 + a character, 1 + a saved face), set to one; a saved face a bot may wear */
+int netBotLook(int n);
+int netBotLookSet(int n, int look);
+int netBotFaceUsable(int face);
+/* All looks' and All personalities' pages: All personalities set to one; whether bots
+ * 0..count-1 have personalities / looks of their own ("Mixed") */
+int netBotsPersonalitySet(int personality);
+int netBotsPersonalityMixed(int count);
+int netBotsLookMixed(int count);
+/* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
+int netActiveMusic(void);
+int netActiveMusicTrack(void);
 /* Horde's setup break and START WAVE (net_core.c; horde_rules.h hordeHoldSetup) */
 int netHordeActive(void);
+/* a Horde round in the scanned home (net_match.h NET_STAGE_HOUSE) is loading or loaded */
+int netRoundHouse(void);
 int netHordeSetupBreak(void);
 int netHordeRestartPending(void);
 int netHordeHostCanStart(void);
@@ -58,6 +105,13 @@ int netVoteRequested(void);          /* the host asked for the next round's vote
 int netWarmupSettingsPending(void);  /* the host's changes wait for a reload into the warmup (START) */   /* the host's setter would take it (the folder's Scenario list) */
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
+int netHostSetBotCharacter(int slot, int chr_id);    /* the host: a bot's character (#397) */
+int netHostSetBotFace(int slot, int face);           /* the host: a bot in a saved face (gevr_photo.h gevrFace*) */
+int netHostSetBotsFace(int face);                    /* Bots' face: every bot in face, or -1 their own characters */
+int netBotFaceOf(int slot);                          /* the saved face the host put on a bot, or -1 */
+int netBotFacesSaved(void);                          /* Bot Looks: the saved faces there are (a server: none) */
+const char *netBotsFaceName(void);                   /* ... the choice's name */
+int netBotsFaceStep(int dir);                        /* ... a step through them: whether it changed */
 /* a player's WATCH NEXT ROUND (docs/spectator.md): whether the slot may ask, whether
  * it has (the host's answer, with the lobby), and a local seat's ask */
 int netSlotMayWatch(int slot);
@@ -73,6 +127,9 @@ void netBeginLocalShot(void);
 void netEndLocalShot(void);
 int netVoiceSlotSpectating(int slot);
 int netTeamRosterReady(void);
+enum { NET_START_WAIT_NONE, NET_START_WAIT_READY, NET_START_WAIT_TEAMS, NET_START_WAIT_LOADING, NET_START_WAIT_CLOCKS };
+int netHostStartWaitReason(void);   /* what the host's requested START waits on */
+int netTeamPlacesHeld(void);   /* the places a team match needs that its watchers hold (net_core.c) */
 void netLobbySetTeam(unsigned char team);
 int netTeamScore(int team);
 int netDamageAllowed(int attacker, int target);
@@ -97,6 +154,54 @@ void gevrNetSetReady(int ready);
 int netRemoteWeapon(int slot, int hand);
 int netRemoteTrigger(int slot, int hand);
 int netActiveLoadoutItem(int slot, int k);
+/* Gun Game (net_match.c's ladder): the round plays it; a player's rung (their points) */
+int netGunGameActive(void);
+int netGunGameRung(int slot);
+int netGunGameRungs(void);
+int netGunGameItem(int rung);
+const char *netItemName(int item);
+/* Oddjob Hats: the round plays it (its throwing knives drawn as the hat) */
+int netOddjobHatsActive(void);
+/* Catch Oddjob (net_rules.h): the scenario; its rounds running; the round's Oddjob
+ * (NET_CATCH_NONE none) and number; the last result (NET_CATCH_RESULT_*, the catcher or -1);
+ * a slot's escapes (points); the round's clock; the head start; the host's round */
+int netCatchScenario(void);
+int netCatchPlaying(void);
+int netCatchOddjob(void);
+int netCatchRound(void);
+int netCatchResult(int *catcher);
+int netCatchEscapes(int slot);
+int netCatchMsLeft(void);
+int netCatchMsIn(void);
+int netCatchHeadStart(void);
+void netCatchHostRound(int oddjob, int result, int catcher);
+void netCatchHostKeepSending(void);
+/* Capture the flag (net_ctf.h): the scenario; the flags running (the match on);
+ * the host's state, every machine's; the bases where none are set yet (each
+ * machine's own reckoning, the host's once it says them); the host's step with
+ * the players as it has them (gevr_ctf.c) */
+#include "net_ctf.h"
+int netCtfScenario(void);
+int netCtfPlaying(void);
+int netCtfShown(void);
+const NetCtfState *netCtfState(void);
+void netCtfOfferBases(const float red[3], const float blue[3]);
+void netCtfHostStep(const NetCtfPlayer *players, int n);
+/* Search and destroy (net_snd.h): the scenario; the rounds running (the match
+ * on); the host's state, every machine's, and the phase's time left; the sites
+ * where none are set yet; the host's step and its ruling on a done plant or
+ * defuse; a client asking it; the host taking a client's ask (gevr_snd.c) */
+#include "net_snd.h"
+int netSndScenario(void);
+int netSndPlaying(void);
+int netSndShown(void);
+const NetSndState *netSndState(void);
+uint32_t netSndMsLeft(void);
+void netSndOfferSites(const float a[3], const float b[3]);
+void netSndHostStep(const NetSndPlayer *players, int n);
+int netSndHostAct(int slot, int team, int act, const float pos[3], float slack);
+void netSndAsk(int slot, int act, const float pos[3]);
+int netSndTakeAsk(int slot);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

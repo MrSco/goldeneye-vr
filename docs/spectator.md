@@ -18,8 +18,17 @@ Spectate, or `play.goldeneyevr.com/?watch=CODE`) has two views, on every platfor
   Back out a step at a time: their eyes, then the Diorama following them, then the
   whole arena.
 
-A late joiner waiting for the next round (a temporary spectator) still follows
-players in first person, as before; the Diorama is for the permanent spectator.
+Everyone who waits watches the same way (GE32's, 2026-12-05 audit): a late joiner
+waiting for the next round (a temporary spectator), and a player out of the round
+(`bondview2.c` gevrSlotOut): Search and destroy's dead, who come back next round,
+and You Only Live Twice's out of lives. Once the fall and its fade are done they
+start at the Diorama, the death screen's black lifted, with the same keys, pad and
+Touch buttons, their eyes and back (`net_core.c` gevrLocalWatches). Out of a team
+game's round they follow their own side only (`net_player_sync.c` netCanFollow),
+and their Diorama hides the other side's figures and names (netSpectatorHides);
+through a teammate's eyes they see what the teammate sees. Their own body, ridden
+along with the player followed, is never drawn on this machine; other machines
+keep it where it fell (a dead copy takes no moves). Respawned, the watch ends.
 
 **Joining in**: a spectator's READY (the match folder's START tab, PLAY NEXT ROUND, or
 its NEXT ROUND READY row) asks to play the next round. When that round's roster is
@@ -37,10 +46,57 @@ spectator, and their READY then asks to play again. The host keeps the ask in th
 (`NetLobbySlot.watch_next`; a client's comes as `NET_MSG_LOBBY_WATCH`) and takes it where
 the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup's START
 reloads without them. The place stays theirs: a spectator holds its slot, so no bot
-takes it. Never the host's own seat, a split screen's (a spectator brings no guests, as
-at the join), a bot's or a dedicated server's; deathmatch only, and only while the host
-allows spectators (`netSlotMayWatch`; a client knows the host's rule from the match
-config's `spectators` byte, so the row is hidden under a host that refuses them).
+takes it. Never a split screen's seat (a spectator brings no guests, as at the join), a
+bot's or a dedicated server's; deathmatch and Horde only, and only while the host allows
+spectators (`netSlotMayWatch`; a client knows the host's rule from the match config's
+`spectators` byte, so the row is hidden under a host that refuses them).
+
+**Horde: at once** (owner, 2026-12-07: "someone in a match can switch to spectating or
+join as spectator and then join as teammate to fight together"; 2026-12-08: "if the player
+goes down. They don't have to wait to get brought back up or for the round to end, to become
+a spectator, they should be able to quit and become a spectator, at any time, and be able to
+join at any time. back in"). A run is one long round, so both switches are made during it,
+mid-wave too (`net_core.c` netHordeSwitchTick and netHordeMaySwitch; until 2026-12-08 they
+waited for the wave's end): a player's WATCH NOW watches at once, a watcher's PLAY NOW plays
+at once, placed beside a teammate as a joiner is, unless its watch began in this wave (below). A player arriving mid-wave watches while its
+stage loads (its load must not pause the waves), then plays. After a defeat, or while the host
+still loads the run, the switches wait for the retry. The rows say NOW in Horde (`mpmenu.c`
+gevrRowName; deathmatch's still say NEXT ROUND). Only Horde's four player places can play. The
+host's own seat may watch too (owner, 2026-12-09: the Quest host "couldn't switch to being a
+spectator to watch the PC client play in my house"): it still runs the run and its START WAVE,
+and its switch is in the pause window's footer where Retry Horde waits for a defeat. A headset
+watching its own house round has the Diorama and players' eyes as anywhere, the house drawn
+plain as a screen without passthrough sees it (`vr_mr.cpp` mr_house_round).
+
+A player who goes to watch **in a wave**, down or up, plays again only at the wave's end
+(netHordeHeldOut, worked out on every machine from the slot's own switch, `net_coop.c`
+netCoopReviveTick; the row reads PLAY AT WAVE END). It is not a way round a revive (owner,
+2026-12-08: "We gotta be careful that you can't exploit it by leaving as a spectator and then
+rejoining. If you're down"), nor a way out of a tight spot (owner, 2026-12-09: a player still
+up came back at once, beside a teammate). At a break both switches are made at once. One that
+went to watch **down** is down no more (no BACK UP, no revive counted), the run's "every player
+is down" counts only those fighting, and it comes back on a revive's half health. Watching takes a live player's guns and makes it unhurt;
+playing again in the same stage gives both back (`net_player_sync.c` netSpectatorFrame: until
+2026-12-08 a player back from watching stayed unhurt and empty-handed until the next load).
+Quitting the game outright mid-wave is held the same way, down or up (owner, 2026-12-08: "if
+they leave the game entirely and then rejoin the match, it will make them wait until the next
+wave, right?"; up too since 2026-12-09): the host notes a player dropped mid-wave by name and address
+(`net_core.c` netHordeNoteLeftDown, read before the peer is detached), and an arrival matching
+either watches until the wave's end (netHordeRejoinHeld). The list empties at every break.
+If **nobody is left fighting** a wave that someone fought (the last one up went to watch), the
+run is lost as when every player is down, with its defeat window and Retry Horde (owner,
+2026-12-09: the Quest host watched alone mid-wave and the wave ran on with nobody in it; the
+owner's pick, "Nobody fighting = run lost"; `net_coop.c` netCoopReviveTick). At a break with every place
+watching, START WAVE does nothing until someone plays (`net_core.c` netHordeHostCanStart).
+`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, the host's own seat, then mid-wave up and down and the last one fighting;
+`test_horde_rejoin_down` quits a downed joiner's game and joins it again mid-wave.
+
+**The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
+capture overall gameplay, play on VR as an active participant"): the host's own seat
+has WATCH NEXT ROUND too. It still runs the match and keeps its START and the match
+settings, as a dedicated server's seat watches; its Allow spectators rule is for the
+others. Its way back is the READY every watcher has: the Player tab's NEXT ROUND READY
+(PLAY), shown to the host only while it watches, since its START is its READY.
 Owner, 2026-12-02: "anyway for a player to become a spectator?" (before, only the
 join's Spectate made one).
 
@@ -115,7 +171,12 @@ show a pad's binds in its own names too.
   next floor up, past the top the lowest (`gevrSpecFloorNext`); from a player followed,
   the arena at the floor over theirs. The HUD says which ("Floor 2 of 3"), and a player
   on a floor over the cut is named with a "^" (their body is cut away with the roofs).
-  Backing out at the arena (framed afresh) gives it the players' floor again.
+  Backing out at the arena (framed afresh) gives it the players' floor again. A headset's
+  board says the floor and the click under its rows ("FLOOR 1 OF 2 R-STICK CLICK: NEXT";
+  owner, 2026-12-09: "how do you switch the floor... there doesn't seem to be a way"). A house
+  round's floors are the scan's from the start (`gevr_house_level.c`
+  gevrHouseRoundFloorsWorld; owner, 2026-12-09: "it just says it's one floor, even though
+  there's two floors": nobody had been upstairs); `test_spectator_house_floors`.
 - **A player's eyes**: on a flat screen the spectator takes the watched player's
   view every frame (`netSpectatorTakeView`) and their gun in hand; no mouse look,
   no aim, no crosshair or radar of its own (`input.c` keeps only START).
@@ -161,6 +222,42 @@ show a pad's binds in its own names too.
   they showed six and covered the toast under it. The clean HUD (Y) leaves only the
   name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
   spectator's Diorama: up close they doubled the spectator's labels.
+- **One board** (owner, 2026-12-10: "redundant r-stick and floor x of x tips. we also seem
+  to have two fighting hud styles going on ... the grey with yellow accent should be the
+  standard and the green text hud should be moved into it"): the controls stand on the
+  standings' board, under a gold rule beneath the rows (`gevrSpecVrTipsText`,
+  `vr_mr_spectator_board_tips`); the green lines on the head's HUD panel come back only
+  while no board is up. The floor and its click are said once, on the board's floor line;
+  the floor key's toast is not shown in a headset while the board says it (the clean HUD
+  still toasts). The board tells the two grips' real gestures (owner: "the tips in hud
+  don't mention that you can two grip and resize and change height and view types"): both
+  grips move, raise and twist the table, spread or pinch zooms, the stick of the second
+  hand sizes it, the first hand's stick sets the roof height (Dollhouse) or the View cut's
+  size, A steps the roofs (Dollhouse, View, Off; the one on is named) and B resets; the
+  sticks are named by the swap and left-handed settings.
+- **Moving the board** (owner: "you should also be able to grab with a grip and move the
+  hud panel around maybe since it could hinder users view of map at times"): pointed at,
+  the board ends the laser and is in front of any figure further along; a grip on it holds
+  it on the pointer at the distance it was taken (40 cm to 3 m from the head) and plucks
+  no one, and while it is held the other grip does not take the table (`input.c`). Let go,
+  it stays in the room (never on the head), kept beside the table: moving or turning the
+  table carries it. Its place is saved (`MrSpectatorBoardPlaced`, `MrSpectatorBoardX/Y/Z`
+  in `vr_settings.cpp`, the table's frame, within 3 m).
+- **Messages from play** (owner, 2026-12-10: "the diorama hud has ghost left over ammo
+  collected message in it"): the HUD's message timers run on the game's clock, which stops
+  in a Horde defeat or a lone host's pause, so a pickup line stood over the Diorama for
+  good. Every watch's start (a spectator's arrival, WATCH NOW, out of the round) clears the
+  top line and the local players' bottom lines (`bondview2.c gevrHudMessagesClear`, logged
+  "hud: the watch begins"). Split screen still shares one top line between its seats, as
+  the cartridge does.
+- **Health and armour** (owner, 2026-12-09: "why can't we see the health of players in
+  spectator diorama views? seems like an important stat about their status (armor
+  too)"): every name label, scoreboard row and the card draw a health bar (green, red
+  at a quarter or less) over a thinner armour bar (blue), as do a headset's tags and
+  its board's HEALTH column; the cards say HEALTH and ARMOR in numbers. A copy carries
+  its owner's health and armour from each move (`net_player_sync.c`);
+  `gevrSpecPlayerVitals` (`bondview2.c`) reads them, and the watch logs each change
+  ("spectator: slot N health H armour A", `test_spectator_vitals.py`).
 - **Roofs**: a spectator's Diorama cuts every ceiling at the arena's floor plus the
   default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
   with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
@@ -185,15 +282,32 @@ show a pad's binds in its own names too.
   stand-ins: starts at the Diorama on every screen; a click follows, a second goes
   into the eyes; one right click is one step (its release used to step again);
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
-  headset's grab to the face, and both grips take no figure.
+  headset's grab to the face, and both grips take no figure; the board's lines (no floor
+  or click twice, the two grips' gestures by roof and hand), a grip on the board moves it
+  and plucks no one, the play messages cleared at every watch's start.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
-  latch, the place kept, and a READY plays again; never the host's seat, a split
-  screen's, a bot's, co-op or Horde, or against the host's Allow spectators.
+  latch, the place kept, and a READY plays again; the host's seat too (#396); never a split
+  screen's, a bot's or co-op's, or against the host's Allow spectators (Horde's host seat may,
+  2026-12-09);
+  `test_core_horde_switch_now`: Horde's at once, mid-wave, a PLAY from a mid-wave watch at the
+  wave's end, and one that dropped out mid-wave, down or up, held on its return (same name or
+  same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
-  virtual head looks at the table from above, nearer is nearer, pan_to, back off).
+  virtual head looks at the table from above, nearer is nearer, pan_to, back off); the
+  board's lines, its hit (not from behind, not past reach), its hold and place, kept
+  when the head moves, carried with the table.
+- `port/tests/test_vr_display.py`: the board's saved place round-trips and clamps.
+- `port/tests/test_horde_watch_now.py` (step j, two hidden PC copies): a top line up as
+  the last fighter goes to watch is cleared then.
+- `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next
+  Round row, the host's seat included (#396).
+- `tools/gevr_spectate_playtest.py --host-watches` (two hidden PC copies, played): the
+  host asks to watch and STARTs, watches the round from the Diorama while it runs the
+  match, then its READY and START bring it back into play; screenshots of both kept
+  with `--keep`.
 - `port/tests/test_pc_keybinds.py`: the pause's binds pages fit with either table.
-- `port/tests/test_launcher_frame.py`: Controls > Spectating fits without scrolling.
+- `port/tests/test_options_fit.py`: Controls > Spectating fits Options in the in-game panel without scrolling.
 - Live: two hidden PC copies on the loopback (a bot deathmatch host and a
   spectator) with scripted clicks and keys and screenshots.

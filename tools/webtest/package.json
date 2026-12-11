@@ -1,0 +1,9 @@
+{
+  "name": "gevr-webtest",
+  "private": true,
+  "description": "Headless Chrome play tests of the browser build (tools/webtest/*.mjs)",
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "24.10.0"
+  }
+}

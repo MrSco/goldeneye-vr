@@ -11,5 +11,5 @@
 /* port/flat/flat_headset.c: a dedicated server slows down while empty; a player's game never does */
 int gevrServerIdle(void) { return 0; }
 
-/* The launcher is the Quest's (port/vr/vr_launcher.cpp, drawn in the window by
+/* The launcher is the Quest's (port/vr/vr_menus.cpp, drawn in the window by
  * port/pc/pc_launcher.cpp), with its lobby tick and restart. */

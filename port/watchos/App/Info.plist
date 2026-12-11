@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Apple Watch app (docs/apple-watch.md), inside the iPhone app's bundle
+     (port/ios/project.yml): one target, watchOS 10. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>GoldenEye VR</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>GoldenEye VR</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>WKApplication</key>
+	<true/>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>com.mrsco.goldeneyevr</string>
+	<!-- the game's workout keeps the app up with the wrist down -->
+	<key>WKBackgroundModes</key>
+	<array>
+		<string>workout-processing</string>
+	</array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>GoldenEye VR shows your heart rate, steps and activity rings on Bond's watch.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>GoldenEye VR shows your next event on Bond's watch.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>GoldenEye VR saves each game as a Fitness Gaming workout.</string>
+</dict>
+</plist>

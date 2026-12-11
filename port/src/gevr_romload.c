@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <PR/ultratypes.h>
 #include "romdata.h"
 #include "mod.h"
@@ -111,7 +112,7 @@ static const char *const gevrRomNames[] = {
  * The cartridge this machine plays: GoldenEye's, or in a hack campaign the
  * hack's (romdataInit hashes whichever it loads). Asked for before the game
  * has loaded it too: multiplayer joins and hosts start in the launcher
- * (vr_launcher.cpp, port/server), ahead of romdataInit, with the launcher's
+ * (vr_menus.cpp, port/server), ahead of romdataInit, with the launcher's
  * campaign (VrCampaign). Then the file romdataInit will load is read and
  * hashed, again only if the launcher's campaign changes.
  * 0 when there is none (the join check skips an unknown part).
@@ -297,6 +298,32 @@ static const char *const *gevrCampaignNames(int campaign, u32 *count)
 #undef GEVR_NAMES
 }
 
+/* The file a campaign's start loads: the first of its names (gevrRomNames for GoldenEye)
+ * that is there and not empty, as fsFullPath finds it; "" when none is. The launcher asks
+ * this for "installed", so it never looks anywhere the loader does not. */
+const char *gevrCampaignRomFile(int campaign)
+{
+	static char path[FS_MAXPATH + 1];
+	const char *const *names;
+	u32 count, i;
+	struct stat st;
+
+	names = gevrCampaignNames(campaign, &count);
+	if (!names) {
+		names = gevrRomNames;
+		count = sizeof(gevrRomNames) / sizeof(gevrRomNames[0]);
+	}
+	for (i = 0; i < count; i++) {
+		const char *full = fsFullPath(names[i]);
+		if (stat(full, &st) == 0 && st.st_size > 0) {
+			snprintf(path, sizeof(path), "%s", full);
+			return path;
+		}
+	}
+	path[0] = '\0';
+	return path;
+}
+
 static void *gevrLoadNamed(const char *const *names, u32 count, u32 *size)
 {
 	u32 i;
@@ -370,7 +397,7 @@ s32 romdataInit(void)
 		sysLogPrintf(LOG_ERROR, "rom: %s is not installed or did not bind. Starting GoldenEye.",
 				want ? want->name : "hack");
 		{
-			/* The launcher says so next time (vr_launcher.cpp). */
+			/* The launcher says so next time (vr_menus.cpp). */
 			FILE *f = fsFileOpenWrite(GEVR_CAMPAIGN_FAILED_FILE);
 
 			if (f) {

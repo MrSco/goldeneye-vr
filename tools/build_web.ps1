@@ -15,6 +15,8 @@ if (-not (Test-Path (Join-Path $EmsdkDir "emsdk_env.ps1")) -and -not (Test-Path 
     throw "Emscripten SDK not found at $EmsdkDir. Set -EmsdkDir or install emsdk."
 }
 
+# started from Git Bash, emsdk_env sees MSYSTEM and sets POSIX paths, which pwsh cannot run (emcmake not found)
+Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue
 & (Join-Path $EmsdkDir "emsdk_env.ps1")
 
 emcmake cmake -B $BuildDir -G Ninja -DGEVR_PLATFORM=web "-DCMAKE_BUILD_TYPE=$BuildType"

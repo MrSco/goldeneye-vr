@@ -1,5 +1,6 @@
 #include "gevr_pause_widgets.h"
 #include "gevr_pause_input.h"
+#include "gevr_online.h"   /* gevrInviteLink */
 #include "imgui/imgui_internal.h"
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +105,44 @@ int main(){
     for(int i=0;i<8;i++){snprintf(view.players[i].name,64,"Player %d",i+1);snprintf(view.players[i].character,64,"James Bond");view.players[i].slot=i;view.players[i].host=i==0;view.players[i].canKick=i!=0;}
     view.players[6].spectator=true;view.players[7].loaded=false;
     frame();frame();
+    check(ui.codeMax.x==0,"no internet lobby: no code in the header");
+    /* a private game has no list to be found in: its code shows on every tab, lobby and match (the batch after 0.5.34) */
+    snprintf(view.code,sizeof(view.code),"ABCDEFGH");
+    for(int tab=0;tab<5;tab++)for(bool lobby:{false,true}) {
+        ui.tab=tab;view.lobby=lobby;frame();frame();
+        check(ui.codeMax.x>ui.codeMin.x && ui.codeMax.y>ui.codeMin.y,"the lobby code shows in the header");
+        check(ui.codeMin.x>=210 && ui.codeMax.x<=440 && ui.codeMin.y>=8 && ui.codeMax.y<=98,
+              "the code fits between the logo and the health arc, above the divider");
+    }
+    /* a click on the code copies it (GE32's), on the match and in the lobby */
+    for(bool lobby:{false,true}) {
+        ui.tab=0;view.lobby=lobby;frame();frame();action=0;
+        click((ui.codeMin.x+ui.codeMax.x)/2,(ui.codeMin.y+ui.codeMax.y)/2);
+        check(action==GEVR_PAUSE_COPY_CODE,"a click on the header's code copies it");action=0;
+    }
+    /* what it copies is the invite link (v0.5.34's Copy Invite Link), and saying so still fits */
+    {
+        char link[96];gevrInviteLink("ABCDEFGH",link,sizeof(link));
+        check(!strcmp(link,"https://play.goldeneyevr.com/?join=ABCDEFGH"),"the invite link is the web game's ?join=CODE");
+        frame();
+        check(ui.codeMax.x>ui.codeMin.x && ui.codeMax.x<=440,"LINK COPIED fits between the logo and the health arc");
+    }
+    /* Mute everyone (GE32's): right of the players' header, clear of its words and the table; a click asks for it */
+    ui.tab=0;view.lobby=false;frame();frame();
+    check(ui.muteMax.x==0,"no voice chat (Practice): no Mute everyone");
+    view.voice=true;
+    for(bool lobby:{false,true})for(int spectators:{0,3}) {
+        view.lobby=lobby;view.spectators=spectators;frame();frame();
+        char words[96];snprintf(words,sizeof(words),"%s  (%d / %d, %d spectators)",lobby?"PLAYERS":"PLAYERS & SCORES",view.count,view.capacity,spectators);
+        check(ui.muteMax.x>ui.muteMin.x,"Mute everyone shows with voice chat");
+        check(ui.muteMin.x>18+ImGui::CalcTextSize(words).x+8,"Mute everyone clears the players' header");
+        check(ui.muteMax.x<=1262 && ui.muteMin.y>=262 && ui.muteMax.y<=320,"Mute everyone keeps above the players' table, in the window");
+    }
+    view.lobby=false;view.spectators=0;frame();frame();action=0;
+    click((ui.muteMin.x+ui.muteMax.x)/2,(ui.muteMin.y+ui.muteMax.y)/2);
+    check(action==GEVR_PAUSE_MUTE_OTHERS,"a click on Mute everyone asks for it");action=0;
+    view.voice=false;
+    ui.tab=0;view.lobby=false;frame();frame();
     auto*window=ImGui::FindWindowByName("##match-window");auto*table=ImGui::GetCurrentContext()->Tables.GetByKey(window->GetID("players"));
     check(table && table->CurrentRow==8 && table->ColumnsCount==9,"host sees eight connected rows, including spectators/loading, plus device and kick columns");
     check(table->RowPosY2<=table->InnerClipRect.Max.y,"last player fits without scrolling");

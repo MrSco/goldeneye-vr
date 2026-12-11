@@ -39,11 +39,10 @@ static void *crashGetModuleBase(const void *addr)
 	return (void *)h;
 }
 
-static void crashStackTrace(char *msg, PEXCEPTION_POINTERS exinfo)
+static void crashStackTrace(char *msg, PEXCEPTION_POINTERS exinfo, HANDLE thread)
 {
 	CONTEXT context = *exinfo->ContextRecord;
 	HANDLE process = GetCurrentProcess();
-	HANDLE thread = GetCurrentThread();
 
 	SymSetOptions(SymGetOptions() | SYMOPT_DEBUG | SYMOPT_LOAD_LINES);
 	SymInitialize(process, NULL, TRUE);
@@ -131,20 +130,20 @@ void pcCrashRecord(const char *summary, const char *trace);
 void pcReportStartup(void);
 #endif
 
-static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
+/* the trace: crashReport writes it (maybe on a helper), the handler shows it */
+static char s_crashMsg[CRASH_MAX_MSG + 1];
+
+/* The log line, the renderer's context, the trace and the record. thread:
+ * the crashed thread (for the walk), which may not be the one running this. */
+static void crashReport(PEXCEPTION_POINTERS exinfo, HANDLE thread, int overflow)
 {
-	char msg[CRASH_MAX_MSG + 1] = { 0 };
+	char *msg = s_crashMsg;
 
-	if (IsDebuggerPresent()) {
-		if (prevExFilter) {
-			return prevExFilter(exinfo);
-		}
-		return EXCEPTION_CONTINUE_EXECUTION;
-	}
-
-	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p CODE=0x%08lx", exinfo->ExceptionRecord->ExceptionAddress, exinfo->ExceptionRecord->ExceptionCode);
-	{
-		/* the display list the renderer was running, if it crashed drawing (gfx_pc.cpp) */
+	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p CODE=0x%08lx%s", exinfo->ExceptionRecord->ExceptionAddress,
+		exinfo->ExceptionRecord->ExceptionCode, overflow ? " (stack overflow)" : "");
+	if (!overflow) {
+		/* the display list the renderer was running, if it crashed drawing (gfx_pc.cpp);
+		 * it asks whether this is the renderer's thread, which a helper is not */
 		const EXCEPTION_RECORD *rec = exinfo->ExceptionRecord;
 		gevrGfxCrashContext(rec->NumberParameters >= 2 ? (const void *)rec->ExceptionInformation[1] : NULL);
 	}
@@ -152,7 +151,8 @@ static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
 	fflush(stderr);
 	fflush(stdout);
 
-	crashStackTrace(msg, exinfo);
+	memset(msg, 0, sizeof(s_crashMsg));
+	crashStackTrace(msg, exinfo, thread);
 
 #ifdef GEVR_PC
 	{
@@ -175,8 +175,55 @@ static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
 			fclose(f);
 		}
 	}
+}
 
-	sysFatalError("Crash!\n\n%s", msg);
+struct crashJob {
+	PEXCEPTION_POINTERS exinfo;
+	HANDLE thread;
+};
+
+static DWORD WINAPI crashReportThread(LPVOID arg)
+{
+	struct crashJob *job = (struct crashJob *)arg;
+	crashReport(job->exinfo, job->thread, 1);
+	return 0;
+}
+
+static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
+{
+	if (IsDebuggerPresent()) {
+		if (prevExFilter) {
+			return prevExFilter(exinfo);
+		}
+		return EXCEPTION_CONTINUE_EXECUTION;
+	}
+
+	if (exinfo->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+		/*
+		 * A stack overflow leaves this filter a page or so, and the report's
+		 * own work (DbgHelp's walk, the log's buffers) overflowed again: the
+		 * process ended with no FATAL line, no record and no trace (reports
+		 * #70 and #71, PC VR on SteamVR; #69's endless passthrough recursion
+		 * is one way there). The report runs on a thread of its own, with a
+		 * whole stack; this one only waits. No message box (its window would
+		 * need this thread's stack too): the process ends with the overflow's
+		 * code.
+		 */
+		struct crashJob job;
+		HANDLE helper;
+		job.exinfo = exinfo;
+		job.thread = OpenThread(THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME, FALSE,
+			GetCurrentThreadId());
+		helper = CreateThread(NULL, 1 << 20, crashReportThread, &job, 0, NULL);
+		if (helper) {
+			WaitForSingleObject(helper, 30000);
+			CloseHandle(helper);
+		}
+		return EXCEPTION_EXECUTE_HANDLER;
+	}
+
+	crashReport(exinfo, GetCurrentThread(), 0);
+	sysFatalError("Crash!\n\n%s", s_crashMsg);
 
 	return EXCEPTION_CONTINUE_EXECUTION;
 }

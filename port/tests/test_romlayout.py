@@ -248,6 +248,16 @@ def test_piece_and_items(lib):
     assert lib.gevrRomAiPrepare(raw, len(code), 0) == len(code)
     assert [code[i] for i in (3, 6, 9, 13, 16, 18)] == [4] * 6
     assert [code[i] for i in (4, 7, 10, 11, 14)] == [9, 9, 1, 9, 9]
+    # Tomorrow Never Dies 64's hooks (#400): Bond's right hand and an item take stay, their items
+    # the host's; its Girl Power Mode's pokes and its kills go; with no setup, a record's move goes
+    hand = b"\x2B\xFE\xAD8007A0B0+P00000870+E00000007+R04\x00"
+    take = b"\x2B\xFC\xAD07\x00"
+    code = bytearray(hand + b"\x2B\xFE\xAD8004E740+E0000000E+R03\x00" + b"\x2B\xFB" + take
+                     + b"\x2B\xFE\xAD80075D0C+P000022B8+A41A00000FT\x00" + b"\x04")
+    raw = (C.c_ubyte * len(code)).from_buffer(code)
+    nlen = lib.gevrRomAiPrepare(raw, len(code), 1)
+    want = hand.replace(b"E00000007", b"E00000004") + take.replace(b"07", b"04") + b"\x04"
+    assert bytes(code[:nlen]) == want, bytes(code[:nlen])
     lib.gevrRomClearItemMap()
     assert lib.gevrRomItemHost(7) == 7
     assert lib.gevrRomHeldProp(4) == -2

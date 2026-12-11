@@ -6,6 +6,7 @@
 #include "game/gun.h"
 #include "aicommands2.h"
 #include "net/netbuf.h"
+#define GEVR_MAX_PLAYERS 8   /* net_protocol.h's: netSyncCopyHand's per-slot fire state (a7de2364) */
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>

@@ -62,6 +62,9 @@ void gevrSpecGripPointing(const float q[4], float f[3]);
 /* a device's name (NET_PLATFORM_*), and a player's card as HUD lines */
 const char *gevrSpecPlatformName(int platform);
 int  gevrSpecCardText(int slot, char *out, int size);
+/* a headset's controls at the table as lines, for the board beside it (vr_mr.cpp) */
+int  gevrSpecVrTipsText(char *out, int size);
+int  gevrSpecVrTipsTextFor(char *out, int size, int onBoard);   /* onBoard 0: the HUD label, no board up */
 
 /* the Diorama camera this frame (bondview2.c), for picking and labels */
 void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
@@ -86,6 +89,7 @@ typedef struct GevrSpecRow {
     float u, v;
     int platform;      /* NET_PLATFORM_* */
     int ping;          /* ms, -1 unknown */
+    float health, armour;   /* 0..1, 1 full; -1 unknown */
 } GevrSpecRow;
 typedef struct GevrSpecPrompt { char key[24]; char label[24]; } GevrSpecPrompt;
 typedef struct GevrSpecHud {

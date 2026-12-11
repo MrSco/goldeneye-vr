@@ -1939,6 +1939,38 @@ extern "C" int gevrTouchPadState(int phys, float *trigger, float *grip, float *s
 
 extern "C" int gevrWatchFaceGripNormal(float out[3]);   // bondview2.c: GE-X's held watch face
 
+/*
+ * Talk in a headset (Options > Voice, Talk: push to talk or toggle; net_voice.c): a
+ * hand held at the mouth, as a radio is. Every button, stick, trigger and grip of the
+ * Touch pair has its job in play; the mouth has none. which (VrTalkGesture): 0 the off
+ * hand, 1 the gun hand, 2 either, 3 none. The zone, in the head's own axes (the grip
+ * poses are head space: +X right, +Y up, -Z ahead): 10 cm round a point 10 cm under the
+ * eyes and 7 cm ahead; held there 0.15 s it talks, until the hand is 13 cm out.
+ */
+extern "C" int gevrVrTalkGesture(int which)
+{
+    static bool on[2];
+    static std::chrono::steady_clock::time_point since[2];
+    static bool inside[2];
+    const auto now = std::chrono::steady_clock::now();
+    int talking = 0;
+    for (int role = 0; role < 2; role++) {
+        const ControllerInputState& st = gControllerStates[gevrPhysHand(role)];
+        const bool wanted = (which == 2 || which == role) && st.is_active;
+        const XrVector3f& p = st.controller_pose.position;
+        const float dx = p.x, dy = p.y + 0.10f, dz = p.z + 0.07f;
+        const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        const bool in = wanted && d < (on[role] ? 0.13f : 0.10f);
+        if (in && !inside[role]) since[role] = now;
+        inside[role] = in;
+        const bool was = on[role];
+        on[role] = in && (was || now - since[role] >= std::chrono::milliseconds(150));
+        if (on[role] != was) vr_log("[VR_TALK] %s hand %s the mouth (%.2f m)", role ? "gun" : "off", on[role] ? "at" : "away from", d);
+        if (on[role]) talking = 1;
+    }
+    return talking;
+}
+
 extern "C" int gevrVrWatchGesture(void)
 {
     const ControllerInputState& st = gControllerStates[gevrPhysHand(0)];

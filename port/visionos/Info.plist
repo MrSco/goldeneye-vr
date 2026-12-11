@@ -67,6 +67,12 @@
 	<string>GoldenEye VR uses the microphone for voice chat in online games.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>GoldenEye VR finds multiplayer games on your local network.</string>
+	<!-- the Apple Watch relay (docs/apple-watch.md): the iPhone app advertises it,
+	     every other device finds it -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_gevr-watch._udp</string>
+	</array>
 
 	<!-- the Sense controllers come as spatial game pads, other pads as extended ones -->
 	<key>GCSupportsControllerUserInteraction</key>
