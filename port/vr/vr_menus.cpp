@@ -3162,8 +3162,12 @@ static void gevrMigrationRejoinTick(Uint32 now)
             if (rejoinId.empty()) {
                 attemptMs = now;
                 netIceStop();
+                // Spectators send no input class (255), matching gevrMpJoinCode, so flat/browser
+                // spectators can rejoin a VR-only lobby after a host change.
+                const std::string inputField = (netLocalIsPermanentSpectator() || netGetJoinAsSpectator())
+                    ? std::string("|255") : gevrInputClassField();
                 gevrJavaCommand("lobbyCommand", (std::string("join|") + netGetLobbyCode() + "|" +
-                                std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+                                std::to_string(GEVR_NET_VERSION) + inputField).c_str());
                 vr_log("launcher: rejoining lobby %s after the host change", netGetLobbyCode());
             }
         } else {

@@ -10,6 +10,9 @@ Checks:
      failed answer apply, unanswered offer timeout, and post-answer ICE stall so the
      retry loop issues a fresh join before the migration deadline; ignores stale answers
      and never tears down an active ENet connect.
+  4. gevrMigrationRejoinTick sends |255 (no input class) for permanent or join-as
+     spectators, matching gevrMpJoinCode so flat/browser spectators are not refused
+     with HTTP 403 by a VR-only lobby during host migration.
 """
 import shutil
 import subprocess
@@ -62,6 +65,8 @@ static bool g_joinedViaInternet = true;
 static bool g_wantsRejoin = false;
 static bool g_connecting = false;
 static int g_inputClass = 1;
+static bool g_permSpectator = false;
+static bool g_joinSpectator = false;
 static std::deque<std::string> g_events;
 static std::vector<std::string> g_commands;
 static std::string g_activePeer;
@@ -80,6 +85,8 @@ static const char *netGetGameName(void) { return "Bond"; }
 static int netGetMaxPlayers(void) { return g_maxPlayers; }
 static std::string gevrLobbyName(void) { return "Bond"; }
 static int gevrNetLocalInputClass(void) { return g_inputClass; }
+static bool netLocalIsPermanentSpectator(void) { return g_permSpectator; }
+static bool netGetJoinAsSpectator(void) { return g_joinSpectator; }
 static bool netMigrationWantsRejoin(const char **oldIp) { if (oldIp) *oldIp = ""; return g_wantsRejoin; }
 static bool netMigrationConnecting(void) { return g_connecting; }
 static void netDiscoveryInit(void) {}
@@ -236,6 +243,38 @@ static void testRejoin(void)
     gevrMigrationRejoinTick(63500);
     assert(countJoins() == 3);
     g_applyAnswerOk = true;
+
+    // 6. Spectator rejoin sends |255 (no input class) so VR-only lobbies allow flat/browser spectators
+    g_wantsRejoin = false;
+    gevrMigrationRejoinTick(64000);
+    g_wantsRejoin = true;
+    g_connecting = false;
+    g_commands.clear();
+    g_inputClass = 1;
+    g_permSpectator = false;
+    g_joinSpectator = false;
+    gevrMigrationRejoinTick(70000);
+    assert(g_commands.size() == 1 && g_commands[0] == "join|MIGR4TE1|31|1");
+
+    g_wantsRejoin = false;
+    gevrMigrationRejoinTick(71000);
+    g_wantsRejoin = true;
+    g_commands.clear();
+    g_inputClass = 1;
+    g_permSpectator = true;
+    g_joinSpectator = false;
+    gevrMigrationRejoinTick(76000);
+    assert(g_commands.size() == 1 && g_commands[0] == "join|MIGR4TE1|31|255");
+
+    g_wantsRejoin = false;
+    gevrMigrationRejoinTick(77000);
+    g_wantsRejoin = true;
+    g_commands.clear();
+    g_inputClass = 2;
+    g_permSpectator = false;
+    g_joinSpectator = true;
+    gevrMigrationRejoinTick(82000);
+    assert(g_commands.size() == 1 && g_commands[0] == "join|MIGR4TE1|31|255");
 }
 
 int main()
