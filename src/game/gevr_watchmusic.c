@@ -240,12 +240,13 @@ static void wmStart(void)
     ALSeqpConfig seqp;
     u32 cap = gevrMusicSequenceCapacity();
 
-    s_state = WM_FAILED;
     if (game == NULL || g_musicInstrumentBufferPtr == NULL || cap == 0 || !g_RomFile)
     {
+        /* asked too early (the menus as the game opens): the watch's next ask tries again */
         sysLogPrintf(LOG_NOTE, "watch music: the game's music is not up");
         return;
     }
+    s_state = WM_FAILED;
     s_rate = (u32)game->drvr.outputRate;
     s_heapMem = (u8 *)calloc(1, WM_HEAP_BYTES);
     s_seqData = (u8 *)calloc(1, cap + 16);

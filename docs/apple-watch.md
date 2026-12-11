@@ -203,7 +203,11 @@ was. The app carries none of the game's audio:
   the loop's sample counts), then mono IMA ADPCM, low nibble first, from
   predictor 0 and step index 0, normalised to a peak of 29000. About 1 MB.
 - The state's `musicHash` (the sequence's FNV hash, never 0) tells the watch
-  whether the music it keeps is this ROM's. If not, it asks with
+  whether the music it keeps is this ROM's. The menus' idle state carries it
+  too (since v0.6.1, `gevrCompanionMenuFrame`; owner 2026-12-11: everything
+  as the game opens, not when a mission starts: the v0.6.0 watch asked only in
+  a level, and a mission shorter than the render never brought it), and the
+  watch keeps the game's own apart from the demo's state. If not, it asks with
   `GEVR_COMP_CMD_MODEL`, item 0xFD `GEVR_COMP_MODEL_MUSIC` (again after 30 s);
   the game sends it as model parts (up to 255), and the iPhone collects them
   and hands the watch one file (`WCSession transferFile`, at most once a
@@ -650,6 +654,10 @@ profile for each of the two new ids. Those are for the release scripts.
   music's own steps; the game's states kept coming while it rendered; a
   second ask answered at once with the same bytes. It writes the watch's
   file and a WAV beside the game (watch-music.bin, watch-music.wav).
+- port/tests/test_companion_menu_music.py: the hidden PC game left at its
+  menus: the idle states carry one nonzero musicHash; asked for there, the
+  theme back whole (GEWM header, 11025 Hz, its byte count); still at the
+  menus after, and the idle states kept coming while it rendered.
 - port/tests/test_companion_sounds.py (2026-12-09): the hidden PC game in
   Dam: the state's soundsHash (one, nonzero, steady); asked for, the sound
   effects back whole (46548 bytes, eight parts, in 0.4 s), their header, its

@@ -41,7 +41,7 @@ extern int VrWatchCompanion;   /* vr_settings_defaults.c */
 
 #if defined(GEVR_WEB) || defined(GEVR_HEADLESS)
 void gevrCompanionFrame(void) {}
-void gevrCompanionMenuFrame(void) {}
+void gevrCompanionMenuFrame(uint16_t musicHash) { (void)musicHash; }
 int gevrCompanionHeartRate(void) { return 0; }
 int gevrCompanionTakeCommand(void) { return 0; }
 int gevrCompanionTakeGameCommand(int *arg, int *argItem) { (void)arg; (void)argItem; return 0; }
@@ -946,8 +946,12 @@ static void compPostCaptured(void)
 #endif
 }
 
-void gevrCompanionMenuFrame(void)
+/* the game's watch theme hash from the menus (gevrCompanionMenuFrame), for the idle state */
+static atomic_int s_menuMusicHash;
+
+void gevrCompanionMenuFrame(uint16_t musicHash)
 {
+    atomic_store(&s_menuMusicHash, (int)musicHash);
     if (!VrWatchCompanion)
         return;
     compConfigure();
@@ -1487,6 +1491,8 @@ static int compWorker(void *arg)
             memset(&state, 0, sizeof(state));
             compHeader(&state.h, GEVR_COMP_STATE);
             state.mode = GEVR_COMP_MODE_IDLE;
+            /* the theme's hash: the watch asks for it at the menus, as the game opens (owner 2026-12-11) */
+            state.musicHash = (uint16_t)atomic_load(&s_menuMusicHash);
             sendState = 1;
             idleSentAt = now;
             s_platformHasWatch = gevrCompanionPlatformPost(&state, sizeof(state));

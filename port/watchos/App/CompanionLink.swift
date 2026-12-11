@@ -27,6 +27,9 @@ final class CompanionLink: NSObject, ObservableObject {
     @Published private(set) var lastHeard = Date.distantPast
     /// the pages show DemoData: the setting on and no game in a level
     @Published private(set) var demo = false
+    /// the talking game's watch theme hash, from its menus or a level (the
+    /// demo's state stands in for the menus' own, so it is kept apart), 0: none
+    private var gameMusicHash: UInt16 = 0
     private var demoSeconds = 0
     private var demoHand = DemoData.inventory[1]
     @Published private(set) var phoneReachable = false
@@ -178,7 +181,7 @@ final class CompanionLink: NSObject, ObservableObject {
         modelParts[item] = nil
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
         if item == Int(WatchMusicAsk.item) {   // the music, straight from a game (the phone sends it as a file)
-            if music.store(whole, hash: state.musicHash) { updateMusic() }
+            if music.store(whole, hash: gameMusicHash) { updateMusic() }
             return
         }
         if item == Int(WatchSounds.item) {     // the sound effects, kept under the hash they carry
@@ -261,6 +264,7 @@ final class CompanionLink: NSObject, ObservableObject {
         lastHeard = Date()
         switch packet {
         case .state(let s):
+            gameMusicHash = s.musicHash
             if demo {
                 guard s.mode.inGame else { break }   // the demo stays while the game is at its menus
                 leaveDemo()
@@ -392,12 +396,15 @@ final class CompanionLink: NSObject, ObservableObject {
     }
 
     /// asked for while the game has another theme than the one kept here (a
-    /// first game, another ROM); again after 30 s if it never came (the phone
-    /// sends it as a file, a megabyte)
+    /// first game, another ROM), at its menus or in a level (owner 2026-12-11:
+    /// everything as the game opens, not when a mission starts; a game before
+    /// v0.6.1 says its hash only in a level); again after 30 s if it never came
+    /// (the game renders it for a minute or so; the phone sends it as a file, a megabyte)
     private func askMusic() {
-        guard settings.pauseMusic, liveGame, state.musicHash != 0, music.hash != state.musicHash else { return }
+        guard settings.pauseMusic, connected, gameMusicHash != 0, music.hash != gameMusicHash else { return }
         let now = Date()
-        guard now.timeIntervalSince(musicAskedAt) > 30, now.timeIntervalSince(pressAt) > 0.6 else { return }
+        guard now.timeIntervalSince(musicAskedAt) > 30, now.timeIntervalSince(pressAt) > 0.6,
+              now.timeIntervalSince(modelAskedAt) > 1 else { return }
         musicAskedAt = now
         commandSeq &+= 1
         command = WatchCommand.model.rawValue
@@ -426,7 +433,7 @@ final class CompanionLink: NSObject, ObservableObject {
     }
 
     fileprivate func receivedMusic(_ data: Data) {
-        if music.store(data, hash: state.musicHash) { updateMusic() }
+        if music.store(data, hash: gameMusicHash) { updateMusic() }
     }
 
     // ---- the demo (DemoData) ----

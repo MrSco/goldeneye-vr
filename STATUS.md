@@ -57,6 +57,12 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
   each launch while iCloud was unreachable); Drive's launch reads have an 8 s
   budget (1448fb17). Still one sync per Apple device. Needs a signed iCloud build
   on a device: a new device's first and second launch.
+- Watch theme (owner 2026-12-11: no speaker, no music on the v0.6.0 watch):
+  Pause music was off by default and the theme was asked for only in a level
+  (a minute to render, so short missions never brought it; the owner's watch
+  got it at 11:39 once on long enough). Now on by default, muted in a game,
+  80% (58ca7c0e), and asked for at the game's menus too (idle state carries
+  musicHash; test_companion_menu_music). Watch app compiles; device unchecked.
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
   target mod-system and come with it.
