@@ -7,7 +7,12 @@ it (test_press_start.py, the companion tests) turn it on for their own copies.
 
 The pack runtime tests (test_packmesh/packoptic/modblood_runtime) start the flat game named
 by GEVR_PACKMESH_EXE; the runner set only GEVR_PC_EXE_DIR, so they printed SKIP in every
-runner pass. It now points at the game in GEVR_PC_EXE_DIR, and a value given stays."""
+runner pass. It now points at the game in GEVR_PC_EXE_DIR, and a value given stays.
+
+A test that can only run on one platform carries "# gevr_run_tests: only on windows" (or
+linux) and is not run elsewhere (owner, 2026-12-11: no failures anywhere, and a test not
+meant for a platform is not run there). A test that skips itself by the platform without
+the mark would read as a pass, or a SKIP, on the other one: every such test has it."""
 import os
 import sys
 from pathlib import Path
@@ -37,5 +42,20 @@ for given, want in ((None, str(Path('somebuild') / exe)), ('mine/game', 'mine/ga
     print(('PASS' if got == want else 'FAIL') + f' GEVR_PACKMESH_EXE given {given!r}: the tests get {got!r}')
     if got != want:
         failed.append(f'packmesh {given!r}')
+import re  # noqa: E402
+GATE = re.compile(r"if [^\n]*(os\.name != ['\"]nt['\"]|sys\.platform != ['\"]win32['\"]|"
+                  r"not sys\.platform\.startswith\(['\"]linux['\"]\))[^\n]*:\n[^\n]*print\([^\n]*(SKIP|skipped)")
+marked = {}
+for test in sorted((ROOT / 'port/tests').glob('test_*.py')):
+    text = test.read_text(encoding='utf-8', errors='replace')
+    marked[test.stem] = gevr_run_tests.only_on(test)
+    if GATE.search(text) and not marked[test.stem]:
+        print(f'FAIL {test.stem} skips itself on a platform without "# gevr_run_tests: only on ..."')
+        failed.append(test.stem)
+for name, want in (('test_coop_playtest', 'windows'), ('test_crash_windows', 'windows'), ('test_crash_linux', 'linux')):
+    if marked.get(name) != want:   # the gate's pattern would let these slip if it stopped matching
+        print(f'FAIL {name} is marked {marked.get(name)!r}, not {want!r}')
+        failed.append(name)
+print(f'PASS platform marks: {", ".join(f"{k} ({v})" for k, v in marked.items() if v)}')
 print('FAIL' if failed else 'PASS')
 sys.exit(1 if failed else 0)
