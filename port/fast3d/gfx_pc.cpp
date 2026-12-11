@@ -4076,7 +4076,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
 
     if (s_beanReflectDiffuse) cc_options |= SHADER_OPT_REFLECT_DIFFUSE;
-    if (gfx_opengl_env_depth_running()) cc_options |= SHADER_OPT_ENVDEPTH;   // only a house round's shaders test the room depth
     if (use_alpha) {
         cc_options |= (uint64_t)SHADER_OPT_ALPHA;
     }
@@ -4120,6 +4119,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (!use_alpha) {
         cc_options &= ~((0xfff << 16) | ((uint64_t)0xfff << 44));
     }
+    /* only a house round's shaders test the room depth. After the mask above: fast3d's, it
+     * clears options 16 to 27 of every draw without alpha, so set before it the test left
+     * every opaque wall and guard (test_shader_options). */
+    if (gfx_opengl_env_depth_running()) cc_options |= SHADER_OPT_ENVDEPTH;
 
     ColorCombinerKey key;
     key.combine_mode = rdp.combine_mode;
