@@ -52,6 +52,11 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
 **v0.6.1 batch (branch t3/prepare-v0-6-1-release, from main 73ebc841):**
 - In: #411 (dynamic lights only on guns; watch detonator glow, #404), #413
   (#405 outfits + Hands row; changes the lobby look bytes: bump the protocol to 33).
+- Sync launches no longer hold the start (owner asked 2026-12-11): iCloud's first
+  sync looks beside the game and decides the next launch (1cf699d8; was up to 17 s
+  each launch while iCloud was unreachable); Drive's launch reads have an 8 s
+  budget (1448fb17). Still one sync per Apple device. Needs a signed iCloud build
+  on a device: a new device's first and second launch.
 - Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
   thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
   target mod-system and come with it.
