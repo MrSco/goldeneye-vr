@@ -1333,6 +1333,16 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights %c", word[2]);
             continue;
         }
+        /* "dlstat": the shots that reached the dynamic lights since the last dlstat, and
+         * how many of them lit (#404: the detonator fires through the guns' path) */
+        if (strcasecmp(word, "dlstat") == 0)
+        {
+            extern void gevrDlightGunStats(u32 *shots, u32 *lit);
+            u32 shots, lit;
+            gevrDlightGunStats(&shots, &lit);
+            sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights shots %u lit %u", shots, lit);
+            continue;
+        }
         /* "boom<N>": spawn N grenade explosions (type 0xD, default 1, max 6) directly
          * ahead of Bond for repeatable A/B smoke & fireball performance benchmarks */
         if (strncasecmp(word, "boom", 4) == 0)

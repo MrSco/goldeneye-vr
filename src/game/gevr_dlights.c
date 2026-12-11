@@ -242,33 +242,52 @@ Gfx *gevrDlightEndView(Gfx *gdl)
 }
 
 /*
+ * The light a held item gives off when it "fires", -1 none. Only guns: the
+ * game fires the detonator (ITEM_TRIGGER) through the guns' path too, and it
+ * glowed like a muzzle on the watch (#404), so an item not named here gives
+ * no light. A ROM hack's item lights as the item it behaves as.
+ */
+s32 gevrDlightGunKind(s32 item)
+{
+    switch (GEVR_ITEM_AS(item)) {
+        case ITEM_WPPK: case ITEM_TT33: case ITEM_SKORPION: case ITEM_AK47: case ITEM_UZI:
+        case ITEM_MP5K: case ITEM_SPECTRE: case ITEM_M16: case ITEM_FNP90: case ITEM_SNIPERRIFLE:
+        case ITEM_SILVERWPPK: case ITEM_GOLDWPPK: case ITEM_FLAREPISTOL:
+            return GEVR_DL_KIND_MUZZLE;
+        case ITEM_WPPKSIL: case ITEM_MP5KSIL:
+            return GEVR_DL_KIND_MUZZLE_SOFT;
+        case ITEM_SHOTGUN: case ITEM_AUTOSHOT: case ITEM_RUGER: case ITEM_GOLDENGUN:
+        case ITEM_ROCKETLAUNCH: case ITEM_GRENADELAUNCH: case ITEM_TANKSHELLS:
+            return GEVR_DL_KIND_MUZZLE_HEAVY;
+        case ITEM_WATCHLASER: case ITEM_LASER:
+            return GEVR_DL_KIND_LASER;
+        default:
+            return -1;   /* the detonator, knives, mines, grenades, the taser, gadgets */
+    }
+}
+
+/*
  * A gun's flash (gunfire.c for the local players' guns, chraction.c
  * chrSetFiring for guards and remote players). item picks the look.
  */
+static u32 s_gunShots, s_gunLit;   /* the "dlstat" cheat hook's counts (bondview2.c) */
+
+void gevrDlightGunStats(u32 *shots, u32 *lit)
+{
+    *shots = s_gunShots;
+    *lit = s_gunLit;
+    s_gunShots = s_gunLit = 0;
+}
+
 void gevrDlightGunFlash(u32 key, f32 x, f32 y, f32 z, s32 room, s32 item)
 {
     f32 pos[3];
     s32 kind;
     if (gevrDlightMode() != GEVR_DL_MODE_ALL) return;
-    switch (item) {
-        case ITEM_KNIFE: case ITEM_THROWKNIFE: case ITEM_UNARMED: case ITEM_FIST: case ITEM_CAMERA:
-        case ITEM_REMOTEMINE: case ITEM_PROXIMITYMINE: case ITEM_TIMEDMINE:
-        case ITEM_GRENADE: case ITEM_BOMBCASE: case ITEM_BUG:
-            return;
-        case ITEM_WPPKSIL: case ITEM_MP5KSIL:
-            kind = GEVR_DL_KIND_MUZZLE_SOFT;
-            break;
-        case ITEM_SHOTGUN: case ITEM_AUTOSHOT: case ITEM_RUGER: case ITEM_GOLDENGUN:
-        case ITEM_ROCKETLAUNCH: case ITEM_GRENADELAUNCH: case ITEM_TANKSHELLS:
-            kind = GEVR_DL_KIND_MUZZLE_HEAVY;
-            break;
-        case ITEM_WATCHLASER: case ITEM_LASER:
-            kind = GEVR_DL_KIND_LASER;
-            break;
-        default:
-            kind = GEVR_DL_KIND_MUZZLE;
-            break;
-    }
+    s_gunShots++;
+    kind = gevrDlightGunKind(item);
+    if (kind < 0) return;
+    s_gunLit++;
     pos[0] = x;
     pos[1] = y;
     pos[2] = z;
