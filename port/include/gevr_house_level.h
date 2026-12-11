@@ -42,8 +42,13 @@ void gevrHouseLevelSetNet(const unsigned char *pack, int size);
 /* net_core.c: this machine took the match over (1: it hosts on in the old host's house, as the
  * peers have it), or Your House went off (0: its own scan from now) */
 void gevrHouseLevelKeepNet(int keep);
-/* a client's: the host's stations text (NUL-ended), or NULL (not a client, none came) */
+/* "Your House" is the host's house here: a client's, or the old host's kept by a host that took
+ * the match over (never this machine's own scan, nor its saved stations) */
+int  gevrHouseLevelUsingNet(void);
+/* then the host's stations text (NUL-ended), or NULL (not in the host's house, none came) */
 const char *gevrHouseLevelNetStations(void);
+/* a host that took the match over moved a station: kept with the old host's house */
+void gevrHouseLevelSetNetStations(const char *text);
 /* ... and the house pad Horde's round starts on there, the host's (its "start" line), or -1.
  * The host picks it from where its headset stands; a joiner's own pick (the most open floor)
  * put a PC in a room of its own, owner 2026-12-07. */

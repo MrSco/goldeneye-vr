@@ -140,6 +140,20 @@ static s32 stationsFormat(const GevrHouse *h, char *out, s32 max)
     return n > 0 && n < max ? n : 0;
 }
 
+/* this round's stations, where they stand now, plus the pad Horde started on (a joiner or
+ * retry starts there too: gevrHouseLevelNetStart) */
+static s32 stationsFormatLive(const GevrHouse *h, char *out, s32 max)
+{
+    s32 n = stationsFormat(h, out, max);
+    const s32 start = gevrHordeStartPad() - gevrHouseSetupFirstPad();
+    if (n > 0 && start >= 0 && start < gevrHouseSetupPadCount()) {
+        const s32 more = snprintf(out + n, (size_t)(max - n), "start %d\n", start);
+        if (more > 0 && n + more < max) n += more;
+        else out[n] = 0;
+    }
+    return n;
+}
+
 int gevrHouseStationsText(const GevrHouse *h, char *out, int max)
 {
     const GevrHouse *round = gevrHouseLevelHouse();
@@ -148,15 +162,13 @@ int gevrHouseStationsText(const GevrHouse *h, char *out, int max)
     out[0] = 0;
     /* this round's, where they stand now, and the pad Horde started it on (a joiner starts
      * there too: gevrHouseLevelNetStart) */
-    if (s_stationCount > 0 && round && gevrHouseSignature(round) == gevrHouseSignature(h)) {
-        s32 n = stationsFormat(h, out, max);
-        const s32 start = gevrHordeStartPad() - gevrHouseSetupFirstPad();
-        if (n > 0 && start >= 0 && start < gevrHouseSetupPadCount()) {
-            const s32 more = snprintf(out + n, (size_t)(max - n), "start %d\n", start);
-            if (more > 0 && n + more < max) n += more;
-            else out[n] = 0;
-        }
-        return n;
+    if (s_stationCount > 0 && round && gevrHouseSignature(round) == gevrHouseSignature(h))
+        return stationsFormatLive(h, out, max);
+    /* the host's house, no round in it yet here (a migration before one loaded): the host's
+     * stations, never this machine's saved ones */
+    if (gevrHouseLevelUsingNet()) {
+        const char *net = gevrHouseLevelNetStations();
+        return net && (int)strlen(net) < max ? snprintf(out, (size_t)max, "%s", net) : 0;
     }
     /* else where a player put them in this house before */
     if (stationsRead(out, max) <= 0 || sscanf(out, "gevr-house-stations 1 %u", &sig) != 1 || sig != gevrHouseSignature(h)) {
@@ -184,7 +196,14 @@ static void stationsSave(void)
     static char text[GEVR_HOUSE_STATIONS_TEXT];
     FILE *f;
     s32 n;
-    if (!h || gevrHouseLevelNetStations()) return;   /* a client's are the host's */
+    if (!h) return;
+    /* the host's house (a host that took the match over, the old host's): the save folder keeps
+     * this machine's own house's, never these (review 2026-12-10: a migrated host's move wrote
+     * the old host's house over its own); kept with that house for a retry and the joiners */
+    if (gevrHouseLevelUsingNet()) {
+        if (stationsFormatLive(h, text, sizeof(text)) > 0) gevrHouseLevelSetNetStations(text);
+        return;
+    }
     n = stationsFormat(h, text, sizeof(text));
     f = n > 0 ? fsFileOpenWrite(STATIONS_FILE) : NULL;
     if (!f) {
@@ -232,9 +251,14 @@ s32 gevrHouseHordeStations(s32 startPad, s32 *box, s32 boxCount, s32 *wall, s32 
     if (!used) return 0;
     s_stationCount = boxCount + wallCount;
     for (k = 0; k < s_stationCount; k++) s_station[k] = spots[pick[k]];
-    /* a client's where the host has them; else where a player put them here before */
-    if (gevrHouseLevelNetStations()) stationsApply(h, s_stationCount, gevrHouseLevelNetStations(), "the host");
-    else stationsLoad(h, s_stationCount);
+    /* in the host's house (a client's, or a migrated host's) where the host has them; else where
+     * a player put them here before */
+    if (gevrHouseLevelUsingNet()) {
+        const char *net = gevrHouseLevelNetStations();
+        if (net) stationsApply(h, s_stationCount, net, "the host");
+    } else {
+        stationsLoad(h, s_stationCount);
+    }
     for (k = 0; k < s_stationCount; k++) {
         const GevrHouseStation *s = &s_station[k];
         const s32 pad = gevrHouseSetupStationPad(k);

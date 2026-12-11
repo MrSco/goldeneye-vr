@@ -178,9 +178,21 @@ void gevrHouseLevelSetNet(const unsigned char *pack, int size)
     gevrHouseStationsNetChanged();
 }
 
+int gevrHouseLevelUsingNet(void)
+{
+    return netHouseFromHost() || (s_netKept && s_hasNet);
+}
+
 const char *gevrHouseLevelNetStations(void)
 {
-    return netHouseFromHost() && s_hasNet && s_netStations[0] ? s_netStations : NULL;
+    return gevrHouseLevelUsingNet() && s_hasNet && s_netStations[0] ? s_netStations : NULL;
+}
+
+/* a host that took the match over keeps where its stations stand now with the old host's house,
+ * as it would its own scan's in the save folder: a retry, a restart and a joiner have them */
+void gevrHouseLevelSetNetStations(const char *text)
+{
+    if (s_netKept && s_hasNet && text) snprintf(s_netStations, sizeof(s_netStations), "%s", text);
 }
 
 int gevrHouseLevelNetStart(void)
@@ -201,7 +213,7 @@ static const GevrHouse *houseSourceOwn(void);
  * old host's still); else --house's, else the headset's own */
 static const GevrHouse *houseSource(void)
 {
-    if (netHouseFromHost() || (s_netKept && s_hasNet)) return s_hasNet && gevrHouseUsable(&s_net) ? &s_net : NULL;
+    if (gevrHouseLevelUsingNet()) return s_hasNet && gevrHouseUsable(&s_net) ? &s_net : NULL;
     return houseSourceOwn();
 }
 
