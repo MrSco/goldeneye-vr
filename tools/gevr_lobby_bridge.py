@@ -288,7 +288,7 @@ class Lobby:
             self.last_keepalive = now
             self.players = 1
             self.max_players = int(f[6])
-            self.vr_only = f[7] == "1" if len(f) == 8 else None
+            self.vr_only = f[7] == "1" if len(f) >= 8 else None
             self.flat_players = None
             self.devices = None
             self.hand_only = None
@@ -342,7 +342,7 @@ class Lobby:
             if devices != self.devices:
                 self.devices = devices
                 self.next_heartbeat = 0
-        elif f[0] == "phase" and len(f) == 3 and f[1] in ("warmup", "in_progress"):
+        elif f[0] == "phase" and len(f) == 3 and f[1] in ("lobby", "warmup", "in_progress"):
             self.last_keepalive = now
             self.phase = f[1]
             self.players = int(f[2])

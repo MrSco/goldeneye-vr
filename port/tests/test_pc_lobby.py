@@ -20,20 +20,42 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def bridge_heartbeats():
-    """the bridge's heartbeats (PUT bodies) for a refresh, then spectators|0 and a refresh"""
+    """the bridge's POST and PUT bodies for create, phase|lobby, refresh, spectators and match"""
     sys.path.insert(0, str(ROOT / 'tools'))
     import gevr_lobby_bridge as bridge
+    created = []
     sent = []
 
     def http(method, url, data=None, token=''):
+        if method == 'POST' and url == bridge.BASE:
+            created.append(dict(data))
+            return {'code': 'ABCDEFGH', 'ownerToken': 'owner'}
         if method == 'PUT':
+            if data.get('phase') == 'in_progress' and int(data.get('players', 0)) < 2:
+                raise bridge.HttpError(400, 'An active match needs two players')
             sent.append(dict(data))
+            return {'ok': True}
+        if method == 'DELETE':
+            return {'ok': True}
         return {'requests': []}
 
     bridge.http = http
-    lobby = bridge.Lobby(lambda event: None)
+    errors = []
+    lobby = bridge.Lobby(lambda event: errors.append(event) if event.startswith('ERROR|') else None)
     lobby.open_socket = lambda: setattr(lobby, 'next_socket_try', time.monotonic() + 3600)   # polling, no socket
-    lobby.code, lobby.token = 'ABCDEFGH', 'owner'
+    # server_lobby.c's 10-field create (with vrOnly=1, campaign=0, transport=both) and old 7/8-field forms
+    lobby.command('create|public|Srv|31|1|2|8|1|0|both')
+    lobby.command('create|public|Srv|31|1|2|8|1')
+    lobby.command('create|public|Srv|31|1|2|8')
+    lobby.command('create|public|Srv|31|1|2|8|1|0|both')
+    lobby.poll()   # initial heartbeat carries vrOnly from create
+    lobby.command('phase|in_progress|2')
+    lobby.poll()
+    # back to pre-match lobby with 1 player: must not stay in_progress (which the service refuses with 400)
+    lobby.command('phase|lobby|1')
+    lobby.poll()
+    lobby.command('refresh|1|1|8|1|0')
+    lobby.poll()
     lobby.command('refresh|2|1|4|0|0')
     lobby.poll()
     lobby.command('spectators|0')
@@ -42,17 +64,28 @@ def bridge_heartbeats():
     lobby.command('match|27|14|13')
     lobby.command('refresh|2|1|4|0|0')
     lobby.poll()
-    return sent
+    return created, sent, errors
 
 
 def main():
-    beats = bridge_heartbeats()
-    if len(beats) != 3 or 'allowSpectators' in beats[0] or beats[1].get('allowSpectators') is not False:
+    created, beats, errors = bridge_heartbeats()
+    if len(created) != 4 or created[0].get('vrOnly') is not True or created[0].get('transport') != 'both':
+        print(f'FAIL: the dedicated server\'s bridge dropped vrOnly on 10-field create: {created[:1]}')
+        return 1
+    if created[1].get('vrOnly') is not True or 'vrOnly' in created[2]:
+        print(f'FAIL: the dedicated server\'s bridge mishandled 7/8-field create vrOnly: {created[1:3]}')
+        return 1
+    if (errors or len(beats) != 7 or beats[0].get('vrOnly') is not True or beats[1].get('phase') != 'in_progress'
+            or beats[2].get('phase') != 'lobby' or beats[2].get('players') != 1 or beats[3].get('phase') != 'lobby'):
+        print(f'FAIL: the dedicated server\'s bridge did not honour phase|lobby (errors={errors}): {beats}')
+        return 1
+    if 'allowSpectators' in beats[4] or beats[5].get('allowSpectators') is not False:
         print(f'FAIL: the dedicated server\'s bridge did not send "Allow spectators" once said: {beats}')
         return 1
-    if 'scenario' in beats[1] or (beats[2].get('stage'), beats[2].get('weapons'), beats[2].get('scenario')) != (27, 14, 13):
+    if 'scenario' in beats[5] or (beats[6].get('stage'), beats[6].get('weapons'), beats[6].get('scenario')) != (27, 14, 13):
         print(f'FAIL: the dedicated server\'s bridge did not send the match (stage, weapons, scenario) once said: {beats}')
         return 1
+    print('PASS: the dedicated server\'s bridge keeps vrOnly on 10-field create and honours phase|lobby')
     print('PASS: the dedicated server\'s bridge sends the match with its heartbeat once the server says it')
     print('PASS: the dedicated server\'s bridge sends "Allow spectators" with its heartbeat once the server says it')
     gxx = shutil.which('g++')
