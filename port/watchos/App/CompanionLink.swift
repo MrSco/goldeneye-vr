@@ -478,8 +478,12 @@ final class CompanionLink: NSObject, ObservableObject {
         return a
     }
 
+    /// kept under the hash the file carries: a file that lands after another game
+    /// has come along is that file's game's theme, not the new one's (a game from
+    /// before the header carried it: the game heard from now)
     fileprivate func receivedMusic(_ data: Data) {
-        if music.store(data, hash: gameMusicHash) { updateMusic() }
+        let carried = WatchMusic.carriedHash(data)
+        if music.store(data, hash: carried != 0 ? carried : gameMusicHash) { updateMusic() }
     }
 
     // ---- the demo (DemoData) ----

@@ -13,7 +13,8 @@ watch:
 
 1. The game at its menus says so (idle states), with one nonzero musicHash.
 2. Asked for there, the theme comes back whole (every part of one hash, the
-   GEWM header, 11025 Hz, the byte count the header's samples need).
+   GEWM header, 11025 Hz, the byte count the header's samples need, and the
+   state's musicHash in the header's bytes 6-7).
 3. The game is still at its menus after, and its idle states kept coming
    while it rendered.
 
@@ -147,6 +148,11 @@ with open(folder / 'out.txt', 'wb') as out:
             fail(f'the music\'s header is {data[:16]!r}', folder)
         if len(data) != 24 + (intro + loop + 1) // 2 or loop < 3 * rate:
             fail(f'{len(data)} bytes for {intro} + {loop} samples', folder)
+        # the file names its own theme: the watch keeps it under this, not under
+        # whichever game it hears from when a late file lands
+        carried = struct.unpack_from('<H', data, 6)[0]
+        if carried != menu_hash:
+            fail(f'the music\'s header carries hash {carried:#06x}, the state says {menu_hash:#06x}', folder)
 
         # ---- 3. still at the menus, and they kept talking while it rendered
         with lock:

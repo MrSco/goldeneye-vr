@@ -146,6 +146,12 @@ final class WatchMusic: ObservableObject {
     }
 
     /// rate, intro and loop sample counts, or nil
+    /// the theme's hash the game wrote in the header (bytes 6-7), 0 from a game before it
+    static func carriedHash(_ data: Data) -> UInt16 {
+        guard data.count >= 8 else { return 0 }
+        return UInt16(data[data.startIndex + 6]) | UInt16(data[data.startIndex + 7]) << 8
+    }
+
     static func parse(_ data: Data) -> (rate: Int, intro: Int, loop: Int)? {
         guard data.count >= 24, data.prefix(4) == Data("GEWM".utf8), data[data.startIndex + 4] == 1 else { return nil }
         let rate = u32(data, 8), intro = u32(data, 12), loop = u32(data, 16)
