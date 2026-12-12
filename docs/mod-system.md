@@ -310,12 +310,10 @@ work in both where it can. A mod that doesn't name any runs in both.
     `netSendObjectEvent`). A swap keeps the record's index and kind, so
     this holds for swapped pickups as long as every headset swaps the same
     way (`mod.random`, below). What the game makes at run time, such as a
-    dead guard's gun, is per headset (`docs/issue-94-coop.md`). So is a
-    pickup a mod spawns (not built yet): it's placed only on the headset
-    that calls it, so a mod that wants every player to have it calls it on
-    every headset (mid-mission, by sending the choice over `mod.net`, say
-    from the host's `guard_killed`), and settles over `mod.net` which
-    player may take it, if it limits that.
+    dead guard's gun, is per headset (`docs/issue-94-coop.md`). A mod's
+    drop is local by default. For one pickup with one winner, the host
+    calls `mod.pickups.drop` with `shared = true`; the engine replicates
+    the copies and the host decides the award.
 - **The same choices on every headset.** Each headset loads the mission
   itself from a shared seed, and the setup's guards and pickups line up
   slot for slot. Events during load (`pickup_spawning`, and
@@ -425,16 +423,17 @@ work in both where it can. A mod that doesn't name any runs in both.
 
 ## API v1
 
-Events and calls, all on the game's tick, never per draw call. This list
-is the proposal to refine with mod authors (Tactical first).
+Events and calls, never per draw call. See the [v1 compatibility probe](mod-api.md)
+for the callable surface. `mod.hasEvent(name)` checks an exact event name
+without registering a handler. `mod.on` still rejects unknown events.
 
 | Area | Events | Calls |
 |---|---|---|
 | Lifecycle | `campaign_enter`, `mission_prepare`, `mission_start`, `mission_end`, `tick(dt)` (capped) | `mod.log`, `mod.setting`, `mod.capabilities` |
 | Weapons | `weapon_fire_attempt`, `weapon_fire`, `reload_attempt`, `reload_start/end`, `weapon_drawn`, `weapon_dropped` | read and set loaded ammo, magazine size, fire rate, damage (within limits) |
-| Hands (VR) | `grip`, `release`, `hand_near(anchor)` | hand pose, body anchors (body slots), haptics |
-| Items | `pickup_spawning` (can swap a weapon, ammo or armour pickup at its existing pad), `item_pickup`, `pickup_removed`, `item_spawned` | spawn a pickup, take or give an item |
-| Guards | `guard_spawning`, `guard_spawned`, `guard_alerted`, `guard_shot`, `guard_killed`, `corpse_retiring` | read state, give a guard's weapon or outfit (from the ROM's bodies), spawn a guard and send it along a patrol path through the game's own spawn and AI commands |
+| Hands (VR) | `grip`, `release`, `hand_near(hand, anchor)` | hand position, body anchors (body slots), haptics |
+| Items | `pickup_spawning` (can swap a weapon, ammo or armour pickup at its existing pad), `item_pickup`, `pickup_removed` | drop a pickup, check its local state, take or give an item |
+| Guards | `guard_spawning`, `guard_spawned`, `guard_alerted`, `guard_killed`, `corpse_retiring` | read state, give a guard's weapon or outfit (from the ROM's bodies), spawn a guard and send it along a patrol path through the game's own spawn and AI commands |
 | Damage and player | `before_damage`, `damage_applied` (a player's too: no separate `player_damaged`), `player_downed`, `player_revived`, `player_died` | health and armour |
 | Assets | — | the pack's model files in the cartridge's place and its textures over the HD pack (no call: they're there); `mod.weapon.model` (a gun's model per hand), `mod.attach` (a model on the gun, a hand or a body slot); `mod.audio.play` (ROM sound effects only), `mod.effect.play` |
 | UI | `ui_click`, `ui_change` | a page on the in-game screen from a simple layout (text, toggles, choices, sliders, buttons): `mod.ui.page`, `remove`, `open`, `close` |
@@ -841,8 +840,12 @@ in-game screen). We maintain the adapters, not the mods.
     `9mm_2` (the Klobb's), `rifle`, `shotgun`, `grenade`, `rockets`,
     `remotemine`, `proxmine`, `timedmine`, `knife`, `grenaderound`,
     `magnum`, `goldengun` (1 to 13).
-  - Not built yet: `item_spawned`, a pickup a mod can refuse, dropped
-    armour, and a dropped pickup's own round count.
+  - `mod.pickups.active(id)` checks whether a runtime pickup still has an
+    untaken slot on this machine. False for setup IDs, unknown IDs, taken
+    or recycled drops. Clear cached IDs on mission change: numbers can repeat.
+    This is not a reservation or an acknowledgement from the host.
+  - Not built yet: `item_spawned`, a pickup a mod can refuse, and a
+    dropped pickup's own round count.
 - **Hands (VR).** Built (`port/src/gevr_modapi.c` over
   `src/game/gevr_modgame.c`; the hooks in `bondview2.c` and
   `gevr_bodyslots.c`), for this machine's human player in stereo play.

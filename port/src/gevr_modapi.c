@@ -1274,7 +1274,18 @@ static int l_drop(lua_State *L)
     return 1;
 }
 
+static int l_pickupActive(lua_State *L)
+{
+    const lua_Integer id = luaL_checkinteger(L, 1);
+    int kind, slot;
+
+    lua_pushboolean(L, id >= GEVR_MODAPI_PICKUP_RUNTIME && id <= 0x7FFFFFFF
+                    && pickupSlotOf((int)id, &kind, &slot) && !s_pickupTaken[kind][slot]);
+    return 1;
+}
+
 static const luaL_Reg s_pickupFuncs[] = {
+    { "active", l_pickupActive },
     { "drop", l_drop },
     { NULL, NULL },
 };

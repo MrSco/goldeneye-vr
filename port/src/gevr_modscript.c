@@ -271,15 +271,32 @@ static int modCall(ModScript *m, int nargs, int nresults, int load, const char *
 
 /* ---- the API: mod.*, print, require, load ---- */
 
+static int knownEvent(const char *event, size_t length)
+{
+    size_t index;
+
+    for (index = 0; index < sizeof(s_events) / sizeof(s_events[0]); index++) {
+        if (strlen(s_events[index]) == length && !memcmp(event, s_events[index], length)) return 1;
+    }
+    return 0;
+}
+
+static int l_hasEvent(lua_State *L)
+{
+    size_t length;
+    const char *event = luaL_checklstring(L, 1, &length);
+
+    lua_pushboolean(L, knownEvent(event, length));
+    return 1;
+}
+
 static int l_on(lua_State *L)
 {
-    const char *event = luaL_checkstring(L, 1);
-    size_t i, n;
+    size_t length, n;
+    const char *event = luaL_checklstring(L, 1, &length);
 
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    for (i = 0; i < sizeof(s_events) / sizeof(s_events[0]) && strcmp(event, s_events[i]) != 0; i++) {
-    }
-    if (i == sizeof(s_events) / sizeof(s_events[0])) {
+    if (!knownEvent(event, length)) {
         return luaL_error(L, "mod.on: there is no event \"%s\"", event);
     }
     lua_getfield(L, LUA_REGISTRYINDEX, "gevr.on");
@@ -649,6 +666,7 @@ static int l_load(lua_State *L)
 }
 
 static const luaL_Reg s_modFuncs[] = {
+    { "hasEvent", l_hasEvent },
     { "on", l_on },
     { "log", l_log },
     { "note", l_note },

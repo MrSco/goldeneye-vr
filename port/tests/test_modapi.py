@@ -295,6 +295,17 @@ mod.on("pickup_removed", function(pickup) print("removed", pickup, math.type(pic
 mod.on("tick", function() print("tick") end)
 """
     play = ("start", "prepare", 9, "begin", 9)
+    active = r"""
+mod.on("tick", function()
+  local present = mod.pickups.active
+  assert(not present(0) and not present(42) and not present(4295032832))
+  print("active", present(65536), present(65537))
+end)
+"""
+    out = run(exe, temp, "pickupactive", active, *play, "slotid", 0, 3, "frame", "slottaken", 0, 3, "frame",
+              "slotfreed", 0, 3, "slotid", 0, 3, "frame", "prepare", 10, "begin", 10, "frame")
+    check(logs(out) == ["active true false", "active false false", "active false true", "active false false"],
+          "runtime pickup state across take, recycling and mission reset: " + out[-700:])
     out = run(exe, temp, "pickupids", lua, *play,
               "slotid", 0, 3, "slotid", 0, 3, "slotid", 1, 3,
               "slotfreed", 0, 3, "slotid", 0, 3,
@@ -2409,6 +2420,21 @@ bad = true
           "loads is dropped: " + str(answers(out, "UIASKED")) + str(logs(out)))
 
 
+def api_contract(exe, temp):
+    source = (ROOT / "docs/mod-api.md").read_text(encoding="utf-8")
+    probe = source.split("```lua\n", 1)[1].split("```", 1)[0]
+    out = run(exe, temp, "contract", probe, "start")
+    check(logs(out) == ["API v1 ready"], "published API v1 contract: " + out[-900:])
+    out = run(exe, temp, "optional", r"""
+local bad = "tick\0extra"
+assert(not mod.hasEvent(bad) and not pcall(mod.on, bad, function() end))
+assert(not mod.hasEvent("unknown") and not mod.hasEvent(""))
+assert(mod.hasEvent("tick"))
+mod.on("tick", function() print("once") end)
+""", "start", "prepare", 9, "begin", 9, "frame")
+    check(logs(out) == ["once"], "event discovery is exact and does not register handlers: " + out[-700:])
+
+
 def main():
     placement()
     items_placement()
@@ -2428,6 +2454,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gevr-modapi-") as temp:
         temp = Path(temp)
         exe = build(temp)
+        api_contract(exe, temp)
         play = ("start", "prepare", 9, "begin", 9)
 
         # ---- the events, as a Tactical-style mod uses them: no magazine, no shot ----
