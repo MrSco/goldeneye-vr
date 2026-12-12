@@ -42,14 +42,15 @@ scripts/main.lua    entry point; other .lua files under scripts/
 assets/...          models, textures, data the scripts load:
   models/<Name>     a cartridge model file in the cartridge's place (Assets)
   textures/...      PNGs named as GLideN64 ("Rice") packs name them
+rom/...             a "rom" pack's patch and layout (kind "rom", below)
 files.sha256        checksum list of every other file
 ```
 
 - The zip holds these at its top, or inside one folder (as a release zip
   often does). What a computer adds by itself (`__MACOSX/`, `.DS_Store`,
   `Thumbs.db`, `desktop.ini`) is left out. Anything outside `scripts/`
-  (`.lua` only) and `assets/` is refused, except `.md` and `.txt` files at
-  the top (a readme, a licence).
+  (`.lua` only), `assets/` and `rom/` (files, no folders) is refused,
+  except `.md` and `.txt` files at the top (a readme, a licence).
 - `files.sha256` is `sha256sum`'s own output: a `<sha256>  <path>` line
   (or `<sha256> *<path>`) for every file but itself, each once, with `/`
   between folders. From the mod's folder:
@@ -85,6 +86,12 @@ files.sha256        checksum list of every other file
   - `campaign`: a separate entry in the campaign list, its own saves.
   - `overlay`: changes the current campaign (a look or a rule), selected on
     the Mods page like Oddjob's hat today.
+  - `rom`: a ROM hack, listed as a campaign. `rom/` holds the hack's patch
+    (`.xdelta`, `.bps` or `.ips`, never a ROM) and `rom/layout.json`; the
+    game builds the cartridge from the player's own GoldenEye at the
+    campaign's start. Its `base` is `ge`. `tools/gevr_romhack.py convert`
+    makes one from a hack's patch or patched ROM: see
+    [rom-hack-converter.md](rom-hack-converter.md).
 - `base`: which cartridge it runs on: `ge`, `gf`, `tnd`, `mirror` or `mario`.
   The base ROM must be installed.
 - `coop` (optional, `false` when left out): whether the mod supports
@@ -1646,7 +1653,14 @@ Every headset runs the swaps at load, so in co-op the choices come from
    script budget; the Quest 2 must hold 90 fps.
 8. **Mod browser** (after v1): the community index and the Mods page's
    "Community mods" list.
-9. **ROM hack packs** (after v1): a pack of kind `"rom"` carries a ROM
-   hack's patch (never a ROM) with its derived layout and detected patches,
-   so a GoldenEye hack plays without code of its own in the game. Spec,
-   audit tool and first measurements: [rom-hack-converter.md](rom-hack-converter.md).
+9. **ROM hack packs**: a pack of kind `"rom"` carries a ROM hack's patch
+   (never a ROM) with its derived layout, so a GoldenEye hack plays without
+   code of its own in the game. Done for any hack:
+   - `convert` measures every layout field from the hack's bytes;
+   - it takes the hack's download (newest release) or its patched ROM;
+   - Goldfinger 64, TND 64, Mario Characters, Mirror Mode and Enemy Xenias all
+     convert, and bind as their built-in campaigns do.
+
+   A hack's own code beyond the patches the port knows doesn't run. Lua hooks
+   for that are next. Spec, tools and measurements:
+   [rom-hack-converter.md](rom-hack-converter.md).

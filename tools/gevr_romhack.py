@@ -18,8 +18,11 @@ Usage
 -----
     python tools/gevr_romhack.py audit <base.z64> <patch_or_rom> [--json]
     python tools/gevr_romhack.py audit <base.z64> --batch <dir> [--json]
+    python tools/gevr_romhack.py convert <base.z64> <patch_or_zip> -o <pack.zip>
 
-Reads the supplied ROMs/patches in memory. Writes nothing unless -o is given.
+audit reads the supplied ROMs/patches in memory and writes nothing unless -o
+is given. convert writes a "rom" mod pack: the patch and the layout the game
+plays it by, never a ROM.
 """
 
 import argparse
@@ -401,10 +404,11 @@ def apply_bps(source, patch):
             dst_rel += -(d >> 1) if (d & 1) else (d >> 1)
             if dst_rel < 0 or dst_rel >= out_pos:
                 raise ValueError("BPS TargetCopy out of range (%d)" % dst_rel)
-            for _ in range(length):
-                out[out_pos] = out[dst_rel]
-                out_pos += 1
-                dst_rel += 1
+            # a copy that overlaps what it writes repeats the last (out_pos - dst_rel) bytes
+            span = bytes(out[dst_rel:min(out_pos, dst_rel + length)])
+            out[out_pos:out_pos + length] = (span * (length // len(span) + 1))[:length]
+            out_pos += length
+            dst_rel += length
 
     if out_pos != dst_size:
         raise ValueError("BPS output length mismatch (%d != %d)" % (out_pos, dst_size))
@@ -413,6 +417,88 @@ def apply_bps(source, patch):
     if calc_dst_crc != target_crc:
         raise ValueError("BPS target CRC32 mismatch (got %08x, expected %08x)" % (calc_dst_crc, target_crc))
     return result
+
+
+def _bps_number(n):
+    out = bytearray()
+    while True:
+        x = n & 0x7F
+        n >>= 7
+        if not n:
+            out.append(0x80 | x)
+            return bytes(out)
+        out.append(x)
+        n -= 1
+
+
+def _same_for(a, ai, b, bi, limit):
+    """How many bytes a[ai:] and b[bi:] share, up to limit: whole chunks first, then smaller ones."""
+    n = 0
+    for step in (65536, 4096, 256, 16, 1):
+        while n + step <= limit and a[ai + n:ai + n + step] == b[bi + n:bi + n + step]:
+            n += step
+    return n
+
+
+def make_bps(source, target, block=32):
+    """A BPS1 patch that turns source into target: what convert carries for a hack given as its
+    patched ROM. Unchanged bytes are SourceRead, data the hack moved SourceCopy (found by source
+    blocks of 32 bytes), byte runs (an expanded cartridge's padding) TargetCopy, the rest literal."""
+    src, dst = memoryview(source), memoryview(target)
+    index = {}
+    for at in range(len(source) - block, -1, -block):
+        index[bytes(src[at:at + block])] = at
+    out = bytearray(b"BPS1" + _bps_number(len(source)) + _bps_number(len(target)) + _bps_number(0))
+    state = {"src": 0, "dst": 0}
+    pos, lit = 0, 0
+
+    def action(mode, length):
+        out.extend(_bps_number(((length - 1) << 2) | mode))
+
+    def offset(key, at):
+        d = at - state[key]
+        out.extend(_bps_number(abs(d) << 1 | (d < 0)))
+
+    def flush(upto):
+        if upto > lit:
+            action(1, upto - lit)
+            out.extend(dst[lit:upto])
+
+    while pos < len(target):
+        rest = len(target) - pos
+        same = _same_for(src, pos, dst, pos, min(rest, len(source) - pos)) if pos < len(source) else 0
+        if same >= 8:
+            flush(pos)
+            action(0, same)
+            pos = lit = pos + same
+            continue
+        if pos > 0 and rest >= 32 and dst[pos:pos + 32] == dst[pos - 1:pos + 31]:
+            run = 32 + _same_for(dst, pos + 32, dst, pos + 31, rest - 32)
+            flush(pos)
+            action(3, run)
+            offset("dst", pos - 1)
+            state["dst"] = pos - 1 + run
+            pos = lit = pos + run
+            continue
+        at = index.get(bytes(dst[pos:pos + block])) if rest >= block else None
+        if at is not None:
+            length = block + _same_for(src, at + block, dst, pos + block,
+                                       min(rest, len(source) - at) - block)
+            back = 0
+            while pos - back > lit and at - back > 0 and src[at - back - 1] == dst[pos - back - 1]:
+                back += 1
+            flush(pos - back)
+            action(2, length + back)
+            offset("src", at - back)
+            state["src"] = at + length
+            pos = lit = pos + length
+            continue
+        pos += 1
+    flush(pos)
+    out.extend(struct.pack("<I", zlib.crc32(source) & 0xFFFFFFFF))
+    out.extend(struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF))
+    out.extend(struct.pack("<I", zlib.crc32(out) & 0xFFFFFFFF))
+    return bytes(out)
 
 
 def apply_ips(source, patch):
@@ -1323,6 +1409,417 @@ def audit_file(base_z64, target_path, layouts=None, anim_offsets=None, symbols_p
     )]
 
 
+# ------------------------------------------------------------------ convert
+#
+# A "rom" mod pack (docs/rom-hack-converter.md): mod.json, the hack's patch,
+# and rom/layout.json, the layout the game plays the patched cartridge by:
+# GoldenEye's own row (g_Layouts[0]) with the fields this hack moved. The
+# game builds the cartridge from the player's ge.z64 and checks it against
+# the SHA-256s here. No ROM bytes go in a pack: report.json keeps the
+# audit's counts and addresses, not its changed words.
+
+class ConvertError(ValueError):
+    pass
+
+
+# Tables convert follows when the code moved them: it measures each one's
+# size or row count from the hack's own bytes (tools/gevr_romhack_measure.py).
+CONVERT_RELOCATIONS = {
+    "imagesrom", "images", "rarelogo", "animdata", "globalimages", "memstrings", "animtable1", "animtable2",
+    "chrs", "props", "explosions", "hats", "mpchars",
+} | {"raw[%d].rom" % i for i in range(8)}
+
+# GoldenEye's segments by ROM address and size (port/src/gevr_rom_manifest.c)
+RETAIL_ANIMDATA = 0x0028E980
+RETAIL_GLOBALIMAGES = (0x0029D160, 2760)
+
+LAYOUT_FORMAT = 1
+
+
+def inflate_data_segment(rom):
+    try:
+        return zlib.decompressobj(-15).decompress(rom[DATA_ROM + 2:])
+    except zlib.error as e:
+        raise ConvertError("the data segment doesn't inflate: %s" % e)
+
+
+def count_images(data, images_vram, stride, mask):
+    """Rows up to the 0xFFFF size that ends GoldenEye's image table (initimages.c)."""
+    off = images_vram - DATA_VRAM
+    if off < 0:
+        raise ConvertError("the image table at 0x%08X is outside the data segment" % images_vram)
+    for n in range(4097):
+        if off + 4 > len(data):
+            break
+        if struct.unpack_from(">I", data, off)[0] & mask == 0xFFFF:
+            return n
+        off += stride
+    raise ConvertError("the image table at 0x%08X has no end within 4096 rows" % images_vram)
+
+
+def image_bank_bytes(data, images_vram, stride, mask, count):
+    off = images_vram - DATA_VRAM
+    return sum(struct.unpack_from(">I", data, off + stride * i)[0] & mask for i in range(count))
+
+
+def albank_samples_end(ctl):
+    """How far into its sample bank a libultra ALBankFile's wave tables reach."""
+    def u32(o):
+        if o < 0 or o + 4 > len(ctl):
+            raise ConvertError("a sound bank reads past its end")
+        return struct.unpack_from(">I", ctl, o)[0]
+
+    def s16(o):
+        if o < 0 or o + 2 > len(ctl):
+            raise ConvertError("a sound bank reads past its end")
+        return struct.unpack_from(">h", ctl, o)[0]
+
+    if s16(0) != 0x4231:
+        raise ConvertError("a sound bank isn't a libultra bank file ('B1')")
+    end = 0
+    for b in range(s16(2)):
+        bank = u32(4 + 4 * b)
+        insts = [u32(bank + 12 + 4 * i) for i in range(s16(bank))] + [u32(bank + 8)]
+        for inst in insts:
+            if not inst:
+                continue
+            for s in range(s16(inst + 14)):
+                wave = u32(u32(inst + 16 + 4 * s) + 8)
+                end = max(end, u32(wave) + u32(wave + 4))
+    return end
+
+
+def music_end(sbk):
+    if len(sbk) < 4:
+        raise ConvertError("the music table is empty")
+    count = struct.unpack_from(">H", sbk, 0)[0]
+    if 4 + 8 * count > len(sbk):
+        raise ConvertError("the music table reads past its end")
+    return max([struct.unpack_from(">I", sbk, 4 + 8 * i)[0] + struct.unpack_from(">H", sbk, 4 + 8 * i + 6)[0]
+                for i in range(count)] or [0])
+
+
+# measured per hack from its tables (measure_tables) and its code (measure_code)
+TABLE_FIELDS = ("chrs", "numchrs", "props", "numprops", "explosions", "hats", "hatfirst", "hatcount",
+                "mpchars", "mpcharcount", "headpools", "headmask", "headwomen", "footsteps", "aihooks",
+                "randomtracks", "memstrings", "animtable1", "animtable2", "rarelogo", "animdata",
+                "globalimages", "globalbytes")
+CODE_FIELDS = ("bond", "heldprops", "nummissions", "creditsafter", "advancebelow", "watchtint", "maleheads",
+               "nolaser", "titlebody", "titlehead", "itemas", "bgcradle", "bgdam", "gadgetuse", "autogunmask",
+               "glasspen", "timedcase", "caseammo", "buttmelee", "cars", "bonusmissions")
+_BASE_CODE = {}
+
+
+def _has_none(v):
+    return v is None or isinstance(v, list) and any(_has_none(x) for x in v)
+
+
+def derive_layout(base, target, rep, layouts=None):
+    """The fields of rom/layout.json, as ({title, code, crc}, {key: value}, notes): every field the
+    hack changed from GoldenEye's row, measured from its bytes. notes: fields convert couldn't read,
+    which play as GoldenEye's. ConvertError when the hack can't be described at all."""
+    import gevr_romhack_measure as measure
+
+    layouts = layouts or parse_g_layouts()
+    ge = layouts.get("ge")
+    if not ge:
+        raise ConvertError("couldn't read GoldenEye's row from port/src/gevr_romlayout.c")
+    rows = measure.layout_rows()
+    ge_row = rows["ge"]
+    moved = {}
+    for field, info in rep["relocations"].items():
+        if not info.get("consistent", False):
+            raise ConvertError("its code moves %s to more than one place" % field)
+        if field not in CONVERT_RELOCATIONS:
+            raise ConvertError("it moves %s, which convert can't follow yet" % field)
+        moved[field] = info["new_int"]
+    notes = []
+
+    hdr = parse_header(target)
+    romsize = len(target)
+    out = {"romsize": romsize}
+    four = "ge_editor_image_row_4byte" in rep["known_patches"]
+    stride, mask = (4, 0x7FFFFF) if four else (8, 0xFFFFFF)
+    images = moved.get("images", ge["images"])
+    imagesrom = moved.get("imagesrom", ge["imagesrom"])
+    data = inflate_data_segment(target)
+    try:
+        tables = measure.measure_tables(base, target, data, rep)
+    except (measure.MeasureError, AssertionError) as e:
+        raise ConvertError("its tables don't read: %s" % e)
+    numimages = count_images(data, images, stride, mask)
+    bank = image_bank_bytes(data, images, stride, mask, numimages)
+    if not numimages or imagesrom + bank > romsize:
+        raise ConvertError("its images (%d, %d bytes from 0x%X) don't fit the cartridge" % (numimages, bank, imagesrom))
+    if images != ge["images"]:
+        out["images"] = images
+    out.update(imagesrom=imagesrom, numimages=numimages, imagestride=stride, imagemask=mask)
+
+    # the banks: where the code says, as big as their own headers say (16-byte
+    # rounding, never into the next bank: the rows measured by hand agree)
+    starts = [moved.get("raw[%d].rom" % i, ge["raw"][i][0]) for i in range(8)]
+    fences = sorted(set(starts + [imagesrom, romsize]
+                        + [moved[f] for f in ("animdata", "globalimages", "rarelogo") if f in moved]
+                        + [p[1] for p in tables["pieces"]]))
+
+    def fence(at):
+        return min(f for f in fences if f > at)
+
+    raw = []
+    for i in range(8):
+        at, size = starts[i], ge["raw"][i][1]
+        raw.append([at, min(size, fence(at) - at)])
+    # the gunbarrel: as long as the code's load says (its DMA length, rounded up to 16:
+    # Goldfinger's reads 10 bytes of padding), never past GoldenEye's file where it kept that
+    gb_at, gb_size = ge["raw"][7]
+    barrel = measure.gunbarrel_bytes(base, target, raw[7][0])
+    if barrel is None:
+        raise ConvertError("its gunbarrel load (7F008E18) isn't GoldenEye's code")
+    if target[raw[7][0]:raw[7][0] + gb_size] == base[gb_at:gb_at + gb_size]:
+        barrel = min(barrel, gb_size)
+    raw[7][1] = min(barrel, romsize - raw[7][0])
+    for ctl, tbl in ((2, 3), (5, 6)):
+        need = albank_samples_end(target[raw[ctl][0]:raw[ctl][0] + raw[ctl][1]])
+        raw[tbl][1] = min((need + 15) & ~15, fence(raw[tbl][0]) - raw[tbl][0])
+        if raw[tbl][1] < need:
+            raise ConvertError("sound bank %d's samples run into the next bank" % tbl)
+    need = music_end(target[raw[4][0]:raw[4][0] + fence(raw[4][0]) - raw[4][0]])
+    raw[4][1] = min((need + 15) & ~15, fence(raw[4][0]) - raw[4][0])
+    if raw[4][1] < need:
+        raise ConvertError("the music runs into the next bank")
+    if raw != [list(p) for p in ge["raw"]]:
+        out["raw"] = raw
+
+    # the tables and segments the binder reads, then what the port takes from the hack's code
+    if tables["pieces"]:
+        out["pieces"] = tables["pieces"]
+    for field in TABLE_FIELDS:
+        v = tables[field]
+        if v is None:
+            raise ConvertError("its %s table doesn't read" % field)
+        if v != measure.shaped(ge_row[field], v):
+            out[field] = v
+    if out.get("numchrs", ge_row["numchrs"]) == 0 or out.get("numprops", ge_row["numprops"]) == 0:
+        raise ConvertError("its character or prop table is empty")
+    key = hashlib.sha256(base).digest()
+    if key not in _BASE_CODE:
+        _BASE_CODE[key] = measure.measure_code(base, base)
+    retail = _BASE_CODE[key]
+    try:
+        code = measure.measure_code(base, target, data)
+    except Exception as e:  # the interpreter gives up on code it can't follow
+        raise ConvertError("its code doesn't read: %s" % e)
+    for field in CODE_FIELDS:
+        v = code[field]
+        if _has_none(v):
+            notes.append(field)
+        elif v != retail[field]:
+            out[field] = v
+    head = {"title": hdr["title"], "code": hdr["code"], "crc": hdr["crc"]}
+    return head, out, notes
+
+
+# addresses and sizes read best in hex, as the C rows write them; counts, item and body
+# numbers in decimal
+HEX_FIELDS = {"romsize", "images", "imagesrom", "imagemask", "chrs", "props", "explosions", "hats", "mpchars",
+              "headpools", "randomtracks", "memstrings", "animtable1", "animtable2", "rarelogo", "animdata",
+              "globalimages", "globalbytes", "raw", "pieces"}
+
+
+def _hexed(key, value):
+    if isinstance(value, list):
+        return [_hexed(key, v) for v in value]
+    return "0x%x" % value if key in HEX_FIELDS else value
+
+
+def _layout_json(layout):
+    text = json.dumps(layout, indent=2)
+    # a bank, piece or row of numbers to a line
+    return re.sub(r'\[\s+((?:"0x[0-9a-f]+"|-?\d+)(?:,\s+(?:"0x[0-9a-f]+"|-?\d+))*)\s+\]',
+                  lambda m: "[" + re.sub(r",\s+", ", ", m.group(1)) + "]", text) + "\n"
+
+
+def _slug(text):
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:GEVR_MOD_ID_MAX].strip("-") or "rom-hack"
+
+
+GEVR_MOD_ID_MAX = 32
+PATCH_EXTS = (".xdelta", ".vcdiff", ".bps", ".ips")
+
+
+ROM_EXTS = (".z64", ".v64", ".n64")
+
+
+def _release_version(path):
+    """The version a release's file or folder name gives ("MarioCharactersV3.17", "TND64_V4",
+    "GE with Mario Characters v2.001/..."): a tuple to compare, None when it names none. After
+    the first dot, digits are a decimal fraction (3.05 < 3.1 < 3.17)."""
+    for part in reversed(Path(path).parts):
+        m = re.search(r"[vV](\d+)((?:\.\d+)*)", Path(part).stem if part == Path(path).name else part)
+        if m:
+            return (int(m.group(1)),) + tuple(float("0." + x) for x in m.group(2).split(".")[1:])
+    return None
+
+
+def choose_release(members, pick=None):
+    """The one patch or ROM convert takes from a download holding several (n64vault's TND64 zip
+    has eleven, Mario Characters' nine): pick (a part of its path) when given, else the newest
+    release outside an archived_releases folder, newest by the versions in the names when every
+    one gives one, else by the zip's dates. ConvertError listing them when that's a tie."""
+    if pick:
+        chosen = [m for m in members if pick.lower() in m.filename.lower()]
+        if len(chosen) != 1:
+            raise ConvertError("--pick %r matches %d of: %s" % (pick, len(chosen), ", ".join(m.filename for m in members)))
+        return chosen[0]
+    current = [m for m in members if "archive" not in m.filename.lower()] or members
+    if len(current) == 1:
+        return current[0]
+    versions = [_release_version(m.filename) for m in current]
+    keys = versions if None not in versions else [m.date_time for m in current]
+    best = max(keys)
+    newest = [m for m, k in zip(current, keys) if k == best]
+    if len(newest) != 1:
+        raise ConvertError("it holds %d releases that are equally new (%s); choose one with --pick"
+                           % (len(newest), ", ".join(m.filename for m in newest)))
+    return newest[0]
+
+
+def read_patch(path, base_z64=None, pick=None, chosen=None):
+    """The hack's patch and its file name, from a loose patch or ROM, or one of them in a zip
+    (choose_release). A patched ROM becomes a BPS patch made against base_z64 (the player's
+    retail ROM): a pack carries only a patch, never cartridge bytes. chosen, a list, gets the
+    zip member's path and the others it could have taken."""
+    p = Path(path)
+    raw = p.read_bytes()
+    name = p.name
+    if raw[:4] == b"PK\x03\x04":
+        with zipfile.ZipFile(p) as z:
+            members = [m for m in z.infolist() if m.filename.lower().endswith(PATCH_EXTS + ROM_EXTS)]
+            if not members:
+                raise ConvertError("%s holds no .xdelta, .bps or .ips patch, or N64 ROM" % p.name)
+            member = choose_release(members, pick)
+            if chosen is not None:
+                chosen.extend([member.filename] + [m.filename for m in members if m is not member])
+            raw, name = z.read(member), Path(member.filename).name
+    if payload_is_rom(raw):
+        if base_z64 is None:
+            raise ConvertError("%s is a cartridge; convert needs the retail ROM to make its patch" % name)
+        target, _ = normalise_rom_order(raw)
+        if target == base_z64:
+            raise ConvertError("%s is the retail ROM itself, not a hack" % name)
+        return make_bps(base_z64, target), Path(name).stem + ".bps"
+    if not name.lower().endswith(PATCH_EXTS):
+        raise ConvertError("%s isn't a .xdelta, .bps or .ips patch, or a .z64/.v64/.n64 ROM" % name)
+    return raw, name
+
+
+def build_pack(base_z64, patch, patch_name, meta, layouts=None):
+    """{path: bytes} for the pack, and the audit report (its "unread": layout fields convert couldn't
+    read, which play as GoldenEye's). ConvertError when it can't be a pack. A Playable hack makes
+    one too: the port plays its data with GoldenEye's code, and the report says what of its own
+    code won't run."""
+    base_hdr = parse_header(base_z64)
+    if not is_retail_us_goldeneye(base_hdr):
+        raise ConvertError("the base isn't the retail USA GoldenEye 007 (12 MB, CRC %s)" % RETAIL_CRC)
+    if payload_is_rom(patch):
+        raise ConvertError("that's a cartridge, not a patch: a pack carries only the patch")
+    target, kind, order = apply_patch_bytes(base_z64, patch, label=patch_name)
+    if "base=z64" not in kind and kind != "ips" or order != "z64":
+        raise ConvertError("the patch was made against a byte-swapped ROM (%s), which packs don't take yet" % kind)
+    rep = audit_rom_bytes(base_z64, target, name=patch_name, input_kind=kind, target_order=order,
+                          layouts=layouts, anim_offsets=load_anim_offsets())
+    if rep["tier"] == "Unsupported":
+        raise ConvertError("; ".join(rep.get("reasons") or ["unsupported"]))
+    head, fields, unread = derive_layout(base_z64, target, rep, layouts)
+    rep["unread"] = unread
+    ext = Path(patch_name).suffix.lower()
+    stored = "patch" + (".xdelta" if ext == ".vcdiff" else ext)
+    layout = {
+        "format": LAYOUT_FORMAT,
+        "name": meta["title"],
+        "patch": stored,
+        "sourceSha256": base_hdr["sha256"],
+        "targetSha256": hashlib.sha256(target).hexdigest(),
+        "title": head["title"],
+        "code": head["code"],
+        "crc": head["crc"],
+    }
+    layout.update({k: _hexed(k, v) for k, v in fields.items()})
+    layout["_converter"] = "tools/gevr_romhack.py convert"
+    layout["_tier"] = rep["tier"]
+    manifest = {
+        "format": 1,
+        "id": meta["id"],
+        "title": meta["title"],
+        "by": meta["by"],
+        "version": meta["version"],
+        "api": 1,
+        "kind": "rom",
+        "base": "ge",
+        "coop": True,
+    }
+    if meta.get("site"):
+        manifest["site"] = meta["site"]
+    report = {k: rep[k] for k in ("tier", "reasons", "counts", "known_patches", "relocations", "hooks", "unread")}
+    report["patch"] = {"file": patch_name, "applied_as": kind}
+    features = {"known_patches": sorted(rep["known_patches"]), "imagerows": fields["imagestride"]}
+    files = {
+        "mod.json": (json.dumps(manifest, indent=2) + "\n").encode(),
+        "rom/layout.json": _layout_json(layout).encode(),
+        "rom/" + stored: patch,
+        "rom/report.json": (json.dumps(report, indent=2) + "\n").encode(),
+        "rom/features.json": (json.dumps(features, indent=2) + "\n").encode(),
+    }
+    listing = "".join("%s  %s\n" % (hashlib.sha256(files[k]).hexdigest(), k) for k in sorted(files))
+    files["files.sha256"] = listing.encode()
+    return files, rep
+
+
+def payload_is_rom(data):
+    return data[:4] in (Z64_MAGIC, V64_MAGIC, N64_MAGIC)
+
+
+def cmd_convert(args):
+    base_z64, _ = normalise_rom_order(Path(args.base).read_bytes())
+    try:
+        chosen = []
+        patch, name = read_patch(args.patch, base_z64, pick=args.pick, chosen=chosen)
+        if len(chosen) > 1:
+            print("%s: took %s; --pick chooses another of: %s" % (Path(args.patch).name, chosen[0],
+                                                                   ", ".join(chosen[1:])))
+        title = args.title or Path(name).stem
+        meta = {"id": args.id or _slug(title), "title": title, "by": args.by, "version": args.version,
+                "site": args.site}
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?", meta["id"]):
+            raise ConvertError("--id must be lower-case letters, digits and '-', up to 32")
+        for key in ("title", "by"):
+            if not meta[key] or len(meta[key]) > 48 or not all(0x20 <= ord(c) < 0x7F for c in meta[key]):
+                raise ConvertError("--%s must be 1 to 48 plain ASCII characters" % key)
+        if meta["site"] and not meta["site"].startswith("https://"):
+            raise ConvertError("--site must be an https:// address")
+        files, rep = build_pack(base_z64, patch, name, meta)
+    except ConvertError as e:
+        print("convert: %s" % e, file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    if out.suffix.lower() == ".zip":
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for k in sorted(files):
+                z.writestr(k, files[k])
+    else:
+        for k, v in files.items():
+            (out / k).parent.mkdir(parents=True, exist_ok=True)
+            (out / k).write_bytes(v)
+    print("%s: tier %s, pack %s (%s)" % (name, rep["tier"], meta["id"], out))
+    if rep["tier"] != "Full":
+        print("  some of its own code won't run: the port plays a hack's levels, models and tables with "
+              "GoldenEye's code and the hack patches it knows (%s)" % " ".join(rep["reasons"]))
+    if rep["unread"]:
+        print("  couldn't read %s; those play as GoldenEye's" % ", ".join(rep["unread"]))
+    return 0
+
+
 # ------------------------------------------------------------ text formatting
 
 def format_report_text(rep, all_words=False):
@@ -1534,6 +2031,22 @@ def main(argv=None):
     ap_audit.add_argument("--symbols", default=None, help="optional retail linker/symbol map file")
     ap_audit.add_argument("-o", "--out", default=None, help="write report to this file instead of stdout")
     ap_audit.set_defaults(func=cmd_audit)
+
+    ap_conv = sub.add_parser("convert", help="make a \"rom\" mod pack from a hack's patch or patched ROM "
+                             "(docs/rom-hack-converter.md)")
+    ap_conv.add_argument("base", help="path to retail GoldenEye 007 (USA / NGEE) ROM (.z64/.v64/.n64)")
+    ap_conv.add_argument("patch", help="the hack: its .xdelta/.bps/.ips, its patched .z64/.v64/.n64 (convert makes "
+                         "a .bps from it), or a zip holding one")
+    ap_conv.add_argument("-o", "--out", required=True, help="the pack: a .zip, or a folder")
+    ap_conv.add_argument("--id", default=None, help="the mod's id (default: from the title)")
+    ap_conv.add_argument("--title", default=None, help="the name players see (default: the patch's name)")
+    ap_conv.add_argument("--by", default="Unknown", help="the hack's author")
+    ap_conv.add_argument("--version", default="1.0", help="the hack's version")
+    ap_conv.add_argument("--site", default=None, help="the hack's page (https://)")
+    ap_conv.add_argument("--pick", default=None,
+                         help="in a zip holding several releases, the one to take (part of its path); "
+                              "default: the newest")
+    ap_conv.set_defaults(func=cmd_convert)
 
     args = ap.parse_args(argv)
     return args.func(args)

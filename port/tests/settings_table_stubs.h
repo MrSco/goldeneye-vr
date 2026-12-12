@@ -89,6 +89,7 @@ int gevrBeanIsEnabled(void) { return s_bean; }
 static int s_campaign;   /* gevr_romlayout.h: 0 GoldenEye's own art */
 int gevrRomCampaign(void) { return s_campaign; }
 int gevrRomIsVariant(void) { return s_campaign != 0; }   /* a hack campaign */
+const struct gevrRomLayout *gevrRomPackLayout(void) { return 0; }   /* no "rom" mod pack */
 void gevrBeanSetEnabled(int on) { s_bean = on; }
 int gevrTexpackFillAvailable(void) { return 1; }
 void vr_screen_resize(float dist, float fov) { VrScreenDistance = dist; VrScreenFov = fov; }

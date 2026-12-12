@@ -788,7 +788,7 @@ static s32 companionArenaPhoto(s32 stage, struct sImageTableEntry *entry)
 {
     const s32 image = stage != LEVELID_NONE ? frontStageSelectPhoto(stage) : -1;
 
-    if (image < 0 || image >= (s32) NUM_TEXTURES)
+    if (image < 0 || image >= gevrTextureCount())
         return 0;
     entry->index = (uintptr_t) image;
     entry->width = 68;

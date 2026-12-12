@@ -18605,8 +18605,8 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 #else
     // VERSION_US
 #ifdef GEVR
-    /* Wreck's Mirror Mode reverses the watch clock (ROM 0xBBF14). */
-    if (gevrRomCampaign() == GEVR_CAMPAIGN_MIRROR)
+    /* Wreck's Mirror Mode reverses the watch clock (ROM 0xBBF14), as a pack of it does. */
+    if (gevrRomWatchReversed())
         watch_time_0 -= speedgraphframes;
     else
 #endif

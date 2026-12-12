@@ -7723,7 +7723,7 @@ void frontStageSelectBegin(s32 slot, const FrontStageTile *tiles, s32 count, s32
     {
         s32 image = frontStageSelectPhoto(tiles[i].level);
 
-        if (image >= 0 && image < (s32)NUM_TEXTURES) texLoadFromTextureNum(image, 0);
+        if (image >= 0 && image < gevrTextureCount()) texLoadFromTextureNum(image, 0);
     }
     s_stageSelCursor[slot] = cursor >= 0 && cursor < count ? cursor : 0;
     s_stageSelScroll[slot] = 0;
@@ -7864,7 +7864,7 @@ static s32 frontStageSelectTexture(const FrontStageTile *tile, struct sImageTabl
 {
     s32 image = frontStageSelectPhoto(tile->level);
 
-    if (image < 0 || image >= (s32)NUM_TEXTURES) return 0;
+    if (image < 0 || image >= gevrTextureCount()) return 0;
     /* a copy each frame: the static tables' slots are reset at a stage load, this one is the frame's */
     entry->index = (uintptr_t)image;
     entry->width = STAGESEL_PHOTO_W;
