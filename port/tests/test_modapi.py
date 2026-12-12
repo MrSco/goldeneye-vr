@@ -10,6 +10,7 @@ Run: python port/tests/test_modapi.py
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,7 @@ def build(temp):
     exe = temp / ("modapi_test.exe" if os.name == "nt" else "modapi_test")
     subprocess.run([cc, *flags, *sanitize, "-I" + str(ROOT / "include"), "-I" + str(ROOT / "port/include"),
                     str(ROOT / "port/tests/modapi_native.c"), str(ROOT / "port/src/gevr_modapi.c"),
+                    str(ROOT / "port/src/gevr_modaudio.c"),
                     str(ROOT / "port/src/gevr_modscript.c"), str(ROOT / "port/src/gevr_modattach_net.c"), *objects, "-lm",
                     "-o", str(exe)], check=True)
     return exe
@@ -712,6 +714,7 @@ mod.on("mission_start", function()
   assert(pose[4] == 1 and pose[5] == 0 and pose[6] == 0)
   assert(pose[7] == 0 and pose[8] == 0 and pose[9] == -1)
   assert(h.pose("left") == nil and not pcall(h.pose, "middle"))
+  assert(h.grip("left") == nil and mod.ui.handPoint("left", 8, 8) == nil)
   local ax, ay, az, r = h.anchor("hip_gun")
   assert(ax == 18 and ay == -55 and az == 5 and r == 12)
   assert(select(4, h.anchor("belt")) == 10)
@@ -738,6 +741,23 @@ end)
 """
     out = run(exe, temp, "flat", lua, "torso", 0, *play)
     check(logs(out) == ["flat ok"] and answers(out, "HAPTIC") == [], "without VR hands: nil and false: " + out[-500:])
+
+    lua = r"""
+mod.on("mission_start", function()
+  local held, taken = mod.hands.grip("right")
+  assert(held and taken and mod.hands.grip("left") == false)
+  local point = mod.ui.handPoint
+  local horizontal, vertical, distance = point("left", 8, 4)
+  assert(horizontal == 0.75 and vertical == 0.25 and distance == 20)
+  horizontal, vertical, distance = point("left", 8, 4, 2, 3, 1)
+  assert(horizontal == 0.5 and vertical == 0.5 and distance == 17)
+  assert(point("left", 2, 2) == nil and point("left", 8, 4, 0, 21) == nil)
+  assert(not pcall(point, "left", 0, 1) and not pcall(point, "left", 1, 1, 0/0))
+  print("wrist ok")
+end)
+"""
+    out = run(exe, temp, "wrist", lua, "handat", 0, -20, 2, 1, "handat", 1, 0, 0, 0, *play)
+    check(logs(out) == ["wrist ok"], "grip ownership and hand surface: " + out[-600:])
 
 
 TOLD_FIXTURE = r"""
@@ -885,6 +905,38 @@ def function(source, signature):
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
+
+
+def pack_audio(exe, temp):
+    folder = temp / "sample" / "mods/tactical/assets/audio"
+    folder.mkdir(parents=True)
+    pcm = struct.pack("<hhhhhh", 1200, -4000, 30000, -30000, 100, 100)
+    header = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 36 + len(pcm), b"WAVEfmt ", 16, 1, 1, 22050,
+                         44100, 2, 16, b"data", len(pcm))
+    wave = header + pcm
+    for name, data in {"cue": wave, "short": wave[:-1], "extra": wave + b"!", "rate": wave[:24] + bytes(4) + wave[28:],
+                       "huge": header[:40] + bytes([255]) * 4, "empty": b""}.items():
+        (folder / ("sfx_" + name + ".wav")).write_bytes(data)
+    lua = r"""
+local load, play = mod.audio.loadSample, mod.audio.playSample
+mod.on("mission_prepare", function()
+  assert(not play("cue") and load("cue") and load("cue"))
+  for _, name in ipairs({"short", "extra", "rate", "huge", "empty", "missing", "../cue", "cue.wav"}) do
+    assert(not load(name) and not play(name))
+  end
+  assert(not pcall(load, "cue\0alias") and not pcall(play, "cue", 2))
+end)
+mod.on("mission_start", function()
+  for index = 1, 8 do assert(play("cue", 0.25)) end
+  assert(not play("cue"))
+  print("samples ok")
+end)
+"""
+    out = run(exe, temp, "sample", lua, "start", "prepare", 9, "begin", 9, "mix", 32767, "mix", 32767,
+              "mix", 0, "mix", 32767, "prepare", 10, "begin", 10, "title", "mix", 32767)
+    check(logs(out) == ["samples ok", "samples ok"] and answers(out, "MIX") == [
+        "MIX 2500 2300 -8000 -8000", "MIX 32767 32767 -32768 -32768", *["MIX 100 -100 0 0"] * 3],
+        "sample validation, mixer, mute and stage reset: " + out[-800:])
 
 
 def hand_pose(temp):
@@ -1055,6 +1107,7 @@ mod.on("mission_start", function()
   assert(g.id == 7 and g.body == 2 and g.head == 47 and g.alive and not g.alerted and g.weapon == 8 and g.weaponLeft == nil)
   assert(g.health == 75 and g.maxHealth == 100 and g.x == 10 and g.y == 20 and g.z == 30)
   local d = mod.guards.get(8)
+  assert(g.seenTicksAgo == nil and g.heardTicksAgo == nil and d.seenTicksAgo == 0 and d.heardTicksAgo == 42)
   assert(d.head == nil and not d.alive and d.alerted and d.weapon == nil and d.weaponLeft == 4)
   assert(mod.guards.get(99) == nil and mod.guards.get(-70000) == nil and not pcall(mod.guards.get, "seven"))
   print("guards ok")
@@ -2190,6 +2243,10 @@ local id
 mod.on("mission_start", function()
   id = mod.attach.add({ model = "pack-part.bin", on = "gun", hand = "right" })
   print("optic", mod.attach.optic(id, { profile = "hhs1.opt", folded = "pack-part-folded.bin" }))
+  local kind, folded, low, high = mod.attach.opticInfo(id, 2)
+  assert(kind == "collimator" and folded and low == 1 and high == 1)
+  assert(mod.attach.opticInfo(id, 0) == nil and mod.attach.opticInfo(id, 3) == nil)
+  assert(mod.attach.opticMode(id) == 1 and not pcall(mod.attach.opticMode, id, 1, 0/0))
   mod.weapon.model("right", "wppk", "pack-body.bin", { frame = { {2, 0, 0}, {0, 2, 0}, {0, 0, 2}, {0, 4, 100} }, muzzle = { 0, 3, 350 } })
 end)
 local n = 0
@@ -2670,6 +2727,7 @@ mod.on("weapon_fire_attempt", function() error("jam") end)
         shared_drops(exe, temp)
         hands(exe, temp)
         hand_pose(temp)
+        pack_audio(exe, temp)
         guards(exe, temp)
         guards2(exe, temp)
         pads(exe, temp)

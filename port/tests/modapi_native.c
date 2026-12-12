@@ -68,6 +68,7 @@
 #include "gevr_modpack.h"
 #include "gevr_modscript.h"
 #include "gevr_modapi.h"
+#include "gevr_modaudio.h"
 
 /* ---- the host's surroundings, as modscript_native.c ---- */
 static gevrModInfo s_info;
@@ -297,6 +298,16 @@ int gevrModGameAttachOpticState(int id, int *mode, int *folded, char *housing, i
     snprintf(housing, (size_t)cap, "%s", s_opticHousing[id]);
     return 1;
 }
+int gevrModGameOpticInfo(int id, int mode, int *kind, int *folded, float *low, float *high)
+{
+    if (id < 0 || id >= 256 || !s_opticBound[id] || mode < 0 || mode > 1) return 0;
+    *kind = mode ? 1 : 2;
+    *folded = mode;
+    *low = mode ? 1 : 3;
+    *high = mode ? 1 : 6;
+    return 1;
+}
+
 int gevrModGameOpticGet(int id, int *mode, float *zoom, int *count, int *kind, int *folded)
 {
     if (id < 0 || id >= 256) return 0;
@@ -465,11 +476,16 @@ static const float s_anchorAt[GEVR_MODAPI_ANCHORS][4] = {
 
 int gevrModGameHandAt(int hand, float out[3], float orientation[6])
 {
-    static const float axes[6] = { 1, 0, 0, 0, 0, -1 };
+    static const float axes[2][6] = { { 1, 0, 0, 0, 0, -1 }, { 0, 0, 1, -1, 0, 0 } };
     if (!s_torso || !s_tracked[hand]) return 0;
     memcpy(out, s_handAt[hand], sizeof(s_handAt[hand]));
-    if (orientation) memcpy(orientation, axes, sizeof(axes));
+    if (orientation) memcpy(orientation, axes[hand], sizeof(axes[hand]));
     return 1;
+}
+int gevrModGameGrip(int hand, int *taken)
+{
+    *taken = hand == 0;
+    return hand == 0;
 }
 int gevrModGameAnchorAt(int anchor, float out[3], float *radius)
 {
@@ -499,6 +515,8 @@ int gevrModGameHeadOk(int head) { return head >= 46 && head < 88; }
 int gevrModGameGuardGun(int item) { return item >= 4 && item <= 25 && item != 23; }
 
 /* sound and smoke: a bank of 120; guard 99 isn't there */
+static uint16_t sampleVolume = 32767;
+uint16_t sndGetSfxSlotFirstNaturalVolume(void) { return sampleVolume; }
 int gevrModGameSoundCount(void) { return 120; }
 void gevrModGameSetSpeed(float scale) { printf("SPEED %.2f\n", scale); }
 int gevrModGamePlaySound(int id, float volume, const float *pos)
@@ -737,6 +755,11 @@ int main(int argc, char **argv)
             gevrModScriptStageLoad(atoi(argv[++i]), 1, 0);
         } else if (!strcmp(cmd, "begin") && i + 1 < argc) {
             gevrModScriptStageLoad(atoi(argv[++i]), 1, 1);
+        } else if (!strcmp(cmd, "mix") && i + 1 < argc) {
+            int16_t stereo[4] = { 100, -100, 0, 0 };
+            sampleVolume = atoi(argv[++i]);
+            gevrModAudioMix(stereo, 2);
+            printf("MIX %d %d %d %d\n", stereo[0], stereo[1], stereo[2], stereo[3]);
         } else if (!strcmp(cmd, "title")) {
             gevrModScriptStageLoad(0, 0, 0);
         } else if (!strcmp(cmd, "local") && i + 1 < argc) {
@@ -958,6 +981,8 @@ int main(int argc, char **argv)
             g->head = atoi(argv[i + 3]);
             g->alive = atoi(argv[i + 4]);
             g->alerted = !g->alive;
+            g->seenAge = g->alive ? -1 : 0;
+            g->heardAge = g->alive ? -1 : 42;
             g->weapon[0] = atoi(argv[i + 5]);
             g->weapon[1] = atoi(argv[i + 6]);
             g->health = (float)atof(argv[i + 7]);

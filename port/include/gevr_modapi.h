@@ -535,6 +535,7 @@ int gevrModGameOpticBind(int id, const char *profile, const char *folded);
 /* its mode (from 0), zoom, modes, kind (GEVR_OPTIC_*) and whether that mode
  * is folded; 0 for an attachment with no optic */
 int gevrModGameOpticGet(int id, int *mode, float *zoom, int *count, int *kind, int *folded);
+int gevrModGameOpticInfo(int id, int mode, int *kind, int *folded, float *low, float *high);
 int gevrModGameOpticSet(int id, int mode, float zoom);   /* zoom 0: the mode's lowest */
 /* gevr_modattach.c: a guard's attachment gone with its body (chr.c
  * chrpropCleanupForRemoval): its id isn't any mod's now */
@@ -587,6 +588,7 @@ int gevrModGameAmmoMax(int type);
  * A hand (0 right, the gun hand; 1 left) or an anchor's centre and reach;
  * 0 when there's no frame (no VR hands in play) or the hand isn't tracked */
 int gevrModGameHandAt(int hand, float out[3], float orientation[6]);
+int gevrModGameGrip(int hand, int *taken);
 int gevrModGameAnchorAt(int anchor, float out[3], float *radius);
 /* A pulse on a hand's controller, scaled by the player's Mods haptics
  * setting; 0 when there are no VR haptics */
@@ -596,6 +598,7 @@ int gevrModGameHaptic(int hand, float amplitude, float seconds);
 typedef struct GevrModGuardState {
     int id, body, head;   /* head -1: the body's own */
     int alive, alerted;
+    int seenAge, heardAge;
     int weapon[2];        /* right and left hands' items, -1 none */
     float health, maxHealth;
     float pos[3];

@@ -21751,6 +21751,13 @@ static s32 s_gevrGripGesture[2];   /* per controller: 0 idle, 1 a press to decid
 /* a mod's grip and release (gevr_modapi.c), told on the next game tick: the
  * pad is read every retrace, scripts run on the tick */
 static s32 s_gevrModGripHeld[2], s_gevrModGripDown[2], s_gevrModGripUp[2];
+
+int gevrModGameGrip(int hand, int *taken)
+{
+    const int ctrl = hand ? 0 : 1;
+    *taken = s_gevrGripGesture[ctrl] == 2;
+    return s_gevrModGripHeld[ctrl] != 0;
+}
 static s32 s_gevrGripPendAge[2];
 #define GEVR_GRIP_PEND_POLLS 30   /* pad reads, about half a second */
 

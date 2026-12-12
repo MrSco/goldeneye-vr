@@ -16,6 +16,7 @@
 #include "gevr_modapi.h"
 #include "gevr_modscript.h"
 #include "gevr_bodyslots.h"
+#include "lv.h"
 #include "chr.h"
 #include "chrobjdata.h"
 #include <bondaicommands.h>
@@ -1034,6 +1035,10 @@ int gevrModGameGuard(int id, GevrModGuardState *out)
         out->head = chr->bodynum >= 0 && c_item_entries[chr->bodynum].hasHead ? -1 : chr->headnum;
         out->alive = !guardDying(chr);
         out->alerted = guardAlerted(chr);
+        out->seenAge = runsGuards() && chr->lastseetarget60 > 0 && chr->lastseetarget60 <= g_GlobalTimer
+            ? g_GlobalTimer - chr->lastseetarget60 : -1;
+        out->heardAge = runsGuards() && chr->lastheartarget60 > 0 && chr->lastheartarget60 <= g_GlobalTimer
+            ? g_GlobalTimer - chr->lastheartarget60 : -1;
         out->weapon[0] = heldItem(chr, GUNRIGHT);
         out->weapon[1] = heldItem(chr, GUNLEFT);
         out->maxHealth = chr->maxdamage;

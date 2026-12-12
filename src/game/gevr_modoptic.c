@@ -193,6 +193,20 @@ int gevrModGameOpticGet(int id, int *mode, float *zoom, int *count, int *kind, i
     return gevrModOpticGet(id, mode, zoom, count, kind, folded);
 }
 
+int gevrModGameOpticInfo(int id, int mode, int *kind, int *folded, float *low, float *high)
+{
+    const Binding *binding = bindingFor(id);
+    if (!binding || mode < 0 || mode >= binding->profile->count) return 0;
+    gevrModOpticCheckCarrier(id, binding->drawnHand);
+    if (!binding->id) return 0;
+    const GevrOpticMode *entry = &binding->profile->modes[mode];
+    *kind = entry->kind;
+    *folded = entry->folded;
+    *low = entry->lowZoom;
+    *high = entry->highZoom;
+    return 1;
+}
+
 int gevrModGameOpticSet(int id, int mode, float zoom)
 {
     return gevrModOpticSet(id, mode, zoom);

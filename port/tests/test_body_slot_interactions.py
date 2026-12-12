@@ -39,6 +39,7 @@ production = "\n".join([
     function(body, "int gevrBodySlotSticks("),
     function(body, "int gevrBodySlotWheelInfo("),
     function(view, "void gevrGripGestureInput("),
+    function(view, "int gevrModGameGrip("),
     function(view, "s32 gevrGripGestureTaken(s32 ctrl)\n{"),
     function(view, "void gevrGripGestureTick("),
     motion,

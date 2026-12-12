@@ -213,8 +213,12 @@ int main(void) {
         gevrGripGestureTick();
         snprintf(want, sizeof(want), "grip %d %d 1;", ctrl, GEVR_BS_BACK_GUN);
         assert(!strcmp(modEvents, want) && changes == 1);
+        int taken;
+        assert(gevrModGameGrip(1 - ctrl, &taken) && taken);
+        assert(!gevrModGameGrip(ctrl, &taken) && !taken);
         modEvents[0] = 0; frame(ctrl, 0.9f); gevrGripGestureTick(); assert(!modEvents[0]);
         frame(ctrl, 0); gevrGripGestureTick();
+        assert(!gevrModGameGrip(1 - ctrl, &taken) && !taken);
         snprintf(want, sizeof(want), "release %d %d;", ctrl, GEVR_BS_BACK_GUN);
         assert(!strcmp(modEvents, want));
         /* a tap between two ticks, away from the slots: a grip nothing took, then its release */

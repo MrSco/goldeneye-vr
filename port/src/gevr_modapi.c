@@ -27,6 +27,7 @@
 #include <time.h>
 
 #include "gevr_modapi.h"
+#include "gevr_modaudio.h"
 #include "gevr_modattach_net.h"
 #include "gevr_modscript.h"
 #include "system.h"
@@ -1308,6 +1309,20 @@ static int l_handPosition(lua_State *L)
     return 3;
 }
 
+static int l_handGrip(lua_State *L)
+{
+    const int hand = handArg(L, 1);
+    float position[3];
+    int taken;
+    if (!gevrModGameHandAt(hand, position, NULL)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushboolean(L, gevrModGameGrip(hand, &taken));
+    lua_pushboolean(L, taken);
+    return 2;
+}
+
 static int l_handPose(lua_State *L)
 {
     float pose[9];
@@ -1407,6 +1422,14 @@ static int l_guardGet(lua_State *L)
     lua_setfield(L, -2, "alive");
     lua_pushboolean(L, g.alerted);
     lua_setfield(L, -2, "alerted");
+    if (g.seenAge >= 0) {
+        lua_pushinteger(L, g.seenAge);
+        lua_setfield(L, -2, "seenTicksAgo");
+    }
+    if (g.heardAge >= 0) {
+        lua_pushinteger(L, g.heardAge);
+        lua_setfield(L, -2, "heardTicksAgo");
+    }
     setItem(L, "weapon", g.weapon[0]);
     setItem(L, "weaponLeft", g.weapon[1]);
     lua_pushnumber(L, g.health);
@@ -1851,7 +1874,33 @@ static int l_audioPlayAt(lua_State *L)
     return 1;
 }
 
+static const char *sampleName(lua_State *L)
+{
+    size_t length;
+    const char *name = luaL_checklstring(L, 1, &length);
+    if (!length || length > 63 || memchr(name, 0, length)) luaL_argerror(L, 1, "invalid sample name");
+    return name;
+}
+
+static int l_loadSample(lua_State *L)
+{
+    const char *name = sampleName(L);
+    lua_pushboolean(L, gevrModScriptStage() >= 0 && gevrModAudioLoad(gevrModScriptIdOf(L), name));
+    return 1;
+}
+
+static int l_playSample(lua_State *L)
+{
+    const char *name = sampleName(L);
+    const float volume = volumeArg(L, 2);
+    lua_pushboolean(L, !netIsDedicated() && gevrModGamePlayerReady()
+        && gevrModAudioPlay(gevrModScriptIdOf(L), name, volume < 0 ? 1 : volume));
+    return 1;
+}
+
 static const luaL_Reg s_audioFuncs[] = {
+    { "loadSample", l_loadSample },
+    { "playSample", l_playSample },
     { "count", l_audioCount },
     { "play", l_audioPlay },
     { "playAt", l_audioPlayAt },
@@ -2277,8 +2326,50 @@ static int l_uiRemove(lua_State *L)
     return 1;
 }
 
-/* open(id): the in-game screen on that page (a solo mission pauses, as the
- * hold's does); false where there's no screen (the dedicated server) */
+static float handDot(const float first[3], const float second[3])
+{
+    return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
+}
+
+static int l_uiHandPoint(lua_State *L)
+{
+    const int hand = handArg(L, 1);
+    const lua_Number width = luaL_checknumber(L, 2), height = luaL_checknumber(L, 3);
+    float offset[3], centre[3], pointer[3], axes[6], ray[6], side[3], delta[3];
+    const float *up = axes + 3;
+    int index;
+    if (!(width > 0 && width <= 100 && height > 0 && height <= 100))
+        return luaL_error(L, "handPoint: width and height must be positive and at most 100 cm");
+    for (index = 0; index < 3; index++) {
+        const lua_Number value = luaL_optnumber(L, 4 + index, 0);
+        if (!(value >= -100 && value <= 100)) return luaL_argerror(L, 4 + index, "offset outside +/-100 cm");
+        offset[index] = (float)value;
+    }
+    if (gevrModGameHandAt(hand, centre, axes) && gevrModGameHandAt(1 - hand, pointer, ray)) {
+        const float approach = handDot(ray, up);
+        side[0] = up[1] * axes[2] - up[2] * axes[1];
+        side[1] = up[2] * axes[0] - up[0] * axes[2];
+        side[2] = up[0] * axes[1] - up[1] * axes[0];
+        for (index = 0; index < 3; index++)
+            delta[index] = pointer[index] - centre[index] - offset[0] * side[index]
+                - offset[1] * up[index] - offset[2] * axes[index];
+        if (approach < -0.0001f) {
+            const float distance = -handDot(delta, up) / approach;
+            for (index = 0; index < 3; index++) delta[index] += distance * ray[index];
+            const lua_Number horizontal = 0.5 + handDot(delta, side) / width;
+            const lua_Number vertical = 0.5 - handDot(delta, axes) / height;
+            if (distance >= 0 && horizontal >= 0 && horizontal <= 1 && vertical >= 0 && vertical <= 1) {
+                lua_pushnumber(L, horizontal);
+                lua_pushnumber(L, vertical);
+                lua_pushnumber(L, distance);
+                return 3;
+            }
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
 static int l_uiOpen(lua_State *L)
 {
     const int at = ownPage(L, 1);
@@ -2668,9 +2759,32 @@ static int l_attachOptic(lua_State *L)
 /* opticMode(id[, mode[, zoom]]): sets the mode (from 1) and zoom when
  * given; answers the mode, zoom, modes, kind ("collimator", "scope",
  * "night", "thermal") and whether that mode is folded, or nil */
-static int l_attachOpticMode(lua_State *L)
+static const char *opticKind(int kind)
 {
     static const char *const kinds[] = { "", "collimator", "scope", "night", "thermal" };
+    return kind >= 1 && kind <= 4 ? kinds[kind] : "";
+}
+
+static int l_attachOpticInfo(lua_State *L)
+{
+    const int at = attachOwned(L, luaL_checkinteger(L, 1));
+    const lua_Integer mode = luaL_checkinteger(L, 2);
+    int kind, folded;
+    float low, high;
+    if (at < 0 || mode < 1 || mode > 0x7fffffff ||
+        !gevrModGameOpticInfo(s_attachOwners[at].id, (int)mode - 1, &kind, &folded, &low, &high)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushstring(L, opticKind(kind));
+    lua_pushboolean(L, folded);
+    lua_pushnumber(L, low);
+    lua_pushnumber(L, high);
+    return 4;
+}
+
+static int l_attachOpticMode(lua_State *L)
+{
     const int at = attachOwned(L, luaL_checkinteger(L, 1));
     int mode, count, kind, folded;
     float zoom;
@@ -2683,13 +2797,14 @@ static int l_attachOpticMode(lua_State *L)
         const lua_Integer want = luaL_checkinteger(L, 2);
         const lua_Number z = luaL_optnumber(L, 3, 0);
         if (want < 1 || want > count) return luaL_argerror(L, 2, "a mode from 1 to the optic's modes");
+        if (!isfinite(z) || !isfinite((float)z)) return luaL_argerror(L, 3, "finite zoom expected");
         gevrModGameOpticSet(s_attachOwners[at].id, (int)want - 1, (float)z);
         gevrModGameOpticGet(s_attachOwners[at].id, &mode, &zoom, &count, &kind, &folded);
     }
     lua_pushinteger(L, mode + 1);
     lua_pushnumber(L, zoom);
     lua_pushinteger(L, count);
-    lua_pushstring(L, kind >= 1 && kind <= 4 ? kinds[kind] : "");
+    lua_pushstring(L, opticKind(kind));
     lua_pushboolean(L, folded);
     return 5;
 }
@@ -2698,6 +2813,7 @@ static const luaL_Reg s_attachFuncs[] = {
     { "add", l_attachAdd },
     { "optic", l_attachOptic },
     { "opticMode", l_attachOpticMode },
+    { "opticInfo", l_attachOpticInfo },
     { "remove", l_attachRemove },
     { "show", l_attachShow },
     { "place", l_attachPlace },
@@ -2707,6 +2823,7 @@ static const luaL_Reg s_attachFuncs[] = {
 
 static const luaL_Reg s_uiFuncs[] = {
     { "page", l_uiPage },
+    { "handPoint", l_uiHandPoint },
     { "remove", l_uiRemove },
     { "open", l_uiOpen },
     { "close", l_uiClose },
@@ -2716,6 +2833,7 @@ static const luaL_Reg s_uiFuncs[] = {
 static const luaL_Reg s_handFuncs[] = {
     { "position", l_handPosition },
     { "pose", l_handPose },
+    { "grip", l_handGrip },
     { "anchor", l_handAnchor },
     { "haptic", l_haptic },
     { NULL, NULL },
@@ -2796,6 +2914,7 @@ void gevrModApiReset(void)
     gevrModGameGunModelReset();   /* and the hands' own models */
     gevrModGameAttachReset();     /* and nothing attached, this player's nor the others' */
     gevrModGameBlood(NULL);
+    gevrModAudioReset();
     gevrModGameSetSpeed(1.0f);    /* and the player's own speed */
     memset(s_attachOwners, 0, sizeof(s_attachOwners));
     /* online, a stop in a mission is told (every headset stops with it: the

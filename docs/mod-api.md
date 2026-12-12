@@ -17,14 +17,14 @@ local calls = {
   inventory = "has give take",
   ammo = "get set max",
   pickups = "drop active",
-  hands = "position pose anchor haptic",
+  hands = "position pose grip anchor haptic",
   guards = "list get spawn giveWeapon patrol paths goTo face giveHat",
   player = "health setHealth setArmour setSpeed",
-  audio = "count play playAt",
+  audio = "count play playAt loadSample playSample",
   effect = "play blood",
   net = "send on role slot",
-  ui = "page remove open close",
-  attach = "add optic opticMode remove show place action"
+  ui = "page remove open close handPoint",
+  attach = "add optic opticMode opticInfo remove show place action"
 }
 for area, names in pairs(calls) do
   local api = area == "root" and mod or mod[area]
@@ -55,6 +55,37 @@ An older development build can report API 1 without `mod.hasEvent`,
 will fire on this device: check `mod.capabilities()` and `mod.net.role()` too.
 Network protocol 34 is separate from the Lua API version.
 
+## Reading live state
+
+- `mod.hands.grip(hand)` returns `held, taken` or nil without tracking.
+  `taken` means the game claimed the gesture. Polling doesn't claim it.
+- `mod.ui.handPoint(hand, width, height, side, up, forward)` tests the other
+  grip's forward ray against a rectangle on the named grip's upper face.
+  Dimensions are in cm (greater than 0, at most 100); optional local offsets
+  default to zero and range from -100 to 100 cm. Returns horizontal and
+  vertical fractions (0 to 1, forward edge at vertical 0) and distance in cm,
+  or nil on a miss, back-facing ray or tracking loss. This draws nothing.
+- `mod.guards.get(id)` can include `seenTicksAgo` and `heardTicksAgo` on the
+  machine running guard AI. These are ages in 60 Hz ticks, not visibility
+  flags. Missing means unknown; zero means this tick.
+- `mod.attach.opticInfo(id, mode)` returns kind, folded, minimum and maximum
+  zoom for a one-based mode without selecting it. Invalid modes and missing
+  or unowned bindings return nil.
+
+## Pack sound effects
+
+Call `mod.audio.loadSample("cue")` during `mission_prepare` to read
+`assets/audio/sfx_cue.wav` from your pack. Names are 1–63 ASCII letters,
+digits, underscores or hyphens. Use a canonical 44-byte WAV header followed
+by up to two seconds of mono 22050 Hz signed 16-bit little-endian PCM, with
+no extra chunks. Check the boolean result before using the sample.
+
+With a local player ready, `mod.audio.playSample("cue", 0.5)` queues a
+non-positional sound locally. Volume defaults to 1 and ranges from 0 to 1,
+scaled by the player's SFX setting. False means it wasn't queued. Limits
+per mission: 32 uncached load attempts, 16 loaded samples and 8 simultaneous
+voices. Reload samples for each mission; playback doesn't replicate.
+
 ## Porting checklist for the standalone release
 
 For each requirement from #291, try the smallest pack that demonstrates it.
@@ -70,8 +101,8 @@ freezing the release. Do not count an unmerged PR as part of the API.
 | C4 interaction | Grip and release notifications, torso-relative grip poses, body anchors, inventory and reload events | No takeover of a grip consumed by the game. Validate the interaction lifecycle, including cancellation and tracking loss. |
 | C5 Workshop | Pages, choices, buttons, settings, saves and attachment changes | Presets and editor belong to the pack. Prove the layout works with the page controls; no arbitrary drawing. |
 | C6, C7 effects and gestures | Built-in effects, damage events, positions and attachments | No generic swept-contact or mesh-cut API. Position samples alone do not establish contact. |
-| C8 watch and gadgets | Body anchors, input notifications and in-game pages | No general interactive wrist surface. Test actual gadget and mission behaviour, not just visual placement. |
-| C9 items and audio | Existing item IDs, local and shared drops, ROM sounds; custom state in Lua | No registration of new native item IDs or pack audio samples. Verify whether mapping onto existing IDs is sufficient. |
+| C8 watch and gadgets | Body anchors, grip state, wrist hit-testing and in-game pages | Test alignment and tracking loss on device. Hit-testing does not render a wrist display. |
+| C9 items and audio | Existing item IDs, local and shared drops, ROM sounds and local pack WAVs | No registration of new native item IDs. Verify existing IDs and non-positional samples suffice. |
 | Practice and co-op | Campaign packs, host-decided shared drops, peer-ready and pack messages | Test the practice-stage flow and two-device contention, recycling and late joins. Pack-specific state and reconciliation stay in the pack. |
 
 Report gaps against the exact candidate commit, with a minimal script or asset

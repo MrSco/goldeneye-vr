@@ -6,6 +6,7 @@
 #include "audio.h"
 #include "system.h"
 #include "net_voice.h"
+#include "gevr_modaudio.h"
 #include "net_core.h"
 #include <string.h>
 #ifdef GEVR_WEB
@@ -388,6 +389,9 @@ void audioEndFrame(void)
             const s16 *out = nextBuf;
             if (nextSize <= sizeof(mixed) && nextSize % (sizeof(s16) * 2) == 0) {
                 memcpy(mixed, nextBuf, nextSize);
+#ifdef GEVR
+                gevrModAudioMix(mixed, nextSize / (sizeof(s16) * 2));
+#endif
                 netVoiceMix(mixed, nextSize / (sizeof(s16) * 2));
                 out = mixed;
             }
