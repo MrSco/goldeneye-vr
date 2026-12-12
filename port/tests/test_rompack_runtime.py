@@ -9,7 +9,7 @@ and no fallback to GoldenEye; then a pack whose patch was changed after
 install must fall back with the launcher's note.
 
 GEVR_PC_EXE_DIR names the PC build folder, GEVR_GE_ROM the USA ROM,
-GEVR_XENIAS_PATCH the hack (its .xdelta or n64vault's zip). Windows only.
+GEVR_XENIAS_PATCH the hack (its .xdelta or n64vault's zip). Windows and Linux.
 The patched cartridge exists only in the game's memory.
 """
 import os
@@ -35,10 +35,10 @@ def play(root, exe):
 
 def main():
     exe_dir, rom, patch = (os.environ.get(v) for v in ("GEVR_PC_EXE_DIR", "GEVR_GE_ROM", "GEVR_XENIAS_PATCH"))
-    if not (exe_dir and rom and patch) or os.name != "nt":
-        print("SKIP: set GEVR_PC_EXE_DIR, GEVR_GE_ROM and GEVR_XENIAS_PATCH (Windows) to play a rom pack")
+    if not (exe_dir and rom and patch):
+        print("SKIP: set GEVR_PC_EXE_DIR, GEVR_GE_ROM and GEVR_XENIAS_PATCH to play a rom pack")
         return
-    exe = Path(exe_dir) / "GoldenEyeVR.exe"
+    exe = Path(exe_dir) / ("GoldenEyeVR.exe" if os.name == "nt" else "GoldenEyeVR")
     base, _ = rh.normalise_rom_order(Path(rom).read_bytes())
     data, name = rh.read_patch(patch)
     files, rep = rh.build_pack(base, data, name, {"id": "enemy-xenias", "title": "Enemy Xenias",
@@ -48,7 +48,7 @@ def main():
         root = Path(temp)
         # the game changes directory to the executable's: a copy, with its libraries, in the run folder
         shutil.copy2(exe, root / exe.name)
-        for pattern in ("*.dll", "gevr_*.rgba"):
+        for pattern in ("*.dll", "*.so*", "*.dylib", "gevr_*.rgba"):
             for dependency in exe.parent.glob(pattern):
                 shutil.copy2(dependency, root / dependency.name)
         pack = root / "texture-packs/mods/enemy-xenias"
