@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from gevr_testcc import sanitize
+from gevr_testcc import host_libc, sanitize
 from test_reinforcements import block
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +32,7 @@ def main():
     flags = ["-std=gnu11", "-O1", "-fms-extensions", "-Wno-builtin-declaration-mismatch", "-w"]
     flags += ["-D" + v for v in ("GEVR=1", "PLATFORM_64BIT=1", "_LANGUAGE_C=1", "VERSION=2", "VERSION_US=1", "LANG_US=1")]
     flags += ["-I" + str(ROOT / p) for p in (".", "port/include", "port/tests", "include", "src", "src/game")]
-    flags += sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
+    flags += host_libc() + sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
     with tempfile.TemporaryDirectory(prefix="gevr-house-join-") as temp:
         source, exe = Path(temp) / "house_join_chain_native.c", Path(temp) / "house_join_chain_native"
         source.write_text(fixture.replace("/* INSERT_JOIN */", code), encoding="utf-8")

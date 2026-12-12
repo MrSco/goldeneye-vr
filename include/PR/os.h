@@ -996,9 +996,11 @@ extern void		osAckRamromWrite(void);
 
 /* byte string operations */
 
-#if !defined(__ANDROID__) && !defined(GEVR_HEADLESS) && !defined(GEVR_PC) && !defined(GEVR_HOST_LIBC)
+#if !defined(__ANDROID__) && !defined(GEVR_HEADLESS) && !defined(GEVR_PC) && !defined(GEVR_HOST_LIBC) \
+    && !(defined(__linux__) || defined(__APPLE__))
 /* the C library declares them: PC port/pc/pc_compat.h; GEVR_HOST_LIBC, the native tests
- * on a C library that has them (glibc, Apple's: port/tests/gevr_testcc.py host_libc) */
+ * on a C library that has them (glibc, Apple's: port/tests/gevr_testcc.py host_libc); and
+ * any build on Linux or Apple's systems (below), so a native test there needs no flag */
 extern void     bcopy(const void *, void *, int);
 extern int      bcmp(const void *, const void *, int);
 extern void     bzero(void *, int);
@@ -1007,6 +1009,10 @@ extern void     bzero(void *, int);
 #include <stddef.h>
 extern void     bcopy(const void *, void *, size_t);
 extern void     bzero(void *, size_t);
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__) && !defined(GEVR_PC) && !defined(GEVR_HEADLESS)
+/* glibc's and Apple's: their types (size_t lengths), never a second, conflicting set
+ * (a native test without gevr_testcc.host_libc: test_house's house_stan, 2026-12-11) */
+#include <strings.h>
 #endif
 
 /* Miscellaneous operations */

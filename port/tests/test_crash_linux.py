@@ -20,6 +20,7 @@ ways in child processes:
 
 Linux only (the Windows handler is SEH); elsewhere it says so and passes.
 """
+# gevr_run_tests: only on linux (the Linux crash handler; test_crash_windows.py is Windows')
 from pathlib import Path
 import os
 import re

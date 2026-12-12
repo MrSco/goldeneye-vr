@@ -60,6 +60,7 @@ import http.server
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -264,6 +265,15 @@ OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad 
 
 def kill_copies(folder):
     """a restarted copy outlives the run that started it: ended here"""
+    if os.name != 'nt':   # Linux: each process's executable is /proc/<pid>/exe
+        inside = os.path.realpath(folder) + os.sep
+        for pid in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
+                    os.kill(int(pid), signal.SIGKILL)
+            except OSError:
+                pass   # gone already, or not ours to read
+        return
     subprocess.run(['powershell', '-NoProfile', '-Command',
                     f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{folder}\\*' }} | "
                     "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)

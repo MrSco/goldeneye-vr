@@ -18,7 +18,8 @@ from test_reinforcements import block
 
 ROOT = Path(__file__).resolve().parents[2]
 cc = shutil.which("gcc") or "gcc"
-flags = ["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "port/include")]
+# _GNU_SOURCE as the game's own build (CMakeLists.txt): glibc hides strnlen and the other POSIX names under -std=c11
+flags = ["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE", "-I" + str(ROOT / "port/include")]
 flags += sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
     for name, sources, args in (

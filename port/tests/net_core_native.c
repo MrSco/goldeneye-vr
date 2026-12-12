@@ -81,6 +81,7 @@ s32 gevrPhotoPackFile(const char *path,u8 **data,s32 *size,u8 *halves) {
 int VrHostEqualization=1,VrHostLatencyCapMs=50;
 int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
+int VrHouseWarned;   /* Your House's safety warning read (vr_settings_defaults.c) */
 /* gevr_house_level.c: "Your House" needs a scan; the fixture has none */
 int gevrHouseLevelAvailable(void) { return 0; }
 static int house_pack_size;   /* test_core_house: the host's packed house, this many bytes */

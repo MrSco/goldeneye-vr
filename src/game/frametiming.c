@@ -101,6 +101,25 @@ void waitForNextFrame(void) //maybe WaitForTick
   if (nextFrameTime > 6) {
     nextFrameTime = 6;
   }
+  /*
+   * GEVR_TEST_STEADY_CLOCK=1 (a play test that times the game's own seconds): every frame is
+   * one tick of 1/60 s, however long it took. A busy computer (a suite running beside the game)
+   * then plays the same game more slowly, not a different one: frames of up to 6 ticks walked
+   * the house's guards round slower in the game's own seconds and test_house_rooms failed by
+   * chance (2026-12-11). The headsets never set it.
+   */
+  {
+    extern char *getenv(const char *);
+    static s32 steady = -1;
+
+    if (steady < 0) {
+      const char *e = getenv("GEVR_TEST_STEADY_CLOCK");
+      steady = e && e[0] == '1';
+    }
+    if (steady) {
+      nextFrameTime = 1;
+    }
+  }
 #endif
   updateFrameCounters(nextFrameTime);
 }

@@ -71,6 +71,9 @@ void setLevelScale(f32 ls);
 void debugStanView(s8 joyX, s8 joyY, u16 joyBtns);
 void sub_GAME_7F0AF630(s32 arg0);
 void stanResetHits(void);
+#ifdef GEVR
+void gevrStanHitEdgeNear(StandTile *tile, f32 x, f32 z);
+#endif
 Gfx * stanRenderDebugStanView(Gfx *arg0);
 Gfx * sub_GAME_7F0B303C(Gfx *arg0);
 Gfx * sub_GAME_7F0B3034(Gfx *arg0);

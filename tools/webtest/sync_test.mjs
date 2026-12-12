@@ -31,7 +31,8 @@ const [buildDir, rom, fake] = args.filter((a, i) => !a.startsWith('--') && args[
 const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
 if (!buildDir || !rom || !fake) { console.error('usage: sync_test.mjs <build-web dir> <ROM.z64> <fake Google URL> [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME = process.env.GEVR_CHROME || (process.platform === 'win32'
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');   // Linux: the one on PATH
 const ROM_SIZE = 12582912;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,7 +59,7 @@ const query = '?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies' +
   Object.entries(env).map(([k, v]) => '&env=' + encodeURIComponent(k + '=' + v)).join('');
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',

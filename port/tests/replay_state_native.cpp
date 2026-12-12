@@ -43,7 +43,8 @@ static void gevr_vol_draw_recorded(const GevrVolRecordedBatch*, const float*, co
 struct GevrDlightSet;
 static const GevrDlightSet* gevr_dl_set(int, uint32_t) { return nullptr; }
 static void gevr_dl_apply(ShaderProgram*, const GevrDlightSet*, uint8_t) {}
-static void gevr_env_apply(ShaderProgram*, bool) {}   // the house's room depth: none here
+#include "gevr_envdepth.h"   // the replay picks each draw's room-depth rule and margin (gevrEnvDepthPortalRule)
+static void gevr_env_apply(ShaderProgram*, int, float = GEVR_ENVDEPTH_MARGIN) {}   // the house's room depth: none here
 static bool s_drawElements,clip;
 static GLuint boundVao; static int cull,vaoCalls,attribCalls;
 static std::map<GLuint,std::vector<bool>> attributes;

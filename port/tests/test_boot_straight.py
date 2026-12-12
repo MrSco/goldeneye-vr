@@ -35,7 +35,7 @@ from pathlib import Path
 
 from test_split_playtest import find_build, find_rom
 
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 TO_FILES = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                       '14000 pad start 100', '17000 quit']) + '\n'
 QUICK = '4000 quit\n'

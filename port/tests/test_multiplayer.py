@@ -26,7 +26,10 @@ WINDOWS = os.name == "nt"
 SUFFIX = ".dll" if WINDOWS else ".so"
 # Linux: position-independent shared objects; the fixtures' __declspec(dllexport) is
 # Windows' (every symbol of a shared object is exported there); glibc's own bcopy
-SHARED = [] if WINDOWS else ["-fPIC", "-D__declspec(x)=", *host_libc()]
+# -Wl,-z,defs: a name the library leaves undefined fails the build, as a Windows DLL's link does,
+# not the load (VrHouseWarned was missing from net_core_native.c and only Linux's dlopen said so)
+SHARED = [] if WINDOWS else ["-fPIC", "-D__declspec(x)=", "-Wl,-z,defs", *host_libc()]
+LIBS = [] if WINDOWS else ["-lm"]   # after the sources: libm, which -z,defs no longer leaves to the loader
 
 def build():
     if not ARCHIVE.exists():
@@ -42,7 +45,7 @@ def build():
     args = [shutil.which("gcc") or "gcc", "-shared", "-O2", "-fms-extensions", "-Wno-builtin-declaration-mismatch", *SHARED]
     args += ["-D"+v for v in ("GEVR=1", "PLATFORM_64BIT=1", "GEVR_STEAMAUDIO=1", "_LANGUAGE_C=1", "VERSION=2", "VERSION_US=1", "LANG_US=1")]
     args += ["-I"+v for v in (".", "port/include", "include", "src", "port/src", "port/external/steamaudio/include")]
-    args += ["port/tests/multiplayer_native.c", "port/src/net/netbuf.c", "port/src/gevr_avatar_math.c", "port/src/net/net_spatial.c", "port/src/net/net_match.c", *phonon, "-o", str(NATIVE/("multiplayer_native"+SUFFIX))]
+    args += ["port/tests/multiplayer_native.c", "port/src/net/netbuf.c", "port/src/gevr_avatar_math.c", "port/src/net/net_spatial.c", "port/src/net/net_match.c", *phonon, *LIBS, "-o", str(NATIVE/("multiplayer_native"+SUFFIX))]
     result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
     if result.returncode: raise RuntimeError(result.stderr)
     if WINDOWS:
@@ -129,7 +132,7 @@ def build_core():
     args += SHARED
     args += ["-D"+v for v in ("GEVR=1","PLATFORM_64BIT=1","_LANGUAGE_C=1","VERSION=2","VERSION_US=1","LANG_US=1")]
     args += ["-I"+str(ROOT/v) for v in (".","port/include","include","src","src/game","port/src","port/src/net")]
-    args += [str(generated),str(ROOT/"port/src/net/netbuf.c"),str(ROOT/"port/src/gevr_avatar_math.c"),str(ROOT/"port/src/net/net_match.c"),"-o",str(NATIVE/("net_core_native"+SUFFIX))]
+    args += [str(generated),str(ROOT/"port/src/net/netbuf.c"),str(ROOT/"port/src/gevr_avatar_math.c"),str(ROOT/"port/src/net/net_match.c"),*LIBS,"-o",str(NATIVE/("net_core_native"+SUFFIX))]
     result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True)
     if result.returncode: raise RuntimeError(result.stderr)
     return C.CDLL(str(NATIVE/("net_core_native"+SUFFIX)))
@@ -307,7 +310,7 @@ def build_fixture(name, source=None, source_ref=None):
         args += [str(ROOT/'port/src/gevr_bodyslot.c')]
     if name == "coop_drop_native":
         args += [str(ROOT/'port/src/net/netbuf.c')]
-    args += [str(path),"-o",str(NATIVE/f"{name}{SUFFIX}")]
+    args += [str(path),*LIBS,"-o",str(NATIVE/f"{name}{SUFFIX}")]
     result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True)
     if result.returncode: raise RuntimeError(result.stderr)
     return C.CDLL(str(NATIVE/f"{name}{SUFFIX}"))

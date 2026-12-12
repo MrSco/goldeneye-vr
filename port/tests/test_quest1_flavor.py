@@ -48,6 +48,12 @@ def gradle_env():
         m = re.search(r"^sdk\.dir=(.*)$", props.read_text(encoding="utf-8"), re.M) if props.is_file() else None
         assert m, "no Android SDK: android/local.properties or ANDROID_HOME"
         env["ANDROID_HOME"] = m.group(1).replace("\\:", ":").replace("\\\\", "\\")
+    local = ANDROID / "local.properties"
+    if os.name != "nt" and not env.get("ANDROID_HOME") and local.is_file() \
+            and re.search(r"^sdk\.dir=[A-Za-z]\\?:", local.read_text(encoding="utf-8"), re.M):
+        # a checkout shared with Windows (WSL): its sdk.dir is the Windows SDK, whose NDK has no
+        # Linux tools; gradle takes ANDROID_HOME over a sdk.dir that is not there
+        raise AssertionError("android/local.properties names a Windows SDK: set ANDROID_HOME to a Linux one")
     if not env.get("JAVA_HOME"):
         env["JAVA_HOME"] = str(Path(java_tool("java")).parent.parent)
     return env

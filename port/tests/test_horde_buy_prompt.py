@@ -21,6 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from gevr_testcc import link_dir, unlink_dir
 from test_boot_straight import logs, prepare
 from test_house_horde import RESUME
 from test_oddjob_hats_play import bean_files
@@ -38,7 +39,7 @@ def play(build, rom, folder, bean):
     if bean:
         link = Path(folder) / 'texture-packs' / 'ge007-bean' / 'files'
         link.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), bean], check=True, capture_output=True)
+        link_dir(bean, link)
     hook = Path(folder) / 'gevr_net.txt'
     script = Path(folder) / 'gevr_script.txt'
     try:
@@ -85,7 +86,7 @@ def play(build, rom, folder, bean):
                 game.wait()
     finally:
         if link is not None:   # the junction only, never the player's files behind it
-            subprocess.run(['cmd', '/c', 'rmdir', str(link)], capture_output=True)
+            unlink_dir(link)
     return logs(folder)
 
 

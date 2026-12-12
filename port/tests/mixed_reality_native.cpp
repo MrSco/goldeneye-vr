@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>   // std::exit (MinGW pulls it in by itself, glibc does not)
 #include <cstring>
 
 #include "vr_mr.h"

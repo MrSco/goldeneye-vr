@@ -233,6 +233,61 @@ static void testBaseRomRow() {
     }
 }
 
+/* Options' page (gevrLauncherBeginPage) and the bar the caller draws under it: a pad
+ * focused inside the page moves down out of it to Restart now (the headset's pad
+ * couldn't, 2026-12-11; its B closes the whole panel, so a child can't be left by B) */
+static bool restartFocused;
+static void pageNavFrame(bool focusInPage) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("Options", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    gevrLauncherBeginPage("options-page", ImGui::GetFrameHeightWithSpacing() * 2);
+    ImGui::Button("Page row 1");
+    if (focusInPage) ImGui::SetKeyboardFocusHere();
+    ImGui::Button("Page row 2");
+    ImGui::EndChild();
+    ImGui::Button("Restart now");
+    restartFocused = ImGui::IsItemFocused();
+    ImGui::End();
+    ImGui::Render();
+}
+static void testPageNavDown() {
+    reset();
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(-1000, -1000);
+    pageNavFrame(true);
+    pageNavFrame(false);
+    pageNavFrame(false);
+    check(!restartFocused, "focus starts in the page");
+    for (int i = 0; i < 4 && !restartFocused; i++) {
+        io.AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+        pageNavFrame(false);
+        io.AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+        pageNavFrame(false);
+        pageNavFrame(false);
+    }
+    check(restartFocused, "a pad moves down out of a page to the bar under it (Options' Restart now)");
+}
+/* ImGui's own B closes an open popup or combo inside NewFrame, before the panel's code
+ * runs: the panel's B (vr_pause_menu.cpp) must go by the frame before, or that one B
+ * closes the popup and the whole panel with it (test_launcher_ui.py checks it does) */
+static void testCancelInsideNewFrame() {
+    reset();
+    openCombo();
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(-1000, -1000);
+    frame();
+    const bool before = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    io.AddKeyEvent(ImGuiKey_GamepadFaceRight, true);
+    ImGui::NewFrame();
+    const bool after = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    ImGui::EndFrame();
+    io.AddKeyEvent(ImGuiKey_GamepadFaceRight, false);
+    frame();
+    check(before && !after, "B closes a popup inside NewFrame (so a panel must remember the frame before)");
+}
+
 int main() {
     ImGui::CreateContext();
     for (int which = 0; which < 3; which++) {
@@ -312,7 +367,10 @@ int main() {
     }
     settingsChecks();
     testBaseRomRow();
+    testPageNavDown();
+    testCancelInsideNewFrame();
     ImGui::DestroyContext();
     std::puts("PASS: launcher UI (combo clicks/navigation, pointer routing, footer bounds, settings tabs, "
-              "ROM collapse/error recovery, the tab rows and sub-tabs, debug combo and session reset)");
+              "ROM collapse/error recovery, the tab rows and sub-tabs, debug combo and session reset, a pad out of a "
+              "page to Restart now, B closing a popup first)");
 }

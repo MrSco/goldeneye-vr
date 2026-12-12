@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+from gevr_testcc import host_libc
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -80,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='gevr-effect-quads-') as temp:
     f.write_text(prelude + statics + extract(src, 'Gfx *gevrEffectQuadBegin') + '\n'
                  + extract(src, 'Gfx *gevrEffectQuadEnd') + main, encoding='utf-8')
     subprocess.run([shutil.which('gcc') or 'cc', '-std=gnu11', '-O2', '-fms-extensions', '-DPLATFORM_64BIT=1',
-                    '-D_LANGUAGE_C', '-DGEVR', '-DVERSION_US',
+                    '-D_LANGUAGE_C', '-DGEVR', '-DVERSION_US', *host_libc(),
                     *['-I' + str(ROOT / x) for x in ['.', 'include', 'src', 'src/game', 'port/include']],
                     str(f), '-o', str(exe), '-lm'], check=True)
     subprocess.run([str(exe)], check=True)
