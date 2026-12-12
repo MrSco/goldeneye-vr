@@ -17,7 +17,7 @@ local calls = {
   inventory = "has give take",
   ammo = "get set max",
   pickups = "drop active",
-  hands = "position anchor haptic",
+  hands = "position pose anchor haptic",
   guards = "list get spawn giveWeapon patrol paths goTo face giveHat",
   player = "health setHealth setArmour setSpeed",
   audio = "count play playAt",
@@ -50,8 +50,8 @@ print("API v1 ready")
 
 For optional functionality, check the function itself, or use
 `if mod.hasEvent and mod.hasEvent("event_name") then ... end` before registering.
-An older development build can report API 1 without the two new v1 calls
-`mod.hasEvent` and `mod.pickups.active`. Event support does not imply an event
+An older development build can report API 1 without `mod.hasEvent`,
+`mod.pickups.active` or `mod.hands.pose`. Event support does not imply an event
 will fire on this device: check `mod.capabilities()` and `mod.net.role()` too.
 Network protocol 34 is separate from the Lua API version.
 
@@ -67,7 +67,7 @@ freezing the release. Do not count an unmerged PR as part of the API.
 | C1, C10 models | Pack meshes, authored mounts, visibility, placement, actions and remote attachments | Demonstrate variant and finish changes including a late join. Fitted hands and wrist binding in #366 are not merged. |
 | C2 optics | Profiles, mode, zoom, folding and remote state | Verify switching on both headsets. Mode names alone do not provide full thermal rendering or a zeroing API. |
 | C3 guards | Spawn, inspect, patrol, move and face; script role decisions | No general native cover or squad controller. Demonstrate the required behaviours with existing commands or identify the missing query. |
-| C4 interaction | Grip and release notifications, torso-relative positions, body anchors, inventory and reload events | No general hand orientation or takeover of a grip consumed by the game. Validate the interaction lifecycle, including cancellation. |
+| C4 interaction | Grip and release notifications, torso-relative grip poses, body anchors, inventory and reload events | No takeover of a grip consumed by the game. Validate the interaction lifecycle, including cancellation and tracking loss. |
 | C5 Workshop | Pages, choices, buttons, settings, saves and attachment changes | Presets and editor belong to the pack. Prove the layout works with the page controls; no arbitrary drawing. |
 | C6, C7 effects and gestures | Built-in effects, damage events, positions and attachments | No generic swept-contact or mesh-cut API. Position samples alone do not establish contact. |
 | C8 watch and gadgets | Body anchors, input notifications and in-game pages | No general interactive wrist surface. Test actual gadget and mission behaviour, not just visual placement. |

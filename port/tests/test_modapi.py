@@ -706,6 +706,12 @@ mod.on("mission_start", function()
   local x, y, z = h.position("right")
   assert(x == 20 and y == -40 and z == 30, "the gun hand")
   assert(h.position(1) == nil, "untracked")
+  assert(select("#", h.position("right")) == 3)
+  local pose = {h.pose("right")}
+  assert(#pose == 9 and pose[1] == x and pose[2] == y and pose[3] == z)
+  assert(pose[4] == 1 and pose[5] == 0 and pose[6] == 0)
+  assert(pose[7] == 0 and pose[8] == 0 and pose[9] == -1)
+  assert(h.pose("left") == nil and not pcall(h.pose, "middle"))
   local ax, ay, az, r = h.anchor("hip_gun")
   assert(ax == 18 and ay == -55 and az == 5 and r == 12)
   assert(select(4, h.anchor("belt")) == 10)
@@ -726,6 +732,7 @@ end)
 mod.on("mission_start", function()
   local h = mod.hands
   assert(h.position("right") == nil and h.anchor("chest") == nil and h.haptic("right", 0.5, 0.1) == false)
+  assert(h.pose("right") == nil)
   print("flat ok")
 end)
 """
@@ -878,6 +885,64 @@ def function(source, signature):
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
+
+
+def hand_pose(temp):
+    body = (ROOT / "src/game/gevr_bodyslots.c").read_text()
+    production = "\n".join(function(body, signature) for signature in (
+        "static void gevrBodyTorsoDirection(", "static void gevrBodyToTorso(",
+        "static s32 gevrBodyHandPose(", "int gevrBodyLocalHand("))
+    source = temp / "pose.c"
+    source.write_text(r"""
+#include <assert.h>
+#include <stddef.h>
+typedef float f32;
+typedef int s32, Mtxf;
+enum { FALSE, TRUE };
+struct coord3d { union { struct { float x, y, z; }; float f[3]; }; };
+static struct { float origin[3], right[3], up[3], fwd[3]; } s_bodyFrame = {
+    {1, 2, 3}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}
+};
+static int VrLeftHandedMode, s_bodyFrameValid = 1, tracked = 1, player;
+static int *g_CurrentPlayer = &player;
+static float D_800364CC = 2;
+static int netIsActive(void) { return 1; }
+static int get_cur_playernum(void) { return player; }
+static int netGetLocalSlot(void) { return 0; }
+static Mtxf *currentPlayerGetViewToWorldMtxf(void) { return &player; }
+static int gevrBodyGripAxes(int ctrl, float *pos, float *up, float *back) {
+    assert(ctrl == 1);
+    pos[0] = 8; pos[1] = 10; pos[2] = 12;
+    up[0] = 0; up[1] = 1; up[2] = 0;
+    back[0] = 0; back[1] = 0; back[2] = 1;
+    return tracked;
+}
+static void mtx4RotateVecInPlace(Mtxf *view, struct coord3d *axis) {
+    float horizontal = axis->x;
+    axis->x = -axis->y;
+    axis->y = horizontal;
+}
+""" + production + r"""
+int main(void) {
+    float pos[3], axes[6];
+    assert(gevrBodyLocalHand(1, pos, axes));
+    assert(pos[0] == -3 && pos[1] == 2 && pos[2] == -6);
+    assert(axes[0] == 1 && axes[1] == 0 && axes[2] == 0);
+    assert(axes[3] == 0 && axes[4] == 0 && axes[5] == -1);
+    VrLeftHandedMode = 1;
+    assert(gevrBodyLocalHand(1, pos, axes) && pos[0] == 3 && axes[0] == -1 && axes[5] == -1);
+    assert(gevrBodyLocalHand(1, pos, NULL) && pos[0] == 3);
+    player = 1;
+    assert(!gevrBodyLocalHand(1, pos, axes));
+    player = 0;
+    tracked = 0;
+    assert(!gevrBodyLocalHand(1, pos, axes));
+    return 0;
+}
+""")
+    exe = temp / ("pose.exe" if os.name == "nt" else "pose")
+    subprocess.run([shutil.which("gcc") or "cc", "-std=gnu11", "-Wall", "-Werror", str(source), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=10)
 
 
 def guards_told(temp):
@@ -2604,6 +2669,7 @@ mod.on("weapon_fire_attempt", function() error("jam") end)
         throws(exe, temp)
         shared_drops(exe, temp)
         hands(exe, temp)
+        hand_pose(temp)
         guards(exe, temp)
         guards2(exe, temp)
         pads(exe, temp)

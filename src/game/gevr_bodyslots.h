@@ -56,7 +56,7 @@ int gevrBodyReloadLocal(int ctrl, const float at[3], float out[3]);
  * the torso's frame this tick, cm: x toward the gun hand's side, y up, z
  * ahead of the frame's origin (the eye upright over the torso). 0 with no
  * frame (not in stereo play) or the hand untracked. */
-int gevrBodyLocalHand(int ctrl, float out[3]);
+int gevrBodyLocalHand(int ctrl, float out[3], float orientation[6]);
 int gevrBodyLocalSlot(int slot, float out[3], float *radius);
 int gevrBodyReloadPose(int ctrl, const float fit[3], float out[4][3]);
 

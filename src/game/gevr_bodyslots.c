@@ -62,7 +62,7 @@ extern s32 gevrStereoWatchItem(s32 item);
 extern s32 gevrLeftPanelAvailable(void);
 extern s32 gevrBodyHandSelected(s32 hand);
 extern s32 gevrBodyHandList(s32 hand, s32 *items, char (*names)[48], s32 max);
-extern s32 gevrBodyGripPos(s32 ctrl, f32 pos[3]);
+extern s32 gevrBodyGripAxes(s32 ctrl, f32 pos[3], f32 up[3], f32 back[3]);
 extern s32 gevrBodyTwoHandNear(void);
 extern void gevrHolsterReset(void);
 extern void gevrBodyShortName(const char *in, char *out, s32 size);
@@ -406,13 +406,15 @@ static s32 gevrBodyFrameUpdate(void)
 }
 
 /* the hand in the level frame, cm */
-static s32 gevrBodyHandAt(s32 ctrl, f32 out[3])
+static void gevrBodyTorsoDirection(const f32 d[3], f32 out[3]);
+
+static s32 gevrBodyHandPose(s32 ctrl, f32 out[3], f32 orientation[6])
 {
     Mtxf *v2w = currentPlayerGetViewToWorldMtxf();
     struct coord3d p;
-    f32 at[3];
+    f32 at[3], up[3], back[3];
 
-    if (v2w == NULL || !gevrBodyGripPos(ctrl, at))
+    if (v2w == NULL || !gevrBodyGripAxes(ctrl, at, up, back))
     {
         return FALSE;
     }
@@ -421,7 +423,21 @@ static s32 gevrBodyHandAt(s32 ctrl, f32 out[3])
     out[0] = p.x / D_800364CC;
     out[1] = p.y / D_800364CC;
     out[2] = p.z / D_800364CC;
+    if (orientation != NULL)
+    {
+        p.x = -back[0]; p.y = -back[1]; p.z = -back[2];
+        mtx4RotateVecInPlace(v2w, &p);
+        gevrBodyTorsoDirection(p.f, orientation);
+        p.x = up[0]; p.y = up[1]; p.z = up[2];
+        mtx4RotateVecInPlace(v2w, &p);
+        gevrBodyTorsoDirection(p.f, orientation + 3);
+    }
     return TRUE;
+}
+
+static s32 gevrBodyHandAt(s32 ctrl, f32 out[3])
+{
+    return gevrBodyHandPose(ctrl, out, NULL);
 }
 
 /* The head faces the slot: its wheel waits for a look, not an arm hanging by
@@ -1497,9 +1513,8 @@ int gevrBodySlotHover(int ctrl)
 
 /* A level-frame point (cm, the eye at the origin) in the torso's frame: x
  * toward the gun hand's side, y up, z ahead, from the frame's origin */
-static void gevrBodyToTorso(const f32 at[3], f32 out[3])
+static void gevrBodyTorsoDirection(const f32 d[3], f32 out[3])
 {
-    const f32 d[3] = { at[0] - s_bodyFrame.origin[0], at[1] - s_bodyFrame.origin[1], at[2] - s_bodyFrame.origin[2] };
     const f32 x = d[0] * s_bodyFrame.right[0] + d[1] * s_bodyFrame.right[1] + d[2] * s_bodyFrame.right[2];
 
     out[0] = VrLeftHandedMode ? -x : x;
@@ -1507,12 +1522,18 @@ static void gevrBodyToTorso(const f32 at[3], f32 out[3])
     out[2] = d[0] * s_bodyFrame.fwd[0] + d[1] * s_bodyFrame.fwd[1] + d[2] * s_bodyFrame.fwd[2];
 }
 
-int gevrBodyLocalHand(int ctrl, float out[3])
+static void gevrBodyToTorso(const f32 at[3], f32 out[3])
+{
+    const f32 delta[3] = { at[0] - s_bodyFrame.origin[0], at[1] - s_bodyFrame.origin[1], at[2] - s_bodyFrame.origin[2] };
+    gevrBodyTorsoDirection(delta, out);
+}
+
+int gevrBodyLocalHand(int ctrl, float out[3], float orientation[6])
 {
     f32 at[3];
 
     if (ctrl < 0 || ctrl > 1 || !s_bodyFrameValid || g_CurrentPlayer == NULL || D_800364CC <= 1e-6f
-        || (netIsActive() && get_cur_playernum() != netGetLocalSlot()) || !gevrBodyHandAt(ctrl, at))
+        || (netIsActive() && get_cur_playernum() != netGetLocalSlot()) || !gevrBodyHandPose(ctrl, at, orientation))
     {
         return FALSE;
     }

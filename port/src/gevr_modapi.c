@@ -1298,7 +1298,7 @@ static int l_handPosition(lua_State *L)
     const int hand = handArg(L, 1);
     float at[3];
 
-    if (!gevrModGameHandAt(hand, at)) {
+    if (!gevrModGameHandAt(hand, at, NULL)) {
         lua_pushnil(L);
         return 1;
     }
@@ -1306,6 +1306,19 @@ static int l_handPosition(lua_State *L)
     lua_pushnumber(L, at[1]);
     lua_pushnumber(L, at[2]);
     return 3;
+}
+
+static int l_handPose(lua_State *L)
+{
+    float pose[9];
+    int index;
+
+    if (!gevrModGameHandAt(handArg(L, 1), pose, pose + 3)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    for (index = 0; index < 9; index++) lua_pushnumber(L, pose[index]);
+    return 9;
 }
 
 /* anchor(name): x, y, z and its reach in cm, or nil */
@@ -2702,6 +2715,7 @@ static const luaL_Reg s_uiFuncs[] = {
 
 static const luaL_Reg s_handFuncs[] = {
     { "position", l_handPosition },
+    { "pose", l_handPose },
     { "anchor", l_handAnchor },
     { "haptic", l_haptic },
     { NULL, NULL },

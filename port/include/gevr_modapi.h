@@ -586,7 +586,7 @@ int gevrModGameAmmoMax(int type);
  * hand's side, y up, z ahead, from the eye's place upright over the torso.
  * A hand (0 right, the gun hand; 1 left) or an anchor's centre and reach;
  * 0 when there's no frame (no VR hands in play) or the hand isn't tracked */
-int gevrModGameHandAt(int hand, float out[3]);
+int gevrModGameHandAt(int hand, float out[3], float orientation[6]);
 int gevrModGameAnchorAt(int anchor, float out[3], float *radius);
 /* A pulse on a hand's controller, scaled by the player's Mods haptics
  * setting; 0 when there are no VR haptics */

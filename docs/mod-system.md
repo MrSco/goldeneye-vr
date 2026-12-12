@@ -1,6 +1,7 @@
 # Mod system (spec, draft)
 
-Status: proposal, nothing implemented. Written 2026-11-23 after the Tactical
+Status: v0.7.0 candidate in development. See the [API checklist](mod-api.md)
+for implemented calls and remaining gaps. First written 2026-11-23 after the Tactical
 PRs (#285–#289) were declined. This spec lives on the `mod-system` branch
 and is tuned with mod authors' feedback: propose changes as pull requests
 against that branch (or an issue). Tactical is the first mod built to it.
@@ -871,7 +872,14 @@ in-game screen). We maintain the adapters, not the mods.
     from the eye's place upright over the torso. They work with either
     handedness and with the slots off, so a mod can place its own pouches
     from them; nil without VR hands in play or for a hand that isn't
-    tracked. `mod.hands.haptic(hand, amplitude, seconds)`: a pulse,
+    tracked.
+  - `mod.hands.pose(hand)` returns `x, y, z, fx, fy, fz, ux, uy, uz` from
+    one grip sample, or nil under the same conditions as `position`. The
+    first three values are the same torso-relative cm; the next two triples
+    are the grip's forward and up unit vectors in that frame, matching the
+    hand attachment axes, not a two-handed aim. Left-handed mode mirrors the
+    x component of each triple. Discard the previous pose on tracking loss.
+  - `mod.hands.haptic(hand, amplitude, seconds)`: a pulse,
     amplitude 0 to 1, up to 0.5 s. The player's Haptics settings have a
     Mods row that scales its strength and caps its length (0 turns mods'
     pulses off); false without VR haptics.

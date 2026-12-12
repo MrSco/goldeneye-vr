@@ -25137,11 +25137,11 @@ s32 gevrBodyHandList(s32 hand, s32 *items, char (*names)[48], s32 max)
 }
 
 /* the grip, view space (gevrGripAxesRaw's units) */
-s32 gevrBodyGripPos(s32 ctrl, f32 pos[3])
+s32 gevrBodyGripAxes(s32 ctrl, f32 pos[3], f32 up[3], f32 back[3])
 {
-    f32 r[3], u[3], b[3];
+    f32 right[3];
 
-    return gevrGripAxesRaw(ctrl, pos, r, u, b);
+    return gevrGripAxesRaw(ctrl, pos, right, up, back);
 }
 
 /* the wheel's short name for a list name (its labels) */

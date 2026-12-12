@@ -764,7 +764,7 @@ void gevrModPickupTaken(PropDefHeaderRecord *rec)
 /* hand 0 right (the gun hand), 1 left: the body slots' ctrl 1 and 0; the
  * local player's view, whoever the game is ticking (a mod's tick runs
  * after every player's) */
-int gevrModGameHandAt(int hand, float out[3])
+int gevrModGameHandAt(int hand, float out[3], float orientation[6])
 {
     s32 was;
     int ok;
@@ -772,7 +772,7 @@ int gevrModGameHandAt(int hand, float out[3])
     if (!gevrModGamePlayerReady()) return 0;
     was = get_cur_playernum();
     set_cur_player(localSlot());
-    ok = gevrBodyLocalHand(hand ? 0 : 1, out);
+    ok = gevrBodyLocalHand(hand ? 0 : 1, out, orientation);
     set_cur_player(was);
     return ok;
 }

@@ -463,10 +463,12 @@ static const float s_anchorAt[GEVR_MODAPI_ANCHORS][4] = {
     { 18, -55, 5, 12 }, { -18, -55, 5, 12 }, { 15, -5, -20, 15 }, { -15, -5, -20, 15 }, { 0, -30, 15, 14 }, { -10, -60, 15, 10 },
 };
 
-int gevrModGameHandAt(int hand, float out[3])
+int gevrModGameHandAt(int hand, float out[3], float orientation[6])
 {
+    static const float axes[6] = { 1, 0, 0, 0, 0, -1 };
     if (!s_torso || !s_tracked[hand]) return 0;
     memcpy(out, s_handAt[hand], sizeof(s_handAt[hand]));
+    if (orientation) memcpy(orientation, axes, sizeof(axes));
     return 1;
 }
 int gevrModGameAnchorAt(int anchor, float out[3], float *radius)
