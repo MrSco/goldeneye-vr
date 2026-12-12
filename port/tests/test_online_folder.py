@@ -331,10 +331,15 @@ def practice(build, rom, folder, lobby):
             l for l in log.splitlines() if 'practice:' in l or 'bots:' in l)
         assert 'bots: 4 of 4' in log, 'the bots were not seated'
         assert not any(r.startswith('POST /v1/lobbies') for r in SlowLobby.seen), f'listed: {SlowLobby.seen}'
-        # gevr.log alone (logs() runs three files together): the first load and Restart match's, each into play
-        gevrlog = folder / 'gevr.log'
-        lines = gevrlog.read_text(errors='replace').splitlines() if gevrlog.exists() else []
-        launched = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
+        launched = None
+        for gevrlog in (folder / 'gevr.log', folder / 'gevr.prev.log'):
+            try:
+                lines = gevrlog.read_text(errors='replace').splitlines()
+            except FileNotFoundError:
+                continue
+            launched = next((index for index, line in enumerate(lines) if 'Match launched' in line), None)
+            if launched is not None:
+                break
         assert launched is not None, 'no match launched'
         own = '\n'.join(lines[launched:])
         switches = [l.split('switching to ')[1].strip() for l in lines[launched:] if 'stage: switching to' in l]
