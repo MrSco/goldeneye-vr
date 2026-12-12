@@ -159,6 +159,23 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-drive-") as temp:
     r = run("launch", b, "pc")
     check(r["active"] == "1" and ini(b)["PadLookSpeed"] == "3.3", "the next launch syncs")
 
+    # a reply that keeps coming a byte at a time: each read waits less than its own
+    # timeout, so only a limit on the whole request holds the launch to its budget
+    # (each request's waits capped alone, a token's answer took most of a minute)
+    before = ini(b)
+    g.access.clear()
+    g.trickle = 0.4
+    started = time.monotonic()
+    out = subprocess.run([str(exe), "launch", str(b), "pc"], env=slow_env, check=True, capture_output=True,
+                         text=True, timeout=180).stdout
+    took = time.monotonic() - started
+    g.trickle = 0.0
+    r = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    check(took < 4.0, "a trickling store holds the launch about its budget too: %.1f s" % took)
+    check(r["active"] == "0" and ini(b) == before, "and that launch changes nothing")
+    r = run("launch", b, "pc")
+    check(r["active"] == "1" and ini(b)["PadLookSpeed"] == "3.3", "the next launch syncs")
+
     # unlinking: the file goes, Google is told
     rt = re.search(r"refresh=(\S+)", (a / ".gevr-sync" / "google.txt").read_text()).group(1)
     r = run("drive-unlink", a, "quest")

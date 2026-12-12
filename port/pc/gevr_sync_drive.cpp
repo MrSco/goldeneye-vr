@@ -90,7 +90,7 @@ static std::string form(const std::vector<std::pair<std::string, std::string>> &
 /* one request; status 0 and why when nothing answered */
 static HttpReply send(const std::string &method, const std::string &url, const std::string *body,
                       const std::vector<std::string> &headers, std::string *why, size_t maxReply = 4u << 20,
-                      int readMs = 10000, int connectMs = 5000)
+                      int readMs = 10000, int connectMs = 5000, int totalMs = 0)
 {
     HttpRequest r;
     r.followRedirects = false;   // Drive answers a resumable upload's piece with 308, no redirect
@@ -101,6 +101,7 @@ static HttpReply send(const std::string &method, const std::string &url, const s
     r.agent = "GoldenEyeVR-Sync";
     r.connectMs = connectMs;
     r.readMs = readMs;
+    r.totalMs = totalMs;
     r.maxReply = maxReply;
     try {
         return httpSend(r);
@@ -480,9 +481,9 @@ private:
             if (!token(why)) return false;
             std::vector<std::string> h = headers;
             h.push_back("Authorization: Bearer " + access_);
-            int connect = 5000, read = readMs;
-            if (!inTime(&connect, &read, why)) return false;
-            *r = send(method, url, body, h, why, 4u << 20, read, connect);
+            int connect = 5000, read = readMs, total = 0;
+            if (!inTime(&connect, &read, &total, why)) return false;
+            *r = send(method, url, body, h, why, 4u << 20, read, connect, total);
             if (r->status == 401 && attempt == 0) {
                 access_.clear();
                 continue;
@@ -494,9 +495,12 @@ private:
         return false;
     }
 
-    /* a request's waits cut to what is left before the deadline; false when none is */
-    bool inTime(int *connectMs, int *readMs, std::string *why)
+    /* a request's waits cut to what is left before the deadline, and the whole
+     * request held to it (connect and read each capped alone let one slow request
+     * take twice the budget, a trickling reply longer); false when none is left */
+    bool inTime(int *connectMs, int *readMs, int *totalMs, std::string *why)
     {
+        *totalMs = 0;
         if (!deadline_) return true;
         const long long left = deadline_ - std::chrono::duration_cast<std::chrono::milliseconds>(
                                                std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -506,6 +510,7 @@ private:
         }
         if (*connectMs > left) *connectMs = (int)left;
         if (*readMs > left) *readMs = (int)left;
+        *totalMs = (int)left;
         return true;
     }
 
@@ -519,10 +524,10 @@ private:
     {
         const std::string body = form({ { "client_id", clientId() }, { "client_secret", clientSecret() },
                                         { "refresh_token", link_.refresh }, { "grant_type", "refresh_token" } });
-        int connect = 5000, read = readMs_;
-        if (!inTime(&connect, &read, why)) return false;
+        int connect = 5000, read = readMs_, total = 0;
+        if (!inTime(&connect, &read, &total, why)) return false;
         HttpReply r = send("POST", oauthUrl() + "/token", &body, { "Content-Type: application/x-www-form-urlencoded" }, why,
-                           4u << 20, read, connect);
+                           4u << 20, read, connect, total);
         jspan o;
         if (r.status == 200 && jsonParse(r.body, &o)) {
             access_ = jsonGetStr(o, "access_token");
