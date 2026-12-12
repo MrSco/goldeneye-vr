@@ -145,8 +145,12 @@ end)
         (root / "goldeneye-vr.ini").write_text(
             "[VR]\nPlayMode=1\nXblaVisualsMode=1\nCampaign=0\nCampaignMod=optic-test\n", encoding="ascii")
         shutil.copyfile(rom, root / "ge.z64")
+        # The intro skipped: START, the trigger, then B (the R key). Any of them ends the intro's
+        # camera; B, not START again, as a faster machine is in play by then (Linux: the trigger
+        # ended it, and a second START opened the pause watch for the rest of the run), where B
+        # with the gun's magazine full does nothing and the script's phases start at the trigger.
         (root / "input.txt").write_text(
-            "1000 key Return 200\n2000 click 200\n3500 key Return 200\n"
+            "1000 key Return 200\n2000 click 200\n3500 key R 200\n"
             "7400 shot before\n8000 key Space 500\n10000 shot live\n"
             "11000 key R 500\n12800 shot zoom\n14000 key Space 500\n15500 shot folded\n"
             "16900 key Q 500\n18900 shot removed\n19800 quit\n", encoding="ascii")

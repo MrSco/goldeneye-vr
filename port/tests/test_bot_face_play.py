@@ -55,13 +55,17 @@ def strip_to_blue(t):
 
 
 def face_count(path, colour):
-    """pixels near the colour, the shot's width but its edges (the warp leaves the bot off to
-    the right, outside test_photo_sync's middle half), below the radar and above the gun"""
+    """pixels of the colour's hue, the shot's width but its edges (the warp leaves the bot off to
+    the right, outside test_photo_sync's middle half), below the radar and above the gun. By hue,
+    not brightness: the face is lit where the bot stands, and in a dim corridor the blue photo
+    drew (8, 12, 67), a third of (25, 40, 220), and never counted (Linux, 2026-12-11)."""
     im = Image.open(path).convert('RGB')
     w, h = im.size
     im = im.crop((w // 16, h // 6, w * 15 // 16, h * 5 // 6))
-    r0, g0, b0 = colour
-    return sum(1 for r, g, b in im.get_flattened_data() if abs(r - r0) < 70 and abs(g - g0) < 70 and abs(b - b0) < 70)
+    top = max(colour)
+    hue = [c / top for c in colour]
+    return sum(1 for px in im.get_flattened_data()
+               if max(px) >= 40 and all(abs(c / max(px) - k) < 0.2 for c, k in zip(px, hue)))
 
 
 def look_at(copy, slot, name, copies, tries=16, me=0):

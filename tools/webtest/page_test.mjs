@@ -89,7 +89,7 @@ const check = (ok, what) => {
 };
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',

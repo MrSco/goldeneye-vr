@@ -59,7 +59,7 @@ const query = '?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies' +
   Object.entries(env).map(([k, v]) => '&env=' + encodeURIComponent(k + '=' + v)).join('');
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
