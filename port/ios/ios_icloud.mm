@@ -1640,10 +1640,14 @@ bool makeCloud(Cloud *c)
     return true;
 }
 
+/* this device among the account's (the vendor id: the same across launches) */
+NSString *thisDevice() { return UIDevice.currentDevice.identifierForVendor.UUIDString; }
+
 /* The record a device leaves when it first puts settings in the store: a new
  * device that finds the store empty but this record there knows the other
  * devices' settings are still on their way, and pushes nothing.
- * 1: there, 0: not there, -1: could not tell (no account, no network). */
+ * 1: there, 0: not there, -1: could not tell (no account, no network);
+ * 2: there, this device's own first claim (claimFirst) whose note it lost. */
 int joinedMarker(bool create)
 {
     Cloud c;
@@ -1670,9 +1674,11 @@ int joinedMarker(bool create)
     } else {
         CKFetchRecordsOperation *op = [[CKFetchRecordsOperation alloc] initWithRecordIDs:@[ rid ]];
         op.configuration = cfg;
-        op.desiredKeys = @[];
+        op.desiredKeys = @[ @"device" ];
+        NSString *me = thisDevice();
         op.fetchRecordsCompletionBlock = ^(NSDictionary<CKRecordID *, CKRecord *> *recs, NSError *e) {
             int v = recs[rid] ? 1 : -1;
+            if (recs[rid] && me.length && [recs[rid][@"device"] isEqual:me]) v = 2;
             if (!recs[rid] && e) {
                 NSError *one = e.code == CKErrorPartialFailure ? e.userInfo[CKPartialErrorsByItemIDKey][rid] : e;
                 if (one.code == CKErrorUnknownItem || one.code == CKErrorZoneNotFound) v = 0;
@@ -1684,6 +1690,73 @@ int joinedMarker(bool create)
     }
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC)) != 0) return -1;
     return box.firstObject.intValue;
+}
+
+/* The first device's claim on the join record: saved only if no device has
+ * saved it yet (CloudKit refuses a new record over one already there), so of
+ * two new devices looking at once, or one that looked and another that joined
+ * before its next launch, only one goes up as the first.
+ * 1: this device has it, 0: another device has it, -1: could not tell. */
+int claimFirst()
+{
+    Cloud c;
+    if (!makeCloud(&c)) return -1;
+    if (ckEnsureZone(c)) return -1;
+    CKRecordID *rid = [[CKRecordID alloc] initWithRecordName:@"joined" zoneID:c.zone];
+    CKRecord *rec = [[CKRecord alloc] initWithRecordType:@"GevrJoined" recordID:rid];
+    rec[@"by"] = ns(kFamily);
+    if (NSString *me = thisDevice()) rec[@"device"] = me;   // its own claim known again (joinedMarker 2)
+    NSMutableArray<NSNumber *> *box = [NSMutableArray array];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    CKOperationConfiguration *cfg = [[CKOperationConfiguration alloc] init];
+    cfg.timeoutIntervalForRequest = 8;
+    cfg.timeoutIntervalForResource = 10;
+    cfg.qualityOfService = NSQualityOfServiceUserInitiated;
+    CKModifyRecordsOperation *op = [[CKModifyRecordsOperation alloc] initWithRecordsToSave:@[ rec ] recordIDsToDelete:nil];
+    op.configuration = cfg;
+    op.savePolicy = CKRecordSaveIfServerRecordUnchanged;
+    op.modifyRecordsCompletionBlock = ^(NSArray *saved, NSArray *deleted, NSError *e) {
+        int v = e ? -1 : 1;
+        if (e) {
+            NSError *one = e.code == CKErrorPartialFailure ? e.userInfo[CKPartialErrorsByItemIDKey][rid] : e;
+            if (one.code == CKErrorServerRecordChanged) v = 0;
+        }
+        [box addObject:@(v)];
+        dispatch_semaphore_signal(done);
+    };
+    [c.db addOperation:op];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC)) != 0) return -1;
+    return box.firstObject.intValue;
+}
+
+/* The first-device note holds the iCloud account it was made under (the
+ * account's identity token, archived, compared with isEqual: as Apple asks), so
+ * a note made under one account never decides for another. */
+id accountToken() { return [[NSFileManager defaultManager] ubiquityIdentityToken]; }
+std::string firstHintText(id token)
+{
+    if (!token) return "";
+    NSData *d = [NSKeyedArchiver archivedDataWithRootObject:token requiringSecureCoding:NO error:nil];
+    if (!d.length) return "";
+    return std::string("1 ") + [d base64EncodedStringWithOptions:0].UTF8String + "\n";
+}
+bool firstHintMatches(const std::string &text, id token)
+{
+    if (!token || text.size() < 3 || text.compare(0, 2, "1 ") != 0) return false;
+    std::string b64 = text.substr(2);
+    while (!b64.empty() && (b64.back() == '\n' || b64.back() == '\r')) b64.pop_back();
+    NSData *d = [[NSData alloc] initWithBase64EncodedString:ns(b64) options:0];
+    if (!d.length) return false;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    id saved = nil;
+    @try {
+        saved = [NSKeyedUnarchiver unarchiveObjectWithData:d];   // the token's class is private: no secure decoding
+    } @catch (NSException *) {
+        saved = nil;
+    }
+#pragma clang diagnostic pop
+    return saved && [saved isEqual:token];
 }
 
 void fileWorker()
@@ -1831,11 +1904,17 @@ extern "C" void gevrCloudLaunch(void)
         bool join = joined;
         if (!join) {
             std::string first;
+            const bool hinted = readFile(statePath(kFirstHint), &first);
+            if (hinted && accountToken() && !storeHasData() && !firstHintMatches(first, accountToken())) {
+                unlink(statePath(kFirstHint).c_str());
+                cloudLog("the first-device note was for another iCloud account: looking again");
+            }
             if (storeHasData()) {
                 join = true;
                 cloudLog("joining: the other devices' settings win");
-            } else if (readFile(statePath(kFirstHint), &first)) {
-                // an earlier launch's look found no device had joined: this one is the first
+            } else if (hinted && firstHintMatches(first, accountToken())) {
+                // an earlier launch's look found no device had joined and claimed the
+                // join record for this one (claimFirst): no other device goes up first
                 join = true;
                 cloudLog("joining as the first device: this device's settings go up");
             } else {
@@ -1854,9 +1933,18 @@ extern "C" void gevrCloudLaunch(void)
                             std::lock_guard<std::mutex> hold(g_lock);
                             if (!g_sync) return;   // the player turned iCloud off (or chose Drive) meanwhile
                         }
-                        if (there == 0 && !storeHasData()) {
-                            writeFileAtomic(statePath(kFirstHint), "1\n");
-                            cloudLog("no device has joined: this one goes up as the first from the next launch");
+                        if ((there == 0 || there == 2) && !storeHasData()) {
+                            // claimed now, not at the next launch: a device that looks
+                            // in between sees this one's record and waits for its settings
+                            const std::string note = firstHintText(accountToken());
+                            const int claimed = note.empty() ? -1 : there == 2 ? 1 : claimFirst();
+                            if (claimed == 1) {
+                                writeFileAtomic(statePath(kFirstHint), note);
+                                cloudLog("no device has joined: this one claimed first and goes up from the next launch");
+                            } else {
+                                cloudLog(claimed == 0 ? "another device joined meanwhile: nothing goes up until its settings arrive"
+                                                      : "could not reach iCloud: settings stay on this device for now");
+                            }
                         } else {
                             cloudLog(there > 0 ? "the other devices' settings have not arrived yet: nothing goes up until they do"
                                                : "could not reach iCloud: settings stay on this device for now");

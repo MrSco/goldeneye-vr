@@ -255,11 +255,24 @@ int main()
         put(statePath("files.txt"), "ge.z64\tL1\tR1\n");
         check(readSynced("prod-db").empty(), "files.txt from before the database line: never synced");
     }
+    // the first-device note: made under one account, it decides only for that account
+    {
+        NSString *accountA = [NSString stringWithFormat:@"account-%@", @"A"];   // a token stands in (NSCoding, isEqual:)
+        const std::string note = firstHintText(accountA);
+        check(note.compare(0, 2, "1 ") == 0 && note.back() == '\n', "first note: \"1 <token>\" on one line");
+        check(firstHintMatches(note, [NSString stringWithFormat:@"account-%@", @"A"]), "first note: the same account (another object) matches");
+        check(!firstHintMatches(note, @"account-B"), "first note: another account does not");
+        check(!firstHintMatches(note, nil), "first note: no account does not");
+        check(!firstHintMatches("1\n", accountA), "first note: the old bare note (no account) does not");
+        check(!firstHintMatches("1 not base64!\n", accountA) && !firstHintMatches("1 AAAA\n", accountA),
+              "first note: a damaged note does not");
+        check(firstHintText(nil).empty(), "first note: none without an account");
+    }
     removeTree(g_root);
     if (s_fail) {
         printf("%d failed\n", s_fail);
         return 1;
     }
-    printf("PASS: icloud: ini rewrite, device keys, archive round trip, unsafe names, item scan, install, save progress guard, backups, file moves, files.txt per database\n");
+    printf("PASS: icloud: ini rewrite, device keys, archive round trip, unsafe names, item scan, install, save progress guard, backups, file moves, files.txt per database, the first-device note\n");
     return 0;
 }
