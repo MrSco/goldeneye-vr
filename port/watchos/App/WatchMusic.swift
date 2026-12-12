@@ -1,6 +1,7 @@
-// The pause music (Settings -> Pause music, off unless picked; owner
-// 2026-12-06): GoldenEye's watch theme on the watch's speaker while the game's
-// watch is up, muted and back with the speaker button over the pages.
+// The pause music (Settings -> Pause music, owner 2026-12-06; on by default
+// since 2026-12-11, muted in a game until the speaker unmutes it, at 80%):
+// GoldenEye's watch theme on the watch's speaker while the game's watch is
+// up, muted and back with the speaker button over the pages.
 //
 // The app carries none of the game's audio. The game renders the theme from
 // the player's ROM (src/game/gevr_watchmusic.c) when this watch asks for it
@@ -145,6 +146,12 @@ final class WatchMusic: ObservableObject {
     }
 
     /// rate, intro and loop sample counts, or nil
+    /// the theme's hash the game wrote in the header (bytes 6-7), 0 from a game before it
+    static func carriedHash(_ data: Data) -> UInt16 {
+        guard data.count >= 8 else { return 0 }
+        return UInt16(data[data.startIndex + 6]) | UInt16(data[data.startIndex + 7]) << 8
+    }
+
     static func parse(_ data: Data) -> (rate: Int, intro: Int, loop: Int)? {
         guard data.count >= 24, data.prefix(4) == Data("GEWM".utf8), data[data.startIndex + 4] == 1 else { return nil }
         let rate = u32(data, 8), intro = u32(data, 12), loop = u32(data, 16)

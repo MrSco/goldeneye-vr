@@ -1335,6 +1335,16 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights %c", word[2]);
             continue;
         }
+        /* "dlstat": the shots that reached the dynamic lights since the last dlstat, and
+         * how many of them lit (#404: the detonator fires through the guns' path) */
+        if (strcasecmp(word, "dlstat") == 0)
+        {
+            extern void gevrDlightGunStats(u32 *shots, u32 *lit);
+            u32 shots, lit;
+            gevrDlightGunStats(&shots, &lit);
+            sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights shots %u lit %u", shots, lit);
+            continue;
+        }
         /* "boom<N>": spawn N grenade explosions (type 0xD, default 1, max 6) directly
          * ahead of Bond for repeatable A/B smoke & fireball performance benchmarks */
         if (strncasecmp(word, "boom", 4) == 0)
@@ -9123,6 +9133,9 @@ void gevrSoloBondBodyHead(s32 *bodyout, s32 *headout)
             body = gevrBody;
             head = gevrHead;
         }
+        /* the player's look over the mission's Bond (#405; Dab's Mod: Customize
+         * Character over Joanna); none chosen, the mission's outfit as above */
+        gevrLookSoloBond(&body, &head);
     }
 #endif
 
@@ -9181,6 +9194,7 @@ void solo_char_load(void)
 #ifdef GEVR
         /* test_look_sync.py: each player dressed the same on every machine */
         sysLogPrintf(LOG_NOTE, "look: player %d (look %d) wears body %d, head %d", get_cur_playernum(), gevrLookKey(get_cur_playernum()), body, head);
+        sysLogPrintf(LOG_NOTE, "look: player %d's hands are %d", get_cur_playernum(), gevrLookHands(get_cur_playernum()));
 #endif
 
         if (g_CameraMode == CAMERAMODE_SWIRL)
@@ -19276,7 +19290,15 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
 
 
 #ifdef GEVR
-static s32 gevrMultiplayerCuff(s32 body)
+/*
+ * The sleeve GoldenEye made for a body, -1 none (#405). Dab's Mod's
+ * (port/src/gewatch.c watchCuffForChr: Bond's bodies, the jungle and Siberian
+ * soldiers, the Special Operations uniform), and ours on top: Trevelyan and the
+ * scientists and Moonraker Elite the boiler suit, Ourumov and the Janus and
+ * Russian soldiers the jungle sleeve, Baron Samedi the snow one. The blue suit
+ * is Bond's Formal Wear, as solo pairs them (gevrSoloBondBodyHead).
+ */
+static s32 gevrBodyCuff(s32 body)
 {
     switch (body)
     {
@@ -19285,18 +19307,70 @@ static s32 gevrMultiplayerCuff(s32 body)
         case BODY_Connery_Tuxedo: case BODY_Dalton_Tuxedo: case BODY_Moore_Tuxedo:
 #endif
             return CUFF_BROSNAN;
+        case BODY_Formal_Wear:
+            return CUFF_BLUE;
         case BODY_Jungle_Commando: case BODY_Janus_Special_Forces:
         case BODY_Russian_Soldier: case BODY_Russian_Infantry:
         case BODY_Jungle_Fatigues: case BODY_Ourumov:
             return CUFF_JUNGLE;
         case BODY_Parka: case BODY_Arctic_Commando: case BODY_Baron_Samedi:
+        case BODY_Siberian_Guard_1_Mishkin: case BODY_Siberian_Guard_2: case BODY_Siberian_Special_Forces:
             return CUFF_SNOW;
         case BODY_Special_Operations_Uniform: case BODY_Trevelyan_006:
         case BODY_Scientist_1_Male: case BODY_Scientist_2_Female:
         case BODY_Moonraker_Elite_1_Male: case BODY_Moonraker_Elite_2_Female:
             return CUFF_BOILER;
-        default: return CUFF_BLUE;
+        default: return -1;
     }
+}
+
+/*
+ * The sleeve a player's first-person hands and watch arm wear (#405), in every
+ * mode, flat or VR: the FACE page's Hands when not Auto; else the sleeve of the
+ * body they wear, if GoldenEye made one; else the mission's (bondtype: solo and
+ * co-op, as Dab's Mod falls back to it) or, in a match, the blue suit. Solo Bond
+ * with no look keeps the mission's outright (its blue suit is Formal Wear's, the
+ * tuxedo's a folder's Bond: bondviewSelectCuff's own CUFF_FOLDER).
+ */
+static s32 gevrPlayerCuff(void)
+{
+    extern int netSpectatorTarget(void);   /* net_player_sync.c: whose eyes a spectator rides in, -1 none */
+    static const s32 s_handsCuff[GEVR_HANDS_COUNT] = { -1, CUFF_BROSNAN, CUFF_BLUE, CUFF_BOILER, CUFF_JUNGLE, CUFF_SNOW };
+    const s32 mission = getPlayerCount() == 1 || gevrCoopActive();
+    s32 p = get_cur_playernum();
+    s32 hands;
+    s32 body;
+    s32 head;
+    s32 cuff;
+
+    /* in a player's eyes (docs/spectator.md) the hands holding their gun wear their sleeves */
+    if (netIsActive() && netSpectatorTarget() >= 0) p = netSpectatorTarget();
+    hands = gevrLookHands(p);
+    if (hands > GEVR_HANDS_AUTO && hands < GEVR_HANDS_COUNT) cuff = s_handsCuff[hands];
+    else if (getPlayerCount() == 1 && !netIsActive())
+    {
+        body = -1;
+        head = -1;
+        if (!gevrLookSoloBond(&body, &head) || body < 0) cuff = g_CurrentPlayer->bondtype;
+        else if ((cuff = gevrBodyCuff(body)) < 0) cuff = g_CurrentPlayer->bondtype;
+    }
+    else
+    {
+        body = get_player_mp_char_body(p);
+        if ((cuff = gevrBodyCuff(body)) < 0) cuff = mission ? g_CurrentPlayer->bondtype : CUFF_BLUE;
+    }
+    /* test_look_sync.py: the sleeve each screen's player wears, once a change */
+    {
+        static s32 s_logged[MAX_PLAYER_COUNT];   /* 1 + the sleeve and whose, 0 none yet */
+        const s32 me = get_cur_playernum();
+
+        if (me >= 0 && me < MAX_PLAYER_COUNT && s_logged[me] != (cuff | p << 8) + 1)
+        {
+            s_logged[me] = (cuff | p << 8) + 1;
+            sysLogPrintf(LOG_NOTE, "hands: player %d wears sleeve %d (player %d's)", me, cuff, p);
+        }
+    }
+    return cuff;
 }
 #endif
 
@@ -19324,7 +19398,7 @@ void bondviewSelectCuff(Model *model, ModelFileHeader *header, s32 switchindex)
 #endif
     s32 cuff = g_CurrentPlayer->bondtype;
 #ifdef GEVR
-    if (g_gevrStereo && netIsActive()) cuff = gevrMultiplayerCuff(get_player_mp_char_body(get_cur_playernum()));
+    cuff = gevrPlayerCuff();
 #endif
     local = fileGetBondForCurrentFolder();
     switches = header->Switches;

@@ -13,7 +13,7 @@
 #include "gevr_pull.h"
 
 #define GEVR_NET_MAGIC           0x47455652  /* "GEVR" */
-#define GEVR_NET_VERSION         33  /* 33: the content check's mod part (NET_CONTENT_MOD), which every peer sends, so a mod campaign's party all play the same mod build, and mods' own messages (NET_MSG_MOD_REQUIRED, NET_MSG_MOD); 32: v0.6.0, the launcher batch: capture the flag and search and destroy (NET_MSG 71/72), the house MR host house to every peer, host migration rejoin, co-op guard equips and collected held objects replicated; 31: v0.5.34, browser crossplay (the lobby's transport field, JOINED's host transport), split-screen co-op fixes (#391), a player's request to watch from the next round (NetLobbySlot.watch_next, NET_MSG_LOBBY_WATCH, NetMatchConfig.spectators) and the batch's gameplay changes (throwing #384, dynamic lights #386); bumped to be safe at release; 30: a shot's hit node stays a pointer on 64-bit (chrpropAddBulletHit, PR #363), so a CCTV camera's glass takes the N64's 100x damage again and a door window's holes clear when it breaks: what peers simulate changed; 29: the pre-match lobby (NetMatchConfig.lobby and .warmup, the round settings' lobby byte: the party waits on the title stage until the host's START), per-player handicaps (NetLobbySlot.handicap, NET_MSG_LOBBY_HANDICAP, the round's latched handicaps) and the Handicaps host rule (NetMatchConfig.handicaps), and Horde's setup break (one more byte in NET_MSG_HORDE_STATE, HordeState.setup: a fresh run's first wave waits for the host's START WAVE), and the round notice's lobby flag (NET_MSG_ROUND_NOTICE flag 8: the host's RETURN TO LOBBY, which opens the Multiplayer Options folder); 28: online split screen (multi-slot peers, NET_MSG_LOCAL_GUEST, NetLobbySlot.owner_slot) and the No teleport host rule (NET_FUN_NO_TELEPORT); 27: the Community Edition's fixes to GoldenEye's own stage setups and tiles (gevr_romswap.c gevrRomFixData), which change what peers load; 26: force pull, catch and disarm (NET_MSG_FORCE_PULL); 25: Horde briefcase powers and consumable buys; 24: all gameplay maps in Horde and Deathmatch (older peers reject the expanded stage set); 23: bounded Horde ammo drops and pickup grants, the Horde map, starting wave and two-gun lists; 22: Horde and guard generations, tracked head/both wrists and torso yaw for multiplayer IK, the synchronized PvE companion (all peers must update); 21: host movement speed; 20: v0.4.14, the hit immunity rule's bits (NET_FUN_HIT_IMMUNITY, NET_FUN_HIT_EVERY), which v0.4.11-v0.4.13 refuse, and soft collision; 19: the No radar match rule (NET_FUN_NO_RADAR), which v0.4.11 rejects, and bots (the match config's bot fields, the lobby slot's is_bot); 18: v0.4.6, a match config may name Statue (22) and Cradle (41), which v0.4.5 rejects; 17: v0.4.0, the released form of 16 (16 named only unreleased test builds, whose packet layout changed under it); 16: eight player slots and the host's player count; co-op mode (mode, difficulty in the match config; guard, mission, menu and revive messages); 15: clock synchronization, timestamped shots, epoch/life IDs; 14: next-round fun settings; 13: team voice routing; 12: friendly fire and authoritative ammo transforms; 11: voice modes, pending/active teams, elimination, ping; 10: the owner's health, armour and death in PLAYER_STATE; 9: the match config, spectators, loadouts, the left hand; 8: votes, host migration; 7: gun aim, projectile/explosion/object events */
+#define GEVR_NET_VERSION         34  /* 34: the content check's mod part (NET_CONTENT_MOD), which every peer sends, so a mod campaign's party all play the same mod build, and mods' own messages (NET_MSG_MOD_REQUIRED, NET_MSG_MOD); 33: v0.6.1, the lobby slot's third look byte, the FACE page's Hands (#405); look requests grow to 11 bytes; 32: v0.6.0, the launcher batch: capture the flag and search and destroy (NET_MSG 71/72), the house MR host house to every peer, host migration rejoin, co-op guard equips and collected held objects replicated; 31: v0.5.34, browser crossplay (the lobby's transport field, JOINED's host transport), split-screen co-op fixes (#391), a player's request to watch from the next round (NetLobbySlot.watch_next, NET_MSG_LOBBY_WATCH, NetMatchConfig.spectators) and the batch's gameplay changes (throwing #384, dynamic lights #386); bumped to be safe at release; 30: a shot's hit node stays a pointer on 64-bit (chrpropAddBulletHit, PR #363), so a CCTV camera's glass takes the N64's 100x damage again and a door window's holes clear when it breaks: what peers simulate changed; 29: the pre-match lobby (NetMatchConfig.lobby and .warmup, the round settings' lobby byte: the party waits on the title stage until the host's START), per-player handicaps (NetLobbySlot.handicap, NET_MSG_LOBBY_HANDICAP, the round's latched handicaps) and the Handicaps host rule (NetMatchConfig.handicaps), and Horde's setup break (one more byte in NET_MSG_HORDE_STATE, HordeState.setup: a fresh run's first wave waits for the host's START WAVE), and the round notice's lobby flag (NET_MSG_ROUND_NOTICE flag 8: the host's RETURN TO LOBBY, which opens the Multiplayer Options folder); 28: online split screen (multi-slot peers, NET_MSG_LOCAL_GUEST, NetLobbySlot.owner_slot) and the No teleport host rule (NET_FUN_NO_TELEPORT); 27: the Community Edition's fixes to GoldenEye's own stage setups and tiles (gevr_romswap.c gevrRomFixData), which change what peers load; 26: force pull, catch and disarm (NET_MSG_FORCE_PULL); 25: Horde briefcase powers and consumable buys; 24: all gameplay maps in Horde and Deathmatch (older peers reject the expanded stage set); 23: bounded Horde ammo drops and pickup grants, the Horde map, starting wave and two-gun lists; 22: Horde and guard generations, tracked head/both wrists and torso yaw for multiplayer IK, the synchronized PvE companion (all peers must update); 21: host movement speed; 20: v0.4.14, the hit immunity rule's bits (NET_FUN_HIT_IMMUNITY, NET_FUN_HIT_EVERY), which v0.4.11-v0.4.13 refuse, and soft collision; 19: the No radar match rule (NET_FUN_NO_RADAR), which v0.4.11 rejects, and bots (the match config's bot fields, the lobby slot's is_bot); 18: v0.4.6, a match config may name Statue (22) and Cradle (41), which v0.4.5 rejects; 17: v0.4.0, the released form of 16 (16 named only unreleased test builds, whose packet layout changed under it); 16: eight player slots and the host's player count; co-op mode (mode, difficulty in the match config; guard, mission, menu and revive messages); 15: clock synchronization, timestamped shots, epoch/life IDs; 14: next-round fun settings; 13: team voice routing; 12: friendly fire and authoritative ammo transforms; 11: voice modes, pending/active teams, elimination, ping; 10: the owner's health, armour and death in PLAYER_STATE; 9: the match config, spectators, loadouts, the left hand; 8: votes, host migration; 7: gun aim, projectile/explosion/object events */
 #define GEVR_DEFAULT_PORT        27007
 #define GEVR_DISCOVERY_PORT      27008
 #define GEVR_MAX_PLAYERS         8   /* protocol 16; every slot is a game player number (src/bondconstants.h MAX_PLAYER_COUNT) */
@@ -145,13 +145,13 @@ typedef enum {
     NET_MSG_SND_STATE = 71,     /* Host -> all: u16 round, u8 phase, u32 ms left, u8 sites, 2 x f32[3] site, u8 bomb site,
                                  * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
     NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
-    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
+    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head, u8 hands (NetLobbySlot's look) */
     /* A player's photos (net_photo.h, step 6c): a client's own seats' up, the host's every slot's down, in chunks */
     NET_MSG_LOBBY_PHOTO = 74,   /* Both: slot in the header, u32 id, u32 total (0: removed), u32 offset, u8 halves, u16 len, bytes */
     /* "Your House" (docs/house-mixed-reality.md, step 8): the host's scan (gevr_house_pack.h), so every
      * joiner and spectator plays the round in the same house; net_photo.h's chunks, halves 0 */
     NET_MSG_HOUSE = 75,         /* Host -> all: u32 id, u32 total (0: no house round), u32 offset, u8 0, u16 len, bytes */
-    /* Protocol 33 (the mod system): */
+    /* Protocol 34 (the mod system): */
     /* Host -> a joiner it is turning away for its mod (NET_CONTENT_MOD), just before
      * the disconnect: str id, str title, str version of the host's mod campaign
      * ("" id: the host plays none), so the refusal can say which to install. */
@@ -170,7 +170,7 @@ typedef enum {
      * players, #335): u16 n, n bytes (2 to NET_MOD_ATTACH_BYTES, laid out
      * in gevr_modattach_net.h: what the sender wears and its state, the
      * host's ask to send it to a player who just reached the stage); anyone's,
-     * to everyone or to one, relayed as NET_MOD_DATA is. Protocol 33 has no
+     * to everyone or to one, relayed as NET_MOD_DATA is. Protocol 34 has no
      * release before it. */
     NET_MSG_MOD = 77,
 } NetMsgType;
@@ -196,6 +196,8 @@ enum {
  * machine builds from the character table. The game ignores a value past its
  * lists' ends. */
 #define NET_LOOK_MAX 64
+/* the look's hands (#405): Auto and the game's five sleeves (gevr_look.h GEVR_HANDS_COUNT) */
+#define NET_HANDS_MAX 5
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
@@ -813,6 +815,7 @@ typedef struct {
     uint8_t   watch_next;   /* protocol 31: a player asks to watch from the next round (NET_MSG_LOBBY_WATCH, net_core.c netRetireWatchers) */
     uint8_t   outfit;       /* the look (NET_LOOK_MAX): 0 the character's own outfit */
     uint8_t   head;         /* the look: 0 the character's own head */
+    uint8_t   hands;        /* the look: the first-person sleeves, GEVR_HANDS_* (gevr_look.h), 0 Auto */
     uint16_t  ping_ms;
     char      name[GEVR_MAX_NAME_LEN];
 } NetLobbySlot;

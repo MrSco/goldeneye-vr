@@ -1025,7 +1025,7 @@ Gfx *gevrCompanionMenuDraw(Gfx *gdl)
 
     if (!VrWatchCompanion)
         return gdl;
-    gevrCompanionMenuFrame();   /* the frame before's capture, sent */
+    gevrCompanionMenuFrame(gevrWatchMusicHash());   /* the frame before's capture, sent; the theme's hash for the idle state */
     if (gevrCompanionTakeGameCommand(&arg, &item) == GEVR_COMP_CMD_MODEL)
     {
         if (arg != GEVR_COMP_ASK_ITEM)

@@ -34,7 +34,7 @@ int VrPracticeCheats, VrMpMode;
 int VrMpMovementSpeed;
 int VrMpHandicaps;
 int VrMpLobby, VrMpWarmup, VrMpMusic;
-int VrMpOutfit[4], VrMpHead[4];
+int VrMpOutfit[4], VrMpHead[4], VrMpHands[4];
 /* players' photos (gevr_photo.c, gevr_photohead.c): a seat's packed photo and what arrived */
 static uint32_t photo_shared[4];
 static unsigned char photo_packed[2500];
@@ -60,7 +60,7 @@ int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2,VrMpBotFace;
 int VrMpBotPersonality,VrMpBotLook[7],VrMpBotPers[7];
 /* the face library (gevr_photo.h gevrFace*): two saved faces, 0 with a photo, 2 without */
 static const char *face_names[10]={"Red Face",NULL,"Blue Face"};
-static int face_chr[10]={5,0,9},face_outfit[10]={0,0,3},face_head[10]={0,0,2};
+static int face_chr[10]={5,0,9},face_outfit[10]={0,0,3},face_head[10]={0,0,2},face_hands[10]={0,0,4};
 static int face_packs;   /* gevrPhotoPackFile calls */
 s32 gevrFaceUsed(s32 face) { return face>=0 && face<10 && face_names[face]!=NULL; }
 const char *gevrFaceName(s32 face) { return gevrFaceUsed(face) ? face_names[face] : ""; }
@@ -68,6 +68,7 @@ s32 gevrFaceLook(s32 face,s32 *chr,s32 *outfit,s32 *head) {
     if(!gevrFaceUsed(face)) return 0;
     *chr=face_chr[face];*outfit=face_outfit[face];*head=face_head[face];return 1;
 }
+s32 gevrFaceHands(s32 face) { return gevrFaceUsed(face) ? face_hands[face] : 0; }
 s32 gevrFacePath(s32 face,char *out,s32 size) {
     if(!gevrFaceUsed(face) || face==2) { if(size>0) out[0]='\0'; return 0; }
     snprintf(out,(size_t)size,"face%d.png",(int)face);return 1;
@@ -2301,12 +2302,12 @@ EXPORT int test_core_snd(void) {
 /* A player's look (gevr_look.c): the host sets its own slots from the saved
  * choice, a client asks once per change and the host takes it for the slots
  * the client owns, within NET_LOOK_MAX; the lobby state carries it to everyone */
-static void lookReceive(ENetPeer *peer, int slot, int outfit, int head, size_t cut) {
+static void lookReceive(ENetPeer *peer, int slot, int outfit, int head, int hands, size_t cut) {
     u8 raw[32];struct netbuf buf={.data=raw,.size=sizeof(raw)};
     netbufStartWrite(&buf);
     netbufWriteU32(&buf,GEVR_NET_MAGIC);netbufWriteU16(&buf,GEVR_NET_VERSION);
     netbufWriteU8(&buf,NET_MSG_LOBBY_LOOK);netbufWriteU8(&buf,(uint8_t)slot);
-    netbufWriteU8(&buf,(uint8_t)outfit);netbufWriteU8(&buf,(uint8_t)head);
+    netbufWriteU8(&buf,(uint8_t)outfit);netbufWriteU8(&buf,(uint8_t)head);netbufWriteU8(&buf,(uint8_t)hands);
     const size_t size=buf.wp-cut;
     netbufStartReadData(&buf,raw,size);
     netbufReadU32(&buf);netbufReadU16(&buf);netbufReadU8(&buf);netbufReadU8(&buf);   /* the header, as netHandlePacket reads it */
@@ -2316,25 +2317,29 @@ EXPORT int test_core_look(void) {
     fixture(0);
     CHECK(!s_lobby_state.slots[0].outfit && !s_lobby_state.slots[0].head);
     /* the host: its own slot from the saved choice */
-    VrMpOutfit[0]=3;VrMpHead[0]=5;netSyncLocalLooks();
-    CHECK(s_lobby_state.slots[0].outfit==3 && s_lobby_state.slots[0].head==5);
+    VrMpOutfit[0]=3;VrMpHead[0]=5;VrMpHands[0]=2;netSyncLocalLooks();
+    CHECK(s_lobby_state.slots[0].outfit==3 && s_lobby_state.slots[0].head==5 && s_lobby_state.slots[0].hands==2);
+    CHECK(gevrNetSlotHands(0)==2);
     int o,h;CHECK(gevrNetSlotLook(0,&o,&h) && o==3 && h==5);
     /* a joiner's message, for its own slot; another's slot, a value past the lists, a short packet: refused */
     s_max_players=8;ENetPeer peer={0};netPeerAttachSlot(&peer,1);
-    lookReceive(&peer,1,7,9,0);CHECK(s_lobby_state.slots[1].outfit==7 && s_lobby_state.slots[1].head==9);
-    lookReceive(&peer,2,4,4,0);CHECK(!s_lobby_state.slots[2].outfit);
-    lookReceive(&peer,1,NET_LOOK_MAX+1,1,0);CHECK(s_lobby_state.slots[1].outfit==7);
-    lookReceive(&peer,1,NET_LOOK_MAX,0,1);CHECK(s_lobby_state.slots[1].outfit==7);
-    lookReceive(&peer,1,0,0,0);CHECK(!s_lobby_state.slots[1].outfit && !gevrNetSlotLook(1,&o,&h));
-    lookReceive(&peer,1,NET_LOOK_MAX,NET_LOOK_MAX,0);CHECK(gevrNetSlotLook(1,&o,&h) && o==NET_LOOK_MAX && h==NET_LOOK_MAX);
+    lookReceive(&peer,1,7,9,3,0);CHECK(s_lobby_state.slots[1].outfit==7 && s_lobby_state.slots[1].head==9 && gevrNetSlotHands(1)==3);
+    lookReceive(&peer,2,4,4,0,0);CHECK(!s_lobby_state.slots[2].outfit);
+    lookReceive(&peer,1,NET_LOOK_MAX+1,1,0,0);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,1,1,NET_HANDS_MAX+1,0);CHECK(s_lobby_state.slots[1].outfit==7 && gevrNetSlotHands(1)==3);   /* no such sleeve */
+    lookReceive(&peer,1,NET_LOOK_MAX,0,0,1);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,0,0,0,0);CHECK(!s_lobby_state.slots[1].outfit && !gevrNetSlotLook(1,&o,&h) && !gevrNetSlotHands(1));
+    lookReceive(&peer,1,NET_LOOK_MAX,NET_LOOK_MAX,NET_HANDS_MAX,0);CHECK(gevrNetSlotLook(1,&o,&h) && o==NET_LOOK_MAX && h==NET_LOOK_MAX && gevrNetSlotHands(1)==NET_HANDS_MAX);
     /* the lobby state carries it: a slot written and read back; a look past the lists is no slot a build sends */
     snprintf(s_lobby_state.slots[0].name,sizeof(s_lobby_state.slots[0].name),"Boris");
     u8 raw[96];struct netbuf buf={.data=raw,.size=sizeof(raw)};
     NetLobbySlot out=s_lobby_state.slots[0],in;memset(&in,0,sizeof(in));
     netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
     netbufStartReadData(&buf,raw,buf.wp);CHECK(netReadLobbySlot(&buf,&in) && !buf.error && !netbufReadLeft(&buf));
-    CHECK(in.outfit==3 && in.head==5 && in.chr_id==out.chr_id && !strcmp(in.name,out.name));
+    CHECK(in.outfit==3 && in.head==5 && in.hands==2 && in.chr_id==out.chr_id && !strcmp(in.name,out.name));
     out.head=NET_LOOK_MAX+1;netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);CHECK(!netReadLobbySlot(&buf,&in));
+    out.head=0;out.hands=NET_HANDS_MAX+1;netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
     netbufStartReadData(&buf,raw,buf.wp);CHECK(!netReadLobbySlot(&buf,&in));
     /* eight slots with full names fit the lobby state's buffer */
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) memset(s_lobby_state.slots[i].name,'W',GEVR_MAX_NAME_LEN-1);
@@ -2344,14 +2349,17 @@ EXPORT int test_core_look(void) {
     /* a client asks for its seat's choice once per change: not again while the answer is on its way */
     ENetPeer host={0};
     s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
-    VrMpOutfit[0]=2;VrMpHead[0]=0;memset(s_look_asked,0xff,sizeof(s_look_asked));
+    VrMpOutfit[0]=2;VrMpHead[0]=0;VrMpHands[0]=4;memset(s_look_asked,0xff,sizeof(s_look_asked));
     sent_size=0;netSyncLocalLooks();
-    CHECK(sent_size==10 && sent_data[6]==NET_MSG_LOBBY_LOOK && sent_data[7]==1 && sent_data[8]==2 && sent_data[9]==0);
+    CHECK(sent_size==11 && sent_data[6]==NET_MSG_LOBBY_LOOK && sent_data[7]==1 && sent_data[8]==2 && sent_data[9]==0 && sent_data[10]==4);
     sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
-    s_lobby_state.slots[1].outfit=2;s_lobby_state.slots[1].head=0;sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    s_lobby_state.slots[1].outfit=2;s_lobby_state.slots[1].head=0;s_lobby_state.slots[1].hands=4;sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    /* the hands alone changed: asked again */
+    VrMpHands[0]=1;sent_size=0;netSyncLocalLooks();CHECK(sent_size==11 && sent_data[10]==1);
+    VrMpHands[0]=4;
     /* a saved value past NET_LOOK_MAX is the character's own */
-    VrMpOutfit[0]=NET_LOOK_MAX+5;sent_size=0;netSyncLocalLooks();CHECK(sent_size==10 && sent_data[8]==0);
-    VrMpOutfit[0]=VrMpHead[0]=0;s_host=NULL;s_server_peer=NULL;
+    VrMpOutfit[0]=NET_LOOK_MAX+5;sent_size=0;netSyncLocalLooks();CHECK(sent_size==11 && sent_data[8]==0);
+    VrMpOutfit[0]=VrMpHead[0]=VrMpHands[0]=0;s_host=NULL;s_server_peer=NULL;
     return 0;
 }
 /* Players' photos (net_photo.h, step 6c): a client sends its seat's photo up once per

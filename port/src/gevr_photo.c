@@ -627,10 +627,10 @@ static s32 photoId(s32 id)
  * ios_icloud.mm isPhotoFile) and the keys, never the pictures; a match the worn cut (6c).
  */
 extern char VrFaceName[GEVR_FACES][GEVR_FACE_NAME];
-extern int VrFaceChr[GEVR_FACES], VrFaceOutfit[GEVR_FACES], VrFaceHead[GEVR_FACES];
+extern int VrFaceChr[GEVR_FACES], VrFaceOutfit[GEVR_FACES], VrFaceHead[GEVR_FACES], VrFaceHands[GEVR_FACES];
 extern int VrSeatFace[GEVR_PHOTO_SEATS];
 extern int VrMpChr, VrGuestChr[3];
-extern int VrMpOutfit[4], VrMpHead[4];
+extern int VrMpOutfit[4], VrMpHead[4], VrMpHands[4];
 extern char VrPlayerName[16], VrGuestName[3][16];
 extern void vrSettingsSave(void);
 extern int vrSettingsLoaded(void);
@@ -656,6 +656,11 @@ s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head)
     if (outfit) *outfit = VrFaceOutfit[face];
     if (head) *head = VrFaceHead[face];
     return 1;
+}
+
+s32 gevrFaceHands(s32 face)
+{
+    return gevrFaceUsed(face) ? VrFaceHands[face] : 0;
 }
 
 /* "$S/photos/face<i><rest>", the full path (fsFullPath's buffer: copy it) */
@@ -732,6 +737,7 @@ static void faceKeepLook(s32 face, s32 seat)
     VrFaceChr[face] = seat == 0 ? VrMpChr : VrGuestChr[seat - 1];
     VrFaceOutfit[face] = VrMpOutfit[seat];
     VrFaceHead[face] = VrMpHead[seat];
+    VrFaceHands[face] = VrMpHands[seat];
 }
 
 /* a free place: one with no cut first (a cut there may be another device's face on its
@@ -821,6 +827,7 @@ void gevrFaceChoose(s32 seat, s32 face)
         else VrGuestChr[seat - 1] = VrFaceChr[face];
         VrMpOutfit[seat] = VrFaceOutfit[face];
         VrMpHead[seat] = VrFaceHead[face];
+        VrMpHands[seat] = VrFaceHands[face];
         sysLogPrintf(LOG_NOTE, "face: player %d wears face %d, \"%s\"", seat + 1, face, VrFaceName[face]);
     }
     else sysLogPrintf(LOG_NOTE, "face: player %d wears no face", seat + 1);
@@ -854,7 +861,7 @@ void gevrFaceDelete(s32 face)
     faceFilesRemove(face, 1);
     sysLogPrintf(LOG_NOTE, "face: face %d, \"%s\", deleted", face, VrFaceName[face]);
     VrFaceName[face][0] = '\0';
-    VrFaceChr[face] = VrFaceOutfit[face] = VrFaceHead[face] = 0;
+    VrFaceChr[face] = VrFaceOutfit[face] = VrFaceHead[face] = VrFaceHands[face] = 0;
     for (i = 0; i < GEVR_PHOTO_SEATS; i++)
     {
         if (VrSeatFace[i] == face) VrSeatFace[i] = -1;

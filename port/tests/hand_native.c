@@ -706,14 +706,49 @@ s32 fileGetBondForCurrentFolder(void) { return 0; }
 union ModelRwData *modelGetNodeRwData(Model *model,ModelNode *node) {
     (void)model;return &cuff_data[node-cuff_nodes];
 }
+static int coop, hands_choice, solo_body=-1, spectating=-1;
+int gevrCoopActive(void) { return coop; }
+int netSpectatorTarget(void) { return spectating; }
+s32 gevrLookHands(s32 slot) { (void)slot;return hands_choice; }
+s32 gevrLookSoloBond(s32 *body,s32 *head) { (void)head;if(solo_body<0)return 0;*body=solo_body;return 1; }
+#include "gevr_look.h"
 /* INSERT_CUFF */
 /* INSERT_SELECT_CUFF */
+static int worn(void) {
+    Model model={0};ModelFileHeader header={0};ModelNode *switches[9]={0};
+    for(int i=0;i<6;i++){switches[i+3]=&cuff_nodes[i];cuff_nodes[i].Opcode=MODELNODE_OPCODE_SWITCH;}
+    header.Switches=switches;header.numSwitches=9;memset(cuff_data,0,sizeof(cuff_data));
+    bondviewSelectCuff(&model,&header,3);
+    int on=-1;for(int i=0;i<6;i++)if(*(s32*)&cuff_data[i]){if(on>=0)return -2;on=i;}
+    return on;   /* 0 boiler, 1 tuxedo, 2 Connery, 3 blue, 4 jungle, 5 snow */
+}
 EXPORT int test_character_sleeves(void) {
-    CHECK(gevrMultiplayerCuff(BODY_Brosnan_Tuxedo)==CUFF_BROSNAN);
-    CHECK(gevrMultiplayerCuff(BODY_Jungle_Commando)==CUFF_JUNGLE);
-    CHECK(gevrMultiplayerCuff(BODY_Parka)==CUFF_SNOW);
-    CHECK(gevrMultiplayerCuff(BODY_Scientist_1_Male)==CUFF_BOILER);
-    CHECK(gevrMultiplayerCuff(BODY_Male_Mishkin)==CUFF_BLUE);
+    /* #405: Dab's Mod's table (gewatch.c watchCuffForChr) and ours on top; -1 none */
+    CHECK(gevrBodyCuff(BODY_Brosnan_Tuxedo)==CUFF_BROSNAN);
+    CHECK(gevrBodyCuff(BODY_Jungle_Commando)==CUFF_JUNGLE);
+    CHECK(gevrBodyCuff(BODY_Parka)==CUFF_SNOW);
+    CHECK(gevrBodyCuff(BODY_Siberian_Guard_1_Mishkin)==CUFF_SNOW);   /* Dab's: Mishkin's winter coat */
+    CHECK(gevrBodyCuff(BODY_Siberian_Special_Forces)==CUFF_SNOW);
+    CHECK(gevrBodyCuff(BODY_Special_Operations_Uniform)==CUFF_BOILER);
+    CHECK(gevrBodyCuff(BODY_Formal_Wear)==CUFF_BLUE);                /* as solo pairs them */
+    CHECK(gevrBodyCuff(BODY_Scientist_1_Male)==CUFF_BOILER);         /* ours, kept */
+    CHECK(gevrBodyCuff(BODY_Trevelyan_006)==CUFF_BOILER && gevrBodyCuff(BODY_Ourumov)==CUFF_JUNGLE
+          && gevrBodyCuff(BODY_Baron_Samedi)==CUFF_SNOW);
+    CHECK(gevrBodyCuff(BODY_Male_Mishkin)==-1 && gevrBodyCuff(BODY_Xenia)==-1);
+    /* a match without a sleeve of its own: the blue suit; co-op: the mission's; flat the same as VR */
+    reset();online=1;coop=0;hands_choice=0;solo_body=-1;spectating=-1;player.bondtype=CUFF_JUNGLE;
+    character_body=BODY_Xenia;CHECK(worn()==3);
+    g_gevrStereo=0;CHECK(worn()==3);character_body=BODY_Parka;CHECK(worn()==5);g_gevrStereo=1;
+    coop=1;character_body=BODY_Xenia;CHECK(worn()==4);character_body=BODY_Parka;CHECK(worn()==5);coop=0;
+    /* the Hands setting beats the outfit, in a match and solo */
+    hands_choice=GEVR_HANDS_BOILER;CHECK(worn()==0);hands_choice=GEVR_HANDS_TUXEDO;CHECK(worn()==1);
+    online=0;CHECK(worn()==1);hands_choice=0;online=1;
+    /* a spectator in a player's eyes: theirs (gevrLookHands asks the followed slot) */
+    spectating=2;character_body=BODY_Jungle_Commando;CHECK(worn()==4);spectating=-1;
+    /* solo: no look, the mission's outright; a look's body with a sleeve, that; else the mission's */
+    online=0;player.bondtype=CUFF_BLUE;CHECK(worn()==3);player.bondtype=CUFF_BOILER;CHECK(worn()==0);
+    solo_body=BODY_Jungle_Fatigues;CHECK(worn()==4);solo_body=BODY_Xenia;CHECK(worn()==0);
+    solo_body=-1;player.bondtype=CUFF_JUNGLE;
     reset();online=1;player.bondtype=CUFF_JUNGLE;
     Model model={0};ModelFileHeader header={0};ModelNode *switches[9]={0};
     for(int i=0;i<6;i++){switches[i+3]=&cuff_nodes[i];cuff_nodes[i].Opcode=MODELNODE_OPCODE_SWITCH;}
@@ -726,7 +761,7 @@ EXPORT int test_character_sleeves(void) {
         CHECK(player.bondtype==CUFF_JUNGLE); // No mutation of single-player stage state.
     }
     online=0;character_body=BODY_Parka;bondviewSelectCuff(&model,&header,3);
-    CHECK(*(s32*)&cuff_data[4] && !*(s32*)&cuff_data[5]);
+    CHECK(*(s32*)&cuff_data[4] && !*(s32*)&cuff_data[5]);   /* solo, no look: the mission's, not the body's */
     // A partial table must not dereference bytes after its last switch.
     ModelNode *shortTable[2]={&cuff_nodes[0],(ModelNode *)0xc1e};
     header.Switches=shortTable;header.numSwitches=1;

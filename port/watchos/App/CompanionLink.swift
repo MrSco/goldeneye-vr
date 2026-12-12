@@ -27,6 +27,9 @@ final class CompanionLink: NSObject, ObservableObject {
     @Published private(set) var lastHeard = Date.distantPast
     /// the pages show DemoData: the setting on and no game in a level
     @Published private(set) var demo = false
+    /// the talking game's watch theme hash, from its menus or a level (the
+    /// demo's state stands in for the menus' own, so it is kept apart), 0: none
+    private var gameMusicHash: UInt16 = 0
     private var demoSeconds = 0
     private var demoHand = DemoData.inventory[1]
     @Published private(set) var phoneReachable = false
@@ -62,6 +65,8 @@ final class CompanionLink: NSObject, ObservableObject {
     private var soundsAsks = 0
     /// outside a game: the theme played by hand (the speaker on Bond's Watch)
     @Published private(set) var musicByHand = false
+    /// what this watch holds of the game's own (Settings -> From the game), refreshed each second
+    @Published private(set) var assets = AssetStatus()
 
     /// a game that has said nothing for 6 s is gone (the phone locked, the game quit; one at
     /// its menus or quitting a level says so). 3 s was too short for the link: a model's
@@ -178,7 +183,7 @@ final class CompanionLink: NSObject, ObservableObject {
         modelParts[item] = nil
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
         if item == Int(WatchMusicAsk.item) {   // the music, straight from a game (the phone sends it as a file)
-            if music.store(whole, hash: state.musicHash) { updateMusic() }
+            if music.store(whole, hash: gameMusicHash) { updateMusic() }
             return
         }
         if item == Int(WatchSounds.item) {     // the sound effects, kept under the hash they carry
@@ -253,6 +258,8 @@ final class CompanionLink: NSObject, ObservableObject {
         askMusic()
         askSounds()
         updateMusic()
+        let now = assetStatus()
+        if now != assets { assets = now }
         saveSnapshot(force: false)
     }
 
@@ -261,6 +268,7 @@ final class CompanionLink: NSObject, ObservableObject {
         lastHeard = Date()
         switch packet {
         case .state(let s):
+            gameMusicHash = s.musicHash
             if demo {
                 guard s.mode.inGame else { break }   // the demo stays while the game is at its menus
                 leaveDemo()
@@ -392,12 +400,15 @@ final class CompanionLink: NSObject, ObservableObject {
     }
 
     /// asked for while the game has another theme than the one kept here (a
-    /// first game, another ROM); again after 30 s if it never came (the phone
-    /// sends it as a file, a megabyte)
+    /// first game, another ROM), at its menus or in a level (owner 2026-12-11:
+    /// everything as the game opens, not when a mission starts; a game before
+    /// v0.6.1 says its hash only in a level); again after 30 s if it never came
+    /// (the game renders it for a minute or so; the phone sends it as a file, a megabyte)
     private func askMusic() {
-        guard settings.pauseMusic, liveGame, state.musicHash != 0, music.hash != state.musicHash else { return }
+        guard settings.pauseMusic, connected, gameMusicHash != 0, music.hash != gameMusicHash else { return }
         let now = Date()
-        guard now.timeIntervalSince(musicAskedAt) > 30, now.timeIntervalSince(pressAt) > 0.6 else { return }
+        guard now.timeIntervalSince(musicAskedAt) > 30, now.timeIntervalSince(pressAt) > 0.6,
+              now.timeIntervalSince(modelAskedAt) > 1 else { return }
         musicAskedAt = now
         commandSeq &+= 1
         command = WatchCommand.model.rawValue
@@ -425,8 +436,54 @@ final class CompanionLink: NSObject, ObservableObject {
         send()
     }
 
+    /// Settings' From the game: each of the game's own things this watch keeps
+    /// (owner 2026-12-11: show their sync as the link's iPhone and game show)
+    private func assetStatus() -> AssetStatus {
+        let now = Date()
+        func coming(_ asked: Date, within seconds: Double) -> Bool { connected && now.timeIntervalSince(asked) < seconds }
+        func parts(_ item: Int) -> String? {
+            guard let p = modelParts[item], p.parts > 0 else { return nil }
+            return "Coming \(p.got.count * 100 / p.parts)%"
+        }
+        var a = AssetStatus()
+        if !settings.pauseMusic {
+            a.theme = "Off"
+        } else if music.hash != 0 && (gameMusicHash == 0 || music.hash == gameMusicHash) {
+            a.theme = "Here"
+        } else if coming(musicAskedAt, within: 120) {
+            // the game renders it for a minute or so, then the iPhone hands it over as one file
+            a.theme = music.hash != 0 ? "Updating" : "Coming"
+        } else {
+            a.theme = music.hash != 0 ? "Another game's" : "Not yet"
+        }
+        let soundsItem = Int(WatchSounds.item)
+        if !settings.soundEffects {
+            a.sounds = "Off"
+        } else if let p = parts(soundsItem) {
+            a.sounds = p
+        } else if sounds.hash != 0 && (!liveGame || state.soundsHash == 0 || sounds.hash == state.soundsHash) {
+            a.sounds = "Here"
+        } else if coming(soundsAskedAt, within: 25) {
+            a.sounds = sounds.hash != 0 ? "Updating" : "Coming"
+        } else {
+            a.sounds = sounds.hash != 0 ? "Another game's" : "Not yet"
+        }
+        let fonts = GameFonts.Which.allCases.filter { GameFonts.shared.has($0) }.count
+        a.fonts = !settings.gameFont ? "Off" : fonts == GameFonts.Which.allCases.count ? "Here"
+            : "\(fonts) of \(GameFonts.Which.allCases.count)"
+        let guns = DemoData.inventory.map(\.item).filter { $0 > 1 }
+        let demoItems = guns + [ControllerModel.joypad]
+        let held = demoItems.filter { have($0) || ModelCache.has($0) }.count
+        a.demoModels = !settings.demoData ? "Off" : held == demoItems.count ? "Here" : "\(held) of \(demoItems.count)"
+        return a
+    }
+
+    /// kept under the hash the file carries: a file that lands after another game
+    /// has come along is that file's game's theme, not the new one's (a game from
+    /// before the header carried it: the game heard from now)
     fileprivate func receivedMusic(_ data: Data) {
-        if music.store(data, hash: state.musicHash) { updateMusic() }
+        let carried = WatchMusic.carriedHash(data)
+        if music.store(data, hash: carried != 0 ? carried : gameMusicHash) { updateMusic() }
     }
 
     // ---- the demo (DemoData) ----
@@ -649,9 +706,11 @@ final class WatchSettings: ObservableObject {
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
                               "tapDeath": true, "demoData": true,
-                              "pauseMusic": false, "musicMuted": false, "soundEffects": true, "gameFont": true,
-                              // the sounds at half (a quarter of their old 0.7), the theme as it was
-                              "soundsVolume": 0.5, "musicVolume": 1.0,
+                              // owner 2026-12-11: the theme on out of the box (off, its speaker and
+                              // volume never showed), muted in a game, at 80%
+                              "pauseMusic": true, "musicMuted": true, "soundEffects": true, "gameFont": true,
+                              // the sounds at half (a quarter of their old 0.7)
+                              "soundsVolume": 0.5, "musicVolume": 0.8,
                               // owner 2026-12-08: out of the box the game's look (green, its
                               // letters) and the demo, and no workout unless asked for
                               "faceBackground": FaceBackground.gameWatch.rawValue])
@@ -848,4 +907,13 @@ struct LastMission: Codable, Equatable {
             + [complete ? clockText(seconds) : "ABORTED"]
         return parts.joined(separator: " · ")
     }
+}
+
+/// Settings' From the game: each of the game's own things on this watch, as a
+/// word ("Here", "Coming", "Coming 40%", "2 of 3", "Not yet", "Off")
+struct AssetStatus: Equatable {
+    var theme = ""        // the watch theme (Pause music)
+    var sounds = ""       // the sound effects
+    var fonts = ""        // the game's letters (Font: Game)
+    var demoModels = ""   // the demo's guns and controller
 }

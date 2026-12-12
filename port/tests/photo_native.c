@@ -36,10 +36,10 @@ static s32 s_fails;
 
 /* vr_settings.cpp's, as the game has them */
 char VrFaceName[GEVR_FACES][GEVR_FACE_NAME];
-int VrFaceChr[GEVR_FACES], VrFaceOutfit[GEVR_FACES], VrFaceHead[GEVR_FACES];
+int VrFaceChr[GEVR_FACES], VrFaceOutfit[GEVR_FACES], VrFaceHead[GEVR_FACES], VrFaceHands[GEVR_FACES];
 int VrSeatFace[GEVR_PHOTO_SEATS] = { -1, -1, -1, -1 };
 int VrMpChr, VrGuestChr[3] = { 1, 2, 3 };
-int VrMpOutfit[4], VrMpHead[4];
+int VrMpOutfit[4], VrMpHead[4], VrMpHands[4];
 char VrPlayerName[16], VrGuestName[3][16];
 static s32 s_loaded = 1;
 static s32 s_saves;
@@ -377,6 +377,7 @@ static s32 faceTests(void)
     VrFaceChr[4] = 7;
     VrFaceOutfit[4] = 9;
     VrFaceHead[4] = 0;
+    VrFaceHands[4] = 3;
     /* the old seat files: player 1's with its line-up's picture and fit, player 3's */
     cutWrite("$S/photos/player1.png", 200);
     writeFile("$S/photos/player1-front.jpg", "picture");
@@ -423,7 +424,7 @@ static s32 faceTests(void)
     gevrFaceChoose(0, 4);
     px = gevrPhotoSeat(0);
     check("n. a face chosen: its photos and its look on the seat", gevrFaceOfSeat(0) == 4 && px && px[0] == 120
-          && VrMpChr == 7 && VrMpOutfit[0] == 9 && VrMpHead[0] == 0);
+          && VrMpChr == 7 && VrMpOutfit[0] == 9 && VrMpHead[0] == 0 && VrMpHands[0] == 3 && gevrFaceHands(4) == 3);
     gevrFaceChoose(0, 6);
     check("n. a free place is no face", gevrFaceOfSeat(0) == -1 && gevrPhotoSeat(0) == NULL);
     gevrFaceChoose(0, 4);
@@ -452,11 +453,13 @@ static s32 faceTests(void)
     check("o. an empty name changes nothing", strcmp(gevrFaceName(4), "Sam") == 0);
 
     VrMpOutfit[0] = 12;
+    VrMpHands[0] = 5;
     gevrFaceLookChanged(0);
-    check("p. the look the seat changes stays on its face", VrFaceOutfit[4] == 12);
+    check("p. the look the seat changes stays on its face", VrFaceOutfit[4] == 12 && VrFaceHands[4] == 5);
 
     gevrFaceDelete(4);
     check("q. deleted: its cut, name and look gone, no seat wears it", !exists("$S/photos/face4.png") && !gevrFaceUsed(4)
+          && !VrFaceHands[4] && !gevrFaceHands(4)
           && gevrFaceOfSeat(0) == -1 && gevrFaceOfSeat(2) == -1 && gevrPhotoSeat(0) == NULL && gevrPhotoSeat(2) == NULL);
 
     {

@@ -379,6 +379,15 @@ static std::string winhttpReason(DWORD err)
     }
     }
 }
+
+/* the wait for the answer and for each read after it (httpSend's totalMs) */
+static bool setReadWait(HINTERNET request, int ms)
+{
+    DWORD v = (DWORD)ms;
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &v, sizeof(v));
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_TIMEOUT, &v, sizeof(v));
+    return true;
+}
 #endif
 
 #ifdef GEVR_IOS
@@ -414,7 +423,16 @@ HttpReply httpSend(const HttpRequest &r)
     HINTERNET session = WinHttpOpen(wide(r.agent).c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) throw HttpError{0, "no network"};
-    WinHttpSetTimeouts(session, r.connectMs, r.connectMs, r.readMs, r.readMs);
+    // totalMs: each wait cut to what is left of it, and the reads stop when it is spent
+    // (WinHTTP's own timeouts are per step, so a trickling reply never ends otherwise)
+    const ULONGLONG started = GetTickCount64();
+    auto left = [&](int stepMs) -> int {
+        if (r.totalMs <= 0) return stepMs;
+        const long long rest = (long long)r.totalMs - (long long)(GetTickCount64() - started);
+        return rest <= 0 ? 0 : (int)std::min<long long>(stepMs, rest);
+    };
+    bool late = false;
+    WinHttpSetTimeouts(session, left(r.connectMs), left(r.connectMs), left(r.readMs), left(r.readMs));
     HINTERNET connect = WinHttpConnect(session, host, uc.nPort, 0);
     HINTERNET request = nullptr;
     bool ok = false, stopped = false;
@@ -433,6 +451,8 @@ HttpReply httpSend(const HttpRequest &r)
         if (WinHttpSendRequest(request, wh.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : wh.c_str(), wh.empty() ? 0 : (DWORD)-1,
                                r.body ? (LPVOID)r.body->data() : WINHTTP_NO_REQUEST_DATA,
                                r.body ? (DWORD)r.body->size() : 0, r.body ? (DWORD)r.body->size() : 0, 0)
+            && !(late = r.totalMs > 0 && left(r.readMs) == 0)
+            && setReadWait(request, left(r.readMs))
             && WinHttpReceiveResponse(request, nullptr)) {
             DWORD status = 0, size = sizeof(status);
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -454,6 +474,11 @@ HttpReply httpSend(const HttpRequest &r)
             std::vector<char> chunk(r.sink ? (1 << 16) : 4096);
             for (;;) {
                 DWORD avail = 0, got = 0;
+                if (r.totalMs > 0) {
+                    const int wait = left(r.readMs);
+                    if (wait == 0) { late = true; ok = false; break; }
+                    setReadWait(request, wait);
+                }
                 if (!WinHttpQueryDataAvailable(request, &avail)) { ok = false; break; }
                 if (avail == 0) break;
                 if (avail > chunk.size()) avail = (DWORD)chunk.size();
@@ -473,6 +498,7 @@ HttpReply httpSend(const HttpRequest &r)
     if (connect) WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
     if (stopped) throw HttpError{-1, "cancelled"};
+    if (late) throw HttpError{0, winhttpReason(ERROR_WINHTTP_TIMEOUT)};
     if (!ok) throw HttpError{0, winhttpReason(err)};
     return reply;
 #else
@@ -536,6 +562,7 @@ HttpReply httpSend(const HttpRequest &r)
     // WinHTTP's read timeout is per read; libcurl's nearest is "too slow for too long"
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, (long)std::max(1, r.readMs / 1000));
+    if (r.totalMs > 0) curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)r.totalMs);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, r.method.c_str());
     if (r.method == "HEAD") curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
     if (r.body) {

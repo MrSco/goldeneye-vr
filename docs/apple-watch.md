@@ -168,7 +168,9 @@ hash (`scoresHash`, at the state's end) changes and every 5 s. Online the
 session's players less its spectators; GoldenEye's own split screen its
 seated players, "Player 2" for a name.
 
-**Pause music** (Settings -> Sound, off unless picked; owner 2026-12-06):
+**Pause music** (Settings -> Sound, owner 2026-12-06; on by default since
+v0.6.1, muted in a game and at 80% Music volume, owner 2026-12-11: off, the
+v0.6.0 watch showed no speaker, no Music volume and no theme at all):
 GoldenEye's watch theme on the watch's speaker while the game's watch is up
 (or, from a game without the pages, while it is paused). A speaker button
 mutes and unmutes it: Bond's Watch's bottom right corner (the speaker alone,
@@ -201,7 +203,11 @@ was. The app carries none of the game's audio:
   the loop's sample counts), then mono IMA ADPCM, low nibble first, from
   predictor 0 and step index 0, normalised to a peak of 29000. About 1 MB.
 - The state's `musicHash` (the sequence's FNV hash, never 0) tells the watch
-  whether the music it keeps is this ROM's. If not, it asks with
+  whether the music it keeps is this ROM's. The menus' idle state carries it
+  too (since v0.6.1, `gevrCompanionMenuFrame`; owner 2026-12-11: everything
+  as the game opens, not when a mission starts: the v0.6.0 watch asked only in
+  a level, and a mission shorter than the render never brought it), and the
+  watch keeps the game's own apart from the demo's state. If not, it asks with
   `GEVR_COMP_CMD_MODEL`, item 0xFD `GEVR_COMP_MODEL_MUSIC` (again after 30 s);
   the game sends it as model parts (up to 255), and the iPhone collects them
   and hands the watch one file (`WCSession transferFile`, at most once a
@@ -231,7 +237,7 @@ setting).
 under Sound effects and Music volume under Pause music, 10% to 100% in
 tenths (the crown or - / +). Each plays at the square of its setting, so a
 tenth is a like step to the ear. Effects start at 50% (a quarter, against
-0.7 before), the theme at 100% (as it was). A running engine takes a change
+0.7 before), the theme at 80% (100% before v0.6.1). A running engine takes a change
 at once, and the setting's own `OPTION_CHOOSE_SFX` plays at the new effects
 level, so moving that slider previews it. The watch's own volume sits over
 both.
@@ -276,6 +282,15 @@ the phone locked in a pocket. On such a launch `gevrIosWatchWaitForeground`
 someone opens the app. Only the relay runs.
 
 ## The watch app
+
+**Settings** (v0.6.1, owner 2026-12-11: the one long list scrolled too far)
+is a short menu of screens: Bond's Watch (every reading), Pages, Look, Sound,
+Taps, Workout and Demo; under them Link (the iPhone, the game's mode) and
+From the game: what the watch keeps of the game's own, each Here, Coming
+(asked; the sound effects with a percent as their parts come), Updating or
+Another game's (another ROM's), Not yet, or Off with its setting
+(`CompanionLink.assetStatus`): the pause music, the sound effects, the game
+font, the demo's guns.
 
 The pages sit side by side, as on GoldenEye's own watch (owner, 2026-12-06):
 a swipe turns one, and so does each click of the Digital Crown (with the
@@ -648,6 +663,10 @@ profile for each of the two new ids. Those are for the release scripts.
   music's own steps; the game's states kept coming while it rendered; a
   second ask answered at once with the same bytes. It writes the watch's
   file and a WAV beside the game (watch-music.bin, watch-music.wav).
+- port/tests/test_companion_menu_music.py: the hidden PC game left at its
+  menus: the idle states carry one nonzero musicHash; asked for there, the
+  theme back whole (GEWM header, 11025 Hz, its byte count); still at the
+  menus after, and the idle states kept coming while it rendered.
 - port/tests/test_companion_sounds.py (2026-12-09): the hidden PC game in
   Dam: the state's soundsHash (one, nonzero, steady); asked for, the sound
   effects back whole (46548 bytes, eight parts, in 0.4 s), their header, its

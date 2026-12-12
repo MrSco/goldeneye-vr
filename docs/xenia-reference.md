@@ -48,8 +48,8 @@ speed. Nothing here ships, and no game data is in the repository.
 
 ## Captures
 
-Captures are kept beside the game files, not in the repository:
-`GoldenEye-007-Bean\xenia-captures`.
+Captures are kept with the test ROMs, not in the repository:
+`OneDrive\GoldenEyeVR\xenia-captures`.
 
 - **#250, Dam:** the dam wall's walkway by the far tower, looking downstream
   over the railing. The release shows the mountains as one slope from the

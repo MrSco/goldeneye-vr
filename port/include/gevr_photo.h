@@ -100,6 +100,8 @@ s32 gevrFaceUsed(s32 face);
 const char *gevrFaceName(s32 face);          /* "" for a free place */
 /* the look the face wears: 1, or 0 for a free place */
 s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head);
+/* the hands the face wears (gevr_look.h GEVR_HANDS_*), 0 Auto or a free place */
+s32 gevrFaceHands(s32 face);
 /* the cut's full path: 1, or 0 when there is none (a free place, or no photo yet) */
 s32 gevrFacePath(s32 face, char *out, s32 size);
 s32 gevrFaceCount(void);                     /* the places used */

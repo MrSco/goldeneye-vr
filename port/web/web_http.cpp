@@ -106,7 +106,7 @@ HttpReply httpSendWeb(const HttpRequest &r)
     for (const std::string &h : r.headers) headers += h + "\n";
     const int status = gevr_js_http_send(r.method.c_str(), r.url.c_str(), headers.c_str(),
                                          r.body ? r.body->data() : nullptr, r.body ? (int)r.body->size() : -1,
-                                         r.connectMs + r.readMs);
+                                         r.totalMs > 0 ? r.totalMs : r.connectMs + r.readMs);
     if (status <= 0) {
         std::string why(gevr_js_http_error_length() + 1, '\0');
         gevr_js_http_error_take(&why[0], (int)why.size());

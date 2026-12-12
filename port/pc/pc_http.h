@@ -74,6 +74,7 @@ struct HttpRequest {
     std::vector<std::string> headers;      // "Name: value"
     std::string agent = "GoldenEyeVR-PC";
     int connectMs = 5000, readMs = 5000;
+    int totalMs = 0;                       // the whole request, connect to last byte (0: no limit): a launch's budget
     size_t maxReply = 65536;               // what the body keeps (the rest is read and dropped)
     std::function<bool(const char *data, size_t n)> sink;   // streams the body instead; false stops (cancelled)
     bool followRedirects = true;           // false: a 3xx is the answer (Drive's resumable "308, go on")

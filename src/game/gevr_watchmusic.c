@@ -240,12 +240,13 @@ static void wmStart(void)
     ALSeqpConfig seqp;
     u32 cap = gevrMusicSequenceCapacity();
 
-    s_state = WM_FAILED;
     if (game == NULL || g_musicInstrumentBufferPtr == NULL || cap == 0 || !g_RomFile)
     {
+        /* asked too early (the menus as the game opens): the watch's next ask tries again */
         sysLogPrintf(LOG_NOTE, "watch music: the game's music is not up");
         return;
     }
+    s_state = WM_FAILED;
     s_rate = (u32)game->drvr.outputRate;
     s_heapMem = (u8 *)calloc(1, WM_HEAP_BYTES);
     s_seqData = (u8 *)calloc(1, cap + 16);
@@ -371,8 +372,10 @@ static void wmFinish(void)
     for (u32 i = 0; i < total; i++)
         s_pcm[i] = (s16)((float)s_pcm[i] * gain);
 
-    /* header (24 bytes): "GEWM", u8 format, u8 0, u16 0, u32 rate, u32 intro
-     * samples, u32 loop samples, u32 0; then the ADPCM, the intro then the loop */
+    /* header (24 bytes): "GEWM", u8 format, u8 0, u16 the theme's hash (the
+     * state's musicHash: the watch keeps the file under it, not under whichever
+     * game it hears from when the file lands), u32 rate, u32 intro samples,
+     * u32 loop samples, u32 0; then the ADPCM, the intro then the loop */
     s_blobSize = 24 + (int)((total + 1) / 2);
     if (total < s_rate / 4 || s_blobSize > GEVR_COMP_MUSIC_MAX || peak < 64)
     {
@@ -390,6 +393,8 @@ static void wmFinish(void)
     }
     memcpy(s_blob, "GEWM", 4);
     s_blob[4] = WM_FORMAT;
+    s_blob[6] = (u8)gevrWatchMusicHash();
+    s_blob[7] = (u8)(gevrWatchMusicHash() >> 8);
     put32(s_blob + 8, s_rate / 2);
     put32(s_blob + 12, intro);
     put32(s_blob + 16, loop);

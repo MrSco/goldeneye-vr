@@ -102,6 +102,7 @@ HttpReply httpSendApple(const HttpRequest &r)
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         // WinHTTP's read timeout is per read; NSURLSession's request timeout is the gap between packets
         cfg.timeoutIntervalForRequest = std::max(r.connectMs, r.readMs) / 1000.0;
+        if (r.totalMs > 0) cfg.timeoutIntervalForResource = r.totalMs / 1000.0;   // the whole request (a launch's budget)
         IosHttpState st;
         st.req = &r;
         st.done = dispatch_semaphore_create(0);

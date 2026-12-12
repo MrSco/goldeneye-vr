@@ -49,8 +49,10 @@ float VrSfxVolume         = 1.0f;   /* multiplayer sound effects volume (0..1) *
 char VrPlayerName[16]     = "";     /* multiplayer name; the launcher makes one up when empty */
 char VrGuestName[3][16]   = { "", "", "" }; /* online split-screen seats 2..4; empty -> "<PlayerName> (2)..(4)" */
 int VrMpOutfit[4] = { 0 }, VrMpHead[4] = { 0 };
+int VrMpHands[4] = { 0 };   /* FACE's Hands: 0 Auto (#405) */
 char VrFaceName[VR_FACES][16];   /* the saved faces (gevr_photo.c): empty names are free places */
 int VrFaceChr[VR_FACES], VrFaceOutfit[VR_FACES], VrFaceHead[VR_FACES];
+int VrFaceHands[VR_FACES];
 int VrSeatFace[4] = { -1, -1, -1, -1 };   /* the face each seat wears: none */
 int VrOthersFaces = 1;   /* FACE's Others' faces: other players' photos drawn (step 6c; owner: Show by default) */
 int VrGuestChr[3]         = { 1, 2, 3 };

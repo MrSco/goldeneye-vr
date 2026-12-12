@@ -455,6 +455,27 @@ and options live in the game's menus. One release at the end.
      its own head (Natalya, Jaws, ...; hasHead) shows "Head: Outfit's
      own". Height and voice follow the outfit's character; a head
      changes only the head.
+   - **Bond's outfits and Hands (#405, 2026-12-11; owner's picks, Dab's Mod as
+     the guide).** GoldenEye's own campaign adds Bond's four mission outfits
+     after the roster's (34 to 37: Boiler Suit, Suit, Parka, Jungle), each with
+     the Brosnan head its mission gives it when the head is Brosnan's
+     (`gevr_look.c` s_bondOutfits); a hack's campaign keeps its table's list.
+     - **Solo wears the look** (`gevrLookSoloBond`), as Dab's Customize
+       Character goes over Joanna: no look keeps the mission's Bond; an outfit
+       replaces his body, a head alone goes on the mission's body. Bond's
+       height stays.
+     - **One sleeve rule, every mode, flat and VR** (`bondview2.c`
+       gevrPlayerCuff, the gun hands and the watch arm): FACE's **Hands** row
+       (Auto, Tuxedo, Blue Suit, Boiler Suit, Jungle, Parka; MpHands,
+       Guest<N>Hands, Face<i>Hands) when not Auto; else the sleeve GoldenEye
+       made for the body worn (Dab's `gewatch.c` watchCuffForChr table, plus
+       ours: Trevelyan, scientists and Moonraker Elite the boiler, Ourumov and
+       the Janus/Russian soldiers the jungle, Baron Samedi the snow); else the
+       mission's (solo, co-op) or the blue suit (a match). Solo with no look
+       keeps the mission's outright. A spectator in someone's eyes wears theirs.
+     - Online the hands are the lobby slot's third look byte (NET_MSG_LOBBY_LOOK
+       is 11 bytes; NET_HANDS_MAX): a protocol change for the next release.
+     - Per-character arms (Natalya's, Xenia's) would need new models: not done.
    - **6a: Head and Outfit. Done (2026-12-04).**
      - The lists (`src/game/gevr_look.c`): outfits are the distinct bodies
        in the character table's order (33 in GoldenEye). Heads are the

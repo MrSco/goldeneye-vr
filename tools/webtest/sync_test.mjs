@@ -16,8 +16,11 @@
 //   c. B's page loaded again: the name was kept (IndexedDB).
 //   d. device C, Drive slow (each request waits 2.5 s): while the launch syncs, the page's
 //      thread keeps running (the frame loop starts at once: main.c runs the rest of the
-//      start once the sync is done), and the sync's files are still in place before the
-//      game reads them (A's name in C's goldeneye-vr.ini once the game is up).
+//      start once the sync is done). The launch's budget (8 s, gevr_sync.cpp
+//      launchBudgetMs) gives up on a Drive that slow: the game starts with C's own
+//      settings, nothing written over;
+//   e. C's page loaded again with Drive quick: that launch syncs, and the sync's files
+//      are in place before the game reads them (A's name in C's goldeneye-vr.ini).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -171,15 +174,27 @@ try {
   const stillSyncing = !d.line(/sync: .*other devices/);
   check(stillSyncing, 'd. the probes ran while the slow launch synced: ' + (d.line(/sync: .*other devices/) || 'still syncing'));
   check(stalls === 0, `d. the page's thread ran while Drive was slow: ${probes - stalls} of ${probes} frames came`);
-  check(await d.waitLine(/sync: .*from your other devices/, 120000), 'd. the slow sync finishes: ' +
-    (d.line(/sync: .*other devices/) || d.line(/sync: /) || 'no sync line'));
+  check(await d.waitLine(/sync: could not reach the store/, 60000), 'd. the slow launch gives up at its budget: ' +
+    (d.line(/sync: could not|sync: .*other devices/) || d.line(/sync: /) || 'no sync line'));
   await fetch(fake + '/__slow?ms=0');
   check(await d.waitLine(/menu-pump: after menu=/, 90000), 'd. the game starts after it');
   await sleep(3000);
   const iniD = await d.read('/data/goldeneye-vr.ini');
-  check(/PlayerName=Web Agent A/.test(iniD || ''), "d. the sync's settings were read, not written over: " +
+  check(!/PlayerName=Web Agent A/.test(iniD || ''), "d. that launch changed nothing (C's own name): " +
     ((iniD || '').match(/PlayerName=.*/) || ['none'])[0]);
   check(errors(d).length === 0, 'd. no page errors: ' + errors(d).slice(0, 3).join(' | '));
+  await d.page.close();
+
+  // e
+  const e = await device(ctxD, 'rt-web-c', '');
+  check(await e.waitLine(/sync: .*from your other devices/, 120000), 'e. the next launch syncs: ' +
+    (e.line(/sync: .*other devices/) || e.line(/sync: /) || 'no sync line'));
+  check(await e.waitLine(/menu-pump: after menu=/, 90000), 'e. the game starts after it');
+  await sleep(3000);
+  const iniE = await e.read('/data/goldeneye-vr.ini');
+  check(/PlayerName=Web Agent A/.test(iniE || ''), "e. the sync's settings were read, not written over: " +
+    ((iniE || '').match(/PlayerName=.*/) || ['none'])[0]);
+  check(errors(e).length === 0, 'e. no page errors: ' + errors(e).slice(0, 3).join(' | '));
   await ctxD.close();
 } catch (e) {
   check(false, 'the run: ' + (e && e.stack || e));

@@ -54,6 +54,12 @@ first device; its settings go up and it leaves the record). Otherwise it waits;
 settings that arrive late are used from the next launch. (First device test,
 2026-11-22: a new iPad whose store had not come down in 5 s pushed its own
 settings over the iPhone's. Store names are `ini2`/`cfg2`/`save2:` since.)
+The launch itself never waits (v0.6.1): it joins only when the store already
+has the others' settings or an earlier launch found no device had joined
+(`.gevr-icloud/first2`). Otherwise the 5 s wait for the store and CloudKit's
+answer run beside the game and decide the next launch; this one keeps the
+device's own settings. Before, a device that could not reach iCloud waited up
+to 17 s at every launch, before the game had a window.
 
 **Settings** merge key by key against `.gevr-icloud/last-*` (the copy last
 synced): a key changed here goes up, otherwise the cloud's comes down. Settings

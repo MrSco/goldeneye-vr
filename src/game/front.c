@@ -2463,6 +2463,10 @@ void load_walletbond(void)
         for (i = FOLDER1; i < MAX_FOLDER_COUNT; i++)
         {
             walletinst[i]  = modelmgrInstantiateModelWithAnim(PitemZ_entries[PROP_WALLETBOND].header);
+#ifdef GEVR
+            if (walletinst[i] != NULL)
+                walletinst[i]->render_pos = NULL;   /* none until interface_menu05 gives it one (#418) */
+#endif
             #ifdef DEBUG
             assert(walletinst[i]);
             #endif
@@ -2624,18 +2628,6 @@ void interface_menu05_fileselect(void)
     viSetZRange(100.0f, 10000.0f);
     viSetUseZBuf(0);
 
-#ifdef GEVR
-    /* co-op hosted from the folder: the save is the one chosen on the way to
-     * Multiplayer, so the Hosting page, not the folders again (once) */
-    if (gevrCoopHostsOnline() && gevrMpFolderTakeHosting())
-    {
-        gamemode = GAMEMODE_SOLO;
-        frontChangeMenu(MENU_MP_OPTIONS, FALSE);
-        gevrMpFolderOpenHosting();
-        return;
-    }
-#endif
-
     for (walletnum = 0; walletnum < MAX_FOLDER_COUNT; walletnum++)
     {
         folderpos = &folderpositions[walletnum];
@@ -2658,6 +2650,21 @@ void interface_menu05_fileselect(void)
         set_item_visibility_in_objinstance(walletinst[walletnum], 0xE, 1);
         set_item_visibility_in_objinstance(walletinst[walletnum], 0xD, 1);
     }
+
+#ifdef GEVR
+    /* co-op hosted from the folder: the save is the one chosen on the way to
+     * Multiplayer, so the Hosting page, not the folders again (once). After
+     * the folders' matrices above: this frame's draw (constructor_menu05)
+     * still runs and reads them, and a folder made anew by the stage's load
+     * had none (report 26c5e098, #418: a crash in matrix_4x4_copy) */
+    if (gevrCoopHostsOnline() && gevrMpFolderTakeHosting())
+    {
+        gamemode = GAMEMODE_SOLO;
+        frontChangeMenu(MENU_MP_OPTIONS, FALSE);
+        gevrMpFolderOpenHosting();
+        return;
+    }
+#endif
 
     if (selected_folder_num >= FOLDER1)
     {
@@ -2959,6 +2966,12 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
         renderdata.zbufferenabled = FALSE;
         renderdata.gdl = DL;
 
+#ifdef GEVR
+        /* no matrices yet (the folders made this frame, the update gone
+         * elsewhere): not drawn, rather than read through nothing (#418) */
+        if (walletinst[j] == NULL || walletinst[j]->render_pos == NULL)
+            continue;
+#endif
         // Render the folder wall model.
         subdraw(&renderdata, walletinst[j]);
 

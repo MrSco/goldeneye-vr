@@ -345,8 +345,10 @@ int gevrCompanionGather(GevrCompanionState *state, GevrCompanionObjectives *obje
 /* the HUD's hook: at most ten posts a second, nothing at all with the watch off */
 void gevrCompanionFrame(void);
 /* the title's menus, each frame (gevr_companion_game.c gevrCompanionMenuDraw):
- * a model captured there is sent, as the HUD's hook sends one */
-void gevrCompanionMenuFrame(void);
+ * a model captured there is sent, as the HUD's hook sends one; musicHash (the
+ * game's gevrWatchMusicHash, 0 while unknown) goes in the menus' idle state,
+ * so the watch asks for the theme there, not only in a level */
+void gevrCompanionMenuFrame(uint16_t musicHash);
 /* once a second from the menus (idle), so the watch knows the game is there */
 void gevrCompanionIdle(void);
 /* the newest heart rate from the watch, 0: none in the last 10 s */
