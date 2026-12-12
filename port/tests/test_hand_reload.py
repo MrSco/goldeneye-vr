@@ -71,6 +71,7 @@ production.extend(function(body, signature) for signature in (
 production.append(function(read("src/game/gun.c"), "void attempt_reload_item_in_hand("))
 production.append(function(read("src/game/gunfire.c"), "void sub_GAME_7F0649D8(enum GUNHAND hand)\n{").replace(
     "sub_GAME_7F0649D8", "testTopUp", 1))
+production.append("s32 g_gevrTestDryHold;   /* bondview2.c: the drymag test hook (off here) */")
 production.extend(function(view, signature) for signature in (
     "static void gevrWorldToLocal(",
     "static s32 gevrHandOnBody(",
