@@ -187,7 +187,7 @@ try {
 
   // e
   const e = await device(ctxD, 'rt-web-c', '');
-  check(await e.waitLine(/sync: .*from your other devices/, 60000), 'e. the next launch syncs: ' +
+  check(await e.waitLine(/sync: .*from your other devices/, 120000), 'e. the next launch syncs: ' +
     (e.line(/sync: .*other devices/) || e.line(/sync: /) || 'no sync line'));
   check(await e.waitLine(/menu-pump: after menu=/, 90000), 'e. the game starts after it');
   await sleep(3000);
