@@ -55,7 +55,9 @@ NAME = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
 
 
 def strip_code(text):
-    """Comments and string contents out, line count kept."""
+    """Comments and string contents out, line count kept. A C++ raw string first: its
+    contents (a GLSL shader's void main(), gevr_modoptic_render.inc.h) are no C."""
+    text = re.sub(r'\bR"([^(\s]{0,16})\((.*?)\)\1"', lambda m: '""' + re.sub(r'[^\n]', '', m.group(2)), text, flags=re.S)
     text = re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text, flags=re.S)
     text = re.sub(r'//[^\n]*', '', text)
     text = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)

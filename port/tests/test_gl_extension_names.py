@@ -142,8 +142,23 @@ def check_class():
 
 
 def check_emulated():
-    missing = [rel for rel, src in port_files()
-               if re.search(r"#extension\s+GL_OVR_multiview2\s*:\s*require", src) and "gevr_mv_emu.h" not in src
+    files = list(port_files())
+
+    def emulated(rel, src):
+        """the file includes the emulation, or is #included (gevr_modoptic_render.inc.h)
+        into a file after that file's own include of it: its calls go through it too"""
+        if "gevr_mv_emu.h" in src:
+            return True
+        name = rel.rsplit("/", 1)[-1]
+        for _, other in files:
+            at = other.find(f'#include "{name}"')
+            emu = other.find('#include "gevr_mv_emu.h"')
+            if at >= 0 and 0 <= emu < at:
+                return True
+        return False
+
+    missing = [rel for rel, src in files
+               if re.search(r"#extension\s+GL_OVR_multiview2\s*:\s*require", src) and not emulated(rel, src)
                and not rel.startswith("port/fast3d/gevr_mv_emu")]
     assert not missing, "two-view shaders outside the emulation:\n  " + "\n  ".join(missing)
     print("d. every file with a two-view shader goes through the multiview emulation")

@@ -10,6 +10,7 @@
 #include "gevr_sync_ui.h"
 #include "gevr_bean_ce.h"
 #include "gevr_oddjobhat.h"
+#include "gevr_modpack.h"
 #include "gevr_resume.h"
 #include "gevr_online.h"
 #include "gevr_pause_menu.h"   // the Player tab's rows, for the test hook's watch and play
@@ -55,6 +56,9 @@
 #include <chrono>
 #include <future>
 #include <vector>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -179,7 +183,9 @@ void vr_end_eye_render();
 
 // Options > Mods' campaign state (defined after this namespace), for the online engine in it
 static void gevrCampaignsTick(Uint32 nowMs);
-static void gevrCampaignChoose(int campaign);
+static void gevrCampaignChoose(int campaign, const char *mod = "");
+static int gevrCampaignChosen(void);              // the campaign the next start plays
+static const char *gevrCampaignModChosen(void);  // ... and its mod campaign's id ("" none)
 static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
 static void gevrHouseNoticeTick();                       // ... and Your House's, asked in a session
@@ -475,6 +481,10 @@ extern "C" void gevrQuitApp(void)
 }
 #endif
 
+// A mod's zip the platform's picker chose, as an open file, for the Mods
+// page's install (below, by gevrLauncherModsTick); removeAfter names a
+// temporary copy to delete once it is installed.
+extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter);
 // A mission left (the panel's Back to title): a restart, the game's front end again.
 extern "C" void gevrRestartToTitle(void) { gevrRestartTo(GEVR_RESUME_TITLE); }
 extern "C" void gevrLeaveMatch(void)
@@ -549,6 +559,10 @@ static bool gevrKleptonPick(const char *method)
         dest = std::string(files) + "/.import-ce.zip";
         title = "Choose the GoldenEye XBLA Community Edition updater";
         extensions = "zip";
+    } else if (!strcmp(method, "openModPicker") && files) {
+        dest = std::string(files) + "/.import-mod.zip";
+        title = "Choose a mod's .zip";
+        extensions = "zip";
     } else {
         return false;
     }
@@ -572,6 +586,12 @@ static void gevrKleptonPickPoll()
         vr_log("launcher: file picker (%s) copied", s_klMethod.c_str());
         if (s_klMethod == "openXblaPicker") pcModsImportOwn("ge007-bean", s_klDest);
         else if (s_klMethod == "openCePicker") pcModsApplyCe(s_klDest);
+        else if (s_klMethod == "openModPicker") {
+            // the staged copy goes once it is installed
+            FILE *f = fopen(s_klDest.c_str(), "rb");
+            if (f) gevrLauncherModPicked(f, s_klDest.c_str());
+            else s_klResult = "Could not read that file.";
+        }
         else if (s_klMethod == "openRomPicker") {
             // the Play page's pick, taken as MainActivity.takeMainPick takes it
             // (gevr_romimport.h): ROMs to the sort, the XBLA copy and the CE
@@ -1321,29 +1341,101 @@ enum {
     GEVR_START_ROW_PICK_MARIO,
 };
 
+// Installed campaign mods, listed after the hacks (docs/mod-system.md). A mod
+// campaign is its cartridge (VrCampaign) plus its id (VrCampaignMod);
+// gevrLauncherModsRescan fills this and gevrLauncherModsTick keeps reason.
+struct LauncherModCampaign {
+    std::string id, title, by, version;
+    std::string reason;   // why it can't start now ("needs Goldfinger 64"); "" when it can
+    std::string modeReason;   // not in this Play mode ("This mod is for VR"); "" when it can
+    int base = 0;
+    unsigned playModes = GEVR_MOD_PLAY_ALL;   // its manifest's (GEVR_MOD_PLAY_*)
+    bool coop = false;    // its manifest offers online co-op
+};
+static std::vector<LauncherModCampaign> s_modCampaigns;
+extern "C" int gevrCampaignCoopOk(int campaign);   // gevr_romload.c: a mod campaign's co-op too
+
+static const LauncherModCampaign *gevrLauncherModCampaign(const char *id)
+{
+    for (const LauncherModCampaign &m : s_modCampaigns)
+        if (id && id[0] && m.id == id) return &m;
+    return nullptr;
+}
+
+// The Mods page's mod packs row: what the install and the scan report
+// (gevrLauncherModsTick), and what the row asks of them.
+struct LauncherModRow {
+    std::string id, title, by, version;
+    std::string reason;   // why it can't run (a broken install, a missing cartridge, the Play mode); "" when it can
+    unsigned playModes = 0;   // its manifest's (GEVR_MOD_PLAY_*); 0 when it didn't load
+    bool campaign = false;
+};
+static struct {
+    std::vector<LauncherModRow> mods;
+    bool busy = false;        // an install is running
+    int progress = -1;
+    std::string message;      // the last pick's, install's or remove's outcome
+    bool bad = false;
+    bool wantPick = false, wantCancel = false;
+    std::string wantRemove;
+} s_modsView;
+
 // The campaign combo: GoldenEye or an installed hack campaign, and "Add ... ROM..."
-// for each (the START row, Options' Mods tab). Returns a GEVR_START_ROW_ action.
-static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_COUNT], bool online, float width)
+// for each (the START row, Options' Mods tab), and the installed campaign mods
+// when mod is given (its id, written on a choice; "" for a cartridge's own).
+// Returns a GEVR_START_ROW_ action.
+static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_COUNT], bool online, float width,
+                             char *mod = nullptr)
 {
     static const char *const names[] = { "GoldenEye", "Goldfinger 64", "Tomorrow Never Dies", "Mirror Mode (Wreck)",
                                          "Mario Characters" };
     static_assert(sizeof(names) / sizeof(names[0]) == GEVR_CAMPAIGN_COUNT, "a name for every campaign");
     int action = GEVR_START_ROW_NONE;
     const int shown = *campaign >= 0 && *campaign < GEVR_CAMPAIGN_COUNT ? *campaign : 0;
+    const LauncherModCampaign *chosen = mod ? gevrLauncherModCampaign(mod) : nullptr;
+    char preview[96];
+
+    if (chosen) snprintf(preview, sizeof(preview), "%s (mod)", chosen->title.c_str());
+    else snprintf(preview, sizeof(preview), "%s", names[shown]);
     ImGui::SetNextItemWidth(width);
     // online the party plays one campaign (net_core.c's join check): not changed mid-session
     ImGui::BeginDisabled(online);
-    if (ImGui::BeginCombo("##campaign", names[shown])) {
+    if (ImGui::BeginCombo("##campaign", preview)) {
         for (int c = 0; c < GEVR_CAMPAIGN_COUNT; c++) {
             char label[64];
 
             snprintf(label, sizeof(label), installed[c] ? "%s" : "%s (not installed)", names[c]);
             ImGui::BeginDisabled(!installed[c]);
-            if (ImGui::Selectable(label, shown == c) && c != shown) {
+            if (ImGui::Selectable(label, shown == c && !chosen) && (c != shown || chosen)) {
                 *campaign = c;
+                if (mod) mod[0] = '\0';
                 action = GEVR_START_ROW_CAMPAIGN;
             }
             ImGui::EndDisabled();
+        }
+        // campaign mods (Mods page), each on its cartridge
+        if (mod && !s_modCampaigns.empty()) {
+            ImGui::Separator();
+            for (const LauncherModCampaign &m : s_modCampaigns) {
+                char label[128];
+
+                if (!m.reason.empty()) snprintf(label, sizeof(label), "%s (%s)", m.title.c_str(), m.reason.c_str());
+                else if (!m.modeReason.empty()) snprintf(label, sizeof(label), "%s (mod): %s", m.title.c_str(), m.modeReason.c_str());
+                else snprintf(label, sizeof(label), "%s (mod)", m.title.c_str());
+                ImGui::PushID(m.id.c_str());
+                // listed, but not started where it can't run (a Play mode its manifest leaves out)
+                ImGui::BeginDisabled(!m.reason.empty() || !m.modeReason.empty());
+                if (ImGui::Selectable(label, chosen == &m) && chosen != &m) {
+                    *campaign = m.base;
+                    snprintf(mod, GEVR_MOD_ID_MAX + 1, "%s", m.id.c_str());
+                    action = GEVR_START_ROW_CAMPAIGN;
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    gevrTooltip("%s %s by %s\nA mod campaign on %s, with its own save.", m.title.c_str(), m.version.c_str(),
+                                m.by.c_str(), names[m.base >= 0 && m.base < GEVR_CAMPAIGN_COUNT ? m.base : 0]);
+                ImGui::PopID();
+            }
         }
         ImGui::Separator();
         if (ImGui::Selectable("Add Goldfinger 64 ROM...")) action = GEVR_START_ROW_PICK_GF;
@@ -1355,7 +1447,7 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     ImGui::EndDisabled();
     if (online && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("Leave the online game to change campaign.");
     if (ImGui::IsItemHovered())
-        gevrTooltip("Choose GoldenEye, Goldfinger 64, Tomorrow Never Dies, Wreck's Mirror Mode or Mario Characters. Add a patched ROM with this menu.");
+        gevrTooltip("Choose GoldenEye, Goldfinger 64, Tomorrow Never Dies, Wreck's Mirror Mode or Mario Characters. Add a patched ROM with this menu.\nMod campaigns installed below are listed here too.");
     return action;
 }
 
@@ -1620,6 +1712,64 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
         }
         ImGui::PopID();
     }
+
+    // Mod packs (docs/mod-system.md): installed from a mod's zip. One line, as
+    // the page doesn't scroll; the installed list opens over the page.
+    ImGui::Separator();
+    ImGui::PushID("mod-packs");
+    ImGui::TextColored(gold, "MODS");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(s_modsView.busy);
+    if (ImGui::SmallButton("Install from file...")) s_modsView.wantPick = true;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        gevrTooltip("A mod's .zip, from its author's page. Everything in it is checked\nbefore anything is installed. A campaign mod is then listed under CAMPAIGN.");
+    ImGui::SameLine();
+    char installedLabel[48];
+    snprintf(installedLabel, sizeof(installedLabel), "Installed (%d)...", (int)s_modsView.mods.size());
+    if (ImGui::SmallButton(installedLabel)) ImGui::OpenPopup("installed-mods");
+    ImGui::SameLine();
+    if (s_modsView.busy) {
+        if (ImGui::SmallButton("Cancel")) s_modsView.wantCancel = true;
+        ImGui::SameLine();
+        if (s_modsView.progress >= 0) ImGui::TextColored(gold, "Installing %d%%", s_modsView.progress);
+        else ImGui::TextColored(gold, "Installing...");
+    } else if (!s_modsView.message.empty()) {
+        // cut to the line; hovering shows it whole
+        ImGui::PushStyleColor(ImGuiCol_Text, s_modsView.bad ? bad : good);
+        gevrLauncherStatus(s_modsView.message.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::BeginPopup("installed-mods")) {
+        static std::string confirm;   // Remove asks once more
+        if (s_modsView.mods.empty()) ImGui::TextDisabled("No mods installed. Install one from its .zip.");
+        for (const LauncherModRow &m : s_modsView.mods) {
+            ImGui::PushID(m.id.c_str());
+            ImGui::BeginDisabled(s_modsView.busy);
+            // one ID for both labels (###), so a pad's focus stays on it for the second A
+            if (ImGui::SmallButton(confirm == m.id ? "Sure?###remove" : "Remove###remove")) {
+                if (confirm == m.id) {
+                    s_modsView.wantRemove = m.id;
+                    confirm.clear();
+                } else {
+                    confirm = m.id;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::Text("%s %s", m.title.c_str(), m.version.c_str());
+            ImGui::SameLine();
+            ImGui::TextDisabled("by %s, %s", m.by.empty() ? "?" : m.by.c_str(),
+                                m.campaign ? "a campaign (CAMPAIGN above)" : "an overlay (not used yet)");
+            if (!m.reason.empty()) {
+                ImGui::SameLine();
+                ImGui::TextColored(bad, "%s", m.reason.c_str());
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
 }
 
 // Names: printable ASCII, which the game's font can draw over a player's head,
@@ -2030,6 +2180,263 @@ static const char *gevrCampaignTitle(int campaign)
                                          "Mario Characters" };
     static_assert(sizeof(names) / sizeof(names[0]) == GEVR_CAMPAIGN_COUNT, "a name for every campaign");
     return campaign >= 0 && campaign < GEVR_CAMPAIGN_COUNT ? names[campaign] : "another campaign";
+}
+
+/*
+ * Mod packs (docs/mod-system.md; the installer is port/src/gevr_modpack.c).
+ * The platform's picker hands over the chosen zip as an open file
+ * (pc_launcher.cpp on PC and Apple, MainActivity through nativeModPicked,
+ * Klepton's staged copy); it installs on a thread of its own while the Mods
+ * page's row shows its progress.
+ */
+static std::mutex s_modPickLock;
+static FILE *s_modPicked;              // a pick waiting to be installed
+static std::string s_modPickedRemove;  // its temporary copy, deleted once installed
+static bool s_modPicking;              // our picker is up: a pick result is ours
+
+extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter)
+{
+    std::lock_guard<std::mutex> lock(s_modPickLock);
+    if (s_modPicked) fclose(s_modPicked);   // a second pick replaces one not started
+    s_modPicked = f;
+    s_modPickedRemove = removeAfter ? removeAfter : "";
+}
+
+#ifdef ANDROID
+// MainActivity.onActivityResult: the picked zip's descriptor, read and closed here
+extern "C" JNIEXPORT void JNICALL Java_com_gevr_port_MainActivity_nativeModPicked(JNIEnv *, jclass, jint fd)
+{
+    FILE *f = fdopen(fd, "rb");
+    if (f) gevrLauncherModPicked(f, nullptr);
+    else close(fd);
+}
+#endif
+
+static struct {
+    std::atomic<int> progress{-1};
+    std::atomic<bool> cancel{false}, done{false};
+    bool running = false;
+    int rc = 0;
+    gevrModInfo info;
+    char why[300] = "";
+    std::string removeAfter;
+} s_modInstall;
+
+static int gevrLauncherModProgress(int percent, void *)
+{
+    s_modInstall.progress = percent;
+    return s_modInstall.cancel ? 0 : 1;
+}
+
+// The installed mods again: the Mods page's list and the campaign list's mods.
+static std::vector<int> s_modRowBase;   // each row's cartridge (-1: not a campaign, or broken)
+static void gevrLauncherModsRescan()
+{
+    static char ids[128][GEVR_MOD_ID_MAX + 1];
+    const int n = gevrModList(ids, 128);
+
+    s_modsView.mods.clear();
+    s_modRowBase.clear();
+    s_modCampaigns.clear();
+    for (int i = 0; i < n; i++) {
+        gevrModInfo info;
+        char why[300];
+        LauncherModRow row;
+        int base = -1;
+
+        row.id = ids[i];
+        if (gevrModLoad(ids[i], &info, why, sizeof(why)) == 0) {
+            row.title = info.m.title;
+            row.by = info.m.by;
+            row.version = info.m.version;
+            row.campaign = gevrModKindCampaign(info.m.kind);
+            row.playModes = info.m.playModes;
+            if (row.campaign) {
+                LauncherModCampaign c;
+                c.id = info.m.id;
+                c.title = info.m.title;
+                c.by = info.m.by;
+                c.version = info.m.version;
+                c.base = base = info.m.base;
+                c.playModes = info.m.playModes;
+                c.coop = info.m.coop != 0;
+                s_modCampaigns.push_back(c);
+            }
+        } else {
+            row.title = ids[i];
+            row.reason = why;   // listed, so it can be removed
+        }
+        s_modsView.mods.push_back(row);
+        s_modRowBase.push_back(base);
+    }
+}
+
+// Each frame, from the launcher's loop (any tab): the row's asks, a pick that
+// came, an install that ended, and which campaign mods can start now.
+static void gevrLauncherModsTick()
+{
+    static bool started = false;
+    if (!started) {
+        started = true;
+        gevrModStartup();   // here, on the launcher's thread, before any install
+        gevrLauncherModsRescan();
+    }
+    // a campaign mod needs its cartridge's ROM (s_campaignInstalled, checked once a second),
+    // and runs in the Play modes its manifest names (docs/mod-system.md, Play modes)
+    const unsigned playMode = gevrModSessionPlayMode();
+    for (LauncherModCampaign &c : s_modCampaigns) {
+        c.reason = c.base >= 0 && c.base < GEVR_CAMPAIGN_COUNT && s_campaignInstalled[c.base]
+                       ? std::string() : std::string("needs ") + gevrCampaignTitle(c.base);
+        const char *mode = gevrModPlayModeRefusal(c.playModes, playMode);
+        c.modeReason = mode ? mode : "";
+    }
+    for (size_t i = 0; i < s_modsView.mods.size() && i < s_modRowBase.size(); i++) {
+        LauncherModRow &row = s_modsView.mods[i];
+        const int base = s_modRowBase[i];
+        if (!row.playModes) continue;   // a broken install keeps what's wrong with it
+        const char *mode = gevrModPlayModeRefusal(row.playModes, playMode);
+        row.reason = base >= 0 && !s_campaignInstalled[base] ? std::string("needs ") + gevrCampaignTitle(base)
+                   : mode ? std::string(mode) : std::string();
+    }
+    // the next start's mod (gevrCampaignModChosen) no longer installed: its cartridge's own
+    // campaign instead. Choosing another campaign ends a mod's (gevrCampaignChoose).
+    if (const char *chosen = gevrCampaignModChosen(); chosen[0] && !gevrLauncherModCampaign(chosen)) {
+        s_modsView.message = std::string(chosen) + " is no longer installed, or can't start.";
+        s_modsView.bad = true;
+        gevrCampaignChoose(gevrCampaignChosen());
+    }
+
+    if (s_modsView.wantPick) {
+        s_modsView.wantPick = false;
+        s_modPicking = gevrOpenPicker("openModPicker");
+        s_modsView.message = s_modPicking ? "Pick the mod's .zip in the window that opened." : "Could not open the file picker.";
+        s_modsView.bad = !s_modPicking;
+#ifndef ANDROID
+        // PC and Apple: the picker has returned already; nothing handed over is a cancel
+        std::lock_guard<std::mutex> lock(s_modPickLock);
+        if (s_modPicking && !s_modPicked) {
+            s_modPicking = false;
+            s_modsView.message.clear();
+        }
+#endif
+    }
+    if (s_modPicking && !s_modInstall.running) {
+        const std::string r = gevrTakePickResult();   // the Quest's or Klepton's cancel or failure
+        if (!r.empty()) {
+            s_modPicking = false;
+            s_modsView.message = r;
+            s_modsView.bad = false;
+        }
+    }
+    if (!s_modInstall.running) {
+        FILE *f = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(s_modPickLock);
+            f = s_modPicked;
+            s_modPicked = nullptr;
+            s_modInstall.removeAfter.swap(s_modPickedRemove);
+            s_modPickedRemove.clear();
+        }
+        if (f) {
+            s_modPicking = false;
+            s_modInstall.running = true;
+            s_modInstall.progress = 0;
+            s_modInstall.cancel = false;
+            s_modInstall.done = false;
+            s_modsView.busy = true;
+            s_modsView.progress = 0;
+            s_modsView.message.clear();
+            vr_log("launcher: installing a mod");
+            // detached: a restart mid-install leaves only a folder the next start tidies
+            std::thread([f]() {
+                s_modInstall.rc = gevrModInstallZipFile(f, &s_modInstall.info, gevrLauncherModProgress, nullptr,
+                                                        s_modInstall.why, sizeof(s_modInstall.why));
+                fclose(f);
+                s_modInstall.done = true;
+            }).detach();
+        }
+    }
+    if (s_modsView.wantCancel) {
+        s_modsView.wantCancel = false;
+        s_modInstall.cancel = true;
+    }
+    if (s_modInstall.running) {
+        s_modsView.progress = s_modInstall.progress;
+        if (s_modInstall.done) {
+            s_modInstall.running = false;
+            s_modsView.busy = false;
+            if (!s_modInstall.removeAfter.empty()) remove(s_modInstall.removeAfter.c_str());
+            const gevrModManifest &m = s_modInstall.info.m;
+            if (s_modInstall.rc == 0) {
+                s_modsView.message = std::string("Installed ") + m.title + " " + m.version
+                                   + (gevrModKindCampaign(m.kind) ? ". Choose it under CAMPAIGN." : ".");
+                s_modsView.bad = false;
+            } else if (s_modInstall.rc == -2) {
+                s_modsView.message = "Install cancelled. Nothing changed.";
+                s_modsView.bad = false;
+            } else {
+                s_modsView.message = std::string("Not installed: ") + s_modInstall.why;
+                s_modsView.bad = true;
+            }
+            vr_log("launcher: mod install: %s", s_modsView.message.c_str());
+            gevrLauncherModsRescan();
+        }
+    }
+    if (!s_modsView.wantRemove.empty()) {
+        const std::string id = s_modsView.wantRemove;
+        char why[300];
+
+        s_modsView.wantRemove.clear();
+        const gevrModInfo *playing = gevrModActive();
+        if (playing && id == playing->m.id) {
+            // its scripts and files are in use: another campaign, Restart now, then Remove
+            s_modsView.message = playing->m.title + std::string(" is playing: choose another campaign and restart first.");
+            s_modsView.bad = true;
+        } else if (!s_modInstall.running) {
+            if (gevrModRemove(id.c_str(), why, sizeof(why)) == 0) {
+                s_modsView.message = "Removed " + id + ".";
+                s_modsView.bad = false;
+                if (id == gevrCampaignModChosen()) gevrCampaignChoose(gevrCampaignChosen());   // its cartridge's own
+            } else {
+                s_modsView.message = why;
+                s_modsView.bad = true;
+            }
+            gevrLauncherModsRescan();
+        }
+    }
+}
+
+// What to do about a mod made for the other Play mode: switch it here, or play
+// the mod on another device (a flat build has no stereo view).
+static std::string gevrLauncherModModeHint(const LauncherModCampaign &m)
+{
+    const unsigned can = m.playModes & gevrModBuildPlayModes();
+    if (can & GEVR_MOD_PLAY_VR) return "Set Play mode to Stereo VR, or choose another campaign.";
+    if (can & GEVR_MOD_PLAY_FLAT) return "Set Play mode to Flat screen, or choose another campaign.";
+    return (m.playModes & GEVR_MOD_PLAY_VR) ? "Play it on a headset, or choose another campaign."
+                                            : "Play it on a flat screen, or choose another campaign.";
+}
+
+// The line beside CAMPAIGN for a chosen mod campaign: whose it is, what it needs, its terms.
+static std::string gevrLauncherModFooter()
+{
+    const LauncherModCampaign *m = gevrLauncherModCampaign(gevrCampaignModChosen());
+    if (!m) return std::string();
+    if (!m->reason.empty()) return m->title + " " + m->reason + ": add its ROM with this menu.";
+    if (!m->modeReason.empty()) return m->title + ": " + m->modeReason + ". " + gevrLauncherModModeHint(*m);
+    return m->title + " by " + m->by + (m->coop ? ": solo or co-op online (every player needs this mod), its own save."
+                                                : ": for one player, with its own save.");
+}
+
+// Online play: every cartridge's campaign, and a mod campaign whose manifest
+// offers co-op (gevr_romload.c gevrCampaignCoopOk: the mod this run plays,
+// which gevrModBoot started only in a Play mode it runs in). The lobby's
+// content check (net_core.c NET_CONTENT_MOD) holds every player to the same
+// mod build, and names it to one who hasn't it; the host turns away a joiner
+// the mod doesn't run for (NET_DISCONNECT_MOD_PLAY).
+static bool gevrLauncherCampaignOnline()
+{
+    return gevrCampaignCoopOk(VrCampaign) != 0;
 }
 
 // A listed game's mode, map and set for the folder's row (another campaign's co-op: its title)
@@ -2556,13 +2963,13 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     auto &listLoading = s_mp.listLoading;
     auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
     GevrOnlineShow show = GEVR_ONLINE_SHOW_NONE;
-    if (!gevrCampaignCoop(VrCampaign) && !netIsActive()) {
-        // the tab says why in a hack campaign without co-op
+    if (!gevrLauncherCampaignOnline() && !netIsActive()) {
+        // a hack campaign without co-op, or a mod campaign for one player: no online here
         return show;
     }
     // A hack campaign plays co-op only: deathmatch, Horde and bots use GoldenEye's
     // multiplayer maps and tables, which a hack's levels do not fit.
-    if (VrCampaign != GEVR_CAMPAIGN_GE && VrMpMode != NET_MODE_COOP && !netIsActive()) VrMpMode = NET_MODE_COOP;
+    if ((VrCampaign != GEVR_CAMPAIGN_GE || VrCampaignMod[0]) && VrMpMode != NET_MODE_COOP && !netIsActive()) VrMpMode = NET_MODE_COOP;
     vrEnsurePlayerName(); // here, not at launcher start: the settings load on the first frame
     // the last character chosen in a match: the one a join asks for (the game's Select Character saves it)
     netSetPreferredCharacter((uint8_t)VrMpChr);
@@ -2977,7 +3384,8 @@ extern "C" int gevrOnlineInSession(void)
     return netIsActive() && (netIsHost() || netGetState() == NET_STATE_INGAME || netGetState() == NET_STATE_MIGRATING);
 }
 
-extern "C" int gevrOnlineAvailable(void) { return gevrCampaignCoop(VrCampaign) ? 1 : 0; }
+// a mod campaign's too (gevrLauncherCampaignOnline: one for one player has no Multiplayer folder)
+extern "C" int gevrOnlineAvailable(void) { return gevrLauncherCampaignOnline() ? 1 : 0; }
 
 extern "C" int gevrOnlineLanCount(void) { return (int)gevrLanListed().size(); }
 
@@ -3613,18 +4021,29 @@ static bool s_gameBooted;   // the game has booted (gevrBootChoiceRemember): its
 
 /* the campaign chosen: the running one, or the next start's (VrCampaignNext) */
 static int gevrCampaignChosen(void) { return VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign; }
+/* ... and its mod campaign's id (docs/mod-system.md; "" its cartridge's own): the running
+ * one, or the next start's (VrCampaignModNext) */
+static const char *gevrCampaignModChosen(void) { return VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod; }
 
-/* A campaign chosen (the combo, a hack ROM adopted, a chosen one gone missing). Before
- * the game boots it is this start's. A running game keeps the campaign it booted, whose
- * ROM and tables are loaded (the online engine reads it too): the choice is saved for
- * the next start, which Restart Game makes (gevrOptionsDraw). */
-static void gevrCampaignChoose(int campaign)
+/* A campaign chosen (the combo, a hack ROM adopted, a chosen one gone missing), with the
+ * mod campaign played on it ("" none: choosing a cartridge ends a mod's). Before the game
+ * boots it is this start's. A running game keeps the campaign it booted, whose ROM and
+ * tables are loaded (the online engine reads it too), and the mod it started (its scripts
+ * run from the boot, gevrModBoot): the choice is saved for the next start, which Restart
+ * Game makes (gevrOptionsDraw). */
+static void gevrCampaignChoose(int campaign, const char *mod)
 {
+    if (!mod) mod = "";
     if (s_gameBooted) {
         VrCampaignNext = campaign == VrCampaign ? -1 : campaign;
+        VrCampaignModNextSet = strcmp(mod, VrCampaignMod) != 0;
+        snprintf(VrCampaignModNext, sizeof(VrCampaignModNext), "%s", VrCampaignModNextSet ? mod : "");
     } else {
         VrCampaign = campaign;
         VrCampaignNext = -1;
+        snprintf(VrCampaignMod, sizeof(VrCampaignMod), "%s", mod);
+        VrCampaignModNextSet = 0;
+        VrCampaignModNext[0] = '\0';
         gevrRomCampaignSet(VrCampaign);
     }
     vrSettingsSave();
@@ -3686,13 +4105,14 @@ static void gevrCampaignsTick(Uint32 nowMs)
     }
 }
 
-// The campaign combo's choice (gevrCampaignCombo): a campaign (the one it shows), or a hack ROM to add.
-static void gevrCampaignAction(int action, int campaign)
+// The campaign combo's choice (gevrCampaignCombo): a campaign (the one it shows) and its
+// mod ("" none), or a hack ROM to add.
+static void gevrCampaignAction(int action, int campaign, const char *mod)
 {
     GevrCampaigns &c = s_campaigns;
     switch (action) {
     case GEVR_START_ROW_CAMPAIGN:
-        gevrCampaignChoose(campaign);
+        gevrCampaignChoose(campaign, mod);
         c.gfNote.clear();
         c.tndNote.clear();
         c.mirrorNote.clear();
@@ -3722,16 +4142,20 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
 {
     GevrCampaigns &c = s_campaigns;
     gevrCampaignsTick(now ? now : 1);
+    gevrLauncherModsTick();   // mod packs: a pick, an install, the campaign mods (docs/mod-system.md)
     const bool installed[] = { true, c.gfGood, c.tndGood, c.mirrorGood, c.marioGood };
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(gold, "CAMPAIGN");
     ImGui::SameLine();
     int chosen = gevrCampaignChosen();
-    // the combo writes chosen: its own statement, so the action reads the new value
-    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f);
-    gevrCampaignAction(action, chosen);
+    char mod[GEVR_MOD_ID_MAX + 1];
+    snprintf(mod, sizeof(mod), "%s", gevrCampaignModChosen());
+    // the combo writes chosen and mod: its own statement, so the action reads the new values
+    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f, mod);
+    gevrCampaignAction(action, chosen, mod);
+    const std::string modNote = gevrLauncherModFooter();
     const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
-                            : !c.mirrorNote.empty() ? c.mirrorNote : c.marioNote;
+                            : !c.mirrorNote.empty() ? c.mirrorNote : !c.marioNote.empty() ? c.marioNote : modNote;
     if (!news.empty()) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
@@ -3746,14 +4170,18 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
  * Edition wait for the next start.
  */
 struct GevrBootChoice {
-    std::string pack;
+    std::string pack, mod;
     int campaign = 0, beanCe = 0;
-    bool operator!=(const GevrBootChoice &o) const { return pack != o.pack || campaign != o.campaign || beanCe != o.beanCe; }
+    bool operator!=(const GevrBootChoice &o) const
+    {
+        return pack != o.pack || mod != o.mod || campaign != o.campaign || beanCe != o.beanCe;
+    }
 };
 static GevrBootChoice gevrBootChoiceNow()
 {
     GevrBootChoice c;
     c.pack = g_ActiveExtTexPack;
+    c.mod = gevrCampaignModChosen();   // a mod campaign's scripts start with the game (gevrModBoot)
     c.campaign = gevrCampaignChosen();
     c.beanCe = VrBeanCommunityEdition;
     return c;
@@ -4718,10 +5146,22 @@ extern "C" const char *gevrTitleInfoLine(void)
     if (s_saveCheckRunning) {
         s_line = "Checking your other devices' saves...";
     } else {
-        // a campaign chosen for the next start (Options' Restart now) says so
+        // a campaign chosen for the next start (Options' Restart now) says so, led by its
+        // name (a mod campaign's title); a mod campaign playing leads with its title too
         const int campaign = gevrCampaignChosen();
-        const std::string parts = gevrStartsWith(campaign);
-        s_line = parts.empty() ? "" : (campaign != VrCampaign ? "Next start: " : "Starts with: ") + parts;
+        const char *mod = gevrCampaignModChosen();
+        const bool next = campaign != VrCampaign || strcmp(mod, VrCampaignMod) != 0;
+        std::string parts = gevrStartsWith(campaign);
+        std::string lead;
+        if (mod[0]) {
+            const LauncherModCampaign *m = gevrLauncherModCampaign(mod);
+            const gevrModInfo *playing = gevrModActive();
+            lead = m ? m->title : playing && !strcmp(playing->m.id, mod) ? playing->m.title : mod;
+        } else if (next) {
+            lead = gevrCampaignTitle(campaign);
+        }
+        if (!lead.empty()) parts = parts.empty() ? lead : lead + ", " + parts;
+        s_line = parts.empty() ? "" : (next ? "Next start: " : "Starts with: ") + parts;
     }
     if (s_said != s_line) {
         s_said = s_line;

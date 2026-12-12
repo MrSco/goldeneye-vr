@@ -80,7 +80,7 @@ void gevrAllyStop(void)
 
 static s32 gevrAllyAuthority(void)
 {
-    return gevrRomCampaign() == 0 && (netIsActive() ? gevrCoopHostGuards() : getPlayerCount() == 1);
+    return gevrRomCampaign() == 0 && !gevrRomIsVariant() && (netIsActive() ? gevrCoopHostGuards() : getPlayerCount() == 1);
 }
 
 static s32 gevrAllyPlayerUp(s32 slot)

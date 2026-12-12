@@ -22,7 +22,7 @@ static ChrRecord guards[12];
 static PropRecord props[12], bond;
 static Model models[12];
 static StandTile tile;
-static s32 online, campaign, players, locked, failspawn, spawns, gives, walks, attacks, hits, los;
+static s32 online, campaign, variant, players, locked, failspawn, spawns, gives, walks, attacks, hits, los;
 static s32 hosting, pve, downed[4], spectating[4], hordeRunning, defeated, announcements;
 static f32 walkTarget;
 static s32 weapon, target, identity = 5000;
@@ -46,6 +46,7 @@ void gevrCoopChrSpawned(ChrRecord *chr, AIRecord *ai, s32 flags) {
 void chrSetFiring(ChrRecord *chr, s32 hand, s32 firing) { assert(!firing); }
 void chrlvMergeKneelToStand(ChrRecord *chr, f32 blend) { chr->actiontype=ACT_STAND; }
 int gevrRomCampaign(void) { return campaign; }
+int gevrRomIsVariant(void) { return variant; }   /* a "rom" mod pack: a hack on GoldenEye's campaign */
 s32 getPlayerCount(void) { return players; }
 s32 lvlGetControlsLockedFlag(void) { return locked; }
 s32 get_numguards(void) { return 12; }
@@ -106,7 +107,7 @@ static void reset(void) {
     g_ChrSlots = guards; g_CurrentPlayer = &player; player.prop = &bond;
     bond.stan = &tile; bond.type = PROP_TYPE_VIEWER;
     g_StageNum = LEVELID_DAM; g_ClockTimer = 15; g_CameraMode = CAMERAMODE_FP;
-    online = campaign = locked = failspawn = spawns = gives = walks = attacks = hits = blockedSpots = lines = 0;
+    online = campaign = variant = locked = failspawn = spawns = gives = walks = attacks = hits = blockedSpots = lines = 0;
     players = los = 1; VrAlly = 1; VrAllyWeapon = 0; VrAllyAggression = 1;
     hosting=hordeRunning=1; pve=defeated=announcements=0;
     VrAllyHealth = VrAllyDamage = 100; VrAllyInvincible = 0;
@@ -127,6 +128,7 @@ int main(void) {
     reset(); online = 1; gevrAllyTick(); assert(spawns == 0);
     reset(); players = 2; gevrAllyTick(); assert(spawns == 0);
     reset(); campaign = 1; gevrAllyTick(); assert(spawns == 0);
+    reset(); variant = 1; gevrAllyTick(); assert(spawns == 0);   /* a hack from a pack */
     reset(); g_StageNum = LEVELID_TITLE; gevrAllyTick(); assert(spawns == 0);
     reset(); g_StageNum = LEVELID_CUBA; gevrAllyTick(); assert(spawns == 0);
     /* missions with their own Natalya keep only her */

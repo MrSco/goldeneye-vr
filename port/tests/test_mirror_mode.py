@@ -69,6 +69,17 @@ void gevrRomBindSegments() { ++bankCalls; }
 void gevrFootstepsBind() {}
 static void gevrRomBindFileTable() { ++retailBinds; }
 static int gevrRomCheckFiles(void*, unsigned, char*, size_t) { return 1; }
+/* mod campaigns (gevr_modpack.c) are test_modpack.py's: none here */
+struct ModStub { struct { char id[33]; int coop; } m; };
+static void gevrModBoot() {}
+static void gevrModBaseFailed(const char*) {}
+static const ModStub *gevrModActive() { return nullptr; }
+/* "rom" packs (gevr_modpack.c) are test_modpack.py's and test_rompack_runtime.py's: none here */
+static unsigned char *gevrModRomBuild(const unsigned char*, unsigned, unsigned*, char*, size_t) { return nullptr; }
+static const struct gevrRomLayout *gevrModRomLayout() { return nullptr; }
+static void gevrModRomFailed(const char*) {}
+/* the cartridge's own watch clock (gevr_romcampaign.c reads it at ROM 0xBBF14): Mirror's runs back */
+extern "C" int gevrRomWatchReversed(void) { return gevrRomCampaign() == GEVR_CAMPAIGN_MIRROR; }
 static const struct gevrRomFile g_GevrRomSegments[GEVR_SEG_COUNT] = {
     {}, {}, {}, {0, 26608, 0}
 };

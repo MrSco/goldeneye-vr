@@ -457,7 +457,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX ".*(preprocess|pdmain|pdsched|communityart|mp
 # GoldenEye. port/src/gevr_romload.c stands in for them; see that file for what
 # a GoldenEye replacement has to do.
 list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
-# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04; src/game/gevr_killfeed.c, gevr_pressstart.c 2026-12-05 (touching this line makes the glob re-run)
+# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04; src/game/gevr_killfeed.c, gevr_pressstart.c 2026-12-05; port/src/gevr_patch.c 2026-12-11 (touching this line makes the glob re-run)
 # src/game/gevr_ally.c added 2026-10-17 (refresh the game source glob).
 # port/src/gevr_pull.c, src/game/gevr_forcepull.c added 2026-11-05 (force pull).
 # src/game/gevr_thirdperson.c added 2026-11-05 (third person, #230).
@@ -468,6 +468,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
 # src/game/gevr_talk.c added 2026-12-05 (push to talk's HUD "talking").
 # port/src/gevr_settings.c added 2026-11-05 (the settings table, docs/launcher-unify.md).
 # port/src/gevr_volumetric.c added 2026-11-23 (volumetric smoke & explosions, #249).
+# port/src/gevr_modattach_net.c added 2026-11-26 (mod.attach on the other players, #335).
 # port/src/gevr_dlight.c, src/game/gevr_dlights.c added 2026-11-30 (dynamic lights, #386).
 # port/vr/vr_mr.cpp added 2026-11-29 (mixed reality mode: Room sky, Window, Diorama).
 # src/game/gevr_online.c, port/src/gevr_resume.c added 2026-12-03 (the game's Online folder, Restart Game).
@@ -681,6 +682,22 @@ foreach(name 7zAlloc 7zBuf 7zCrc 7zCrcOpt 7zDec 7zFile 7zIn 7zStream Alloc Bcj2 
   list(APPEND SRC_LZMA "${CMAKE_SOURCE_DIR}/port/external/lzma/${name}.c")
 endforeach()
 
+# Lua 5.4 (port/external/lua, MIT): mods' scripts (port/src/gevr_modscript.c,
+# docs/mod-system.md). Only what a sandboxed mod runs: the core, the auxiliary
+# library and the base, coroutine, math, string, table and utf8 libraries; no io,
+# os, package or debug (port/external/lua/README.md).
+set(SRC_LUA)
+foreach(name lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate lstring
+             ltable ltm lundump lvm lzio lauxlib lbaselib lcorolib lmathlib lstrlib ltablib lutf8lib)
+  list(APPEND SRC_LUA "${CMAKE_SOURCE_DIR}/port/external/lua/${name}.c")
+endforeach()
+# A library of its own: the game's include/ holds the N64's stdlib.h, stddef.h
+# and string.h, which Lua (written for the C library's) must not see. Every
+# target links ${LIBS}; Apple's archives merge it in by name (GEVR_*_DEPS).
+add_library(gevr_lua STATIC ${SRC_LUA})
+set_target_properties(gevr_lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
+list(APPEND LIBS gevr_lua)
+
 # The patch half of HDiffPatch (port/external/hdiffpatch, MIT), Dab's Mod's copy
 # with its glue: applies the GoldenEye XBLA Community Edition updater the player
 # supplies to their imported release (port/src/gevr_bean_ce.c). Its files include
@@ -855,7 +872,7 @@ if(GEVR_PC)
     target_include_directories(gevr_web_objs PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
     target_compile_options(gevr_web_objs PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
-    target_link_libraries(gevr_web_objs PRIVATE opus gevr_physics)
+    target_link_libraries(gevr_web_objs PRIVATE opus gevr_physics gevr_lua)   # gevr_lua: mods' scripts (the other targets take it in ${LIBS})
     set(GEVR_WEB_TARGETS gevr)
     if(GEVR_WEB_COMPAT)
       list(APPEND GEVR_WEB_TARGETS gevr-compat)
@@ -868,7 +885,7 @@ if(GEVR_PC)
     endif()
     add_executable(${web_target} $<TARGET_OBJECTS:gevr_web_objs>)
     set_target_properties(${web_target} PROPERTIES SUFFIX ".js")
-    target_link_libraries(${web_target} PRIVATE opus gevr_physics)
+    target_link_libraries(${web_target} PRIVATE opus gevr_physics gevr_lua)
     target_link_options(${web_target} PRIVATE
       -pthread
       -msimd128
@@ -947,11 +964,11 @@ if(GEVR_PC)
     list(FILTER SRC_VOS_OBJC INCLUDE REGEX "\\.mm?$")
     set_source_files_properties(${SRC_VOS_OBJC} PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
       COMPILE_DEFINITIONS GEVR_IOS_NO_GL_SHIM=1)
-    set(GEVR_VOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic ${GEVR_WEBRTC_ARCHIVES})
+    set(GEVR_VOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic gevr_lua ${GEVR_WEBRTC_ARCHIVES})
     add_custom_command(TARGET gevr_visionos POST_BUILD
       COMMAND libtool -static -o "${CMAKE_BINARY_DIR}/libgevr_visionos_all.a" "$<TARGET_FILE:gevr_visionos>"
         $<TARGET_FILE:SDL2-static> $<TARGET_FILE:juice-static> $<TARGET_FILE:opus>
-        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> ${GEVR_WEBRTC_ARCHIVE_FILES}
+        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> $<TARGET_FILE:gevr_lua> ${GEVR_WEBRTC_ARCHIVE_FILES}
       COMMENT "libgevr_visionos_all.a: the game and its libraries in one archive")
     add_dependencies(gevr_visionos ${GEVR_VOS_DEPS})
     return()
@@ -980,11 +997,11 @@ if(GEVR_PC)
     set_source_files_properties(${SRC_IOS} PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
       COMPILE_DEFINITIONS GEVR_IOS_NO_GL_SHIM=1)
     # one archive for Xcode: the dependencies' objects merged in (libtool)
-    set(GEVR_IOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic ${GEVR_WEBRTC_ARCHIVES})
+    set(GEVR_IOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic gevr_lua ${GEVR_WEBRTC_ARCHIVES})
     add_custom_command(TARGET gevr_ios POST_BUILD
       COMMAND libtool -static -o "${CMAKE_BINARY_DIR}/libgevr_ios_all.a" "$<TARGET_FILE:gevr_ios>"
         $<TARGET_FILE:SDL2-static> $<TARGET_FILE:juice-static> $<TARGET_FILE:opus>
-        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> ${GEVR_WEBRTC_ARCHIVE_FILES}
+        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> $<TARGET_FILE:gevr_lua> ${GEVR_WEBRTC_ARCHIVE_FILES}
       COMMENT "libgevr_ios_all.a: the game and its libraries in one archive")
     add_dependencies(gevr_ios ${GEVR_IOS_DEPS})
     return()

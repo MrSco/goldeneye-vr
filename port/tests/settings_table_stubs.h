@@ -6,6 +6,7 @@
 #define GEVR_SETTINGS_TABLE_STUBS_H
 #include "net/net_core.h"
 #include "net/net_game.h"
+#include "gevr_modpack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,8 +14,9 @@ extern "C" {
 
 float VrUseSnapTurn, VrComfortVignette, VrMotionThrowStrength = 1, VrMotionThrowPitch, VrMotionThrowGazeAssist = .35f;
 float VrDismemberDamage = 1, VrScreenDistance = 3, VrScreenFov = 60;
+const gevrModInfo *gevrModActive(void) { return NULL; }   /* no mod runs: Play mode moves freely */
 int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, VrTouchModel, VrAimNoLean, VrAimSight;
-int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab;
+int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab, VrThrowGuide;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
 int VrVoiceTalk, VrTalkGesture, VrMuteOthers;   /* Options > Voice, Talk; a headset's Talk gesture */
@@ -87,6 +89,7 @@ int gevrBeanIsEnabled(void) { return s_bean; }
 static int s_campaign;   /* gevr_romlayout.h: 0 GoldenEye's own art */
 int gevrRomCampaign(void) { return s_campaign; }
 int gevrRomIsVariant(void) { return s_campaign != 0; }   /* a hack campaign */
+const struct gevrRomLayout *gevrRomPackLayout(void) { return 0; }   /* no "rom" mod pack */
 void gevrBeanSetEnabled(int on) { s_bean = on; }
 int gevrTexpackFillAvailable(void) { return 1; }
 void vr_screen_resize(float dist, float fov) { VrScreenDistance = dist; VrScreenFov = fov; }

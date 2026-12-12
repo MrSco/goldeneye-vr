@@ -38,6 +38,7 @@ fixture = r'''
 #include "gevr_bean_int.h"
 static int campaign;
 int gevrRomCampaign(void) { return campaign; }
+const struct gevrRomLayout *gevrRomPackLayout(void) { return 0; }
 #include "MIRROR_C"
 STRUCT
 FITMIRRORS

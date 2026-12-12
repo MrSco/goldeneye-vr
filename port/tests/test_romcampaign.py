@@ -5,7 +5,8 @@ engine tables; this script decodes the same ROM independently, from the N64
 layouts, and compares every table the binder writes. No ROM is in the repo:
 set GEVR_GF64_ROM to a Goldfinger 64 1.0 .z64 (the player's own) to run it;
 without it the test says SKIP. GEVR_TND64_ROM, GEVR_MIRROR_ROM and
-GEVR_MARIO_ROM (GoldenEye with Mario Characters V3.17) add their checks.
+GEVR_MARIO_ROM (GoldenEye with Mario Characters V3.17) add their checks, and
+GEVR_GE_ROM with GEVR_XENIAS_PATCH runs Enemy Xenias as a converted "rom" pack.
 """
 import os
 import re
@@ -177,11 +178,11 @@ def anim_tables(folder):
     (folder / "anim_tables.h").write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
-def build(harness="port/tests/romcampaign_native.c", extra=()):
+def build(harness="port/tests/romcampaign_native.c", extra=(), defines=()):
     out = Path(tempfile.mkdtemp(prefix="gevr-romcampaign-")) / (Path(harness).stem + ".exe")
     anim_tables(out.parent)
     args = [shutil.which("gcc") or "gcc", "-O1", "-fms-extensions", "-Wno-builtin-declaration-mismatch", "-static",
-            *host_libc()]
+            *host_libc(), *["-D" + d for d in defines]]
     args += ["-I" + str(out.parent)]
     args += ["-D" + v for v in ("GEVR=1", "PLATFORM_64BIT=1", "_LANGUAGE_C=1", "VERSION=2", "VERSION_US=1", "LANG_US=1")]
     args += ["-I" + str(ROOT / v) for v in (".", "port/include", "include", "src", "src/game", "port/src")]
@@ -288,6 +289,26 @@ def expect(rom, L):
     return e
 
 
+def image_detail(rom, L):
+    """Each image's detail tile flags (image.h flag3-flag6) as tex.c reads them: bytes 4-5 of an
+    8-byte row, or the Editor's split table where its tex.c (7F0CCC70) loads it ("lui; ori" in
+    place of g_Textures). A 4-byte table with GoldenEye's tex.c (Goldfinger) has none."""
+    d = window(rom, L)
+    iv, n = L["imagerows"]
+    if L.get("imagestride", 4) == 8:
+        return {i: d[iv - V + 8 * i + 4:iv - V + 8 * i + 6].hex() for i in range(n)
+                if d[iv - V + 8 * i + 4:iv - V + 8 * i + 6] != b"\0\0"}
+    lui, ori = (struct.unpack_from(">I", rom, 0x34B30 + va - 0x7F000000)[0] for va in (0x7F0CCC70, 0x7F0CCC80))
+    if lui >> 26 != 0x0F or ori >> 26 != 0x0D:
+        return {}
+    at = 0x34B30 + ((lui & 0xFFFF) << 16 | ori & 0xFFFF) - 0x7F000000
+    return {i: rom[at + 2 * i:at + 2 * i + 2].hex() for i in range(n) if rom[at + 2 * i:at + 2 * i + 2] != b"\0\0"}
+
+
+def got_detail(got):
+    return {int(r[0]): r[1] for r in got.get("detail", [])}
+
+
 def close(a, b):
     return abs(float(a) - float(b)) <= 1e-3 * max(1.0, abs(float(b)))
 
@@ -322,6 +343,9 @@ def tnd(exe):
                      lambda cond, what: cond or bad.append("TND " + what))
     check_mp_chars(open(path, "rb").read(), dict(pieces=[]), 0x80028490, 71, got,
                    lambda cond, what: cond or bad.append("TND " + what))
+    detail = image_detail(open(path, "rb").read(), dict(pieces=[], imagerows=(0x80049300, 3045)))
+    if got_detail(got) != detail or detail != {21: "38d2", 22: "38d2"}:
+        bad.append("TND image detail flags: %s, its table %s" % (got_detail(got), detail))
     tables = got.get("animtables", [[]])[0]
     if len(tables) != 6 or tables[0] != tables[2] or tables[1] != tables[3] or int(tables[5]) == 0:
         bad.append("TND animation tables: %s" % tables)
@@ -360,6 +384,8 @@ def mirror(exe):
                                chrs=(0x8003DE10, 80), props=(0x8003A228, 340),
                                blast=0x8003B224, pieces=[]))
     assert got["images"] == [["2698"]] and got["props"] == [["340"]]
+    assert got_detail(got) == image_detail(rom, dict(imagerows=(0x80049300, 2698), pieces=[])), got_detail(got)
+    assert got.get("watch") == [["1"]], "Mirror's watch clock runs backwards (its code at ROM 0xBBF14)"
     files = {int(r[0]): (r[1], int(r[2]), int(r[3])) for r in got.get("file", [])}
     assert files == expected["files"], "Mirror resource table differs from its ROM"
     for label in ("chr", "prop"):
@@ -373,6 +399,49 @@ def mirror(exe):
     assert int(anim[0]) >= 170 and int(anim[1]) == 0, "Mirror animation rebuild: " + str(anim)
     assert got["rarelogo"] == [[str(0x29E550)]]
     print("PASS: Mirror ROM binder, resource table, models, levels, relocated animations and Rare logo")
+
+
+def xenias():
+    """A "rom" mod pack made by tools/gevr_romhack.py convert (docs/rom-hack-converter.md): Enemy Xenias'
+    rom/layout.json, read by the game's own parser (gevr_modpack.c), binds the cartridge its patch builds,
+    and every table it binds is the cartridge's. GEVR_GE_ROM and GEVR_XENIAS_PATCH (the .xdelta or the
+    n64vault zip); the patched cartridge lives only in a temporary folder."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import gevr_romhack as rh
+    base, _ = rh.normalise_rom_order(Path(os.environ["GEVR_GE_ROM"]).read_bytes())
+    patch, name = rh.read_patch(os.environ["GEVR_XENIAS_PATCH"])
+    files, rep = rh.build_pack(base, patch, name, {"id": "enemy-xenias", "title": "Enemy Xenias", "by": "t",
+                                                   "version": "1"})
+    assert rep["tier"] == "Full", rep["tier"]
+    rom, _, _ = rh.apply_patch_bytes(base, patch)
+    exe = build(extra=("port/src/gevr_modpack.c", "port/src/gevr_sha256.c", "port/src/gevr_patch.c",
+                       "port/vr/miniz/miniz.c", "port/tests/rompack_stubs.c"), defines=("GEVR_TEST_ROMPACK=1",))
+    with tempfile.TemporaryDirectory(prefix="gevr-xenias-") as td:
+        path, layout = Path(td) / "xenias.z64", Path(td) / "layout.json"
+        path.write_bytes(rom)
+        layout.write_bytes(files["rom/layout.json"])
+        got = parse(subprocess.run([str(exe), str(path), "0", str(layout)], capture_output=True, text=True,
+                                   check=True).stdout)
+    assert got.get("pack") == [["0", "ok"]], got.get("pack")
+    assert got.get("match") == [["yes"]] and got.get("apply") == [["1"]], (got.get("match"), got.get("apply"))
+    assert got.get("rebind") == [["1"]]
+    expected = expect(rom, dict(images=2698, imagerows=(0x80049300, 2698), chrs=(0x8003DE10, 80),
+                                props=(0x8003A228, 340), blast=0x8003B224, pieces=[]))
+    assert got["images"] == [["2698"]] and got["props"] == [["340"]]
+    detail = image_detail(rom, dict(imagerows=(0x80049300, 2698), pieces=[]))
+    assert got_detail(got) == detail and detail == {21: "38d2", 22: "38d2"}, got_detail(got)
+    assert got.get("watch") == [["0"]], "Enemy Xenias keeps GoldenEye's watch clock"
+    files_got = {int(r[0]): (r[1], int(r[2]), int(r[3])) for r in got.get("file", [])}
+    assert files_got == expected["files"], "Enemy Xenias resource table differs from its ROM"
+    for label in ("chr", "prop"):
+        actual = {int(r[0]): r[1:] for r in got[label]}
+        assert actual == {i: [str(v) for v in row] for i, row in enumerate(expected[label])}, label
+    for row, want, names in zip(got["level"], expected["levels"], expected["levelnames"]):
+        assert int(row[0]) == want[0] and tuple(row[1:3]) == names
+        assert all(close(a, b) for a, b in zip(row[3:], want[3:]))
+    assert [r[1] for r in got["setupname"]] == expected["setupnames"], "Enemy Xenias setup names"
+    print("PASS: Enemy Xenias as a \"rom\" pack: its converted layout binds the cartridge its patch builds "
+          "(%d files, 80 characters, 340 props, 2698 images)" % len(files_got))
 
 
 def parse(out):
@@ -407,6 +476,7 @@ def mario(exe):
     check((banks[42], banks[44], banks[40], banks[47], banks[21], banks[33]) == (33, 16, 6, 22, -1, 11),
           "Mario's text banks: %s" % banks)
     check(int(got["images"][0][0]) == e["images"], "image count")
+    check(got_detail(got) == image_detail(rom, MARIO), "image detail flags: %s" % got_detail(got))
     chrs = {int(r[0]): r[1:] for r in got.get("chr", [])}
     names = {int(r[0]): r[1] if len(r) > 1 else "" for r in got.get("chrname", [])}
     for i, want in enumerate(e["chr"]):
@@ -501,6 +571,10 @@ def main():
     if os.environ.get("GEVR_TND64_ROM"):
         exe = exe or build()
         tnd(exe)
+    if os.environ.get("GEVR_GE_ROM") and os.environ.get("GEVR_XENIAS_PATCH"):
+        xenias()
+    else:
+        print("SKIP: set GEVR_GE_ROM and GEVR_XENIAS_PATCH for Enemy Xenias as a \"rom\" pack")
     if not path or not Path(path).is_file():
         print("SKIP: set GEVR_GF64_ROM to a Goldfinger 64 1.0 .z64 to run the binder on it")
         return
@@ -525,6 +599,7 @@ def main():
     gf_chars = check_mp_chars(rom, GF, 0x8002B198, 64, got, check)
     check(gf_chars[0][3] == "20", "Goldfinger's first multiplayer character's body: %s" % gf_chars[0])
     check(int(got["images"][0][0]) == e["images"], "image count")
+    check(got_detail(got) == image_detail(rom, GF), "image detail flags: %s" % got_detail(got))
     chrs = {int(r[0]): r[1:] for r in got.get("chr", [])}
     names = {int(r[0]): r[1] if len(r) > 1 else "" for r in got.get("chrname", [])}
     check(len(chrs) == len(e["chr"]), "character rows %d" % len(chrs))

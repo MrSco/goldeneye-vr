@@ -1,7 +1,9 @@
 """A campaign chosen in a running game (Options > Mods, a hack ROM added) waits for
 the next start (port/vr/vr_menus.cpp gevrCampaignChoose): the running game keeps
 the campaign it booted, whose ROM and tables are loaded, and Restart Game applies
-the choice. It switched the ROM layout and VrCampaign at once before (found in
+the choice. A mod campaign (docs/mod-system.md) is a cartridge and a mod's id,
+and its choice waits the same way (VrCampaignModNext): its scripts start with
+the game. It switched the ROM layout and VrCampaign at once before (found in
 review), under the loaded ROM and the online engine.
 
 The production functions are compiled with g++ against stubs and played: a choice
@@ -37,13 +39,23 @@ def block(start, end_marker):
 FIXTURE = r'''
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <string>
 static int VrCampaign = 0, VrCampaignNext = -1, VrBeanCommunityEdition = 0;
+static char VrCampaignMod[33] = "", VrCampaignModNext[33] = "";
+static int VrCampaignModNextSet = 0;
 static char g_ActiveExtTexPack[64] = "";
 static int s_layout = 0, s_saved = -1, s_saves = 0;
+static std::string s_savedMod;
 static void gevrRomCampaignSet(int c) { s_layout = c; }
-/* the ini's Campaign line, as vr_settings.cpp writes it (checked below) */
-static void vrSettingsSave(void) { s_saved = VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign; s_saves++; }
+/* the ini's Campaign and CampaignMod lines, as vr_settings.cpp writes them (checked below) */
+static void vrSettingsSave(void)
+{
+    s_saved = VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign;
+    s_savedMod = VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod;
+    s_saves++;
+}
+static void gevrCampaignChoose(int campaign, const char *mod = "");
 %s
 %s
 int main()
@@ -62,6 +74,12 @@ int main()
     gevrCampaignChoose(2);
     assert(VrCampaignNext == -1 && s_saved == 2 && VrCampaign == 2 && s_layout == 2);
     assert(!(gevrBootChoiceNow() != s_bootChoice));
+    // a mod campaign on the running cartridge: the mod waits too, and Restart Game is offered
+    gevrCampaignChoose(2, "tactical");
+    assert(VrCampaign == 2 && !VrCampaignMod[0] && s_savedMod == "tactical" && !strcmp(gevrCampaignModChosen(), "tactical"));
+    assert(gevrBootChoiceNow() != s_bootChoice);
+    gevrCampaignChoose(2);
+    assert(!VrCampaignModNextSet && s_savedMod.empty() && !(gevrBootChoiceNow() != s_bootChoice));
     std::puts("ok");
     return 0;
 }
@@ -92,15 +110,25 @@ static GevrCampaigns s_campaigns;
 static void gevrCampaignsTick(Uint32) {}
 static bool netIsActive() { return false; }
 static int gevrCampaignChosen() { return 0; }
-static int gevrCampaignCombo(int *campaign, const bool *, bool, float) { *campaign = 3; return GEVR_START_ROW_CAMPAIGN; }
+#define GEVR_MOD_ID_MAX 32
+static const char *gevrCampaignModChosen() { return ""; }
+static void gevrLauncherModsTick() {}
+static std::string gevrLauncherModFooter() { return std::string(); }
+static int gevrCampaignCombo(int *campaign, const bool *, bool, float, char *mod)
+{
+    *campaign = 3;
+    std::snprintf(mod, GEVR_MOD_ID_MAX + 1, "tactical");
+    return GEVR_START_ROW_CAMPAIGN;
+}
 static int s_action = -1, s_campaign = -1;
-static void gevrCampaignAction(int action, int campaign) { s_action = action; s_campaign = campaign; }
+static std::string s_mod;
+static void gevrCampaignAction(int action, int campaign, const char *mod) { s_action = action; s_campaign = campaign; s_mod = mod; }
 %s
 int main()
 {
     gevrCampaignRow(1, ImVec4(), ImVec4());
     std::printf("action %%d campaign %%d\n", s_action, s_campaign);
-    assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3);
+    assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3 && s_mod == "tactical");
     std::puts("ok");
     return 0;
 }
@@ -133,6 +161,8 @@ def main():
               ran.returncode == 0 and 'ok' in ran.stdout, (ran.stderr or ran.stdout)[-400:])
     check('the ini saves the next start\'s campaign',
           'iniPrintf(f, "Campaign=%d\\n", VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign);' in settings)
+    check('the ini saves the next start\'s mod campaign',
+          'iniPrintf(f, "CampaignMod=%s\\n", VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod);' in settings)
     # the class: who switches the ROM layout
     others = [launcher.count('\n', 0, m.start()) + 1 for m in re.finditer(r'gevrRomCampaignSet\((?!VrCampaign\);)', launcher)]
     allowed = launcher.count('gevrRomCampaignSet(VrCampaign);')

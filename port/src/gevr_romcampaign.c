@@ -79,12 +79,18 @@ static const uint8_t *atVram(uint32_t vram, uint32_t need)
 	return gevrRomDataBytes(&g_Window, vram, need);
 }
 
-/* N64 intro_char rows are 20 bytes, independent of host enum layout. */
+/*
+ * N64 intro_char rows are 20 bytes, independent of host enum layout.
+ * Goldfinger and Footsteps hacks recast the intro, and a ROM hack pack reads
+ * its own too (any hack may change it; one that left GoldenEye's reads the
+ * same rows). A pack whose table doesn't read keeps the compiled one.
+ */
 static int readCastTable(const struct gevrRomLayout *L)
 {
     int i;
+    const int pack = gevrRomPackLayout() != NULL;
     g_CastCount = 0;
-    if (gevrRomCampaign() != GEVR_CAMPAIGN_GF64 && !L->footsteps) return 1;
+    if (gevrRomCampaign() != GEVR_CAMPAIGN_GF64 && !L->footsteps && !pack) return 1;
     for (i = 0; i < GEVR_CAST_CAP; i++) {
         const uint8_t *row = atVram(GEVR_CAST_AT + 20u * (uint32_t)i, 20);
         int32_t body, head;
@@ -109,12 +115,35 @@ static int readCastTable(const struct gevrRomLayout *L)
         g_Cast[i].flag = (s32)be32at(row + 16);
     }
     sysLogPrintf(LOG_ERROR, "rom: %s cast table is invalid or unterminated", L->tag);
-    return 0;
+    g_CastCount = 0;
+    return pack;
 }
 
 const struct intro_char *gevrRomCastTable(void)
 {
-    return (gevrRomCampaign() == GEVR_CAMPAIGN_GF64 || gevrRomFootsteps()) && g_CastCount ? g_Cast : NULL;
+    return (gevrRomCampaign() == GEVR_CAMPAIGN_GF64 || gevrRomFootsteps() || gevrRomPackLayout())
+        && gevrRomIsVariant() && g_CastCount ? g_Cast : NULL;
+}
+
+/*
+ * Wreck's Mirror Mode runs the watch clock backwards: "subu t4,t2,t3" where
+ * GoldenEye adds the frame's ticks (ROM 0xBBF14, bondview2.c). Read from the
+ * cartridge, so a pack of it does too.
+ */
+static int g_WatchReversed;
+
+int gevrRomWatchReversed(void)
+{
+	return g_WatchReversed && gevrRomIsVariant();
+}
+
+static void readWatchClock(const uint8_t *rom, uint32_t romLen)
+{
+	static const uint8_t reversed[16] = {
+		0x8c, 0x4a, 0x00, 0x00, 0x3c, 0x0d, 0x80, 0x03, 0x01, 0x4b, 0x60, 0x23, 0xac, 0x4c, 0x00, 0x00,
+	};
+
+	g_WatchReversed = romLen >= 0xbbf0cu + 16 && !memcmp(rom + 0xbbf0cu, reversed, 16);
 }
 
 static const char *vramString(uint32_t ptr)
@@ -244,8 +273,48 @@ static void clearLamps(void)
 	g_LampImages = 0;
 }
 
-static int installImages(const struct gevrRomLayout *L)
+/*
+ * The Editor's split image table: the 4-byte image rows lose the 8-byte
+ * row's bytes 4-5 (the detail tile's flag3-flag6, tex.c), so it keeps them
+ * in a table of its own, one big-endian half per image, and rewrites tex.c
+ * (7F0CCC70) to read it: "lui t9,hi; ...; ori t9,t9,lo" where retail loads
+ * g_Textures. Enemy Xenias, TND64 and Mario Characters set images 21 and 22
+ * (0x38D2), as GoldenEye's own rows do. Read from the hack's own code, so
+ * any Editor hack has it; 0 when the code is GoldenEye's.
+ */
+#define GEVR_IMAGEMETA_LUI 0x7f0ccc70u
+#define GEVR_IMAGEMETA_ORI 0x7f0ccc80u
+
+static const uint8_t *codeAt(const uint8_t *rom, uint32_t romLen, uint32_t va, uint32_t need);
+
+static const uint8_t *imageMetaTable(const uint8_t *rom, uint32_t romLen, uint32_t count)
 {
+	const uint8_t *lui = codeAt(rom, romLen, GEVR_IMAGEMETA_LUI, 4);
+	const uint8_t *ori = codeAt(rom, romLen, GEVR_IMAGEMETA_ORI, 4);
+	uint32_t hi, lo, reg, at;
+	const uint8_t *table;
+
+	if (!lui || !ori || (be32at(lui) >> 26) != 0x0f || (be32at(ori) >> 26) != 0x0d) {
+		return NULL;
+	}
+	reg = (be32at(lui) >> 16) & 31;
+	if (((be32at(ori) >> 16) & 31) != reg || ((be32at(ori) >> 21) & 31) != reg) {
+		return NULL;
+	}
+	hi = be32at(lui) & 0xffffu;
+	lo = be32at(ori) & 0xffffu;
+	at = (hi << 16) | lo;
+	table = codeAt(rom, romLen, at, 2 * count);
+	if (!table) {
+		sysLogPrintf(LOG_ERROR, "rom: the image detail table at %08X does not fit", at);
+	}
+	return table;
+}
+
+static int installImages(const struct gevrRomLayout *L, const uint8_t *rom, uint32_t romLen)
+{
+	const uint8_t *meta;
+	uint32_t detailed = 0;
 	struct image_entry *entries;
 	const uint8_t *table;
 	uint32_t i;
@@ -264,6 +333,7 @@ static int installImages(const struct gevrRomLayout *L)
 		return 0;
 	}
 	clearLamps();
+	meta = L->imagestride == 4 ? imageMetaTable(rom, romLen, L->numimages) : NULL;
 	if (L->imagestride == 4) {
 		g_LampBits = (uint8_t *)calloc((L->numimages + 7) / 8, 1);
 		g_LampImages = g_LampBits ? L->numimages : 0;
@@ -281,11 +351,27 @@ static int installImages(const struct gevrRomLayout *L)
 		if (g_LampBits && (word >> 23) & 1u) {
 			g_LampBits[i >> 3] |= (uint8_t)(1u << (i & 7));
 		}
+		if (L->imagestride == 8) {
+			/* bytes 4-5 of the 8-byte row, as image.h's bitfields lay them out */
+			const uint8_t *row = table + 8 * i;
+
+			entries[i].flag3 = row[4] >> 4;
+			entries[i].flag4 = row[4] & 15;
+			entries[i].flag5 = row[5] >> 4;
+			entries[i].flag6 = row[5] & 15;
+		} else if (meta) {
+			entries[i].flag3 = meta[2 * i] >> 4;
+			entries[i].flag4 = meta[2 * i] & 15;
+			entries[i].flag5 = meta[2 * i + 1] >> 4;
+			entries[i].flag6 = meta[2 * i + 1] & 15;
+			detailed += meta[2 * i] || meta[2 * i + 1];
+		}
 	}
 	entries[L->numimages].dataoffset = 0xffff;
 	gevrRomSetImageBankBytes(bytes);
 	gevrTextureUse(entries, (s32)L->numimages);
-	sysLogPrintf(LOG_NOTE, "rom: %s images %u, bank %u bytes", L->tag, L->numimages, bytes);
+	sysLogPrintf(LOG_NOTE, "rom: %s images %u (%u with detail tiles), bank %u bytes", L->tag, L->numimages,
+		detailed, bytes);
 	return 1;
 }
 
@@ -1449,6 +1535,7 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 		gevrRomDataFree(&g_Window);
 		return 0;
 	}
+	readWatchClock(rom, romLen);
 
 	{
 		struct image_entry *savedTex = g_Textures;
@@ -1464,7 +1551,7 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 		 * The file table and the hand items' compiled headers are written
 		 * last, so a failure here leaves both retail.
 		 */
-		if (g_FileRowCount < 3 || !installImages(L) || !installCharacters(L) || !installProps(L)
+		if (g_FileRowCount < 3 || !installImages(L, rom, romLen) || !installCharacters(L) || !installProps(L)
 				|| !installItemHeaders()) {
 			if (g_Textures != savedTex) {
 				struct image_entry *hack = g_Textures;

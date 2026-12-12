@@ -283,6 +283,8 @@ static const char *const g_GeItemFiles[32] = {
 };
 
 static int g_Campaign;
+/* A "rom" mod pack's layout (gevr_modpack.c gevrModRomLayout), in place of the campaign's row */
+static const struct gevrRomLayout *g_PackLayout;
 int gevrGexCampaignOff;
 static uint32_t g_ImageBankBytes;
 static int g_MapOn;
@@ -321,6 +323,7 @@ void gevrRomCampaignSet(int campaign)
 		campaign = GEVR_CAMPAIGN_GE;
 	}
 	g_Campaign = campaign;
+	g_PackLayout = NULL;
 }
 
 int gevrRomCampaign(void)
@@ -328,40 +331,51 @@ int gevrRomCampaign(void)
 	return g_Campaign;
 }
 
+const struct gevrRomLayout *gevrRomCampaignLayout(int campaign)
+{
+	if (campaign < GEVR_CAMPAIGN_GE || campaign >= GEVR_CAMPAIGN_COUNT) {
+		return NULL;
+	}
+	return &g_Layouts[campaign];
+}
+
+void gevrRomUsePackLayout(const struct gevrRomLayout *layout)
+{
+	g_PackLayout = layout;
+}
+
+const struct gevrRomLayout *gevrRomPackLayout(void)
+{
+	return g_PackLayout;
+}
+
 const struct gevrRomLayout *gevrRomActiveLayout(void)
 {
-	return &g_Layouts[g_Campaign];
+	return g_PackLayout ? g_PackLayout : &g_Layouts[g_Campaign];
 }
 
 int gevrRomIsVariant(void)
 {
-	return g_Layouts[g_Campaign].variant != 0;
+	return gevrRomActiveLayout()->variant != 0;
+}
+
+int gevrRomLayoutHeaderOk(const struct gevrRomLayout *L, const uint8_t *header, uint32_t size)
+{
+	if (!L || !header || !L->title || !L->code || size != L->romsize || size < 0x40) {
+		return 0;
+	}
+	return memcmp(header + 0x20, L->title, strlen(L->title)) == 0 && memcmp(header + 0x3b, L->code, 4) == 0
+			&& memcmp(header + 0x10, L->crc, 8) == 0;
 }
 
 const struct gevrRomLayout *gevrRomLayoutMatchHeader(const uint8_t *header, uint32_t size)
 {
 	int i;
 
-	if (!header) {
-		return NULL;
-	}
 	for (i = 0; i < GEVR_LAYOUT_COUNT; i++) {
-		const struct gevrRomLayout *L = &g_Layouts[i];
-		size_t title = strlen(L->title);
-
-		if (size != L->romsize) {
-			continue;
+		if (gevrRomLayoutHeaderOk(&g_Layouts[i], header, size)) {
+			return &g_Layouts[i];
 		}
-		if (memcmp(header + 0x20, L->title, title) != 0) {
-			continue;
-		}
-		if (memcmp(header + 0x3b, L->code, 4) != 0) {
-			continue;
-		}
-		if (memcmp(header + 0x10, L->crc, 8) != 0) {
-			continue;
-		}
-		return L;
 	}
 	return NULL;
 }

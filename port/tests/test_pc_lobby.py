@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# pc_http.cpp's transport: WinHTTP and BCrypt on Windows, libcurl on Linux (as CMakeLists.txt links it)
+HTTP_LIBS = ['-lwinhttp', '-lbcrypt'] if os.name == 'nt' else ['-lcurl', '-lpthread']
 
 
 def bridge_heartbeats():
@@ -96,10 +98,11 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix='gevr-pclobby-'))
     try:
         exe = tmp / 'pc_lobby_test.exe'
-        built = subprocess.run([gxx, '-std=c++20', '-O1', '-I', str(ROOT / 'port/pc'),
+        # pc_http.cpp's file hash is the mod packs' SHA-256 (port/src/gevr_sha256.c), built as C
+        built = subprocess.run([gxx, '-std=c++20', '-O1', '-I', str(ROOT / 'port/pc'), '-I', str(ROOT / 'port/include'),
                                 str(ROOT / 'port/tests/pc_lobby_native.cpp'), str(ROOT / 'port/pc/pc_http.cpp'),
-                                *(['-lwinhttp', '-lbcrypt'] if os.name == 'nt' else ['-lcurl', '-lpthread']),
-                                '-o', str(exe)], capture_output=True, text=True)
+                                '-x', 'c', str(ROOT / 'port/src/gevr_sha256.c'), '-x', 'none',
+                                *HTTP_LIBS, '-o', str(exe)], capture_output=True, text=True)
         if built.returncode != 0:
             print('FAIL: pc_lobby_native.cpp did not build: ' + built.stderr[-1500:])
             return 1
