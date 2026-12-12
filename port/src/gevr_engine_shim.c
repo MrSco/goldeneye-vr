@@ -436,14 +436,20 @@ static void *gevrWatchdog(void *arg)
 			gevrWinStackDump();
 #endif
 			}
-#ifdef _WIN32
-			/* still there: where it is now (the same place, or a wait it went on to) */
+#if defined(_WIN32) || defined(GEVR_PC)
+			/* still there: where it is now (the same place, or a wait it went on to). On every PC
+			 * the game plays on through a stall (a load, a dialog); only the Quest aborts below
+			 * (Linux had the Quest's abort at 8 s: test_pc_watchdog, 2026-12-11) */
 			if (stalled == 30) {
 				sysLogPrintf(LOG_ERROR, "watchdog: still no retrace after %u s", stalled);
+#ifdef _WIN32
 				gevrWinStackDump();
+#else
+				pthread_kill(gevrGameThread, SIGUSR2);
+#endif
 			}
 #endif
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(GEVR_PC)
 			/* A stack costs the process; only take one when asked for by a marker file. */
 			if (stalled >= 5 && access("/sdcard/Android/data/com.gevr.port/files/gevr_watchdog_kill.txt", F_OK) == 0) {
 				sysLogPrintf(LOG_ERROR, "watchdog: marker present, signalling the game thread for a stack");

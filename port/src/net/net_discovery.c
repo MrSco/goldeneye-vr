@@ -88,6 +88,7 @@ extern int VrMpVrOnly;   /* the host's "VR players only" (vr_settings_defaults.c
 extern int VrMpHandReloadOnly;   /* the host's "Hand reload only" */
 extern int VrMpAllowSpectators;   /* the host's "Allow spectators" */
 
+extern bool netTestLoopback(void);   /* net_core.c: a test copy stays on 127.0.0.1 */
 static SOCKET s_disc_socket = INVALID_SOCKET;
 static bool s_broadcasting = false;
 static char s_broadcast_name[GEVR_MAX_NAME_LEN] = "GoldenEye VR Host";
@@ -144,8 +145,15 @@ bool netDiscoveryInit(void) {
     recv_addr.sin_family = AF_INET;
     recv_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
     {
-        extern bool netTestLoopback(void);   /* net_core.c: a test copy stays on 127.0.0.1 */
+        /* a test copy stays on 127.0.0.1 (net_core.c). Off Windows a socket bound there gets no
+         * broadcast at all (the kernel gives one to sockets bound to its address or to any), so
+         * it binds to any, broadcasts on the loopback's 127.255.255.255, which never leaves the
+         * machine, and takes only beacons from 127.x (test_online_folder's LAN Games, Linux) */
+#ifdef _WIN32
         recv_addr.sin_addr.s_addr = netTestLoopback() ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
+#else
+        recv_addr.sin_addr.s_addr = INADDR_ANY;
+#endif
     }
     
     bind(s_disc_socket, (struct sockaddr *)&recv_addr, sizeof(recv_addr));
@@ -243,6 +251,9 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         broadcast_addr.sin_family = AF_INET;
         broadcast_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
         broadcast_addr.sin_addr.s_addr = INADDR_BROADCAST;
+#ifndef _WIN32
+        if (netTestLoopback()) broadcast_addr.sin_addr.s_addr = htonl(0x7fffffffu);   /* 127.255.255.255 */
+#endif
         
         sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                (struct sockaddr *)&broadcast_addr, sizeof(broadcast_addr));
@@ -264,7 +275,8 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         uint32_t magic = PD_LE32(b->magic);
         uint16_t version = PD_LE16(b->version);
         uint16_t port = PD_LE16(b->port);
-        if (magic == GEVR_NET_MAGIC && version == GEVR_NET_VERSION && PD_LE32(b->host_id) != s_self_id) {
+        const bool outside = netTestLoopback() && (ntohl(sender_addr.sin_addr.s_addr) >> 24) != 127;
+        if (magic == GEVR_NET_MAGIC && version == GEVR_NET_VERSION && PD_LE32(b->host_id) != s_self_id && !outside) {
             char sender_ip[32];
             inet_ntop(AF_INET, &sender_addr.sin_addr, sender_ip, sizeof(sender_ip));
             

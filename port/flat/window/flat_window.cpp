@@ -174,12 +174,9 @@ static void flatUpdateTitleBarStats(void)
 {
 #ifdef GEVR_WEB
     {
-        /* the tab's title online (GE32's "lobby - 2/8 - mode - map - starting in 10 s"), twice a second */
-        static Uint32 s_next;
+        /* the tab's title online (GE32's "lobby - 2/8 - mode - map - starting in 10 s"), on each
+         * change: a sample twice a second could miss a part shorter than that (a warmup) */
         static char s_lastWeb[160] = "-";
-        const Uint32 nowMs = SDL_GetTicks();
-        if ((Sint32)(nowMs - s_next) < 0) return;
-        s_next = nowMs + 500;
         char lobby[160];
         netLobbyTitleText(lobby, sizeof(lobby));
         if (strcmp(lobby, s_lastWeb) != 0) {
@@ -205,12 +202,26 @@ static void flatUpdateTitleBarStats(void)
     }
     s_last = now;
     s_frames++;
+    /* online, the lobby first (GE32's title: "lobby - 2/8 - mode - map - starting in 10 s"),
+     * then the frame rate as before (tools/gevr_coop_playtest.py reads it). Looked at every
+     * frame and the title set at once on a change: on the half-second's sample alone a part
+     * shorter than that (Practice's warmup, under a busy computer) never showed (Linux,
+     * test_window_title, 2026-12-11) */
+    char lobby[160], title[320];
+    netLobbyTitleText(lobby, sizeof(lobby));
+    static char s_lastLobby[160] = "-";
+    const bool changed = strcmp(lobby, s_lastLobby) != 0;
+    if (changed) {
+        snprintf(s_lastLobby, sizeof(s_lastLobby), "%s", lobby);
+        sysLogPrintf(LOG_NOTE, "window: title: %s", lobby[0] ? lobby : "GoldenEye VR");
+    }
     if (!s_since) {
         s_since = now;
         return;
     }
     const double elapsed = freq > 0.0 ? (double)(now - s_since) / freq : 0.0;
-    if (elapsed < 0.5) return;
+    if (elapsed < 0.5 && !changed) return;
+    if (elapsed <= 0.0) return;
 
     const unsigned redraws = flatTakeTitleRedraws();
     const double totalFps = s_frames / elapsed;
@@ -230,17 +241,6 @@ static void flatUpdateTitleBarStats(void)
         return;
     }
 
-    /* online, the lobby first (GE32's title: "lobby - 2/8 - mode - map - starting in 10 s"),
-     * then the frame rate as before (tools/gevr_coop_playtest.py reads it) */
-    char lobby[160], title[320];
-    netLobbyTitleText(lobby, sizeof(lobby));
-    {
-        static char s_lastLobby[160] = "-";
-        if (strcmp(lobby, s_lastLobby) != 0) {
-            snprintf(s_lastLobby, sizeof(s_lastLobby), "%s", lobby);
-            sysLogPrintf(LOG_NOTE, "window: title: %s", lobby[0] ? lobby : "GoldenEye VR");
-        }
-    }
     if (redraws > 0) {
         snprintf(title, sizeof(title),
                  "%s — %.0f FPS (%.0f game + %.0f redraw) | max %.1f ms | %d Hz | %dx%d",
