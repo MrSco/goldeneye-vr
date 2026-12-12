@@ -70,12 +70,9 @@ branch t3/mobile-safari-touch-support. Does not play online with 0.5.34.
   draw read a stale render_pos (matrix_4x4_copy in constructor_menu05). Fixed in
   3fbc9455; test_online_folder s crashes the same way without it (render_pos now
   zeroed, so the old order fails every time, not by luck).
-- Waiting: the mod system (draft #331, branch mod-system, 159 commits) when its
-  thread finishes; #412 (ROM hack converter) and #366 (pack hands, conflicting)
-  target mod-system and come with it. So does t3/rom-hack-packs (ROM hack packs,
-  6 commits on top of all of mod-system, local in its thread's worktree; it
-  calls gevr_modpack.c): owner 2026-12-11 chose to wait and merge it with the
-  mod system, not take it alone.
+- Not in 0.6.1 (owner 2026-12-11, late: the mod system must not hold the release):
+  the mod system (draft #331, branch mod-system), #412 and #366 (they target it),
+  and t3/rom-hack-packs (needs gevr_modpack.c) go out together in a later release.
 - Reports (2026-12-11): all open reports triaged and closed; none from v0.6.0 yet.
   The 0.5.34 PC VR silent ends (SteamVR, VDXR, all in the launcher) fit the
   passthrough recursion (eeef352c); #62/#63 died after taking a match over through
