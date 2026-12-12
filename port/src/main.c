@@ -88,6 +88,17 @@ extern void bossEntry(void);
 #include "input.h"
 #include "fs.h"
 #include "gevr_icloud.h"
+#if defined(GEVR_IOS) && !defined(GEVR_VISIONOS)
+extern void gevrIosStartup(const char *status, float progress);
+#else
+#define gevrIosStartup(status, progress) ((void)0)
+#endif
+#if (defined(ANDROID) || defined(GEVR_PC)) && !defined(GEVR_HEADLESS)
+extern void gevrLoadingBoot(void);
+extern void gevrLoadingStatus(const char *status, float progress);
+#else
+#define gevrLoadingStatus(status, progress) ((void)0)
+#endif
 #include "gevr_sync.h"
 #include "romdata.h"
 #include "config.h"
@@ -447,6 +458,7 @@ int main(int argc, const char **argv)
     }
 #endif
 #ifdef GEVR_IOS
+    gevrIosStartup("Opening game files", 0.03f);
     /* iOS: the app's Documents folder, which the Files app shows (On My
      * iPhone > GoldenEye VR): the ROM goes there, and the ini, saves and logs
      * live there. The app bundle itself is read-only. */
@@ -565,6 +577,7 @@ int main(int argc, const char **argv)
     fsInit();
     /* Apple builds: the other devices' settings and saves into the files
      * before they are read, and the ROM/pack sync started (port/ios/ios_icloud.mm) */
+    if (gevrCloudAvailable()) gevrIosStartup("Checking iCloud", 0.06f);
     gevrCloudLaunch();
     /* then the cross-platform sync, once a store is linked (port/pc/gevr_sync.cpp):
      * after iCloud, so what iCloud brought goes on to the other devices */
@@ -580,8 +593,10 @@ int main(int argc, const char **argv)
         return 0;
     }
 #else
+    gevrIosStartup("Checking synced saves", 0.10f);
     gevrSyncLaunch();
 #endif
+    gevrIosStartup("Loading settings", 0.14f);
     if (gevrInitSystems() != 0) return -1;
 #if defined(ANDROID) || defined(GEVR_HEADLESS) || defined(GEVR_PC)
     /*
@@ -592,6 +607,7 @@ int main(int argc, const char **argv)
      */
     {
         extern void gevrLauncherRun(void);
+        gevrIosStartup("Checking ROM and mods", 0.26f);
         gevrLauncherRun();
     }
     /*
@@ -616,7 +632,6 @@ int main(int argc, const char **argv)
     /* the loading screen from START until the title (#269): the ROM, packs and
      * the game's set-up, then the shaders this install has needed (gfx_pc.cpp) */
     {
-        extern void gevrLoadingBegin(void);
         extern const char *gevrBeanCacheStamp;   /* gevr_bean_load.c: Bean's disk cache, this build's */
         extern const char *gevrBeanCacheDir;
         extern const char gevrBuildId[];
@@ -624,7 +639,7 @@ int main(int argc, const char **argv)
         snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
         gevrBeanCacheDir = cacheDir;
         gevrBeanCacheStamp = gevrBuildId;
-        gevrLoadingBegin();
+        gevrLoadingBoot();
     }
 #endif
 #endif
@@ -634,6 +649,7 @@ int main(int argc, const char **argv)
         sysUserError("%s", romdataLastError());
     }
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "romdataInit complete");
+    gevrLoadingStatus("Loading texture packs", 0.42f);
     extTexInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "extTexInit complete");
 
@@ -641,6 +657,7 @@ int main(int argc, const char **argv)
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "GBC ROM check complete");
 
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "gameInit starting");
+    gevrLoadingStatus("Preparing game data", 0.50f);
     gameInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "gameInit complete");
 
@@ -702,6 +719,7 @@ int main(int argc, const char **argv)
         extern int gfx_prewarm_shaders(void);
         extern void gevrLoadingEnd(void);
         const u64 t0 = sysGetMicroseconds();
+        gevrLoadingStatus("Compiling shaders", 0.60f);
         const int made = gfx_prewarm_shaders();
         gevrLoadingEnd();
         sysLogPrintf(LOG_NOTE, "boot: %d shaders compiled ahead of play, %llu ms", made,
@@ -739,14 +757,17 @@ static int gevrInitSystems(void)
 #endif
 
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "videoInit starting");
+    gevrIosStartup("Starting graphics", 0.18f);
     videoInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "inputInit starting");
+    gevrIosStartup("Connecting controllers", 0.21f);
     inputInit();
     /*
      * Before the launcher: multiplayer lobby voice (port/src/net/net_voice.c)
      * plays through the game's output device while players wait to start.
      */
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "audioInit starting");
+    gevrIosStartup("Starting audio", 0.23f);
     audioInit();
     return 0;
 }
@@ -759,7 +780,6 @@ static void gevrWebBootGame(void)
     extern int VrUnlockAll;
     extern s32 debug_enable_all_levels_flag;
     extern s32 debug_007_unlock_flag;
-    extern void gevrLoadingBegin(void);
     extern void gevrLoadingEnd(void);
     extern int gfx_prewarm_shaders(void);
     extern const char *gevrBeanCacheStamp;
@@ -777,13 +797,15 @@ static void gevrWebBootGame(void)
     snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
     gevrBeanCacheDir = cacheDir;
     gevrBeanCacheStamp = gevrBuildId;
-    gevrLoadingBegin();
+    gevrLoadingBoot();
 
     if (romdataInit() != 0) {
         sysUserError("%s", romdataLastError());
     }
+    gevrLoadingStatus("Loading texture packs", 0.42f);
     extTexInit();
     g_ValidGbcRomFound = romdataCheckGbcRom();
+    gevrLoadingStatus("Preparing game data", 0.50f);
     gameInit();
 
     if (fsGetModDir()) {
@@ -816,6 +838,7 @@ static void gevrWebBootGame(void)
 
     {
         const u64 t0 = sysGetMicroseconds();
+        gevrLoadingStatus("Compiling shaders", 0.60f);
         const int made = gfx_prewarm_shaders();
         gevrLoadingEnd();
         sysLogPrintf(LOG_NOTE, "boot: %d shaders compiled ahead of play, %llu ms", made,

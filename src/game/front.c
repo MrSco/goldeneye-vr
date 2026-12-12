@@ -13010,6 +13010,7 @@ void menu_init(void)
             s_resumeDone = 1;
             if (gevrResumeIs(GEVR_RESUME_OPTIONS) && current_menu != MENU_FILE_SELECT)
             {
+                fileValidateSaves();
                 menu_update = MENU_FILE_SELECT;
                 gevrNativePauseOpenPanel();
             }

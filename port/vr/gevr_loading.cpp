@@ -23,6 +23,7 @@
 #include <SDL.h>
 #include <atomic>
 #include <vector>
+#include "gevr_bitmap_font.h"
 
 #if defined(ANDROID) || defined(GEVR_GLES)   // GLES 3: Android (Quest, phones), iOS/tvOS (ANGLE)
 #include <GLES3/gl3.h>
@@ -59,6 +60,7 @@ const Uint32 kFadeMs = 220, kFrameMs = 33;
 GLuint s_tex, s_fbo;
 GLuint s_logoTex[kFadeSteps + 1], s_logoFbo[kFadeSteps + 1];
 bool s_ready, s_tried, s_active;
+const char *s_status;
 bool s_holding;                    // a flat game: loaded, the screen held over its first frames
 Uint32 s_holdStart, s_holdLast;
 int s_holdFrames, s_holdQuick;
@@ -151,6 +153,20 @@ void paint(float fade, Uint32 now)
     const int glintX = bx + (int)((float)(bw - glintW) * (float)((now - s_start) % 1400) / 1400.0f);
     const bool over = glintX + glintW <= bx + done;
     box(glintX, by, glintW, bh, (over ? 1.0f : 0.35f) * fade, (over ? 0.95f : 0.3f) * fade, (over ? 0.8f : 0.2f) * fade);
+    const int pixel = 3;
+    int left = (kW - (int)strlen(s_status) * 6 * pixel) / 2;
+    for (const char *letter = s_status; *letter; ++letter, left += 6 * pixel) {
+        const unsigned char *glyph = mr_font_glyph(*letter);
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 5;) {
+                if (!(glyph[row] & (16 >> col))) { ++col; continue; }
+                const int start = col++;
+                while (col < 5 && (glyph[row] & (16 >> col))) ++col;
+                box(left + start * pixel, by - 18 - (row + 1) * pixel, (col - start) * pixel, pixel,
+                    gold[0], gold[1], gold[2]);
+            }
+        }
+    }
     glDisable(GL_SCISSOR_TEST);
 }
 
@@ -258,15 +274,29 @@ struct Register {
 
 }   // namespace
 
-extern "C" void gevrLoadingBegin(void)
+static void beginLoad(const char *status, float progress)
 {
+    s_status = status;
     s_active = true;
-    s_shown.store(0.0f);
+    s_holding = false;
+    s_shown.store(progress);
     s_drawThread = SDL_ThreadID();
     s_start = SDL_GetTicks();
     s_last = 0;
     s_pictures = s_longestGap = 0;
-    fadeTo(true);
+    if (progress > 0) frame(1.0f);
+    else fadeTo(true);
+}
+
+extern "C" void gevrLoadingBegin(void) { beginLoad("Loading level", 0.0f); }
+extern "C" void gevrLoadingBoot(void) { beginLoad("Loading ROM", 0.30f); }
+
+extern "C" void gevrLoadingStatus(const char *status, float progress)
+{
+    if (!s_active) return;
+    s_status = status;
+    s_shown.store(progress);
+    frame(1.0f);
 }
 
 /*
@@ -328,6 +358,7 @@ extern "C" void gevrLoadingProgress(float progress)
 extern "C" void gevrLoadingEnd(void)
 {
     if (!s_active) return;
+    s_status = "Starting game";
     s_shown.store(1.0f);
     frame(1.0f);
     logLoad("loaded");
