@@ -11,7 +11,6 @@ Usage:
 """
 import http.server
 import os
-import socketserver
 import sys
 
 
@@ -35,8 +34,12 @@ def main():
     directory = sys.argv[1] if len(sys.argv) > 1 else "build-web"
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 8080
     os.chdir(directory)
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", port), CoopCoepHandler) as httpd:
+    # one thread a connection: on one thread a page that stopped reading mid-download (a crashed
+    # tab's) held every later request, and the next page never got its module (Linux,
+    # tools/webtest/page_test.mjs, 2026-12-11)
+    http.server.ThreadingHTTPServer.allow_reuse_address = True
+    http.server.ThreadingHTTPServer.daemon_threads = True
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), CoopCoepHandler) as httpd:
         print(f"Serving {os.getcwd()} at http://127.0.0.1:{port}/ (COOP+COEP enabled)", flush=True)
         try:
             httpd.serve_forever()

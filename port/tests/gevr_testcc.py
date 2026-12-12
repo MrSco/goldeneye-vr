@@ -79,3 +79,21 @@ def host_libc():
     (glibc, Apple's), so include/PR/os.h leaves out its N64 ones, whose types
     differ; [] on Windows, whose C library has none."""
     return [] if os.name == "nt" else ["-DGEVR_HOST_LIBC=1"]
+
+
+def link_dir(target, at):
+    """at becomes a link to the folder target: a junction on Windows (no admin
+    needed), a symlink elsewhere"""
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(Path(target).resolve())], check=True,
+                       capture_output=True)
+    else:
+        os.symlink(Path(target).resolve(), at)
+
+
+def unlink_dir(at):
+    """the link only, never the files behind it"""
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "rmdir", str(at)], capture_output=True)
+    elif os.path.islink(at):
+        os.unlink(at)

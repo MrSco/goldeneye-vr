@@ -840,7 +840,12 @@ static void netCtfReceive(ENetPeer *peer, struct netbuf *buf) {
             if (!isfinite(in.base[t][k]) || !isfinite(in.flag[t].pos[k])) return;
     if (!in.bases) return;   /* the host has none yet: keep this machine's own */
     const bool news = in.seq != s_ctf.seq;
+    /* the host's bases, logged as this machine's own are: they can come first (netSndReceive) */
+    const bool bases_new = !s_ctf.bases || memcmp(s_ctf.base, in.base, sizeof(in.base)) != 0;
     s_ctf = in;
+    if (bases_new)
+        NET_LOG("ctf: bases at %.0f %.0f %.0f and %.0f %.0f %.0f (the host's)", in.base[0][0], in.base[0][1],
+                in.base[0][2], in.base[1][0], in.base[1][1], in.base[1][2]);
     if (news) netCtfLogEvent(" rx");
 }
 /* Any machine, at a stage's start: its own bases until the host says its */
@@ -956,7 +961,13 @@ static void netSndReceive(ENetPeer *peer, struct netbuf *buf) {
         if (!isfinite(in.site[0][j]) || !isfinite(in.site[1][j]) || !isfinite(in.bomb[j])) return;
     if (!in.sites) return;   /* the host has none yet: keep this machine's own */
     const bool news = in.seq != s_snd.seq;
+    /* the host's sites, logged as this machine's own are (netSndOfferSites): they can come before
+     * this machine's stage start offers its own, which then says nothing (test_snd_sync, Linux) */
+    const bool sites_new = !s_snd.sites || memcmp(s_snd.site, in.site, sizeof(in.site)) != 0;
     s_snd = in;
+    if (sites_new)
+        NET_LOG("snd: sites at %.0f %.0f %.0f and %.0f %.0f %.0f (the host's)", in.site[0][0], in.site[0][1],
+                in.site[0][2], in.site[1][0], in.site[1][1], in.site[1][2]);
     s_snd_rx_us = sysGetMicroseconds();
     if (news) netSndLogEvent(" rx");
 }

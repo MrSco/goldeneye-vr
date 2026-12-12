@@ -11,6 +11,7 @@ objectives done and warps the host to the bungee platform's room (pad 330): the 
 fade comes back in, and both copies leave the mission without a press. GEVR_PC_EXE_DIR
 names the build folder; the ROM is GEVR_GE_ROM. Windows only. About two minutes.
 """
+# gevr_run_tests: only on windows (tools/gevr_coop_playtest.py reads the hidden windows' titles (user32))
 # gevr_run_tests: hosts on the game's port
 import os
 import subprocess

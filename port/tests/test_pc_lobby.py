@@ -9,6 +9,7 @@ port/server/server_lobby.c): "Allow spectators" goes with its heartbeat once the
 the game as it is now (match|stage|weapons|scenario: the list's mode and map, docs/in-game-launcher.md
 step 9) too.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -97,7 +98,8 @@ def main():
         exe = tmp / 'pc_lobby_test.exe'
         built = subprocess.run([gxx, '-std=c++20', '-O1', '-I', str(ROOT / 'port/pc'),
                                 str(ROOT / 'port/tests/pc_lobby_native.cpp'), str(ROOT / 'port/pc/pc_http.cpp'),
-                                '-lwinhttp', '-lbcrypt', '-o', str(exe)], capture_output=True, text=True)
+                                *(['-lwinhttp', '-lbcrypt'] if os.name == 'nt' else ['-lcurl', '-lpthread']),
+                                '-o', str(exe)], capture_output=True, text=True)
         if built.returncode != 0:
             print('FAIL: pc_lobby_native.cpp did not build: ' + built.stderr[-1500:])
             return 1

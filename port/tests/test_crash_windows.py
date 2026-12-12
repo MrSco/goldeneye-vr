@@ -22,6 +22,7 @@ child processes:
 Windows only (the Linux handler is test_crash_linux.py); elsewhere it says so
 and passes.
 """
+# gevr_run_tests: only on windows (the Windows crash handler; test_crash_linux.py is Linux's)
 from pathlib import Path
 import os
 import re

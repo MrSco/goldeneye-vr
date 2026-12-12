@@ -337,7 +337,9 @@ inline void gevrLauncherBeginBody(const char *id) {
 // A tab's page: the height above a footer of footerH, and no scrolling (the fit
 // tests draw every page at its fullest).
 inline void gevrLauncherBeginPage(const char *id, float footerH) {
-    ImGui::BeginChild(id, ImVec2(0, std::fmax(1.0f, ImGui::GetContentRegionAvail().y - footerH)), false,
+    // NavFlattened: a pad moves down out of the page to what the caller draws under it
+    // (Options' Restart now, Send debug log), as a mouse or laser can
+    ImGui::BeginChild(id, ImVec2(0, std::fmax(1.0f, ImGui::GetContentRegionAvail().y - footerH)), ImGuiChildFlags_NavFlattened,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 }
 

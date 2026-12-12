@@ -2,6 +2,8 @@
 from pathlib import Path
 import shutil, subprocess, tempfile
 
+from gevr_testcc import host_libc
+
 root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix="gevr-spectator-") as temp:
     exe = Path(temp) / "spectator_native.exe"
@@ -15,6 +17,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-spectator-") as temp:
             "-Werror",
             "-D_LANGUAGE_C=1",
             "-fno-builtin",
+            *host_libc(),   # glibc declares bcopy/bcmp/bzero: os.h leaves out its own
             "-Iinclude",
             "-Iinclude/PR",
             "-Iport/include",

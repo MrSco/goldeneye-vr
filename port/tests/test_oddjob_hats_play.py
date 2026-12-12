@@ -31,6 +31,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from gevr_testcc import link_dir, unlink_dir
 from test_boot_straight import run
 from test_online_folder import TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
@@ -100,7 +101,7 @@ def main():
             if case['bean']:
                 link = folder / 'texture-packs' / 'ge007-bean' / 'files'
                 link.parent.mkdir(parents=True)
-                subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), xbla], check=True, capture_output=True)
+                link_dir(xbla, link)
                 links.append(link)
         threads = [threading.Thread(target=play, args=(name,)) for name in CASES]
         for t in threads:
@@ -109,7 +110,7 @@ def main():
             t.join()
     finally:
         for link in links:   # the junction only, never the player's files behind it
-            subprocess.run(['cmd', '/c', 'rmdir', str(link)], capture_output=True)
+            unlink_dir(link)
 
     failed = []
 

@@ -17,6 +17,7 @@ are the game's own and not counted.
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
 GEVR_GE_ROM, or the main checkout's. Windows only. About a minute and a half.
 """
+# gevr_run_tests: only on windows (tools/gevr_coop_playtest.py reads the hidden windows' titles (user32))
 # gevr_run_tests: hosts on the game's port
 import os
 import subprocess

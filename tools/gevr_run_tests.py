@@ -22,9 +22,15 @@ A test whose source has the line GAME_PORT_MARK hosts on the game's one port (27
 net_protocol.h GEVR_DEFAULT_PORT): those run one at a time, else two hosting at once
 fail by chance ("Failed to create ENet host"). The turn is a file lock in the system's
 temp folder (GamePort), so runs from other checkouts on this computer wait too.
+
+A test that can only run on one platform has the line "# gevr_run_tests: only on windows"
+(or linux): elsewhere it is not run and is listed as not for this platform, neither a
+pass nor a failure. Everything else runs on every platform and must pass there
+(owner, 2026-12-11).
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,6 +41,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
+PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
 
 
@@ -190,6 +197,16 @@ def test_env(build, problems):
     return env
 
 
+def this_platform():
+    return "windows" if os.name == "nt" else "linux" if sys.platform.startswith("linux") else sys.platform
+
+
+def only_on(test):
+    """the platform a test is marked for (PLATFORM_MARK), or None: every platform"""
+    m = PLATFORM_MARK.search(Path(test).read_text(encoding="utf-8", errors="replace"))
+    return m.group(1) if m else None
+
+
 def skipped(log):
     """the lines where a test said it left something out"""
     text = log.read_bytes().decode("utf-8", "replace").splitlines()
@@ -209,6 +226,10 @@ def main():
     tests = sorted((ROOT / "port/tests").glob("test_*.py"))
     if args.words:
         tests = [t for t in tests if any(w in t.stem for w in args.words)]
+    elsewhere = [t for t in tests if only_on(t) not in (None, this_platform())]
+    tests = [t for t in tests if t not in elsewhere]
+    if elsewhere:
+        print(f"not for {this_platform()}, not run: " + " ".join(f"{t.stem} (only on {only_on(t)})" for t in elsewhere))
     if not tests:
         print("no tests match")
         return 1

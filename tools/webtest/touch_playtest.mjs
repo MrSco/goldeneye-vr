@@ -39,7 +39,8 @@ const portrait = args.includes('--portrait');
 const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : process.env.GEVR_WEBTEST_SHOTS || null;
 if (!buildDir || !rom) { console.error('usage: touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME = process.env.GEVR_CHROME || (process.platform === 'win32'
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');   // Linux: the one on PATH
 const W = 844, H = 390;   // an iPhone 13 sideways, CSS pixels: the game's stage
 // a point on the stage, on the screen: upright, the stage is turned a quarter clockwise
 const toScreen = (x, y) => (portrait ? [Math.round(H - y), Math.round(x)] : [Math.round(x), Math.round(y)]);
@@ -51,7 +52,7 @@ let failed = 0;
 const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok) failed++; };
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',

@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 # the run folder's copy: GEVR_PLAYTEST_EXE names it otherwise (a kill-by-name cleanup elsewhere)
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 

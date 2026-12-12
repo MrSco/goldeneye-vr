@@ -13,6 +13,7 @@ unexpected error.
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
 GEVR_GE_ROM, or the main checkout's. Windows only. About four minutes.
 """
+# gevr_run_tests: only on windows
 # gevr_run_tests: hosts on the game's port
 import os
 import subprocess

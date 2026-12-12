@@ -61,6 +61,7 @@ ImGuiContext* context=nullptr;
 GLuint texture=0,framebuffer=0,icon=0;
 Uint64 last=0;
 bool wasOpen=false,wasPanel=false,wasHold=false;
+bool popupLastFrame=false;   /* a popup or combo was open in the frame before (B closes only it) */
 int returnTab=-1;   /* the tab that opened one of the game's screens: the window comes back on it */
 GevrPauseUi ui;
 GevrPanelUi panelUi;
@@ -227,13 +228,15 @@ extern "C" void gevrNativePauseRender(void) {
         ui=GevrPauseUi();panelUi=GevrPanelUi();if(hold)ui.tab=GEVR_PAUSE_SETTINGS;
         else if(returnTab>=0)ui.tab=returnTab;
         returnTab=-1;
-        if(!wasOpen){vr_screen_recenter();gevrTextInputBegin();}io.ClearInputKeys();
+        if(!wasOpen){vr_screen_recenter();gevrTextInputBegin();}io.ClearInputKeys();popupLastFrame=false;
     }
     gevrTextInputFeed(io);
     gevrFeedPauseInput(!wasOpen || panel!=wasPanel || hold!=wasHold);wasOpen=true;wasPanel=panel;wasHold=hold;
     ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
     gevrFriendsNavCross();   /* a pad or the remote into the Friends panel and back */
-    const bool popupWasOpen=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
+    /* last frame's too: ImGui's own B closes a popup or combo inside NewFrame, so by now it
+     * may be gone, and that B would close the whole panel with it */
+    const bool popupWasOpen=popupLastFrame||ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     int action=GEVR_PAUSE_NONE,panelAction=GEVR_PANEL_NONE;
     bool joinFriend=false;
     if(panel) {
@@ -349,6 +352,7 @@ extern "C" void gevrNativePauseRender(void) {
     gevrKeybindFrameEnd(gevrKeybindLive(), keybindUi);
     gevrOptionsKeybindFrameEnd();
 #endif
+    popupLastFrame=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     ImGui::Render();gevrTextInputShow(io);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,canvasW,kGevrSurfaceH);glDisable(GL_SCISSOR_TEST);
     glClearColor(.06f,.06f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     vr_screen_present_tex2d(texture,canvasW,kGevrSurfaceH);

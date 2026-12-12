@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = 'GoldenEyeVR.exe'
+EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 
 # the host's lobby START button, from the script hook (as tools/gevr_coop_playtest.py drives a copy)

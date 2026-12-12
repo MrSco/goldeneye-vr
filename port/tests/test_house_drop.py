@@ -73,13 +73,16 @@ def look(build, rom, folder, house, head):
 
 def amber(path):
     """the glow's pixels: amber (255, 176, 32, part see-through over Facility's dark green fog),
-    above the HUD's line (its ammo count is orange)"""
+    above the HUD's line (its ammo count is orange). The glow pulses (houseDrawDrops' 0.4 to 1.0),
+    so a shot can catch it at its faintest, about (80, 70, 20) over the fog's (16, 32, 16): any
+    red over green with little blue counts. Only the bright half counted, and a Linux run under
+    the suite's load shot 15 pixels of an edge in plain view (2026-12-11)."""
     width, height, rows = read_bmp(path)
     count = 0
     for y in range(0, height * 3 // 4, 2):
         for x in range(0, width, 2):
             r, g, b = rows[y][x]
-            if r > 90 and g > 50 and r > g and 2 * b < g:
+            if r > 55 and g > 40 and r > g + 4 and 2 * b < g:
                 count += 1
     return count
 

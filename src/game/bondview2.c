@@ -11285,6 +11285,8 @@ s32 bondviewTryMoveToStan(struct coord3d *arg0, StandTile **stan)
                 const u64 now = sysGetMicroseconds();
 
                 volumeok = 0;
+                gevrStanHitEdgeNear(sp90, g_CurrentPlayer->field_488.collision_position.f[0],
+                                    g_CurrentPlayer->field_488.collision_position.f[2]);
                 if (now >= s_stubLogUs)
                 {
                     s_stubLogUs = now + 2000000;
@@ -11796,8 +11798,15 @@ static void gevrCoopReleaseTank(void);   /* co-op tank guards, defined before Mo
 void bondviewCalcUpdatePlayerCollision(struct coord3d *offset, s32 allow_scoot)
 {
     struct coord3d next_pos; // spb4
+#ifdef GEVR
+    /* zeroed: a refused move that records no hit leaves them unwritten (getCollisionEdge_maybe
+     * FALSE), and the slides read them; a zero edge is one they already turn down */
+    struct coord3d collision1_pt0 = {0}; // spa8
+    struct coord3d collision1_pt1 = {0}; // sp9c
+#else
     struct coord3d collision1_pt0; // spa8
     struct coord3d collision1_pt1; // sp9c
+#endif
     struct rect4f *polygon; // sp98
     s32 edges; // sp94
     struct TankRecord *tank_objrecord; // no stack
