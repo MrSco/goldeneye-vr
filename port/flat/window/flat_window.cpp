@@ -532,11 +532,18 @@ static void get_drawable_size(int *w, int *h) {
 }
 
 static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
-#ifdef GEVR_IOS
-    if (wnd && ctx) return;
-#endif
     window_width = set->width;
     window_height = set->height;
+#ifdef GEVR_IOS
+    if (wnd && ctx) {
+        const int display = SDL_GetWindowDisplayIndex(wnd);
+        if (display >= 0) vidDisplay = display;
+        fullscreen_flag = set->fullscreen_is_exclusive ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_FULLSCREEN_DESKTOP;
+        if (set->fullscreen) set_fullscreen(true, false);
+        if (set->maximized) set_maximize_window(true);
+        return;
+    }
+#endif
 
 #ifdef SDL_HINT_VIDEO_HIGHDPI_DISABLED
     if (!set->allow_hidpi) {
