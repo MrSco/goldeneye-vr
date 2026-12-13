@@ -66,6 +66,14 @@ void end_of_mission_briefing(void)
 #endif
         var1 = solo_target_time_array[mission_folder_setup_entries[briefingpage].mission_num][selected_difficulty];
         fileUnlockStageInFolderAtDifficulty(selected_folder_num, mission_folder_setup_entries[briefingpage].mission_num, selected_difficulty, getMissiontimer() / 0x3c);
+#ifdef GEVR
+        {
+            /* achievements (gevr_achievements_game.c): the mission, the story, the cheat its time earns */
+            extern void gevrAchGameMissionComplete(s32 folder, s32 mission, s32 difficulty, s32 beatTarget);
+            gevrAchGameMissionComplete(selected_folder_num, mission_folder_setup_entries[briefingpage].mission_num, selected_difficulty,
+                                       var1 > 0 && (getMissiontimer() / GAME_TICKRATE) <= var1);
+        }
+#endif
         if ((getMissiontimer() / GAME_TICKRATE) <= var1)
         {
             if (!fileGetIsCheatUnlocked(fileGetSaveForFoldernum(selected_folder_num), mission_folder_setup_entries[briefingpage].mission_num))

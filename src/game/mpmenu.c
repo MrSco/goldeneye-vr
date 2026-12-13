@@ -3880,6 +3880,18 @@ void mpCalculateAwards(bool gameoverdelay)
         }
     }
 
+#ifdef GEVR
+    /* achievements (gevr_achievements_game.c): the match, its kills and the Mostly Harmless award */
+    for (i = 0; i < player_count; i++)
+    {
+        extern void gevrAchGameMatchEnd(s32 slot, s32 kills, s32 mostHarmless);
+        if (gevrSlotInWorld(i))
+        {
+            gevrAchGameMatchEnd(i, metrics[i].num_kills, (metrics[i].awards & AWARD_MOSTHARMLESS) != 0);
+        }
+    }
+#endif
+
     // For each player, choose which two awards to actually give them.
     // Note that the first award checked is quad kill, but after that the awards
     // are checked randomly. So if a player has quad kill they'll definitely see
@@ -4222,7 +4234,17 @@ void mpwatchMenuTick(void)
 #endif
                         g_CurrentPlayer->mpmenuon = FALSE;
                         g_CurrentPlayer->healthdisplaytime = 0;
+#ifdef GEVR
+                        {
+                            /* quit, not finished: no match for the achievements (gevr_achievements_game.c) */
+                            extern s32 g_gevrAchMpQuit;
+                            g_gevrAchMpQuit = 1;
+                            mpCalculateAwards(FALSE);
+                            g_gevrAchMpQuit = 0;
+                        }
+#else
                         mpCalculateAwards(FALSE);
+#endif
                     }
                 }
 

@@ -2244,6 +2244,13 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
 
             chrDropItems(self);
             increment_num_kills_display_text_in_MP();
+#ifdef GEVR
+            {
+                /* achievements (gevr_achievements_game.c): a thrown knife's kill, a hand's blow */
+                extern void gevrAchGameGuardKilled(s32 item);
+                gevrAchGameGuardKilled(item);
+            }
+#endif
 
             if (self->chrflags & CHRFLAG_COUNT_DEATH_AS_CIVILIAN)
             {

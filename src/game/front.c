@@ -11797,6 +11797,12 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
         /* in the room under the kills (gevr_speedrun.c) */
         DL = gevrSpeedrunStampDraw(DL, 0xF4, y2, gevrCoopTallyCount() > 0);
     }
+    /* the mission's achievements (gevr_achievements_game.c), below the stamp's room */
+    {
+        extern Gfx *gevrAchGameDebriefDraw(Gfx *gdl, s32 rowy, s32 rowh, s32 coop);
+
+        DL = gevrAchGameDebriefDraw(DL, 0xF4, y2, gevrCoopTallyCount() > 0);
+    }
 #endif
 
     DL = frontAddNextTabText(DL);

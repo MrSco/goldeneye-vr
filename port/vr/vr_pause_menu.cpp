@@ -8,6 +8,7 @@
 #include "gevr_pause_widgets.h"
 #include "gevr_panel_ui.h"
 #include "gevr_friends_ui.h"
+#include "gevr_achievements_ui.h"   /* the panel's Achievements page */
 #ifdef GEVR_FLAT
 #include "gevr_keybinds_ui.h"
 #endif
@@ -179,6 +180,8 @@ int panelFrame() {
 #else
     snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving disconnects you from this match.":stage==90?"":"Leaving does not save this mission.");
 #endif
+    v.drawAchievements=gevrAchievementsPage;   /* docs/achievements.md */
+    gevrAchievementsLabel(v.achievementsLabel,sizeof(v.achievementsLabel));
     return gevrDrawPanelWindow(v,panelUi,(ImTextureID)(intptr_t)icon);
 }
 }

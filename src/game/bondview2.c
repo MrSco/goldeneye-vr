@@ -2721,6 +2721,10 @@ void gevrStereoFrame(s32 inlevel)
     s32 opening;
 
     gevrTexpackMessage(inlevel);
+    {
+        extern void gevrAchGameToastFrame(s32 inlevel);   /* gevr_achievements_game.c: an unlock's message */
+        gevrAchGameToastFrame(inlevel);
+    }
     gevrCheatProbe(inlevel);
     gevrWarpProbe(inlevel);
     opening = gevrWatchOpeningByGesture(inlevel);
@@ -6004,8 +6008,11 @@ void gevrHandChopTick(s32 ctrl)
         }
         {
             extern s32 g_gevrChopBleeds;   /* chrprop.c: the Blood patch's melee blood */
+            extern s32 g_gevrAchHandBlow;   /* gevr_achievements_game.c: a guard this kills is a melee kill */
             g_gevrChopBleeds = knife || club || !bare;   /* a blade or a gun butt, not a fist */
+            g_gevrAchHandBlow = 1;
             got = gevrChopHit(at, end, GEVR_CHOP_TOUCH_CM * cm, dir, damage, vel, need, s_cool[ctrl] <= 0, &into);
+            g_gevrAchHandBlow = 0;
             g_gevrChopBleeds = 0;
         }
         if (got == 2 && s_cool[ctrl] <= 0)
@@ -22283,6 +22290,11 @@ static void gevrHandReloadFire(s32 hand, const char *how)
     }
     attempt_reload_item_in_hand(hand);
     sysLogPrintf(LOG_NOTE, "stereo: hand reload, %s (%s gun)", how, hand == GUNRIGHT ? "right" : "left");
+    {
+        /* achievements (gevr_achievements_game.c) */
+        extern void gevrAchGameHandReload(void);
+        gevrAchGameHandReload();
+    }
     if (vr_haptics_ready())
     {
         trigger_haptic_vibration_c(0, 0.5f, 0.05f);
@@ -26106,6 +26118,14 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                             if(1);
 
                             g_playerPlayerData[playerid].kill_counts[sp2C]++;
+#ifdef GEVR
+                            {
+                                /* achievements (gevr_achievements_game.c): a kill of a player holding no weapon */
+                                extern void gevrAchGameMpKill(s32 killer, s32 victim, s32 victimUnarmed);
+                                gevrAchGameMpKill(playerid, sp2C, g_CurrentPlayer->hands[GUNRIGHT].weaponnum == ITEM_UNARMED
+                                                  && g_CurrentPlayer->hands[GUNLEFT].weaponnum == ITEM_UNARMED);
+                            }
+#endif
 #ifdef GEVR
                             if (netIsActive())
                             {
