@@ -124,6 +124,7 @@ static s32 s_stall_ticks[HORDE_GUARD_SLOTS], s_door_ticks[HORDE_GUARD_SLOTS];
 /* in the house, the room of Bond's each guard last reached (a log line once a room) */
 static s32 s_room[HORDE_GUARD_SLOTS];
 static s32 s_chase_room[HORDE_GUARD_SLOTS];
+static s32 s_unseen_chase[HORDE_GUARD_SLOTS];
 /* the house's off-stage way round: ticks stranded out of sight, and the next route check;
  * ticks standing unseen with a way to Bond */
 static s32 s_offstage[HORDE_GUARD_SLOTS], s_route_check[HORDE_GUARD_SLOTS], s_idle[HORDE_GUARD_SLOTS];
@@ -278,7 +279,7 @@ void gevrHordeSetGuardId(ChrRecord *chr,unsigned id)
         s_boss[slot]=0;
         s_id[slot]=id;s_counted[slot]=0;s_dropped[slot]=0;s_dead_ticks[slot]=0;s_stall_ticks[slot]=0;s_door_ticks[slot]=0;s_room[slot]=-1;
         s_offstage[slot]=0;s_route_check[slot]=0;s_idle[slot]=0;
-        s_chase_room[slot]=-1;
+        s_chase_room[slot]=-1;s_unseen_chase[slot]=0;
         s_last_attacker[slot]=-1;s_last_hitpart[slot]=0;
         if (chr->prop) s_last_pos[slot]=chr->prop->pos;
     }
@@ -1597,11 +1598,22 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
     s_route_check[slot]=30;   /* twice a second */
     s32 target=gevrCoopGuardTarget(chr);
     PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
-    if (!bond || !bond->stan || !chr->prop->stan) { s_offstage[slot]=s_idle[slot]=0;s_chase_room[slot]=-1;return; }
+    if (!bond || !bond->stan || !chr->prop->stan) { s_offstage[slot]=s_idle[slot]=s_unseen_chase[slot]=0;s_chase_room[slot]=-1;return; }
     const s32 changed=s_chase_room[slot]>=0 && s_chase_room[slot]!=bond->stan->room;
     s_chase_room[slot]=bond->stan->room;
-    if (changed) s_offstage[slot]=s_idle[slot]=s_stall_ticks[slot]=0;
-    if (hordeRouteBetween(&chr->prop->pos,chr->prop->stan,&bond->pos,bond->stan)) {
+    if (changed) s_offstage[slot]=s_idle[slot]=s_stall_ticks[slot]=s_unseen_chase[slot]=0;
+    const s32 visible=hordeHouseSeen(&chr->prop->pos,chr->prop->stan);
+    const s32 following=s_room[slot]>=0 && s_room[slot]!=bond->stan->room
+        && chr->prop->stan->room!=bond->stan->room
+        && gevrHouseLevelIsRoom(s_room[slot]) && gevrHouseLevelIsRoom(bond->stan->room);
+    if (!following) s_unseen_chase[slot]=0;
+    else if (!visible) s_unseen_chase[slot]+=elapsed;
+    const s32 reachable=hordeRouteBetween(&chr->prop->pos,chr->prop->stan,&bond->pos,bond->stan);
+    s32 entries[128], entry_count=0;
+    if (reachable && !visible && (s_unseen_chase[slot]>=16*60 || (following && s_stall_ticks[slot]>=12*60)))
+        entry_count=gevrHouseJoinedEntries(bond->stan->room,entries,128);
+    const s32 overdue=entry_count>0;
+    if (reachable && !overdue) {
         /* On his walk, he runs to Bond. The chase list (chraidata.c m_XblaRunToBondPersistent)
          * keeps running only past 15 m; nearer, a guard who has lost sight of Bond runs a
          * second and waits up to 10 s, and the stall check (hordeRecoverGuard) takes that
@@ -1609,11 +1621,11 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
          * room stood and waited, ten seconds at a time. Standing unseen for 2 s, he is sent
          * after Bond again. */
         s_offstage[slot]=0;
-        if ((chr->actiontype==ACT_STAND || chr->actiontype==ACT_KNEEL)
-            && !hordeHouseSeen(&chr->prop->pos,chr->prop->stan)) s_idle[slot]+=elapsed;
+        if ((chr->actiontype==ACT_STAND || chr->actiontype==ACT_KNEEL || (following && chr->actiontype==ACT_ATTACK))
+            && (!visible || following)) s_idle[slot]+=elapsed;
         else s_idle[slot]=0;
-        if (s_idle[slot]>=HORDE_HOUSE_IDLE_TICKS || (changed && chr->prop->stan->room!=bond->stan->room
-            && !hordeHouseSeen(&chr->prop->pos,chr->prop->stan))) {
+        if (s_idle[slot]>=(following?60:HORDE_HOUSE_IDLE_TICKS) || (changed && chr->prop->stan->room!=bond->stan->room
+            && (!visible || following))) {
             s_idle[slot]=0;
             chrlvMergeKneelToStand(chr,16.0f);
             chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
@@ -1622,14 +1634,14 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
     }
     s_idle[slot]=0;
     /* seen, he stays where he is (he goes once nobody sees him) */
-    if (hordeHouseSeen(&chr->prop->pos,chr->prop->stan)) return;
+    if (visible) return;
     s_offstage[slot]+=elapsed;
     f32 cm[256];
     u8 seen[256];
     s32 way[256], n=0;
-    for (s32 list=0;list<2;list++) {
-        const s32 *pads=list?s_spawn_in:s_spawn;
-        const s32 count=list?s_spawn_in_count:s_spawn_count;
+    for (s32 list=0;list<(overdue?1:2);list++) {
+        const s32 *pads=overdue?entries:list?s_spawn_in:s_spawn;
+        const s32 count=overdue?entry_count:list?s_spawn_in_count:s_spawn_count;
         for (s32 i=0;i<count && n<256;i++) {
             PadRecord *pad=&g_CurrentSetup.pads[pads[i]];
             f32 dx=pad->pos.x-chr->prop->pos.x,dy=pad->pos.y-chr->prop->pos.y,dz=pad->pos.z-chr->prop->pos.z;
@@ -1650,7 +1662,7 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
     s32 k=hordeOffstagePick(cm,seen,n);
     /* every way in reaching Bond is beside a player, or his walk has none open (a room whose
      * only way in is a breach still shut): the walk's last resort (hordeHouseLastResort) */
-    if (k<0 && n<256) {
+    if (k<0 && !overdue && n<256) {
         const s32 at=hordeHouseLastResort(bond,s_boss[slot],NULL);
         if (at>=0) {
             PadRecord *pad=&g_CurrentSetup.pads[at];
@@ -1675,7 +1687,8 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
         stan=pad->stan;
         /* as the AI's teleport to a pad (chrai.c AI_TRYTeleportingChrToPad) */
         sub_GAME_7F03D058(chr->prop,FALSE);
-        if (chrAdjustPosForSpawn(&pos,&stan,facing,TRUE) && stan) {
+        if (chrAdjustPosForSpawn(&pos,&stan,facing,TRUE) && stan
+            && (!overdue || (stan->room==bond->stan->room && !hordeHouseNear(&pos,250.0f)))) {
             chr->prop->pos=pos;
             chr->prop->stan=stan;
             chr->chrflags|=CHRFLAG_INIT;
@@ -1691,7 +1704,7 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
     /* a fresh chase from the way in, through the game's own stand (hordeRecoverGuard) */
     chrlvMergeKneelToStand(chr,16.0f);
     chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
-    s_offstage[slot]=0;s_stall_ticks[slot]=0;s_last_pos[slot]=pos;
+    s_offstage[slot]=0;s_stall_ticks[slot]=0;s_unseen_chase[slot]=0;s_last_pos[slot]=pos;
     gevrHouseGuardCameIn(way[k]);   /* a window's glass breaks as he climbs in */
     sysLogPrintf(LOG_NOTE,"horde: guard %u goes round off stage from room %d: in at pad %d (room %d), %.1f m off, to Bond in room %d",
         s_id[slot],room,way[k],(s32)stan->room,cm[k]*0.01f,(s32)bond->stan->room);
