@@ -242,9 +242,10 @@ static void voiceTestTone(int16_t *pcm) {
 }
 
 #ifdef _WIN32
-enum { MIC_IDLE, MIC_OPENING, MIC_READY, MIC_CANCELLED };
+enum { MIC_IDLE, MIC_OPENING, MIC_READY, MIC_CLOSING };
 static struct {
     SDL_atomic_t state;
+    SDL_sem *closeRequested;
     SDL_AudioSpec want, have;
     SDL_AudioDeviceID device;
     char error[256];
@@ -260,19 +261,18 @@ static int SDLCALL voiceOpenWorker(void *unused) {
     (void)unused;
     mic_open.device = SDL_OpenAudioDevice(NULL, 1, &mic_open.want, &mic_open.have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
     if (!mic_open.device) SDL_strlcpy(mic_open.error, SDL_GetError(), sizeof(mic_open.error));
-    if (!SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_READY)) {
-        if (mic_open.device) SDL_CloseAudioDevice(mic_open.device);
-        SDL_AtomicSet(&mic_open.state, MIC_IDLE);
-    }
+    SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_READY);
+    SDL_SemWait(mic_open.closeRequested);
+    if (mic_open.device) SDL_CloseAudioDevice(mic_open.device);
+    SDL_AtomicSet(&mic_open.state, MIC_IDLE);
     return 0;
 }
 
-static void voiceCancelOpen(void) {
-    if (SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_CANCELLED)) return;
-    if (SDL_AtomicGet(&mic_open.state) == MIC_READY) {
-        if (mic_open.device) SDL_CloseAudioDevice(mic_open.device);
-        SDL_AtomicSet(&mic_open.state, MIC_IDLE);
-    }
+static void voiceRequestClose(void) {
+    capture = 0;
+    if (SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_CLOSING) ||
+        SDL_AtomicCAS(&mic_open.state, MIC_READY, MIC_CLOSING))
+        SDL_SemPost(mic_open.closeRequested);
 }
 
 static int voicePollOpen(const SDL_AudioSpec *want, SDL_AudioSpec *have) {
@@ -280,11 +280,17 @@ static int voicePollOpen(const SDL_AudioSpec *want, SDL_AudioSpec *have) {
     if (state == MIC_READY) {
         capture = mic_open.device;
         if (capture) *have = mic_open.have;
-        else SDL_SetError("%s", mic_open.error);
-        SDL_AtomicSet(&mic_open.state, MIC_IDLE);
+        else {
+            SDL_SetError("%s", mic_open.error);
+            voiceRequestClose();
+        }
         return 1;
     }
     if (state != MIC_IDLE) return 0;
+    if (!mic_open.closeRequested) {
+        mic_open.closeRequested = SDL_CreateSemaphore(0);
+        if (!mic_open.closeRequested) return 1;
+    }
     mic_open.want = *want;
     SDL_AtomicSet(&mic_open.state, MIC_OPENING);
     SDL_Thread *worker = SDL_CreateThread(voiceOpenWorker, "gevr-mic", NULL);
@@ -299,12 +305,13 @@ static int voicePollOpen(const SDL_AudioSpec *want, SDL_AudioSpec *have) {
 
 static void voiceCloseCapture(void) {
 #ifdef _WIN32
-    voiceCancelOpen();
-#endif
+    voiceRequestClose();
+#else
     if (capture) {
         SDL_CloseAudioDevice(capture);
         capture = 0;
     }
+#endif
     if (s_micConv) {
         SDL_FreeAudioStream(s_micConv);
         s_micConv = NULL;

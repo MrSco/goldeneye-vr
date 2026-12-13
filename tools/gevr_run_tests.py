@@ -193,7 +193,12 @@ def test_env(build, problems):
     # built now or before (--no-build: as they are), the tests find them here
     env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
     env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
-    env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
+    web = ROOT / "build-web"
+    if not build and not (web / "index.html").is_file():
+        release = ROOT / "build" / "web-release"
+        if (release / "index.html").is_file():
+            web = release
+    env.setdefault("GEVR_WEB_BUILD_DIR", str(web))
     return env
 
 

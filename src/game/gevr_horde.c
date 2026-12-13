@@ -123,6 +123,7 @@ static coord3d s_last_pos[HORDE_GUARD_SLOTS];
 static s32 s_stall_ticks[HORDE_GUARD_SLOTS], s_door_ticks[HORDE_GUARD_SLOTS];
 /* in the house, the room of Bond's each guard last reached (a log line once a room) */
 static s32 s_room[HORDE_GUARD_SLOTS];
+static s32 s_chase_room[HORDE_GUARD_SLOTS];
 /* the house's off-stage way round: ticks stranded out of sight, and the next route check;
  * ticks standing unseen with a way to Bond */
 static s32 s_offstage[HORDE_GUARD_SLOTS], s_route_check[HORDE_GUARD_SLOTS], s_idle[HORDE_GUARD_SLOTS];
@@ -277,6 +278,7 @@ void gevrHordeSetGuardId(ChrRecord *chr,unsigned id)
         s_boss[slot]=0;
         s_id[slot]=id;s_counted[slot]=0;s_dropped[slot]=0;s_dead_ticks[slot]=0;s_stall_ticks[slot]=0;s_door_ticks[slot]=0;s_room[slot]=-1;
         s_offstage[slot]=0;s_route_check[slot]=0;s_idle[slot]=0;
+        s_chase_room[slot]=-1;
         s_last_attacker[slot]=-1;s_last_hitpart[slot]=0;
         if (chr->prop) s_last_pos[slot]=chr->prop->pos;
     }
@@ -1595,7 +1597,10 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
     s_route_check[slot]=30;   /* twice a second */
     s32 target=gevrCoopGuardTarget(chr);
     PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
-    if (!bond || !bond->stan || !chr->prop->stan) { s_offstage[slot]=s_idle[slot]=0; return; }
+    if (!bond || !bond->stan || !chr->prop->stan) { s_offstage[slot]=s_idle[slot]=0;s_chase_room[slot]=-1;return; }
+    const s32 changed=s_chase_room[slot]>=0 && s_chase_room[slot]!=bond->stan->room;
+    s_chase_room[slot]=bond->stan->room;
+    if (changed) s_offstage[slot]=s_idle[slot]=s_stall_ticks[slot]=0;
     if (hordeRouteBetween(&chr->prop->pos,chr->prop->stan,&bond->pos,bond->stan)) {
         /* On his walk, he runs to Bond. The chase list (chraidata.c m_XblaRunToBondPersistent)
          * keeps running only past 15 m; nearer, a guard who has lost sight of Bond runs a
@@ -1607,7 +1612,8 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
         if ((chr->actiontype==ACT_STAND || chr->actiontype==ACT_KNEEL)
             && !hordeHouseSeen(&chr->prop->pos,chr->prop->stan)) s_idle[slot]+=elapsed;
         else s_idle[slot]=0;
-        if (s_idle[slot]>=HORDE_HOUSE_IDLE_TICKS) {
+        if (s_idle[slot]>=HORDE_HOUSE_IDLE_TICKS || (changed && chr->prop->stan->room!=bond->stan->room
+            && !hordeHouseSeen(&chr->prop->pos,chr->prop->stan))) {
             s_idle[slot]=0;
             chrlvMergeKneelToStand(chr,16.0f);
             chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
