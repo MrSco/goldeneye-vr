@@ -1,9 +1,7 @@
 /*
  * The loading screen (#269): the GoldenEye VR logo and a gold bar, shown on
  * every platform while a level loads (src/boss.c gevrStageFrontLoad) and
- * while the game boots after the launcher's START (port/src/main.c). It fades
- * in, follows the loading steps and fades out, even when there is little to
- * load, so every level starts the same way.
+ * while the game boots (port/src/main.c).
  *
  * The picture is drawn into a texture with plain GL (scissored clears for the
  * bar, blits for the logo, which is pre-darkened in steps for the fades: no
@@ -32,6 +30,9 @@
 #endif
 
 extern "C" {
+#if defined(GEVR_IOS) && defined(GEVR_FLAT)
+int gevrIosWatchConnecting(void);
+#endif
 bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h);   // the window, or the headset's screen quad
 void vr_screen_set_visible(int visible);
 void gevrBeanSetLoadingHook(void (*hook)(float progress));         // gevr_bean_load.c
@@ -61,6 +62,7 @@ GLuint s_tex, s_fbo;
 GLuint s_logoTex[kFadeSteps + 1], s_logoFbo[kFadeSteps + 1];
 bool s_ready, s_tried, s_active;
 const char *s_status;
+float s_levelBase;
 bool s_holding;                    // a flat game: loaded, the screen held over its first frames
 Uint32 s_holdStart, s_holdLast;
 int s_holdFrames, s_holdQuick;
@@ -127,6 +129,8 @@ void box(int x, int y, int w, int h, float r, float g, float b)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
+void drawLabel(const char *text, int top, const float *gold);
+
 // The picture at brightness fade (0..1), into s_tex
 void paint(float fade, Uint32 now)
 {
@@ -153,21 +157,29 @@ void paint(float fade, Uint32 now)
     const int glintX = bx + (int)((float)(bw - glintW) * (float)((now - s_start) % 1400) / 1400.0f);
     const bool over = glintX + glintW <= bx + done;
     box(glintX, by, glintW, bh, (over ? 1.0f : 0.35f) * fade, (over ? 0.95f : 0.3f) * fade, (over ? 0.8f : 0.2f) * fade);
+    drawLabel(s_status, by - 18, gold);
+#if defined(GEVR_IOS) && defined(GEVR_FLAT)
+    if (gevrIosWatchConnecting()) drawLabel("Connecting Apple Watch", by - 52, gold);
+#endif
+    glDisable(GL_SCISSOR_TEST);
+}
+
+void drawLabel(const char *text, int top, const float *gold)
+{
     const int pixel = 3;
-    int left = (kW - (int)strlen(s_status) * 6 * pixel) / 2;
-    for (const char *letter = s_status; *letter; ++letter, left += 6 * pixel) {
+    int left = (kW - (int)strlen(text) * 6 * pixel) / 2;
+    for (const char *letter = text; *letter; ++letter, left += 6 * pixel) {
         const unsigned char *glyph = mr_font_glyph(*letter);
         for (int row = 0; row < 7; ++row) {
             for (int col = 0; col < 5;) {
                 if (!(glyph[row] & (16 >> col))) { ++col; continue; }
                 const int start = col++;
                 while (col < 5 && (glyph[row] & (16 >> col))) ++col;
-                box(left + start * pixel, by - 18 - (row + 1) * pixel, (col - start) * pixel, pixel,
+                box(left + start * pixel, top - (row + 1) * pixel, (col - start) * pixel, pixel,
                     gold[0], gold[1], gold[2]);
             }
         }
     }
-    glDisable(GL_SCISSOR_TEST);
 }
 
 void present()
@@ -222,7 +234,7 @@ void logLoad(const char *what)
                  (unsigned)s_pictures, (unsigned)(SDL_GetTicks() - s_start), (unsigned)s_longestGap);
 }
 
-void fadeTo(bool in)
+void fadeIn()
 {
 #ifdef GEVR_WEB
     // A page shows its canvas only when the frame hands back to the browser, so a fade
@@ -230,14 +242,14 @@ void fadeTo(bool in)
     // wait (SDL_Delay on the page's thread): it began again, over and over, with no
     // error (Practice, 2026-12-03; touch_playtest.mjs checks one load). One picture,
     // the fade's end.
-    frame(in ? 1.0f : 0.0f);
+    frame(1.0f);
     return;
 #endif
     const Uint32 t0 = SDL_GetTicks();
     for (;;) {
         const Uint32 t = SDL_GetTicks() - t0;
         const float k = t >= kFadeMs ? 1.0f : (float)t / (float)kFadeMs;
-        frame(in ? k : 1.0f - k);
+        frame(k);
         if (t >= kFadeMs) break;
 #ifdef GEVR_FLAT
         SDL_Delay(kFrameMs / 2);   // a window without VSync would spin; a headset's frame wait paces it
@@ -248,6 +260,7 @@ void fadeTo(bool in)
 void progressHook(float progress)
 {
     if (!s_active) return;
+    if (progress >= 0) progress = s_levelBase + (1.0f - s_levelBase) * progress;
     if (progress > s_shown.load()) s_shown.store(progress > 1.0f ? 1.0f : progress);
     if (SDL_ThreadID() != s_drawThread) return;   // the work's thread: the GL thread draws it
     if (SDL_GetTicks() - s_last < kFrameMs) return;
@@ -278,6 +291,7 @@ static void beginLoad(const char *status, float progress)
 {
     s_status = status;
     s_active = true;
+    s_levelBase = 0;
     s_holding = false;
     s_shown.store(progress);
     s_drawThread = SDL_ThreadID();
@@ -285,17 +299,27 @@ static void beginLoad(const char *status, float progress)
     s_last = 0;
     s_pictures = s_longestGap = 0;
     if (progress > 0) frame(1.0f);
-    else fadeTo(true);
+    else fadeIn();
 }
 
-extern "C" void gevrLoadingBegin(void) { beginLoad("Loading level", 0.0f); }
-extern "C" void gevrLoadingBoot(void) { beginLoad("Loading ROM", 0.30f); }
+extern "C" void gevrLoadingBegin(void)
+{
+    if (!s_active || s_holding) {
+        beginLoad("Loading level", 0.0f);
+        return;
+    }
+    s_levelBase = s_shown.load();
+    s_status = "Loading level";
+    frame(1.0f);
+}
+extern "C" void gevrLoadingBoot(const char *status, float progress) { beginLoad(status, progress); }
 
 extern "C" void gevrLoadingStatus(const char *status, float progress)
 {
     if (!s_active) return;
     s_status = status;
-    s_shown.store(progress);
+    progress = s_levelBase + (1.0f - s_levelBase) * progress;
+    if (progress > s_shown.load()) s_shown.store(progress);
     frame(1.0f);
 }
 
@@ -351,14 +375,12 @@ extern "C" void gevrLoadingProgress(float progress)
  * The end of a load. A level's first frames are slow too (its models,
  * pictures and shaders as they are first drawn: 0.4-0.6 s on an Apple TV HD),
  * so a flat game keeps the screen up over them (gevrLoadingHoldFrame, in place
- * of their swaps) and fades out once frames come quickly, into a picture that
- * moves smoothly from its first frame. A headset fades out at once: its
- * compositor holds that last, black, frame through the slow ones.
+ * of their swaps) until frames come quickly.
  */
 extern "C" void gevrLoadingEnd(void)
 {
     if (!s_active) return;
-    s_status = "Starting game";
+    s_status = "Ready";
     s_shown.store(1.0f);
     frame(1.0f);
     logLoad("loaded");
@@ -367,7 +389,6 @@ extern "C" void gevrLoadingEnd(void)
     s_holdStart = s_holdLast = SDL_GetTicks();
     s_holdFrames = s_holdQuick = 0;
 #else
-    fadeTo(false);
     s_active = false;
 #endif
 }
@@ -385,9 +406,8 @@ extern "C" int gevrLoadingHoldFrame(void)
     if (s_holdQuick >= 3 || now - s_holdStart > 4000) {
         sysLogPrintf(0, "loading: held over the first %d frames, %u ms", s_holdFrames, (unsigned)(now - s_holdStart));
         s_holding = false;
-        fadeTo(false);
         s_active = false;
-        return 1;
+        return 0;
     }
     frame(1.0f);
     s_holdLast = SDL_GetTicks();

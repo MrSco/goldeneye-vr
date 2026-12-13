@@ -113,90 +113,6 @@ int gevrIosGraftWindows(void)
     return moved;
 }
 
-static UIWindow *startupWindow;
-static UILabel *startupLabel;
-static UIProgressView *startupBar;
-static BOOL startupFinished;
-
-static UIImage *startupLogo(void)
-{
-    NSString *path = [NSBundle.mainBundle pathForResource:@"gevr_logo" ofType:@"rgba"];
-    NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
-    if (data.length != 384 * 128 * 4) return nil;
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(384, 128, 8, 32, 384 * 4, rgb, kCGImageAlphaNoneSkipLast,
-                                     provider, NULL, true, kCGRenderingIntentDefault);
-    UIImage *logo = image ? [UIImage imageWithCGImage:image] : nil;
-    CGImageRelease(image);
-    CGColorSpaceRelease(rgb);
-    CGDataProviderRelease(provider);
-    return logo;
-}
-
-void gevrIosStartup(const char *status, float progress)
-{
-    if (startupFinished) return;
-    if (!startupWindow) {
-        UIWindowScene *scene = gevrForegroundScene();
-        if (!scene || scene.activationState == UISceneActivationStateBackground) return;
-        startupWindow = [[UIWindow alloc] initWithWindowScene:scene];
-        startupWindow.windowLevel = UIWindowLevelNormal + 1;
-        startupWindow.userInteractionEnabled = NO;
-        startupWindow.rootViewController = [UIViewController new];
-        UIView *root = startupWindow.rootViewController.view;
-        root.backgroundColor = UIColor.blackColor;
-        UIColor *gold = [UIColor colorWithRed:1 green:0.84 blue:0.47 alpha:1];
-        UIImageView *logo = [[UIImageView alloc] initWithImage:startupLogo()];
-        logo.contentMode = UIViewContentModeScaleAspectFit;
-        startupBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-        startupBar.progressTintColor = gold;
-        startupBar.trackTintColor = [gold colorWithAlphaComponent:0.3];
-        startupLabel = [UILabel new];
-        startupLabel.textColor = gold;
-        startupLabel.textAlignment = NSTextAlignmentCenter;
-        startupLabel.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightMedium];
-        startupLabel.adjustsFontSizeToFitWidth = YES;
-        for (UIView *view in @[logo, startupBar, startupLabel]) {
-            view.translatesAutoresizingMaskIntoConstraints = NO;
-            [root addSubview:view];
-        }
-        [NSLayoutConstraint activateConstraints:@[
-            [logo.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
-            [logo.bottomAnchor constraintEqualToAnchor:root.centerYAnchor],
-            [logo.widthAnchor constraintEqualToAnchor:root.widthAnchor multiplier:0.4],
-            [logo.heightAnchor constraintEqualToAnchor:logo.widthAnchor multiplier:1.0/3.0],
-            [startupBar.leadingAnchor constraintEqualToAnchor:logo.leadingAnchor],
-            [startupBar.trailingAnchor constraintEqualToAnchor:logo.trailingAnchor],
-            [startupBar.topAnchor constraintEqualToAnchor:logo.bottomAnchor constant:20],
-            [startupLabel.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
-            [startupLabel.widthAnchor constraintEqualToAnchor:root.widthAnchor multiplier:0.8],
-            [startupLabel.topAnchor constraintEqualToAnchor:startupBar.bottomAnchor constant:12]
-        ]];
-        startupWindow.hidden = NO;
-    }
-    NSString *line = [NSString stringWithUTF8String:status];
-#if !TARGET_OS_TV
-    extern int gevrIosWatchConnecting(void);
-    if (gevrIosWatchConnecting()) line = [line stringByAppendingString:@" / Connecting Apple Watch"];
-#endif
-    startupLabel.text = line.uppercaseString;
-    [startupBar setProgress:progress animated:NO];
-    [startupWindow layoutIfNeeded];
-    [CATransaction flush];
-}
-
-void gevrIosStartupEnd(void)
-{
-    if (startupFinished) return;
-    startupFinished = YES;
-    startupWindow.hidden = YES;
-    startupWindow = nil;
-    startupBar = nil;
-    startupLabel = nil;
-    [CATransaction flush];
-}
-
 @interface GevrSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -211,7 +127,6 @@ void gevrIosStartupEnd(void)
 - (void)sceneDidBecomeActive:(UIScene *)scene
 {
     gevrIosGraftWindows();
-    if (!startupWindow) gevrIosStartup("Starting game", 0.01f);
 }
 @end
 

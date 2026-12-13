@@ -76,9 +76,6 @@ static int SDLCALL flatLauncherWheelWatch(void *, SDL_Event *e)
     return 1;
 }
 
-#ifdef GEVR_IOS
-#include "../../ios/ios_app.h"
-#endif
 extern "C" void flatSwapWindow(void);   // flat_window.cpp: a swap that survives a new surface
 
 /* Set while the in-game panel is drawn inside the game's frame (flat_render.cpp):
@@ -122,12 +119,7 @@ extern "C" bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h)
     }
 #endif
     if (scissor) glEnable(GL_SCISSOR_TEST);
-    if (!g_flatPresentNoSwap) {
-        flatSwapWindow();
-#ifdef GEVR_IOS
-        gevrIosStartupEnd();
-#endif
-    }
+    if (!g_flatPresentNoSwap) flatSwapWindow();
     return true;
 }
 

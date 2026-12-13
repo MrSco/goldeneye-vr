@@ -9,8 +9,6 @@ extern "C" {
 #endif
 
 void gevrIosPrepare(void);
-void gevrIosStartup(const char *status, float progress);
-void gevrIosStartupEnd(void);
 void gevrIosSetHostView(void *view);
 int gevrIosGraftWindows(void);
 void gevrIosWatchTouches(void *view);

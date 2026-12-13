@@ -765,7 +765,7 @@ extern "C" int gfx_prewarm_shaders(void) {
             rendering_state.shader_program = gfx_rapi->create_and_load_new_shader(id.first, id.second);
             made++;
         }
-        gevrLoadingProgress(0.6f + 0.4f * (float)++i / (float)(total ? total : 1));
+        gevrLoadingProgress(0.6f + 0.25f * (float)++i / (float)(total ? total : 1));
     }
     return made;
 }
