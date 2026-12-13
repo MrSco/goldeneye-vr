@@ -133,6 +133,10 @@ def main():
               ran.returncode == 0 and 'ok' in ran.stdout, (ran.stderr or ran.stdout)[-400:])
     check('the ini saves the next start\'s campaign',
           'iniPrintf(f, "Campaign=%d\\n", VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign);' in settings)
+    front = (root / 'src/game/front.c').read_text(encoding='utf-8')
+    restart = front.split('if (gevrResumeIs(GEVR_RESUME_OPTIONS)', 1)[1].split('}', 1)[0]
+    check('Restart Game reads the campaign saves before skipping to file select (#420)',
+          0 <= restart.find('fileValidateSaves();') < restart.find('menu_update = MENU_FILE_SELECT;'))
     # the class: who switches the ROM layout
     others = [launcher.count('\n', 0, m.start()) + 1 for m in re.finditer(r'gevrRomCampaignSet\((?!VrCampaign\);)', launcher)]
     allowed = launcher.count('gevrRomCampaignSet(VrCampaign);')

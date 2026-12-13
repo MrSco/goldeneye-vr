@@ -532,6 +532,9 @@ static void get_drawable_size(int *w, int *h) {
 }
 
 static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
+#ifdef GEVR_IOS
+    if (wnd && ctx) return;
+#endif
     window_width = set->width;
     window_height = set->height;
 
@@ -710,6 +713,17 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
 
     qpc_freq = SDL_GetPerformanceFrequency();
 }
+
+#ifdef GEVR_IOS
+extern "C" void gevrOpenLoadingWindow(void) {
+    GfxWindowInitSettings settings = {};
+    settings.title = "GoldenEye VR";
+    settings.width = window_width;
+    settings.height = window_height;
+    settings.allow_hidpi = true;
+    gfx_sdl_init(&settings);
+}
+#endif
 
 static void gfx_sdl_close(void) {
     is_running = false;

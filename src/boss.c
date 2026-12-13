@@ -404,21 +404,24 @@ static void gevrStageFrontBuild(void *world)
     gevrBeanPrewarm("Csuit_lf_handZ");
 }
 
+extern void gevrLoadingBegin(void);
+extern void gevrLoadingStatus(const char *status, float progress);
+extern void gevrLoadingEnd(void);
+
 static void gevrStageFrontLoad(void)
 {
     extern int gevrBeanIsEnabled(void);
     extern void gevrBeanLoadingBegin(void);
     extern void gevrBeanLoadingEnd(void);
     extern int gfx_prewarm_bean_textures(void);
-    extern void gevrLoadingBegin(void);     /* port/vr/gevr_loading.cpp: the loading screen */
     extern void gevrLoadingBehind(void (*work)(void *), void *arg);
-    extern void gevrLoadingEnd(void);
     const u64 t0 = sysGetMicroseconds();
     s32 world = 0, uploaded = 0;
-    gevrLoadingBegin();
     if (gevrBeanIsEnabled()) {
+        gevrLoadingStatus("Building level", 0.0f);
         gevrBeanLoadingBegin();
         gevrLoadingBehind(gevrStageFrontBuild, &world);
+        gevrLoadingStatus("Loading level textures", 0.8f);
         uploaded = gfx_prewarm_bean_textures();
         gevrBeanLoadingEnd();
     }
@@ -546,6 +549,9 @@ void bossMainloop(void)
         toggleFlag = 0;
         pendingGfx = 0;
 
+#ifdef GEVR
+        if (g_StageNum != LEVELID_TITLE) gevrLoadingBegin();
+#endif
         test_if_recording_demos_this_stage_load(g_StageNum, lvlGetSelectedDifficulty());
         if (g_DebugAndUpdateStageFlag)
         {
@@ -685,6 +691,8 @@ void bossMainloop(void)
 #ifdef GEVR
         if (g_StageNum != LEVELID_TITLE) {
             gevrStageFrontLoad();
+        } else {
+            gevrLoadingEnd();
         }
         /* a co-op party's menus are the title stage: the session goes on (#94) */
         /* and so is the pre-match lobby (docs/match-lobby.md) */
@@ -1050,6 +1058,7 @@ void bossWebInit(void)
         randomSetSeed(nowCount);
     }
     gevrBootStageOnce();
+    if (g_StageNum != LEVELID_TITLE) gevrLoadingBegin();
     s_webStageLoaded = 0;
     s_webToggleFlag = 0;
     s_webPendingGfx = 0;
@@ -1129,6 +1138,8 @@ static void bossWebLoadStage(void)
     lvlStageLoad(g_StageNum);
     if (g_StageNum != LEVELID_TITLE) {
         gevrStageFrontLoad();
+    } else {
+        gevrLoadingEnd();
     }
     if (s_net_session_started && g_StageNum == LEVELID_TITLE && !netCoopSession() && !netInMatchLobby())
         gevrLobbySessionStopped();
@@ -1169,6 +1180,7 @@ static void bossWebUnloadStage(void)
         }
     }
     sysLogPrintf(LOG_NOTE, "stage: switching to %d", g_StageNum);
+    if (g_StageNum != LEVELID_TITLE) gevrLoadingBegin();
     s_webStageLoaded = 0;
 }
 

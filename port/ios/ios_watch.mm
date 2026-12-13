@@ -577,6 +577,11 @@ extern "C" void gevrIosWatchWaitForeground(void)
     }
 }
 
+extern "C" int gevrIosWatchConnecting(void)
+{
+    return s_link && WCSession.isSupported && WCSession.defaultSession.activationState == WCSessionActivationStateNotActivated;
+}
+
 /* the game's thread, a few times a second: 1 when this phone's watch takes it */
 extern "C" int gevrCompanionPlatformPost(const void *packet, int size)
 {
@@ -604,6 +609,7 @@ extern "C" int gevrCompanionPlatformPost(const void *packet, int size)
 
 extern "C" void gevrIosWatchStart(void) {}
 extern "C" void gevrIosWatchWaitForeground(void) {}
+extern "C" int gevrIosWatchConnecting(void) { return 0; }
 extern "C" int gevrCompanionPlatformPost(const void *packet, int size)
 {
     (void)packet;
