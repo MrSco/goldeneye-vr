@@ -37,8 +37,8 @@ FPS = 30
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(REPO, "build", "trailer")
 SHOTS = os.path.join(OUT, "shots")
-OP = os.environ.get("GEVR_TRAILER_ASSETS", "C:/Users/Occor/Documents/other_projects")
-MK = f"{OP}/GoldenEye VR Marketing"
+OP = os.environ.get("GEVR_TRAILER_ASSETS", os.path.expanduser("~/Documents/other_projects")).replace("\\", "/")
+MK = os.environ.get("GEVR_TRAILER_MARKETING", os.path.expanduser("~/Pictures/GoldenEye VR Marketing")).replace("\\", "/")
 WEB = f"{OP}/goldeneyevr.com/media-src"
 APP = f"{MK}/app-store/screenshots"
 

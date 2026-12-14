@@ -43,6 +43,7 @@ python tools/trailer/cut.py --from 52 --to 66 --preview   # one section
 Scratch VO needs Piper: set `GEVR_PIPER_PY` to a Python with `piper-tts` and
 `GEVR_PIPER_VOICE` to a voice `.onnx` (the scratch read uses
 `en_GB-alan-medium`). Lines are cached in `build/trailer/cache/`.
-Stand-in footage comes from `GEVR_TRAILER_ASSETS` (default
-`C:/Users/Occor/Documents/other_projects`: the marketing folder and the
-website's media-src). None of it is meant to survive into the final cut.
+Stand-in footage comes from `GEVR_TRAILER_MARKETING` (default
+`~/Pictures/GoldenEye VR Marketing`) and the website's media-src under
+`GEVR_TRAILER_ASSETS` (default `~/Documents/other_projects`). None of it is
+meant to survive into the final cut.
