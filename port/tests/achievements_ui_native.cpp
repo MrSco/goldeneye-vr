@@ -1,7 +1,8 @@
 // The Achievements page (port/vr/gevr_achievements_ui.h) at the in-game
 // panel's size and font (vr_pause_menu.cpp: 2.2x, a 1244-wide box): every
 // name with its status and every description fits the row, nothing locked or
-// unlocked asserts, and Save picture writes through gevrPngWrite.
+// unlocked asserts, and pressing Save picture writes the card beside the saves
+// ($S, fsFullPath) through gevrPngWrite.
 #include <stdio.h>
 #include <string.h>
 extern "C" char VrPlayerName[16];
@@ -10,10 +11,19 @@ char VrPlayerName[16] = "Tester";
 #include "imgui/imgui_internal.h"
 
 static int s_pngs;
-extern "C" int gevrPngWrite(const char *, const unsigned char *rgba, int w, int h)
+static char s_pngPath[256];
+extern "C" int gevrPngWrite(const char *path, const unsigned char *rgba, int w, int h)
 {
     s_pngs += rgba && w == GEVR_ACH_CARD_W && h == GEVR_ACH_CARD_H;
+    snprintf(s_pngPath, sizeof(s_pngPath), "%s", path);
     return 1;
+}
+// the save folder, as fs.c resolves "$S/..."
+extern "C" const char *fsFullPath(const char *rel)
+{
+    static char out[256];
+    snprintf(out, sizeof(out), "saves/%s", strncmp(rel, "$S/", 3) == 0 ? rel + 3 : rel);
+    return out;
 }
 
 static int s_fail;
@@ -62,11 +72,25 @@ int main(void)
     // every one unlocked, then the page again
     for (int i = 0; i < gevrAchCount(); i++) gevrAchUnlock(i);
     frame();
-    CHECK(gevrAchCardWrite(GEVR_ACH_CARD_FILE, VrPlayerName, gevrPngWrite) == 1);
+    // press Save picture as the pad's cursor does: a click on the button, top right of the page
+    // (laid out as the page does: SameLine at the content's right edge less its 300 px)
+    ImGuiWindow *win = ImGui::FindWindowByName("##panel-settings");
+    CHECK(win != nullptr);
+    if (win) {
+        const ImVec2 at(win->Pos.x + win->ContentRegionRect.Max.x - win->Pos.x - 150, win->ContentRegionRect.Min.y + 24);
+        io.AddMousePosEvent(at.x, at.y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    }
     CHECK(s_pngs == 1);
-    char label[48];
+    CHECK(strcmp(s_pngPath, "saves/" GEVR_ACH_CARD_FILE) == 0);
+    char label[48], want[48];
     gevrAchievementsLabel(label, sizeof(label));
-    CHECK(strcmp(label, "Achievements 60/60") == 0 || strncmp(label, "Achievements ", 13) == 0);
+    snprintf(want, sizeof(want), "Achievements %d/%d", gevrAchCount(), gevrAchCount());
+    CHECK(strcmp(label, want) == 0);
     ImGui::DestroyContext();
     if (s_fail) return 1;
     printf("achievements page: every row fits at the panel's size\n");

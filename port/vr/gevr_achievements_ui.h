@@ -15,6 +15,10 @@
 #include "gevr_achievements_card.h"
 
 extern "C" int gevrPngWrite(const char *path, const unsigned char *rgba, int w, int h);   /* gevr_photo.c */
+extern "C" const char *fsFullPath(const char *relPath);                                  /* fs.c */
+#ifdef GEVR_WEB
+extern "C" void gevrWebSyncFs(void);                                                     /* web_host.c */
+#endif
 // VrPlayerName: gevr_friends_ui.h, included before this
 
 inline void gevrAchievementsLabel(char *out, size_t size)
@@ -33,12 +37,15 @@ inline void gevrAchievementsPage(void)
     ImGui::TextColored(text, "  %d of %d unlocked (%d%%)", have, count, count ? have * 100 / count : 0);
     ImGui::SameLine(ImGui::GetContentRegionMax().x - 300);
     if (ImGui::Button("Save picture", ImVec2(300, 48))) {
-        if (gevrAchCardWrite(GEVR_ACH_CARD_FILE, VrPlayerName, gevrPngWrite)) {
-#if defined(ANDROID) && !defined(GEVR_MOBILE)
-            snprintf(note, sizeof(note), "Saved %s in the game's folder (Android/data/com.gevr.port/files).", GEVR_ACH_CARD_FILE);
-#else
-            snprintf(note, sizeof(note), "Saved %s beside your saves.", GEVR_ACH_CARD_FILE);
+        // beside the saves ($S), on every platform: a bare name went to the working
+        // folder, which is not the save folder on Android or with --savedir
+        char path[512];
+        snprintf(path, sizeof(path), "%s", fsFullPath("$S/" GEVR_ACH_CARD_FILE));
+        if (gevrAchCardWrite(path, VrPlayerName, gevrPngWrite)) {
+#ifdef GEVR_WEB
+            gevrWebSyncFs();   // into IndexedDB, or it is gone with the tab
 #endif
+            snprintf(note, sizeof(note), "Saved %.400s", path);
         } else {
             snprintf(note, sizeof(note), "Couldn't save %s.", GEVR_ACH_CARD_FILE);
         }
