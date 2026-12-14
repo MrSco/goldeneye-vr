@@ -13,7 +13,11 @@
  * and per item of progress ("AchP.map.3=1", "AchP.kills=57"). The cloud syncs
  * (Drive, iCloud) merge that file key by key, so an unlock on one device and
  * another on a second both survive: a key only ever goes from absent to set.
- * Counters are the last device's (key by key, the newest wins).
+ * These keys merge by value, not by time (gevr_sync_keys.h iniMergeRule): an
+ * unlock keeps the earliest stamp, a counter or a set's mark the largest, so
+ * a device behind can never take progress back. Counters do not add up across
+ * devices (each counts its own, the largest shows). AchScanned is each
+ * device's own (its saves are its own).
  */
 #ifdef __cplusplus
 extern "C" {
@@ -153,6 +157,13 @@ void gevrAchVrFeat(int feat);
 
 /* The toasts, oldest first: the next unlock to show, -1 none (taken). */
 int gevrAchToastNext(void);
+/* ... the same, left queued (a message that has no room yet) */
+int gevrAchToastPeek(void);
+/* The unlocks played this session, in order (not the first run's credit):
+ * how many so far, and one's place in that order (0: not this session). A
+ * mission's unlocks are those past the count its start saw. */
+int gevrAchSeq(void);
+int gevrAchSeqOf(int i);
 /* How many the first run's look at the saves unlocked (gevrAchFromSave: no
  * toast each), for one summary toast; taken. */
 int gevrAchToastCredited(void);

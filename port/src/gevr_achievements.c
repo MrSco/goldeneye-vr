@@ -196,6 +196,8 @@ static void saveIni(void)
 
 static int s_quiet;     /* the first run's credit: one summary toast, not one each */
 static int s_credited;  /* that summary's count, until shown */
+static int s_seq;                 /* unlocks played this session, counted */
+static int s_seqOf[ACH_COUNT];    /* each one's place in that count, 0 not this session */
 
 static int unlock(int i)
 {
@@ -204,6 +206,9 @@ static int unlock(int i)
     }
     s_unlocked[i] = now();
     s_latest = i;
+    if (!s_quiet) {
+        s_seqOf[i] = ++s_seq;
+    }
     if (s_quiet) {
         s_credited++;
     } else if (s_toastLen < TOAST_MAX) {
@@ -236,7 +241,10 @@ int gevrAchToastNext(void)
     return i;
 }
 
+int gevrAchToastPeek(void) { return s_toastLen ? s_toast[s_toastHead] : -1; }
 int gevrAchLatest(void) { return s_latest; }
+int gevrAchSeq(void) { return s_seq; }
+int gevrAchSeqOf(int i) { return i >= 0 && i < ACH_COUNT ? s_seqOf[i] : 0; }
 
 int gevrAchToastCredited(void)
 {
@@ -268,6 +276,8 @@ void gevrAchReset(void)
     s_latest = -1;
     s_scanned = 0;
     s_credited = 0;
+    s_seq = 0;
+    memset(s_seqOf, 0, sizeof(s_seqOf));
 }
 
 /* ---- goldeneye-vr.ini ---- */
@@ -300,7 +310,14 @@ static int splitLine(const char *s, char *name, size_t size, long long *value)
     memcpy(name, s, n);
     name[n] = '\0';
     *value = strtoll(eq + 1, &end, 10);
-    return end != eq + 1;
+    return end != eq + 1 && *end == '\0';   /* the whole value a number ("12x" is not) */
+}
+
+/* a counter's value as kept: 0 .. its target (a larger one counts no further,
+ * and a hand-edited 99999999999 cannot wrap an int) */
+static int counterValue(long long v, int need)
+{
+    return v <= 0 ? 0 : v >= need ? need : (int) v;
 }
 
 int gevrAchIniRead(const char *line)
@@ -336,10 +353,12 @@ int gevrAchIniRead(const char *line)
             return 1;
         }
         if (strcmp(name, "matches") == 0) {
+            v = counterValue(v, GEVR_ACH_MP_MATCHES_NEEDED);
             s_matches = v > s_matches ? (int) v : s_matches;
             return 1;
         }
         if (strcmp(name, "kills") == 0) {
+            v = counterValue(v, GEVR_ACH_MP_KILLS_NEEDED);
             s_kills = v > s_kills ? (int) v : s_kills;
             return 1;
         }
@@ -347,9 +366,10 @@ int gevrAchIniRead(const char *line)
             size_t n = strlen(s_setKey[set]);
 
             if (strncmp(name, s_setKey[set], n) == 0 && name[n] == '.') {
-                int idx = atoi(name + n + 1);
+                char *end;
+                long idx = strtol(name + n + 1, &end, 10);
 
-                if (idx >= 0 && idx < GEVR_ACH_MP_SET_MAX && v) {
+                if (end != name + n + 1 && *end == '\0' && idx >= 0 && idx < GEVR_ACH_MP_SET_MAX && v) {
                     s_set[set][idx] = 1;
                 }
                 return 1;
@@ -497,16 +517,20 @@ void gevrAchMatchEnd(const GevrAchMatch *m)
     if (markSet(SET_WEAPONS, m->weaponSet, m->weaponSetCount)) {
         unlock(gevrAchFind(GEVR_ACH_MP, GEVR_ACH_MP_EVERY_WEAPON_SET));
     }
-    s_matches++;
+    if (s_matches < GEVR_ACH_MP_MATCHES_NEEDED) {
+        s_matches++;
+    }
     if (s_matches >= GEVR_ACH_MP_MATCHES_NEEDED) {
         unlock(gevrAchFind(GEVR_ACH_MP, GEVR_ACH_MP_MATCHES));
     }
-    s_streak++;
+    if (s_streak < GEVR_ACH_MP_STREAK_NEEDED) {
+        s_streak++;
+    }
     if (s_streak >= GEVR_ACH_MP_STREAK_NEEDED) {
         unlock(gevrAchFind(GEVR_ACH_MP, GEVR_ACH_MP_STREAK));
     }
     if (m->kills > 0) {
-        s_kills += m->kills;
+        s_kills = counterValue((long long) s_kills + m->kills, GEVR_ACH_MP_KILLS_NEEDED);
     }
     if (s_kills >= GEVR_ACH_MP_KILLS_NEEDED) {
         unlock(gevrAchFind(GEVR_ACH_MP, GEVR_ACH_MP_KILLS));

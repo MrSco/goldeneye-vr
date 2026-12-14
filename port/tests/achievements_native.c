@@ -58,11 +58,17 @@ static void writeIni(void)
 }
 static void readIni(const char *text)
 {
-    char buf[8192], *line, *save = NULL;
+    char buf[8192], *line, *next;
 
     snprintf(buf, sizeof(buf), "%s", text);
-    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        CHECK(gevrAchIniRead(line));
+    for (line = buf; line && *line; line = next) {   /* no strtok_r: MinGW's C runtime lacks it */
+        next = strchr(line, '\n');
+        if (next) {
+            *next++ = '\0';
+        }
+        if (*line) {
+            CHECK(gevrAchIniRead(line));
+        }
     }
 }
 
@@ -320,6 +326,31 @@ static void testIni(void)
     CHECK(gevrAchIniRead("AchP.mapCount=9999"));
     CHECK(gevrAchIniRead("AchP.a.very.long.name.that.does.not.fit.in.the.buffer.at.all.no=1"));
     CHECK(!unlocked("m.facility"));
+
+    /* PR #424 review: a set's index must be a whole number ("abc" is not map 0), a value
+     * a whole number ("12x" is none), and a counter can't wrap past an int */
+    gevrAchReset();
+    readIni("AchP.mapCount=13\nAchP.map.abc=1\nAchP.map.1x=1\nAchP.kills=12x\n");
+    gevrAchProgress(idx("mp.maps"), &have, &need);
+    CHECK(have == 0 && need == 13);
+    gevrAchProgress(idx("mp.kills"), &have, &need);
+    CHECK(have == 0);
+    readIni("AchP.matches=2147483647\nAchP.kills=99999999999\n");
+    gevrAchProgress(idx("mp.matches"), &have, &need);
+    CHECK(have == need);
+    {
+        GevrAchMatch m;
+        memset(&m, 0, sizeof(m));
+        m.map = m.scenario = m.weaponSet = -1;
+        m.kills = 2147483647;
+        gevrAchMatchEnd(&m);   /* no signed overflow (UBSan) */
+        gevrAchMatchEnd(&m);
+    }
+    gevrAchProgress(idx("mp.kills"), &have, &need);
+    CHECK(have == need);
+    writeIni();
+    CHECK(strstr(s_ini, "AchP.matches=10\n") != NULL);
+    CHECK(strstr(s_ini, "AchP.kills=100\n") != NULL);
 }
 
 static void testToasts(void)
@@ -347,6 +378,34 @@ static void testToasts(void)
     }
     CHECK(i > 0 && i < 100);
     CHECK(gevrAchUnlockedCount() == gevrAchCount());
+
+    /* a peek leaves it queued (the top message had no room) */
+    gevrAchReset();
+    gevrAchUnlock(a);
+    CHECK(gevrAchToastPeek() == a);
+    CHECK(gevrAchToastPeek() == a);
+    CHECK(gevrAchToastNext() == a);
+    CHECK(gevrAchToastPeek() == -1);
+
+    /* the session's order, for a mission's debrief: the unlocks past its start's count,
+     * toasted already or not; the first run's credit is none of them */
+    {
+        GevrAchSave save;
+        int start;
+
+        gevrAchReset();
+        memset(&save, 0, sizeof(save));
+        save.completed[0][0] = 1;
+        gevrAchFromSave(&save);
+        CHECK(gevrAchSeq() == 0 && gevrAchSeqOf(idx("m.dam")) == 0);
+        start = gevrAchSeq();
+        gevrAchUnlock(a);
+        (void) gevrAchToastNext();
+        gevrAchUnlock(b);
+        CHECK(gevrAchSeqOf(a) > start && gevrAchSeqOf(b) > gevrAchSeqOf(a));
+        start = gevrAchSeq();
+        CHECK(gevrAchSeqOf(a) <= start && gevrAchSeqOf(b) <= start);   /* the next mission lists neither */
+    }
 }
 
 static void testCard(void)
