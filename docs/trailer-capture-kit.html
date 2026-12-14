@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoldenEye VR · Trailer Capture Kit</title>
+<style>
+  :root { color-scheme: dark; --base:#161912; --panel:#20251c; --deep:#191e16; --line:#434c38; --ink:#f6f5e8; --muted:#bec8b0; --gold:#efd478; --error:#ffb4a8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--base); color:var(--ink); font: 1rem/1.5 'Trebuchet MS', 'Segoe UI', sans-serif; }
+  main { max-width:1120px; margin:auto; padding:clamp(18px, 4vw, 44px); }
+  header { border-top:4px solid var(--gold); padding:20px 0 14px; }
+  header p { margin:0; }
+  h1 { font:700 clamp(2.4rem, 7vw, 4.1rem)/1 Georgia, serif; margin:6px 0 16px; letter-spacing:-.055em; }
+  h2 { font:700 1.65rem/1.2 Georgia, serif; margin:0 0 12px; }
+  h3 { margin:0; font-size:1rem; }
+  p { margin:0 0 12px; }
+  .brand,.code { font-family:Consolas, monospace; color:var(--gold); }
+  .notice { padding:12px 16px; background:#322d1c; border-left:3px solid var(--gold); margin-bottom:20px; }
+  .notice strong { color:var(--gold); }
+  .layout { display:grid; grid-template-columns: minmax(250px, .9fr) minmax(0, 1.3fr); gap:16px; align-items:start; }
+  section { border:1px solid var(--line); background:var(--panel); padding:clamp(14px, 2.5vw, 24px); min-width:0; }
+  label { display:block; font-weight:bold; }
+  input, select, textarea, button { font:inherit; color:inherit; }
+  input:not([type=checkbox]), select, textarea { width:100%; margin:4px 0 0; padding:8px 10px; border:1px solid var(--line); border-radius:4px; background:var(--deep); }
+  input[type=checkbox] { accent-color:var(--gold); width:1.15em; height:1.15em; vertical-align:middle; margin:0 6px 0 0; }
+  input[type=file]::file-selector-button { font:inherit; margin-right:8px; }
+  textarea { resize:vertical; min-height:65px; }
+  button { cursor:pointer; border:1px solid var(--line); border-radius:4px; background:var(--deep); padding:8px 12px; }
+  button:hover:not(:disabled) { border-color:var(--gold); }
+  button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:2px solid var(--gold); outline-offset:3px; }
+  .primary { background:var(--gold); color:#1d2017; border-color:var(--gold); font-weight:bold; }
+  .filters,.fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .field-wide { grid-column:1/-1; }
+  .shots { list-style:none; padding:0; margin:12px 0 0; max-height:485px; overflow:auto; }
+  .shot { display:grid; grid-template-columns:3.7rem minmax(0,1fr) auto; gap:6px; align-items:center; width:100%; min-height:44px; margin-bottom:4px; text-align:left; }
+  .shot[aria-pressed=true] { background:#383b25; border-color:var(--gold); }
+  small,.muted { color:var(--muted); }
+  .shot small { white-space:nowrap; }
+  .instructions { background:var(--deep); border-left:2px solid var(--line); padding:12px; margin:12px 0; }
+  .check { margin:12px 0; }
+  form { margin-top:14px; }
+  form button { margin-top:12px; }
+  .submission { margin-top:16px; }
+  .submission-top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline; }
+  .queue { list-style:none; padding:0; margin:12px 0; }
+  .queue li { display:flex; align-items:center; justify-content:space-between; gap:10px; border-top:1px solid var(--line); padding:10px 0; }
+  .queue li span { overflow-wrap:anywhere; }
+  details { margin:12px 0; }
+  summary { cursor:pointer; }
+  .status { min-height:1.5em; margin:8px 0 0; }
+  .error { color:var(--error); }
+  [hidden] { display:none !important; }
+  @media(max-width:680px) { .layout { grid-template-columns:1fr; } .shots { max-height:300px; } .fields { grid-template-columns:1fr; } .shot { padding-inline:7px; } }
+</style>
+<main>
+  <header>
+    <p class="brand">GoldenEye VR</p>
+    <h1>Trailer Capture Kit</h1>
+    <p>Pick any shot you can capture. Add the original video here, then send us the ZIP. One clip is enough to help.</p>
+  </header>
+  <p class="notice"><strong>Wait for v0.6.0 before recording.</strong> You can choose a shot now. Record once the project team shares GoldenEye VR v0.6.0 with you.</p>
+  <div class="layout">
+    <section aria-labelledby="shots-heading">
+      <h2 id="shots-heading">1. Pick a shot</h2>
+      <div class="filters">
+        <label>Search <input id="search" type="search" placeholder="e.g. Bean or Quest"></label>
+        <label>Show <select id="filter"><option value="all">All shots</option><option value="my">My shots</option><option value="ready">Recorded</option></select></label>
+      </div>
+      <ul id="shot-list" class="shots" aria-label="Shot list"></ul>
+      <p id="empty-shots" class="muted" hidden>No shots match your filters.</p>
+      <small id="shot-count" aria-live="polite"></small>
+    </section>
+    <section id="details-panel" aria-labelledby="details-heading">
+      <h2 id="details-heading" tabindex="-1">2. Add your clip</h2>
+      <p id="shot-title"></p>
+      <p id="shot-instructions" class="instructions"></p>
+      <details id="crossplay" hidden><summary>How to record a crossplay session</summary><p id="crossplay-instructions"></p></details>
+      <label class="check"><input id="planned" type="checkbox"> I’ll record this shot</label>
+      <label class="check"><input id="recorded" type="checkbox"> I’ve recorded this shot</label>
+      <form id="clip-form">
+        <div class="fields">
+          <label>Platform <select id="platform" required>
+            <option value="">Choose a platform</option><option>Meta Quest</option><option>Windows PC</option><option>Linux PC</option><option>PC VR</option><option>Steam Frame</option><option>Android</option><option>iPhone</option><option>iPad</option><option>Apple TV</option><option>Apple Vision Pro</option><option>Web browser</option><option>Apple Watch companion</option>
+          </select></label>
+          <label>Device or browser <input id="device" required maxlength="80" placeholder="e.g. Quest 3 or Chrome"></label>
+          <label class="field-wide">Video files <input id="files" type="file" accept=".mp4,.mov,.m4v,.webm,.mkv" multiple required></label>
+        </div>
+        <details>
+          <summary>Optional details for the editor</summary>
+          <div class="fields">
+            <label>Best moment <input id="timestamp" maxlength="50" placeholder="e.g. 0:04–0:11"></label>
+            <label>Map, mode, or pack <input id="mode" maxlength="100" placeholder="e.g. Facility, Project Bean"></label>
+            <label>Source <select id="source"><option value="game">Game recording</option><option value="camera">External camera</option></select></label>
+            <label class="field-wide">Notes <textarea id="notes" maxlength="500" placeholder="Anything we should know about the clip"></textarea></label>
+          </div>
+        </details>
+        <p class="muted">Record in landscape if possible. Leave a few seconds around the action and send the original file. Add separate takes if you have them.</p>
+        <button id="add-clip" type="submit" class="primary">Add to submission</button>
+        <p id="clip-status" class="status" role="status"></p>
+      </form>
+    </section>
+  </div>
+  <section class="submission" aria-labelledby="submission-heading">
+    <div class="submission-top"><h2 id="submission-heading">3. Download and send</h2><small id="queue-size"></small></div>
+    <p class="muted">The ZIP contains your renamed videos and a shot manifest. Upload it to the shared Drive or send your project contact a download link.</p>
+    <p id="empty-queue">Added clips appear here.</p>
+    <ul id="queue" class="queue"></ul>
+    <form id="export-form">
+      <div class="fields">
+        <label>Credit name or handle <input id="credit" required maxlength="80" autocomplete="nickname" placeholder="What should we call you?"></label>
+      </div>
+      <label class="check"><input id="confirm-version" type="checkbox" required> All clips in this ZIP were recorded on v0.6.0.</label>
+      <label class="check"><input id="consent" type="checkbox" required> I give permission to use these clips in the public YouTube trailer and have permission from anyone visible or audible.</label>
+      <button id="download" type="submit" class="primary" disabled>Download submission ZIP</button>
+      <p class="muted">Keep this tab open until the ZIP downloads. The shot checklist is saved on this device where supported. Video files need to be added again if you close the tab before downloading.</p>
+      <p id="export-status" class="status" role="status"></p>
+    </form>
+  </section>
+</main>
+<script id="capture-data" type="application/json">{"shots":[{"id":"VR01","title":"Quest spectator, 20–30 s","description":"Start with the whole live tabletop arena framed. Point at a moving player, then grip and lift their live copy into view with the player name or stats readable. Hold for two seconds and bring the figure toward your face. Let the game enter the player’s view and hold it. Repeat with a slow, steady reach. Keep the figure and hand near center.","crossplay":true},{"id":"NET01","title":"Desktop browser, 20–30 s","description":"Start on the invite landing page with the ROM already configured. Click Play, enter the private lobby, and show the same match and action. Keep some browser chrome in frame so viewers recognize it as web play. Use a disposable session code and provide a clean take after joining.","crossplay":true},{"id":"NET02","title":"Windows flat, 15–25 s","description":"Show the lobby roster, then the agreed action. Give the editor a stable frame where the level, teammate name and action are easy to recognize.","crossplay":true},{"id":"NET03","title":"Quest player or spectator, 15–25 s","description":"Record the same action from the headset. If this is the VR01 camera, also send the sustained player view after the transition. A separate Quest player’s point of view is welcome.","crossplay":true},{"id":"NET04","title":"Android or iPhone, 15–25 s","description":"Record the same match with visible touch controls or a second-camera shot of someone playing on the device. Capture the same action if joining the coordinated session.","crossplay":true},{"id":"NET05","title":"Lobby features, 20–30 s","description":"Show a readable lobby roster and supported device indicators, Quick Play or inviting a friend, and one brief voice-chat or ready-up interaction. Windows or browser works well for the UI. Use accounts and names cleared for the trailer.","crossplay":true},{"id":"SPEC01","title":"Browser or PC spectator, 15–25 s","description":"Open a match in spectator mode. Hold the whole arena and scoreboard, follow a player, then switch to their eyes. Can reuse the coordinated lobby.","crossplay":true},{"id":"SPEC02","title":"Spectator controls, 15–25 s","description":"In a multi-floor arena, step the Diorama floor cut while recording. Capture Watch Next Round or Play Next Round in a separate take if available.","crossplay":true},{"id":"VR02","title":"Quest stereo VR, 15–20 s","description":"On Dam or in Facility, raise the wrist HUD into a clear position, hold it briefly, then use the watch laser or a handheld mission gadget. Keep both the gesture and its in-game result visible.","crossplay":false},{"id":"VR03","title":"Quest stereo VR, 15–20 s each","description":"Record a complete hand reload in one take. In a separate take, show the two-handed grip and a readable scope view. Keep the weapon and both hands in frame.","crossplay":false},{"id":"VR04","title":"Quest stereo VR, 15–20 s each","description":"Record one clear motion throw or gadget use and one optional force pull. Show the object’s starting point and where it ends up. Flag optional or experimental settings in the clip notes.","crossplay":false},{"id":"VR05","title":"Quest display modes, 15–20 s each","description":"Record a stationary view in stereo VR and on the curved virtual screen. Show the edge of the virtual screen. If available, add a solo third-person clip and one clip of the teleport arc and arrival.","crossplay":false},{"id":"MR01","title":"Quest 3 mixed reality, 20–30 s","description":"Use a well-lit, uncluttered real table. Begin wide enough to show that the level sits in the room. Lift a figure from the Diorama, place it on your open palm, and hold. Use headset capture with passthrough if the recording supports it. An external shot of the person using the headset is a useful extra.","crossplay":false},{"id":"MR02","title":"Quest 3 passthrough, Horde: Your House, 20–30 s per take","description":"First record the Horde lobby with Your House enabled and the build number. Then record a steady wide shot that shows the real room, life-size guards entering it, and the Horde wave HUD. If the build exposes them and they work on the headset, send separate pickups of a breach, an Oddjob swarm or boss wave, and a Mystery Box or wall buy. Capture in a clear single-floor space and keep sensitive room details out of frame. If the capture build is unavailable, flag MR02 as pending.","crossplay":false},{"id":"COOP01","title":"Online campaign co-op, 20–30 s","description":"Two players go through Facility’s decoder door together or complete a shared mission objective. Capture both views if possible. Show the interaction and the teammate crossing the threshold.","crossplay":false},{"id":"DM01","title":"Online deathmatch, 20–30 s","description":"Capture an eight-slot roster if available, then a short match beat with multiple named players in view or a readable scoreboard. Identify bot slots accurately.","crossplay":false},{"id":"HORDE01","title":"Horde, 15–25 s each","description":"Start on a readable wave indicator and record a teammate joining the action. Capture a Mystery Box or wall buy and an Oddjob swarm or boss wave as separate pickups. Capture an AI ally if available.","crossplay":false},{"id":"COUCH01","title":"Couch split-screen, 15–25 s each","description":"Show a second controller dropping into split-screen, then steady gameplay. Also capture a campaign co-op split-screen take if available. A wide shot of people on the couch is an optional companion shot.","crossplay":false},{"id":"COUCH02","title":"Online split-screen, 20–30 s","description":"Two local players on one flat device join a remote player’s online match. Show both local viewports and capture the remote perspective or roster so all three players are easy to identify. This is a separate pickup from offline split-screen.","crossplay":false},{"id":"MODE01","title":"Multiplayer scenarios, 12–20 s each","description":"On the build that includes them, capture separate takes of Practice, Gun Game, Catch Oddjob, Capture the Flag, and Search and Destroy. Start on the scenario name and continue through one clear objective or scoring event. In Catch Oddjob, show the role changing if possible. Log the mode per take.","crossplay":false},{"id":"MODE02","title":"Classic multiplayer scenarios, 12–20 s each","description":"Capture the scenario menu and separate examples of You Only Live Twice, The Living Daylights / Flag Tag, The Man with the Golden Gun, and License to Kill. The DM01 take covers standard deathmatch.","crossplay":false},{"id":"MODE03","title":"Team multiplayer scenarios, 10–15 s each","description":"Capture the mode label and a readable roster or scoreboard for each format: 2v2, 3v1, 2v1, 3v3, and 4v4. Add a short action beat in each format when possible. Identify any bot-filled slots.","crossplay":false},{"id":"HAT01","title":"Oddjob Hats scenario, 15–25 s","description":"Show the scenario name, then cut to a clear held hat, throw, and result or score change. A clean VR or flat take works.","crossplay":false},{"id":"HAT02","title":"Oddjob’s hat visual mod, 15–20 s","description":"In a regular GoldenEye session with the mod enabled, show the hat in hand and in flight. Include a separate toggle or settings pickup so the editor can identify the optional mod independently of the scenario.","crossplay":false},{"id":"WATCH01","title":"Apple Watch with paired iPhone, 20–30 s","description":"Film the physical watch and the game screen together as a watch control opens or closes the in-game watch. Hold before and after the input so the response is clearly visible. Then record a tight watch close-up and clean screen capture as separate files if possible. iPhone direct is the first choice. Note the platform and relay setup if using another device.","crossplay":false},{"id":"WATCH02","title":"Apple Watch companion detail, 15–20 s","description":"Show the HUD or Bond’s Watch face, then a page turn or mission objectives. Capture an Ultra Action Button take only if it works on your build and hardware. Keep notifications and personal watch complications out of view.","crossplay":false},{"id":"SPEED01","title":"Speedrun ghost, 20–30 s","description":"Record your ghost in view with a live split and time legible. Get a clean finish and hold on the debrief stamp for at least three seconds. Dam or another route with a clear finish works.","crossplay":false},{"id":"SPEED02","title":"Speedrun tools, 12–20 s each","description":"Record the online ghost board and selecting a run. If you have LiveSplit running with the game, capture a split changing with the mission on the same recording.","crossplay":false},{"id":"LOOK01","title":"Original, HD textures, HD + AI, 12 s each","description":"Record the same location, camera direction and motion separately with Original, HD and HD + AI. Choose a close wall or prop that makes the texture upgrade obvious. Hold the starting frame for two seconds.","crossplay":false},{"id":"LOOK02","title":"Project Bean and GoldenEye X, 12–20 s each","description":"Record the same spot with Project Bean / XBLA and include a clear model or prop change. If you have Bean Community Edition, also shoot its Frigate water or changed sky. Record GoldenEye X weapons and animations in a separate take. Label every setting used.","crossplay":false},{"id":"LOOK03","title":"Graphics and audio, 12–20 s each","description":"Capture dynamic light on a wall, a clean spatial-audio pass and ragdoll motion without the optional blood or dismemberment effects. For high refresh, report the in-game setting and actual recording frame rate.","crossplay":false},{"id":"CAMP01","title":"Goldfinger 64, 15–25 s","description":"Capture a campaign title or briefing and a distinct Goldfinger level or character in action.","crossplay":false},{"id":"CAMP02","title":"Tomorrow Never Dies 64, 15–25 s","description":"Capture a title or briefing and a distinctive level or objective from the Expanded 06-22 campaign.","crossplay":false},{"id":"CAMP03","title":"GoldenEye with Mario Characters, 15–25 s","description":"Capture a recognizable character on screen. Use an intro, third-person take if available, or a co-op partner visible in-frame. Add Tiny Mode or Mushroom Mode in a separate take if you can.","crossplay":false},{"id":"CAMP04","title":"Mirror Mode, 15–25 s each","description":"Record the same opening turn or landmark in standard and mirrored Dam at matching framing. Add a close-up of the backwards watch clock if available.","crossplay":false},{"id":"CAMP05","title":"Alternate-campaign online co-op, 15–25 s","description":"Record a teammate completing an objective in any of the four patched campaigns. Log the campaign and build.","crossplay":false},{"id":"EXTRA01","title":"Cheats and modifiers, 12–20 s each","description":"Get one clear visual cheat such as big or tiny guns and a short take of the cheat or game rules options. Get a separate settings pickup for optional blood and dismemberment if those options are present.","crossplay":false},{"id":"EXTRA02","title":"Customization and options, 12–20 s each","description":"Capture the Head and Outfit preview or a custom face on a consenting player if the build includes it. Separately record a quick sweep of comfort options, handedness, controls and the in-game options. Hold on any settings you want viewers to read.","crossplay":false},{"id":"EXTRA03","title":"Setup and supporting features, 12–20 s each","description":"Collect clean UI clips of the campaign selector, graphics or mod selector, lobby filters, LAN, a dedicated-server lobby, cloud sync options and the updater where supported. If available, add a friends or Discord invite flow and a host migration take. Use test accounts and keep personal details out of frame.","crossplay":false},{"id":"PLAT01","title":"Meta Quest 2, 3, 3S, Pro","description":"A Quest VR capture plus the exact model. Model-specific clips are welcome.","crossplay":false},{"id":"PLAT02","title":"Meta Quest 1","description":"Real Quest 1 hardware running the Quest 1 APK. The trailer will label it unsupported.","crossplay":false},{"id":"PLAT03","title":"Windows PC","description":"Flat gameplay with keyboard and mouse or a gamepad. NET02 can cover it.","crossplay":false},{"id":"PLAT04","title":"Linux PC","description":"Actual Linux gameplay. Note desktop or PC VR and the build status.","crossplay":false},{"id":"PLAT05","title":"PC VR","description":"Record a working PC VR runtime. Note whether it’s SteamVR or another OpenXR runtime and name the headset.","crossplay":false},{"id":"PLAT06","title":"Steam Frame","description":"Footage from actual Steam Frame hardware if available. Include the build and device confirmation.","crossplay":false},{"id":"PLAT07","title":"Android phone or tablet","description":"Touch overlay, gyro aim, or a landscape device shot.","crossplay":false},{"id":"PLAT08","title":"iPhone and iPad","description":"Native app with touch input. Record each device separately if both are available.","crossplay":false},{"id":"PLAT09","title":"Apple TV","description":"Game on the TV with the player’s controller in frame, plus clean gameplay if available.","crossplay":false},{"id":"PLAT10","title":"Apple Vision Pro","description":"Capture a genuine session and identify the mode shown.","crossplay":false},{"id":"PLAT11","title":"Web browser","description":"Desktop browser gameplay. Add a separate Safari or mobile touch take if confirmed on the target build.","crossplay":false},{"id":"PLAT12","title":"Apple Watch companion","description":"The WATCH01 interaction is the primary clip. Add a steady physical-watch close-up for the platform montage.","crossplay":false}],"crossplay":"One Quest spectator, one Windows player and one browser player. A fourth person on a phone is a bonus. Use v0.6.0 on every device and a private deathmatch on a readable map such as Facility or Complex. Permit spectators. Pick short public-safe display names, a meeting spot and one simple action all cameras can see, such as one player crossing a doorway while the other approaches. Each recorder starts before the invite, stays rolling through the action, and records it twice. Use a spoken countdown in a separate call, or agree on a visible in-game action, so the editor can synchronize the feeds."}</script>
+<script>
+'use strict';
+const version = '0.6.0';
+const byId = id => document.getElementById(id);
+const {shots, crossplay} = JSON.parse(byId('capture-data').textContent);
+const storageKey = 'gevr-capture-0.6.0';
+let checklist = {};
+try { checklist = JSON.parse(localStorage.getItem(storageKey) || '{}') || {}; } catch {}
+let active = shots[0];
+let clips = [];
+let exporting = false;
+let activeDownload;
+
+function setStatus(id, message, error = false) {
+  const element = byId(id);
+  element.textContent = message;
+  element.classList.toggle('error', error);
+}
+
+function mark(shotId, key, checked) {
+  checklist[shotId] = {...checklist[shotId], [key]: checked};
+  try { localStorage.setItem(storageKey, JSON.stringify(checklist)); } catch {}
+  showShots();
+}
+
+function showShots() {
+  const query = byId('search').value.trim().toLowerCase();
+  const filter = byId('filter').value;
+  const list = byId('shot-list');
+  const focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.id : '';
+  const shown = shots.filter(shot => {
+    const marks = checklist[shot.id] || {};
+    const matches = `${shot.id} ${shot.title} ${shot.description}`.toLowerCase().includes(query);
+    return matches && (filter === 'all' || (filter === 'my' && (marks.planned || marks.recorded)) || (filter === 'ready' && marks.recorded));
+  });
+  const items = shown.map(shot => {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    const code = document.createElement('span');
+    const title = document.createElement('span');
+    const badge = document.createElement('small');
+    button.className = 'shot';
+    button.type = 'button';
+    button.dataset.id = shot.id;
+    button.setAttribute('aria-pressed', String(shot.id === active.id));
+    code.className = 'code';
+    code.textContent = shot.id;
+    title.textContent = shot.title;
+    const marks = checklist[shot.id] || {};
+    badge.textContent = marks.recorded ? 'Recorded' : marks.planned ? 'My shot' : '';
+    button.append(code, title, badge);
+    button.addEventListener('click', () => selectShot(shot, true));
+    li.append(button);
+    return li;
+  });
+  list.replaceChildren(...items);
+  if (focusedId) list.querySelector(`[data-id="${focusedId}"]`)?.focus({preventScroll:true});
+  byId('empty-shots').hidden = shown.length !== 0;
+  byId('shot-count').textContent = `${shown.length} of ${shots.length} shots shown`;
+}
+
+function selectShot(shot, focus = false) {
+  if (active.id !== shot.id) {
+    const hadFiles = byId('files').files.length > 0;
+    for (const id of ['files', 'timestamp', 'mode', 'notes']) byId(id).value = '';
+    byId('source').value = 'game';
+    setStatus('clip-status', hadFiles ? 'Shot changed. Choose the video files for this shot.' : '');
+  }
+  active = shot;
+  byId('shot-title').textContent = `${shot.id} · ${shot.title}`;
+  byId('shot-instructions').textContent = shot.description;
+  byId('add-clip').textContent = `Add clip to ${shot.id}`;
+  byId('planned').checked = !!checklist[shot.id]?.planned;
+  byId('recorded').checked = !!checklist[shot.id]?.recorded;
+  byId('crossplay').hidden = !shot.crossplay;
+  showShots();
+  if (focus && matchMedia('(max-width:680px)').matches) byId('details-heading').focus();
+}
+
+const fileExtension = name => name.match(/\.(mp4|mov|m4v|webm|mkv)$/i)?.[1].toLowerCase();
+const slug = value => value.normalize('NFKD').replace(/\p{Mark}/gu, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 45);
+const totalBytes = () => clips.reduce((sum, clip) => sum + clip.file.size, 0);
+const formatSize = bytes => `${(bytes / 1048576).toFixed(bytes >= 1048576 ? 1 : 2)} MB`;
+
+function showQueue() {
+  byId('empty-queue').hidden = clips.length > 0;
+  byId('queue-size').textContent = clips.length ? `${clips.length} ${clips.length === 1 ? 'clip' : 'clips'} · ${formatSize(totalBytes())}` : '';
+  byId('download').disabled = clips.length === 0 || exporting;
+  const items = clips.map(clip => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const remove = document.createElement('button');
+    label.textContent = `${clip.name} · ${formatSize(clip.file.size)}`;
+    remove.type = 'button';
+    remove.textContent = 'Remove';
+    remove.disabled = exporting;
+    remove.setAttribute('aria-label', `Remove ${clip.name}`);
+    remove.addEventListener('click', () => {
+      clips = clips.filter(entry => entry !== clip);
+      setStatus('export-status', '');
+      showQueue();
+    });
+    item.append(label, remove);
+    return item;
+  });
+  byId('queue').replaceChildren(...items);
+}
+
+byId('clip-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (exporting) return;
+  const files = [...byId('files').files];
+  const platform = byId('platform').value;
+  const device = byId('device').value.trim();
+  if (!device) return setStatus('clip-status', 'Enter the device or browser used.', true);
+  if (files.some(file => !file.size || !fileExtension(file.name))) {
+    return setStatus('clip-status', 'Choose a valid MP4, MOV, M4V, WebM, or MKV video.', true);
+  }
+  if (totalBytes() + files.reduce((sum, file) => sum + file.size, 0) > 4_000_000_000) {
+    return setStatus('clip-status', 'Send fewer clips per ZIP. The limit is 4 GB per submission.', true);
+  }
+  for (const file of files) {
+    const source = byId('source').value;
+    const prefix = `${active.id}_${slug(platform)}_${slug(device) || 'device'}_${version}`;
+    let take = 1;
+    while (clips.some(clip => clip.prefix === prefix && clip.take === take)) take++;
+    const name = `${prefix}_T${String(take).padStart(2, '0')}_${source}.${fileExtension(file.name)}`;
+    clips.push({file, name, prefix, take, shotId:active.id, shotTitle:active.title, platform, device, source,
+      timestamp:byId('timestamp').value.trim(), mode:byId('mode').value.trim(), notes:byId('notes').value.trim()});
+  }
+  mark(active.id, 'recorded', true);
+  byId('recorded').checked = true;
+  byId('files').value = '';
+  setStatus('clip-status', `${files.length} ${files.length === 1 ? 'clip added' : 'clips added'} for ${active.id}.`);
+  setStatus('export-status', '');
+  showQueue();
+});
+
+// The ZIP stores source bytes as-is. CRCs are calculated in chunks so large videos
+// never need to be loaded entirely into JavaScript memory.
+const encoder = new TextEncoder();
+const crcTable = Uint32Array.from({length:256}, (_, value) => {
+  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  return value;
+});
+
+async function crc32(blob) {
+  let crc = 0xffffffff;
+  const chunkSize = 4 * 1024 * 1024;
+  for (let offset = 0; offset < blob.size; offset += chunkSize) {
+    const bytes = new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer());
+    for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipHeader(length, fields) {
+  const view = new DataView(new ArrayBuffer(length));
+  for (const [offset, value, wide] of fields) {
+    if (wide) view.setUint32(offset, value, true);
+    else view.setUint16(offset, value, true);
+  }
+  return view.buffer;
+}
+
+async function makeZip(entries, progress) {
+  const locals = [], central = [];
+  let offset = 0, centralSize = 0;
+  const now = new Date();
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth()+1) << 5) | now.getDate();
+  const time = (now.getHours()<<11) | (now.getMinutes()<<5) | (now.getSeconds()>>>1);
+  for (const [index, {path, data}] of entries.entries()) {
+    progress(index + 1, entries.length);
+    const name = encoder.encode(path);
+    const checksum = await crc32(data);
+    locals.push(zipHeader(30, [[0,0x04034b50,true],[4,20],[6,0x800],[10,time],[12,date],[14,checksum,true],[18,data.size,true],[22,data.size,true],[26,name.length]]), name, data);
+    central.push(zipHeader(46, [[0,0x02014b50,true],[4,20],[6,20],[8,0x800],[12,time],[14,date],[16,checksum,true],[20,data.size,true],[24,data.size,true],[28,name.length],[42,offset,true]]), name);
+    offset += 30 + name.length + data.size;
+    centralSize += 46 + name.length;
+  }
+  const end = zipHeader(22, [[0,0x06054b50,true],[8,entries.length],[10,entries.length],[12,centralSize,true],[16,offset,true]]);
+  return new Blob([...locals, ...central, end], {type:'application/zip'});
+}
+
+function manifestEntries(credit) {
+  const metadata = clips.map(clip => ({
+    shotId:clip.shotId, shotTitle:clip.shotTitle, file:`clips/${clip.name}`, originalFilename:clip.file.name,
+    platform:clip.platform, device:clip.device, build:`v${version}`, take:clip.take, source:clip.source,
+    bestMoment:clip.timestamp, mapModeOrPack:clip.mode, notes:clip.notes, bytes:clip.file.size,
+    credit, permissionForPublicTrailer:true
+  }));
+  const manifest = {project:'GoldenEye VR YouTube trailer', build:`v${version}`, credit, versionConfirmed:true,
+    createdAt:new Date().toISOString(), checklist, clips:metadata};
+  const columns = Object.keys(metadata[0]);
+  const cell = value => {
+    const string = String(value);
+    const safe = /^[\s]*[=+\-@]/.test(string) || /^[\t\r\n]/.test(string) ? `'${string}` : string;
+    return `"${safe.replaceAll('"', '""')}"`;
+  };
+  const csv = [columns.map(cell).join(','), ...metadata.map(row => columns.map(key => cell(row[key])).join(','))].join('\r\n');
+  return [
+    {path:'shot-manifest.csv', data:new Blob(['\ufeff', csv, '\r\n'])},
+    {path:'shot-manifest.json', data:new Blob([JSON.stringify(manifest, null, 2), '\n'])},
+    ...clips.map((clip, index) => ({path:metadata[index].file, data:clip.file}))
+  ];
+}
+
+byId('export-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (exporting || !clips.length) return;
+  const credit = byId('credit').value.trim();
+  if (!credit) return setStatus('export-status', 'Enter a credit name or handle.', true);
+  exporting = true;
+  showQueue();
+  try {
+    const entries = manifestEntries(credit);
+    if (entries.length > 65535) throw new Error('Too many files for one ZIP.');
+    const zip = await makeZip(entries, (index, count) => setStatus('export-status', `Packing file ${index} of ${count}…`));
+    const url = URL.createObjectURL(zip);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `GEVR-v${version}-${slug(credit) || 'contributor'}-footage.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    if (activeDownload) URL.revokeObjectURL(activeDownload);
+    activeDownload = url;
+    setStatus('export-status', 'ZIP ready. Check your downloads, then send the ZIP to the project contact.');
+  } catch (error) {
+    setStatus('export-status', `Could not create the ZIP. ${error.message} Try a smaller batch.`, true);
+  } finally {
+    exporting = false;
+    showQueue();
+  }
+});
+
+byId('search').addEventListener('input', showShots);
+byId('filter').addEventListener('change', showShots);
+byId('planned').addEventListener('change', event => mark(active.id, 'planned', event.target.checked));
+byId('recorded').addEventListener('change', event => mark(active.id, 'recorded', event.target.checked));
+byId('crossplay-instructions').textContent = crossplay;
+selectShot(active);
+showQueue();
+</script>
+</html>
