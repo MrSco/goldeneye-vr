@@ -63,6 +63,8 @@ s32 gevrHouseSetupFirstPad(void) {return 0;}
 int gevrHouseLevelNetStart(void) {return -1;}
 int gevrHouseLevelDoorsJoined(void) {return 0;}
 s32 gevrHouseHeadWorld(f32 out[3]) {(void)out;return 0;}
+int gevrHouseLevelIsRoom(int room) {(void)room;return 0;}
+s32 gevrHouseJoinedEntries(s32 room,s32 *pads,s32 capacity) {(void)room;(void)pads;(void)capacity;return 0;}
 void gevrTeleportPlace(const coord3d *pos,StandTile *stan) {(void)pos;(void)stan;assert(0);}
 static f32 unreachable_x=-1;
 s32 gevrBotNavCanReach(StandTile *a,const coord3d *from,StandTile *b,const coord3d *to)
