@@ -3880,18 +3880,6 @@ void mpCalculateAwards(bool gameoverdelay)
         }
     }
 
-#ifdef GEVR
-    /* achievements (gevr_achievements_game.c): the match, its kills and the Mostly Harmless award */
-    for (i = 0; i < player_count; i++)
-    {
-        extern void gevrAchGameMatchEnd(s32 slot, s32 kills, s32 mostHarmless);
-        if (gevrSlotInWorld(i))
-        {
-            gevrAchGameMatchEnd(i, metrics[i].num_kills, (metrics[i].awards & AWARD_MOSTHARMLESS) != 0);
-        }
-    }
-#endif
-
     // For each player, choose which two awards to actually give them.
     // Note that the first award checked is quad kill, but after that the awards
     // are checked randomly. So if a player has quad kill they'll definitely see
@@ -3939,6 +3927,23 @@ void mpCalculateAwards(bool gameoverdelay)
             }
         }
     }
+
+#ifdef GEVR
+    /* achievements (gevr_achievements_game.c): the match, its kills and Mostly
+     * Harmless when it is one of the two awards shown (a player can earn more
+     * than two; the game shows two picked at random) */
+    for (i = 0; i < player_count; i++)
+    {
+        extern void gevrAchGameMatchEnd(s32 slot, s32 kills, s32 mostHarmless);
+        if (gevrSlotInWorld(i))
+        {
+            const char *harmless = (const char *) langGet(g_AwardNames[7]);   /* MOSTLYHARMLESS */
+            gevrAchGameMatchEnd(i, metrics[i].num_kills,
+                                harmless != NULL && (g_playerPointers[i]->ptr_text_first_mp_award == harmless
+                                                     || g_playerPointers[i]->ptr_text_second_mp_award == harmless));
+        }
+    }
+#endif
 }
 
 

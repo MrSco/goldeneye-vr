@@ -6935,6 +6935,11 @@ void generate_player_thrown_knife(s32 hand)
     mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32*)&base_speed_vec);
 
 #ifdef GEVR
+    {
+        /* achievements (gevr_achievements_game.c): thrown with the arm, or the trigger */
+        extern void gevrAchGameKnifeThrown(s32 byArm);
+        gevrAchGameKnifeThrown(g_gevrMotionThrowActive[hand]);
+    }
     if (g_gevrMotionThrowActive[hand])
     {
         throw_speed_vec.f[0] = g_gevrMotionThrowVel[hand].x;

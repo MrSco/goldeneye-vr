@@ -22,6 +22,19 @@ with tempfile.TemporaryDirectory(prefix="gevr-achievements-") as temp:
                     "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
+    # the game's side (src/game/gevr_achievements_game.c) with the real rules and the game
+    # stubbed: the hooks as the game calls them (PR #424 review: split screen, spectators,
+    # cheats typed in a level, GE-X switched off before the end, Low Blow, guard feats)
+    game = Path(temp) / "achievements_game.exe"
+    args = [shutil.which("gcc") or "gcc", "-std=gnu11", "-O1", "-fms-extensions", "-Wno-implicit-function-declaration",
+            *sanitize("-fsanitize=address,undefined")]
+    args += ["-D" + flag for flag in ("GEVR=1", "PLATFORM_64BIT=1", "_LANGUAGE_C=1", "VERSION=2", "VERSION_US=1", "LANG_US=1")]
+    args += ["-I" + str(ROOT / p) for p in (".", "port/include", "include", "src", "src/game", "port/src", "port/src/net")]
+    args += [str(ROOT / "port/tests/achievements_game_native.c"), str(ROOT / "src/game/gevr_achievements_game.c"),
+             str(ROOT / "port/src/gevr_achievements.c"), "-o", str(game)]
+    subprocess.run(args, check=True)
+    subprocess.run([str(game)], check=True)
+
     # the Achievements page at the in-game panel's size (port/vr/gevr_achievements_ui.h)
     ui = Path(temp) / "achievements_ui.exe"
     objs = []

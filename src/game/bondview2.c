@@ -22288,13 +22288,18 @@ static void gevrHandReloadFire(s32 hand, const char *how)
     {
         return;   /* nothing to load: no click, no animation */
     }
-    attempt_reload_item_in_hand(hand);
-    sysLogPrintf(LOG_NOTE, "stereo: hand reload, %s (%s gun)", how, hand == GUNRIGHT ? "right" : "left");
     {
-        /* achievements (gevr_achievements_game.c) */
+        /* achievements (gevr_achievements_game.c): only a reload the game took (it
+         * starts none while the gun is busy with another animation) */
         extern void gevrAchGameHandReload(void);
-        gevrAchGameHandReload();
+        const s32 idle = g_CurrentPlayer->hands[hand].weapon_current_animation == 0;
+        attempt_reload_item_in_hand(hand);
+        if (idle && g_CurrentPlayer->hands[hand].weapon_current_animation != 0)
+        {
+            gevrAchGameHandReload();
+        }
     }
+    sysLogPrintf(LOG_NOTE, "stereo: hand reload, %s (%s gun)", how, hand == GUNRIGHT ? "right" : "left");
     if (vr_haptics_ready())
     {
         trigger_haptic_vibration_c(0, 0.5f, 0.05f);
@@ -22886,7 +22891,11 @@ static void gevrGexMagIn(s32 hand, const char *how, s32 rounds)
     }
     else
     {
+        extern void gevrAchGameHandReload(void);
+        const s32 before = g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
         sub_GAME_7F0649D8(hand);
+        /* achievements (gevr_achievements_game.c): a fresh magazine loaded by hand */
+        if (g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine > before) gevrAchGameHandReload();
     }
     /* (a Bean launcher's fresh rocket: that ammo move makes GoldenEye's rocket prop too) */
     s_gevrGexMag[hand] = GEVR_GEXMAG_IN;
@@ -23833,6 +23842,7 @@ static void gevrGexRoundTick(s32 gunHand, f32 cm, const f32 grip0[3], s32 grip, 
                  * gunUpdateAttachedRocket), made by its reload's ammo move; this
                  * insertion bypasses that move, so make it here too. */
                 if (roundItem == ITEM_ROCKETLAUNCH) currentPlayerCreateRocket(gunHand);
+                { extern void gevrAchGameHandReload(void); gevrAchGameHandReload(); }   /* achievements: rounds pushed in by hand */
                 s_gevrGexHeldRounds=-1; gevrGexMagazineReady(gunHand); gevrGexBuzz(0.6f);
             } else gevrGexHeldDropped();
             *state=GEVR_GEXMAG_IN; s_gevrGexGripSpent=TRUE;
@@ -26120,10 +26130,17 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                             g_playerPlayerData[playerid].kill_counts[sp2C]++;
 #ifdef GEVR
                             {
-                                /* achievements (gevr_achievements_game.c): a kill of a player holding no weapon */
+                                /* achievements (gevr_achievements_game.c): a kill of a player holding no gun.
+                                 * Bare hands are ITEM_FIST in the right hand (bondview_r.c), nothing in
+                                 * the left. Online, a copy's hands are already emptied by the owner's
+                                 * death (bondviewKillCurrentPlayer): what it held while alive counts. */
                                 extern void gevrAchGameMpKill(s32 killer, s32 victim, s32 victimUnarmed);
-                                gevrAchGameMpKill(playerid, sp2C, g_CurrentPlayer->hands[GUNRIGHT].weaponnum == ITEM_UNARMED
-                                                  && g_CurrentPlayer->hands[GUNLEFT].weaponnum == ITEM_UNARMED);
+                                extern s32 g_gevrNetOwnerDeath;
+                                extern int netCopyWasArmed(int slot);   /* net_player_sync.c */
+                                s32 unarmed = g_CurrentPlayer->hands[GUNRIGHT].weaponnum <= ITEM_FIST
+                                              && g_CurrentPlayer->hands[GUNLEFT].weaponnum <= ITEM_FIST;
+                                if (g_gevrNetOwnerDeath) unarmed = !netCopyWasArmed(sp2C);
+                                gevrAchGameMpKill(playerid, sp2C, unarmed);
                             }
 #endif
 #ifdef GEVR
