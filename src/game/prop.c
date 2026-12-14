@@ -1297,6 +1297,7 @@ void proplvreset2(enum LEVELID stageId)
     { extern void gevrGhostStageReset(s32 stage); gevrGhostStageReset(stageId); }   /* gevr_ghost.c */
     { extern void gevrLiveSplitStageReset(void); gevrLiveSplitStageReset(); }   /* gevr_livesplit.c */
     { extern void gevrSpeedrunStageReset(s32 stage); gevrSpeedrunStageReset(stageId); }   /* gevr_speedrun.c */
+    { extern void gevrAchGameStageReset(s32 stage); gevrAchGameStageReset(stageId); }   /* gevr_achievements_game.c */
 #endif
     ItemModelFileRecord *pitem;
     s32 withchrs;

@@ -614,6 +614,13 @@ void fileValidateSaves(void)
             }
         }
     }
+#ifdef GEVR
+    {
+        /* achievements (gevr_achievements_game.c): the first run credits what the saves show */
+        extern void gevrAchGameSavesRead(void);
+        gevrAchGameSavesRead();
+    }
+#endif
 }
 
 /**

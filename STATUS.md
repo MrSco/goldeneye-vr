@@ -42,6 +42,11 @@ online with 0.6.0.
 
 **Next numbers:** versionCode 150, TestFlight iOS 160 / visionOS 35 / tvOS 22.
 
+**In progress:** achievements (owner 2026-12-13; branch claude/elegant-ptolemy-uvm47u,
+[docs/achievements.md](docs/achievements.md)): the Xbox release's 55 in our words
+plus 5 VR extras, kept in goldeneye-vr.ini, the panel's page and a picture. Built
+on Linux with its tests; not yet played on a device (the doc's checklist).
+
 **Owed on devices (not checked before release):** a signed iCloud build on two
 devices (a new device's first and second launch, the first-device claim); the
 new watch build on a real Apple Watch (theme at the menus, Settings screens);

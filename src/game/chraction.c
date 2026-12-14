@@ -2249,6 +2249,15 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
             {
                 inc_cur_civilian_casualties();
             }
+#ifdef GEVR
+            else
+            {
+                /* achievements (gevr_achievements_game.c): a guard (not a civilian) killed
+                 * by a knife thrown with the arm, or a hand's blow */
+                extern void gevrAchGameGuardKilled(ChrRecord *chr, s32 item);
+                gevrAchGameGuardKilled(self, item);
+            }
+#endif
         }
         else
         {
@@ -2532,6 +2541,12 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     if (self->prop->type == PROP_TYPE_VIEWER &&
         !netDamageAllowed(get_cur_playernum(), getPlayerPointerIndex(self->prop))) return FALSE;
     gevrRagdollNoteHit(self, -1, weaponid == ITEM_FIST ? HIT_CHEST : hitpart, vector->f, weaponid);
+    if (self->prop->type == PROP_TYPE_CHR && isPlayer)
+    {
+        /* achievements (gevr_achievements_game.c): a hand's blow, remembered for a death after his hit animation */
+        extern void gevrAchGameGuardHit(ChrRecord *chr);
+        gevrAchGameGuardHit(self);
+    }
     /* Co-op (#94): a guard is hurt on the host, which runs it (net_coop.c) */
     if (self->prop->type == PROP_TYPE_CHR && isPlayer)
     {

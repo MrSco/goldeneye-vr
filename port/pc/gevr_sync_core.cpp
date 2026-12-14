@@ -519,8 +519,11 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
                     const std::string key = localKey(kv.first);
                     if (key.empty()) continue;
                     auto w = win.find(key);
-                    if (w == win.end() || kv.second.t > w->second.first.t ||
-                        (kv.second.t == w->second.first.t && r.id > w->second.second->id)) {
+                    // achievements merge by value (gevr_sync_keys.h iniMergeRule), the rest by time
+                    const int rule = (fi == FILE_INI && w != win.end())
+                        ? gevrsync::iniMergeRule(key, kv.second.value, w->second.first.value) : 0;
+                    if (w == win.end() || rule > 0 || (rule == 0 && (kv.second.t > w->second.first.t ||
+                        (kv.second.t == w->second.first.t && r.id > w->second.second->id)))) {
                         win[key] = { kv.second, &r };
                     }
                 }
@@ -531,6 +534,9 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
             for (const auto &kv : win) {
                 auto l = localMap.find(kv.first);
                 if (l != localMap.end() && l->second == kv.second.first.value) continue;
+                // the file's own value is ahead (an earlier unlock, more progress): it stays
+                if (l != localMap.end() && fi == FILE_INI && gevrsync::iniMergeRule(kv.first, l->second, kv.second.first.value) > 0)
+                    continue;
                 take[kv.first] = kv.second.first.value;
             }
             if (!take.empty()) {
