@@ -71,14 +71,21 @@ SDL_threadID s_drawThread;         // the GL thread, the only one that draws
 Uint32 s_start, s_last;
 Uint32 s_pictures, s_longestGap;   // the log's: how smoothly this load's screen moved
 
-void makeLogos()
+bool readLogo(std::vector<unsigned char> &px)
 {
     SDL_RWops *rw = SDL_RWFromFile("gevr_logo.rgba", "rb");
-    if (!rw) return;
-    std::vector<unsigned char> px((size_t)kLogoW * kLogoH * 4), dim(px.size());
+    if (!rw) return false;
+    px.resize((size_t)kLogoW * kLogoH * 4);
     const bool read = SDL_RWread(rw, px.data(), 1, px.size()) == px.size();
     SDL_RWclose(rw);
-    if (!read) return;
+    return read;
+}
+
+void makeLogos()
+{
+    std::vector<unsigned char> px;
+    if (!readLogo(px)) return;
+    std::vector<unsigned char> dim(px.size());
     for (int s = 1; s <= kFadeSteps; s++) {
         // the stored rows are top first: stood up here, so blits need no flip
         for (int y = 0; y < kLogoH; y++)
@@ -129,7 +136,13 @@ void box(int x, int y, int w, int h, float r, float g, float b)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void drawLabel(const char *text, int top, const float *gold);
+template<typename Fill>
+void drawLabel(const char *text, int top, const float *gold, Fill fill);
+
+const int lw = kW * 2 / 5, lh = lw * kLogoH / kLogoW;
+const int lx = (kW - lw) / 2, ly = kH / 2;
+template<typename Fill>
+void drawProgress(float fade, Uint32 elapsed, Fill fill);
 
 // The picture at brightness fade (0..1), into s_tex
 void paint(float fade, Uint32 now)
@@ -139,32 +152,37 @@ void paint(float fade, Uint32 now)
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-    const int lw = kW * 2 / 5, lh = lw * kLogoH / kLogoW;
-    const int lx = (kW - lw) / 2, ly = kH / 2;
     const int step = (int)(fade * kFadeSteps + 0.5f);
     if (step > 0 && s_logoFbo[step]) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, s_logoFbo[step]);
         glBlitFramebuffer(0, 0, kLogoW, kLogoH, lx, ly, lx + lw, ly + lh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
-    const int bw = lw, bh = kH / 90 > 6 ? kH / 90 : 6, bx = lx, by = ly - bh * 5;
-    const float gold[3] = { 1.0f * fade, 0.84f * fade, 0.47f * fade };
     glEnable(GL_SCISSOR_TEST);
-    box(bx - 2, by - 2, bw + 4, bh + 4, gold[0] * 0.55f, gold[1] * 0.55f, gold[2] * 0.55f);
-    box(bx, by, bw, bh, 0.08f * fade, 0.07f * fade, 0.05f * fade);
-    const int done = (int)(bw * s_shown.load());
-    box(bx, by, done, bh, gold[0], gold[1], gold[2]);
-    const int glintW = bw / 10;
-    const int glintX = bx + (int)((float)(bw - glintW) * (float)((now - s_start) % 1400) / 1400.0f);
-    const bool over = glintX + glintW <= bx + done;
-    box(glintX, by, glintW, bh, (over ? 1.0f : 0.35f) * fade, (over ? 0.95f : 0.3f) * fade, (over ? 0.8f : 0.2f) * fade);
-    drawLabel(s_status, by - 18, gold);
-#if defined(GEVR_IOS) && defined(GEVR_FLAT)
-    if (gevrIosWatchConnecting()) drawLabel("Connecting Apple Watch", by - 52, gold);
-#endif
+    drawProgress(fade, now - s_start, box);
     glDisable(GL_SCISSOR_TEST);
 }
 
-void drawLabel(const char *text, int top, const float *gold)
+template<typename Fill>
+void drawProgress(float fade, Uint32 elapsed, Fill fill)
+{
+    const int bw = lw, bh = kH / 90 > 6 ? kH / 90 : 6, bx = lx, by = ly - bh * 5;
+    const float gold[3] = { 1.0f * fade, 0.84f * fade, 0.47f * fade };
+    fill(bx - 2, by - 2, bw + 4, bh + 4, gold[0] * 0.55f, gold[1] * 0.55f, gold[2] * 0.55f);
+    fill(bx, by, bw, bh, 0.08f * fade, 0.07f * fade, 0.05f * fade);
+    const int done = (int)(bw * s_shown.load());
+    fill(bx, by, done, bh, gold[0], gold[1], gold[2]);
+    const int glintW = bw / 10;
+    const int glintX = bx + (int)((float)(bw - glintW) * (float)(elapsed % 1400) / 1400.0f);
+    const bool over = glintX + glintW <= bx + done;
+    fill(glintX, by, glintW, bh, (over ? 1.0f : 0.35f) * fade, (over ? 0.95f : 0.3f) * fade, (over ? 0.8f : 0.2f) * fade);
+    drawLabel(s_status, by - 18, gold, fill);
+#if defined(GEVR_IOS) && defined(GEVR_FLAT)
+    if (gevrIosWatchConnecting()) drawLabel("Connecting Apple Watch", by - 52, gold, fill);
+#endif
+}
+
+template<typename Fill>
+void drawLabel(const char *text, int top, const float *gold, Fill fill)
 {
     const int pixel = 3;
     int left = (kW - (int)strlen(text) * 6 * pixel) / 2;
@@ -175,7 +193,7 @@ void drawLabel(const char *text, int top, const float *gold)
                 if (!(glyph[row] & (16 >> col))) { ++col; continue; }
                 const int start = col++;
                 while (col < 5 && (glyph[row] & (16 >> col))) ++col;
-                box(left + start * pixel, top - (row + 1) * pixel, (col - start) * pixel, pixel,
+                fill(left + start * pixel, top - (row + 1) * pixel, (col - start) * pixel, pixel,
                     gold[0], gold[1], gold[2]);
             }
         }
@@ -286,6 +304,33 @@ struct Register {
 } s_register;
 
 }   // namespace
+
+#if defined(GEVR_IOS) && defined(GEVR_FLAT)
+extern "C" SDL_Surface *gevrLoadingFirstFrame(void)
+{
+    SDL_Surface *frame = SDL_CreateRGBSurfaceWithFormat(0, kW, kH, 32, SDL_PIXELFORMAT_BGRA32);
+    if (!frame) return nullptr;
+    SDL_FillRect(frame, nullptr, SDL_MapRGB(frame->format, 0, 0, 0));
+    std::vector<unsigned char> pixels;
+    if (readLogo(pixels)) {
+        SDL_Surface *logo = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), kLogoW, kLogoH, 32,
+            kLogoW * 4, SDL_PIXELFORMAT_RGBA32);
+        if (logo) {
+            SDL_Rect rect = { lx, kH - ly - lh, lw, lh };
+            SDL_SetSurfaceBlendMode(logo, SDL_BLENDMODE_NONE);
+            SDL_BlitScaled(logo, nullptr, frame, &rect);
+            SDL_FreeSurface(logo);
+        }
+    }
+    s_status = "Starting graphics";
+    s_shown.store(0.01f);
+    drawProgress(1.0f, 0, [frame](int left, int bottom, int width, int height, float red, float green, float blue) {
+        SDL_Rect rect = { left, kH - bottom - height, width, height };
+        SDL_FillRect(frame, &rect, SDL_MapRGB(frame->format, red * 255, green * 255, blue * 255));
+    });
+    return frame;
+}
+#endif
 
 static void beginLoad(const char *status, float progress)
 {

@@ -888,6 +888,20 @@ static void houseWindowBreak(s32 opening)
     sysLogPrintf(LOG_NOTE, "house: a guard breaks the window (opening %d) in room %d", opening, o->room);
 }
 
+s32 gevrHouseJoinedEntries(s32 room, s32 *pads, s32 capacity)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    const GevrHouseStanPlace *place = gevrHouseLevelPlace();
+    s32 count = 0;
+    if (!hp || !place || s_firstPad < 0) return 0;
+    for (s32 idx = 0; idx < hp->count && idx < s_count && count < capacity; idx++) {
+        const GevrHousePad *way = &hp->pads[idx];
+        if (way->kind == GEVR_PAD_ENTRANCE && place->firstRoom + way->room == room
+            && gevrHouseLevelDoorJoined(way->opening)) pads[count++] = s_firstPad + idx;
+    }
+    return count;
+}
+
 s32 gevrHouseWindowPad(s32 pad)
 {
     s32 i;

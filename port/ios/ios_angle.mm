@@ -45,6 +45,7 @@ static EGLContext s_ctx = EGL_NO_CONTEXT;
 static EGLSurface s_surf = EGL_NO_SURFACE;
 static SDL_MetalView s_view;
 static CAMetalLayer *s_layer;
+static CALayer *s_firstFrame;
 static int s_interval;
 static volatile bool s_background;
 
@@ -110,6 +111,8 @@ static void iosCleanupFailedCreate(bool dpyInitialized)
     // Clear host-view registration before destroying s_view so ios_app.m can
     // still inspect prev.window and detach GevrSceneDelegate.window if needed.
     gevrIosSetHostView(nullptr);
+    [s_firstFrame removeFromSuperlayer];
+    s_firstFrame = nil;
     s_layer = nil;
     if (s_view) {
         SDL_Metal_DestroyView(s_view);
@@ -129,6 +132,42 @@ static bool iosShouldDisableShaderStencilOutput(void)
         }
     }
     return false;
+}
+
+extern "C" SDL_Surface *gevrLoadingFirstFrame(void);
+
+static void iosPresentLoadingFrame(SDL_Window *window)
+{
+    if (s_background) return;
+    SDL_Surface *frame = gevrLoadingFirstFrame();
+    if (!frame) return;
+    @autoreleasepool {
+        CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+        CGContextRef bitmap = CGBitmapContextCreate(frame->pixels, frame->w, frame->h, 8, frame->pitch,
+            colors, kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
+        CGColorSpaceRelease(colors);
+        if (bitmap) {
+            CGImageRef image = CGBitmapContextCreateImage(bitmap);
+            CGContextRelease(bitmap);
+            if (image) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                s_firstFrame = [CALayer layer];
+                s_firstFrame.frame = s_layer.bounds;
+                s_firstFrame.backgroundColor = UIColor.blackColor.CGColor;
+                s_firstFrame.contentsGravity = kCAGravityResizeAspect;
+                s_firstFrame.contents = (__bridge id)image;
+                CGImageRelease(image);
+                [s_layer addSublayer:s_firstFrame];
+                [CATransaction commit];
+                SDL_ShowWindow(window);
+                SDL_PumpEvents();
+                gevrIosGraftWindows();
+                [CATransaction flush];
+            }
+        }
+    }
+    SDL_FreeSurface(frame);
 }
 
 extern "C" SDL_GLContext gevrIosGLCreateContext(SDL_Window *window)
@@ -158,6 +197,7 @@ extern "C" SDL_GLContext gevrIosGLCreateContext(SDL_Window *window)
 #pragma clang diagnostic pop
     s_layer.contentsScale = screen.nativeScale;
     iosSyncDrawable();
+    iosPresentLoadingFrame(window);
 
     static const char *const kDisableLegacyMtlFeatures[] = {
         "hasShaderStencilOutput",
@@ -261,7 +301,10 @@ extern "C" void gevrIosGLSwapWindow(SDL_Window *)
         IOS_LOG("ios: back in the foreground");
         return;
     }
-    eglSwapBuffers(s_dpy, s_surf);
+    if (eglSwapBuffers(s_dpy, s_surf) && s_firstFrame) {
+        [s_firstFrame removeFromSuperlayer];
+        s_firstFrame = nil;
+    }
     iosSyncDrawable();   // a rotation or a resize: the next frame's size
     static unsigned frames;
     if ((frames++ & 63) == 0) gevrIosGraftWindows();   // a window SDL made since (cheap)

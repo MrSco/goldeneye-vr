@@ -46,6 +46,7 @@ s32 gevrHouseHeadWorld(f32 out[3]);
 void gevrHouseGuardCameIn(s32 pad);
 /* the pad inside a window guards climb in by (bosses come in by doors and breaches) */
 s32 gevrHouseWindowPad(s32 pad);
+s32 gevrHouseJoinedEntries(s32 room, s32 *pads, s32 capacity);
 /* a spawn pad on a breach not yet blown open: no guard comes in by it */
 s32 gevrHouseSpawnPadShut(s32 pad);
 /* lv.c, every game tick: the wave's breaches blown open (gevr_house_breach.h), and the

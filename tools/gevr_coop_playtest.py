@@ -657,6 +657,7 @@ def main():
 
     def keydrop():
         invincible()
+        starts = {c.name: where(c) for c in copies}
         guard, index, typ, (gx, gy, gz) = carried_key()
         log(f'  guard {guard} carries setup object {index} (type {typ}) at {gx:.0f} {gy:.0f} {gz:.0f}')
         warp(host, gx + 150, gy, gz, facing(gx + 150, gz, gx, gz))
@@ -672,6 +673,10 @@ def main():
         same_carried('2. the same things carried on both screens')
         for c in copies:
             log(f'  shot {shot(c, f"keydrop_{c.name}")}')
+        for c in copies:
+            if not warp(c, *starts[c.name]):
+                raise Stop(f'{c.name}: could not return to the start before knocking the key')
+        pause(1.0)
         # 3. a knocked key: the client shoots it, the host knocks it for both
         mark = {c.name: len(c.lines) for c in copies}
         cheat(client, f'knockidx{index}', r'cheathook: knock: ')
