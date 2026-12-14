@@ -9,6 +9,7 @@
  */
 #include "gevr_sync_core.h"
 #include "gevr_sync.h"
+#include "gevr_sync_keys.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -484,6 +485,49 @@ static std::string gameDir()
     return g ? g : "";
 }
 
+/* Achievements (docs/achievements.md) merge by value, not by time
+ * (gevr_sync_keys.h iniMergeRule): an unlock keeps the earliest stamp,
+ * progress the largest, whichever device synced last; AchScanned stays each
+ * device's own. PR #424 review: a device behind took them back. */
+static void testAchievementsMerge()
+{
+    StoreMap store;
+    const long long T = 1765000000000LL;
+    Dev a("aaaa", "quest"), b("bbbb", "pc");
+
+    CHECK(gevrsync::iniMergeRule("AchP.kills", "90", "40") > 0);
+    CHECK(gevrsync::iniMergeRule("AchP.kills", "40", "90") < 0);
+    CHECK(gevrsync::iniMergeRule("Ach.m.dam", "1700", "1800") > 0);
+    CHECK(gevrsync::iniMergeRule("Ach.m.dam", "0", "1800") < 0);
+    CHECK(gevrsync::iniMergeRule("Ach.m.dam", "x", "1800") < 0);
+    CHECK(gevrsync::iniMergeRule("LookSpeed", "1", "9") == 0);
+    CHECK(gevrsync::iniKeyScope("AchScanned") == gevrsync::KEY_DEVICE);
+
+    // A plays a lot, unlocks Dam first; B less, and Dam later
+    iniSet(a, FILE_INI, "AchP.kills", "90");
+    iniSet(a, FILE_INI, "AchP.matches", "6");
+    iniSet(a, FILE_INI, "Ach.m.dam", "1765000100");
+    iniSet(a, FILE_INI, "AchScanned", "1");
+    launch(a, store, T);
+    iniSet(b, FILE_INI, "AchScanned", "0");
+    launch(b, store, T + 1000);
+    CHECK(iniGet(b, FILE_INI, "AchP.kills") == "90");
+    CHECK(iniGet(b, FILE_INI, "AchScanned") == "0");   // B's own saves are still to be credited
+
+    // B, behind, writes smaller values later (it played without syncing): they lose
+    iniSet(b, FILE_INI, "AchP.kills", "40");
+    iniSet(b, FILE_INI, "AchP.matches", "9");
+    iniSet(b, FILE_INI, "Ach.m.dam", "1765009999");
+    push(b, store, T + 50000);
+    launch(a, store, T + 60000);
+    CHECK(iniGet(a, FILE_INI, "AchP.kills") == "90");
+    CHECK(iniGet(a, FILE_INI, "AchP.matches") == "9");          // B's larger count comes over
+    CHECK(iniGet(a, FILE_INI, "Ach.m.dam") == "1765000100");    // the earlier unlock stays
+    launch(b, store, T + 70000);
+    CHECK(iniGet(b, FILE_INI, "AchP.kills") == "90");
+    CHECK(iniGet(b, FILE_INI, "Ach.m.dam") == "1765000100");
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 2 && !strcmp(argv[1], "core")) {
@@ -493,6 +537,7 @@ int main(int argc, char **argv)
         testKindSwitch();
         testSaves();
         testPhotos();
+        testAchievementsMerge();
         if (s_fail) return 1;
         printf("sync core: ok\n");
         return 0;
