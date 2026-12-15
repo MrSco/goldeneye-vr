@@ -36,6 +36,10 @@ DROP = (4.0, 3.38)   # the bedroom's floor at the stairwell's edge (z 3.3)
 WATCH = (4.0, 3.7)   # Bond, just behind him, the stairwell beyond him
 UPPER = 2.8          # the bedroom's floor
 WELL = (3.3, 4.8, 0.9, 3.3)   # the stairwell on the stair's grid: x0, x1, z0, z1
+# the living room's back wall (house_fixture.txt room 0, z 0..4): the stair's foot is at z 3.3..3.5
+# (house_stair_mesh.inc.h), and a body sliding off it skids on along the floor under the bedroom up
+# to that wall (seen at z 3.92 once under the full suite, 2026-12-14: past the old +0.6 guess)
+FOOT_WALL = 4.0
 TRIES = 3
 REST = r'ragdoll: body \d+ (?:lies still|fades) in the house at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)'
 
@@ -115,7 +119,7 @@ def main():
     check('no body lies over the stairwell at the floor above it', slab is None,
           f'at house {slab[0]:.2f} {slab[1]:.2f} {slab[2]:.2f}' if slab else '')
     check("the body falls off the bedroom's floor and comes to rest down the stairwell", down is not None
-          and WELL[0] - 0.1 <= down[0] <= WELL[1] + 0.1 and WELL[2] - 0.1 <= down[2] <= WELL[3] + 0.6,
+          and WELL[0] - 0.1 <= down[0] <= WELL[1] + 0.1 and WELL[2] - 0.1 <= down[2] <= FOOT_WALL,
           f'at house {down[0]:.2f} {down[1]:.2f} {down[2]:.2f}' if down else f'not in {TRIES} tries')
 
     if failed:
