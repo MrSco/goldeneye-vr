@@ -102,9 +102,12 @@ TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["online"]}', f'1880
 
 def to_online_row(y, parked):
     """Online's row at y (thousandths) chosen, the pad's A at 19500 as TO_FOLDER's; the pointer
-    then parked at parked (the first page's old row's place: the next page's row there as before)"""
+    then parked at parked (the first page's old row's place: the next page's row there as before).
+    The park waits 900 ms after the A, not 300: parked at once, a slow frame (a busy computer,
+    Linux, 2026-12-15) took the A after the pointer had moved, on the row under the park (Join
+    with a Code, not Practice). 20400 is still before any test's next step (20500 at the earliest)."""
     return TO_MULTIPLAYER + [f'17800 mouse {FIRST_X} {FIRST["online"]}', f'18000 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
-                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(19800, parked)
+                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(20400, parked)
 
 
 # Practice's, Names' and FACE's pages, through Online
@@ -331,9 +334,15 @@ def practice(build, rom, folder, lobby):
             l for l in log.splitlines() if 'practice:' in l or 'bots:' in l)
         assert 'bots: 4 of 4' in log, 'the bots were not seated'
         assert not any(r.startswith('POST /v1/lobbies') for r in SlowLobby.seen), f'listed: {SlowLobby.seen}'
-        # gevr.log alone (logs() runs three files together): the first load and Restart match's, each into play
-        gevrlog = folder / 'gevr.log'
-        lines = gevrlog.read_text(errors='replace').splitlines() if gevrlog.exists() else []
+        # the game's own log (logs() runs three files together): the first load and Restart match's,
+        # each into play. Leave match restarts the game (to online), and the new run moves gevr.log
+        # to gevr.prev.log as it starts: once it has (a busy computer, 2026-12-14, Linux), the
+        # match is in gevr.prev.log and gevr.log is the new run's few lines. The folder is this
+        # test's own, so a gevr.prev.log is that restart's: both, in order.
+        lines = []
+        for name in ('gevr.prev.log', 'gevr.log'):
+            path = folder / name
+            lines += path.read_text(errors='replace').splitlines() if path.exists() else []
         launched = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
         assert launched is not None, 'no match launched'
         own = '\n'.join(lines[launched:])
