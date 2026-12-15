@@ -110,6 +110,8 @@ s32 gevrBeanHeldPalm(f32 out[3]);   /* bondview2.c's own, below: the off hand's 
 const GexWeaponDef *gevrGexWeaponForHand(int hand)
 { return gex[hand] ? gevrGexWeaponGet(getCurrentPlayerWeaponId(hand)) : NULL; }
 static float gevrGunSizeFactor(void) { return 1.0f; }
+static float offHandMoved;   /* bondview2.c gevrOffHandMovedCm: how far the watch arm moved back */
+static float gevrOffHandMovedCm(void) { return offHandMoved; }
 static void gevrGunOff(int hand, float off[3])
 { memcpy(off,gevrGexGunFit(getCurrentPlayerWeaponId(hand)),3*sizeof(float)); }
 static void gevrReloadTuneRead(void) {}
@@ -579,6 +581,11 @@ static void beanPp7Reload(void)
     assert(gevrBeanHeldPalm(palm));
     assert(fabsf(palm[0] - poses[0][0] - 2 * cm) < 1e-3f && fabsf(palm[1] - poses[0][1] + cm) < 1e-3f
         && fabsf(palm[2] - poses[0][2] - 3 * cm) < 1e-3f);
+    /* ... and moves with the watch arm: back along the grip as far as the arm went */
+    offHandMoved = 14.55f;
+    assert(gevrBeanHeldPalm(palm));
+    assert(fabsf(palm[0] - poses[0][0] - 2 * cm) < 1e-3f && fabsf(palm[2] - poses[0][2] - (3 + 14.55f) * cm) < 1e-3f);
+    offHandMoved = 0;
 
     /* seating: its top within the pistol's 4 cm of the well's mouth, and it fills */
     beanPoints = 3;

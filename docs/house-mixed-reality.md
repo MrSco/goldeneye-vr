@@ -477,8 +477,10 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   mode: its palm on the controller's grip, as the Diorama's arm. The gun's fit (GunOffZ)
   moves only the gun; until 2026-12-09 the arm took it too, and the owner's -12.35 cm put
   its wrist at the trigger finger, in the house and in solo VR. `bondview2.c` gevrOffWristBackCm, every off-hand
-  site (the arm, the watch raised, the bat's and a two-handed gun's off palm);
-  `test_offhand_wrist`.
+  site (the arm, the watch raised, the bat's and a two-handed gun's off palm). What the arm holds
+  moves with it (gevrOffHandMovedCm): the hand-reload magazine in the off hand (Gun fit's held ammo),
+  and so the places it grabs a magazine or racks the gun from; until 2026-12-14 those kept the old
+  base and floated 14 cm ahead of the hand. `test_offhand_wrist`.
 
 **Headset (Quest 3, owner's scan, 2026-12-03):**
 - The round loads, "Bond is the head", and the real room shows through with
