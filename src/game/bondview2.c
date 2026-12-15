@@ -10081,9 +10081,16 @@ int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb,
     {
         return 0;
     }
-    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second */
-    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active) && g_GlobalTimer % 60 == 0)
+    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second (on the
+       tick that starts each second: a busy frame takes several ticks and steps over "% 60 == 0") */
+    static s32 lastSecond = -1, lastBand = -1;
+    /* and as the fade turns dark (above 0.9) or lit (below 0.1), however short (test_coop_outro) */
+    const s32 band = pl->colourscreenfrac > 0.9f ? 2 : pl->colourscreenfrac < 0.1f ? 0 : 1;
+    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active)
+        && (g_GlobalTimer / 60 != lastSecond || band != lastBand))
     {
+        lastSecond = g_GlobalTimer / 60;
+        lastBand = band;
         sysLogPrintf(LOG_NOTE, "coop: host view: camera mode %d, fade %.2f (rgb %d %d %d), timer %s, stop_time_flag %d, pad %d",
                      (s32)g_CameraMode, pl->colourscreenfrac, (s32)pl->colourscreenred, (s32)pl->colourscreengreen,
                      (s32)pl->colourscreenblue, is_timer_active ? "on" : "off", stop_time_flag,
@@ -10157,8 +10164,11 @@ void gevrCoopCinemaTick(void)
         return;
     }
     flags = netCoopCinemaState(pos, pos2, &pad, rgb, &frac);
-    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer % 60 == 0))
+    /* once a second, on the tick that starts it (see gevrCoopCinemaCollect), and on each change */
+    static s32 nextSecond[MAX_PLAYER_COUNT];   /* the second logged, plus one (0: none yet) */
+    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer / 60 + 1 != nextSecond[cur]))
     {
+        nextSecond[cur] = g_GlobalTimer / 60 + 1;
         /* #379 (a black, unskippable outro): what this seat shows while it follows the host */
         StandTile *gevrTile = g_CurrentPlayer->cameratile;
         sysLogPrintf(LOG_NOTE, "coop: seat %d cutscene %s: flags %d, camera mode %d, fade %.2f (host's %.2f), "

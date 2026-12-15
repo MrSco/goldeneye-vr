@@ -9883,11 +9883,13 @@ s32 g_gevrChrTrace = -1;
 static void gevrChrTracePatrol(ChrRecord *self, PadRecord *pad, s32 started)
 {
     PropRecord *prop = self->prop;
+    static s32 lastHalf = -1;   /* each half second's first tick: a busy frame steps over "% 30 == 0" */
 
-    if (self->chrnum != g_gevrChrTrace || (g_GlobalTimer % 30) != 0 || prop == NULL || pad == NULL)
+    if (self->chrnum != g_gevrChrTrace || g_GlobalTimer / 30 == lastHalf || prop == NULL || pad == NULL)
     {
         return;
     }
+    lastHalf = g_GlobalTimer / 30;
     sysLogPrintf(LOG_NOTE, "chrtrace %d t=%d step %d/%d pad (%.0f %.0f %.0f) pos (%.0f %.0f %.0f) room %d "
                  "wmode %d seg %.0f/%.0f onscreen %d lastvis %d related %d magicstart %d action %d",
                  self->chrnum, g_GlobalTimer, self->act_patrol.nextstep, self->act_patrol.forward,
