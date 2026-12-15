@@ -1748,6 +1748,31 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: objectives count as complete");
             continue;
         }
+        /* "camtag<N>": this machine's camera switches to tagged camera position N as the level's
+         * lists switch it (chrai.c gevrCheatCameraTag); "camback": back to Bond (#83's test) */
+        if ((strncasecmp(word, "camtag", 6) == 0 && word[6] >= '0' && word[6] <= '9') || strcasecmp(word, "camback") == 0)
+        {
+            extern s32 gevrCheatCameraTag(s32 tag);
+            const s32 prev = get_cur_playernum();
+            s32 pad = -1;
+
+            set_cur_player(netIsActive() ? netGetLocalSlot() : prev);
+            if (word[3] == 't' || word[3] == 'T')
+            {
+                pad = gevrCheatCameraTag(atoi(word + 6));
+                sysLogPrintf(LOG_NOTE, "cheathook: camera to tag %d: %s, pad %d, %s", atoi(word + 6),
+                             pad >= 0 ? "on" : "no camera position", pad,
+                             pad < 0 ? "-" : (isNotBoundPad(pad) ? g_CurrentSetup.pads[pad].stan
+                                              : g_CurrentSetup.boundpads[getBoundPadNum(pad)].stan) ? "a floor tile" : "no floor tile");
+            }
+            else
+            {
+                bondviewSetCameraMode(CAMERAMODE_FP_NOINPUT);
+                sysLogPrintf(LOG_NOTE, "cheathook: camera back to Bond");
+            }
+            set_cur_player(prev);
+            continue;
+        }
         /* "tag<N>": where tagged object N is, and its state */
         if (strncasecmp(word, "tag", 3) == 0 && word[3] >= '0' && word[3] <= '9')
         {
@@ -2121,7 +2146,8 @@ void gevrLogGuardsCarried(void)
     sysLogPrintf(LOG_NOTE, "cheathook: carried: %d things", n);
 }
 
-/* gevr_cheat.txt lists: the level's list commands that drop, give, or end a mission on a press (co-op #379) */
+/* gevr_cheat.txt lists: the level's list commands that drop, give, end a mission on a press (co-op #379) or move
+ * the camera */
 void gevrLogListDrops(void)
 {
     extern s32 chraiitemsize(u8 *list, s32 offset);
@@ -2142,7 +2168,9 @@ void gevrLogListDrops(void)
             }
             else if (cmd == AI_ChrEquipObject || cmd == AI_DropObject || cmd == AI_ChrDropAllConcealedItems ||
                      cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
-                     cmd == AI_Surrender || cmd == AI_DoorOpen)
+                     cmd == AI_Surrender || cmd == AI_DoorOpen ||
+                     /* the cutscene cameras and their pads (co-op #83's camera switch) */
+                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
                              g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
