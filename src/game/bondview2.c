@@ -10217,9 +10217,15 @@ void gevrCoopCinemaTick(void)
     }
 }
 
-/* The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad */
+/*
+ * The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad.
+ * The other players' slots on it too (#83): every slot ticks on every headset, and theirs took this
+ * copy's own cutscene state, which the host's list never set (pad 0, at 0 0 0, often no floor tile).
+ */
 int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
 {
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    const s32 cur = get_cur_playernum();
     f32 eye[3];
     f32 target[3];
     f32 frac;
@@ -10227,7 +10233,8 @@ int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
     u8 rgb[3];
     s32 i;
 
-    if (!gevrCinemaFollowing() || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
+    if (!(gevrCinemaFollowing() || (gevrCoopPuppets() && !gevrNetSlotIsLocalHuman(cur)))
+        || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
     {
         return FALSE;
     }
