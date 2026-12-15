@@ -201,6 +201,9 @@ typedef struct GevrBot {
     s32 lastseenanytarget60;    /* PD's: the last tick a foe was in sight */
     s32 reloadwait60;       /* since its last B for a reload */
     PropRecord *glass;      /* the pane it last shot at (gevrBotBreakGlass), for the log */
+    s32 armsticks, dryticks, shots, wildshots;   /* gevrBotArmsLog's stretch */
+    s32 armslog60;
+    s32 fetchwait60;        /* gevrBotFetchesFirst: to its next look for a pickup it can walk to */
 } GevrBot;
 
 static GevrBot s_bots[MAX_PLAYER_COUNT];
@@ -785,6 +788,28 @@ static void gevrBotChooseWeapon(s32 slot, struct player *pl, GevrBot *bot)
 }
 
 /*
+ * Whether a gun's shot at a foe this far off is worth its round (#432). Bots
+ * fired at anything in sight: across Surface II's open ground, Snipers' rifles
+ * emptied into foes 50 m and more off, then their pistols, and they ran the
+ * rest of the match with fists. Past the far edge of the distance modes
+ * (gevrBotDistMode: 4500, where a bot stops fighting and walks to its foe)
+ * only the sniper rifle shoots (its scope is for that). A launcher's blast
+ * reaches its own feet: not within its distance config's closest (600), less
+ * a quarter, where two of a match's bots killed themselves.
+ */
+#define BOT_REACH_FAR 4500.0f
+static s32 gevrBotInReach(s32 item, f32 dist)
+{
+    const s32 cfg = gevrBotWeaponPref(item)->distconfig;
+
+    if (cfg == BOT_DISTCFG_SHOOTEXPLOSIVE && dist < s_distconfigs[cfg][0] * 0.75f)
+    {
+        return FALSE;
+    }
+    return item == ITEM_SNIPERRIFLE || dist <= BOT_REACH_FAR;
+}
+
+/*
  * Whether pulling the trigger now does anything (PD's sims fire only a gun
  * with loadedammo, and fists and knives within reach, bot.c
  * botTickUnpaused). An empty gun left with the trigger up is the game's to
@@ -824,6 +849,10 @@ static s32 gevrBotCanFire(struct player *pl, GevrBot *bot)
     {
         return bot->target >= 0 && bot->distance[bot->target] < 150.0f;
     }
+    if (bot->target >= 0 && !gevrBotInReach(item, bot->distance[bot->target]))
+    {
+        return FALSE;
+    }
     return hand->weapon_ammo_in_magazine > 0;
 }
 
@@ -861,6 +890,21 @@ static void gevrBotReload(s32 slot, struct player *pl, GevrBot *bot, OSContPad *
                  slot, item, hand->weapon_ammo_in_magazine, stats->MagSize, get_ammo_count_for_weapon(item));
 }
 
+/* Whether the bot carries a gun that takes ammo (its loadout's, empty or not) */
+static s32 gevrBotCarriesGun(void)
+{
+    s32 item;
+
+    for (item = ITEM_FIST + 1; item <= ITEM_REMOTEMINE; item++)
+    {
+        if (s_weapons[item].score > 0 && s_weapons[item].distconfig != BOT_DISTCFG_CLOSE && bondinvHasInvItem(item))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /*
  * PD's botFindPickup: the nearest gun lying on the floor that scores above
  * what the bot has, or, when it is short of ammo (PD's criticalammopri) or
@@ -869,10 +913,13 @@ static void gevrBotReload(s32 slot, struct player *pl, GevrBot *bot, OSContPad *
 static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, s32 any)
 {
     const GevrBotWeapon *have = gevrBotWeaponPref(bot->weapon);
-    s32 short_of_ammo = have->critical > 0 && gevrBotAmmo(pl, bot->weapon) <= have->critical;
+    /* fists alone (a loadout's guns run dry, #432): any gun, or ammo when it
+     * carries a gun to load it in, and no 30 m limit; the nearest is still the pick */
+    const s32 dry = bot->weapon <= ITEM_FIST;
+    s32 short_of_ammo = dry ? gevrBotCarriesGun() : have->critical > 0 && gevrBotAmmo(pl, bot->weapon) <= have->critical;
     s32 hurt = pl->bondhealth < 0.5f && pl->bondarmour <= 0.0f;
     PropRecord *best = NULL;
-    f32 bestdist = 3000.0f * 3000.0f;
+    f32 bestdist = dry ? 1e30f : 3000.0f * 3000.0f;
     PropRecord *prop;
 
     for (prop = chrpropGetActiveTail(); prop != NULL; prop = prop->prev)
@@ -890,8 +937,12 @@ static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, 
         {
             s32 item = prop->weapon->weaponnum;
 
-            wanted = gevrBotWeaponScore(slot, item) > gevrBotWeaponScore(slot, bot->weapon) || any ||
-                     (short_of_ammo && item == bot->weapon);
+            /* a gun it fires: not Capture the flag's flag lying at its base (a
+             * weapon of item 0, #432: an unarmed bot stood on its own flag all
+             * match "fetching" it), nor a gadget a bot never picks */
+            wanted = item > ITEM_FIST && item <= ITEM_REMOTEMINE && s_weapons[item].score > 0 &&
+                     (gevrBotWeaponScore(slot, item) > gevrBotWeaponScore(slot, bot->weapon) || any ||
+                      (short_of_ammo && item == bot->weapon));
         }
         else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL)
         {
@@ -1332,6 +1383,17 @@ static void gevrBotAvoidPlayers(s32 slot, struct player *pl, GevrBot *bot, OSCon
     }
 }
 
+/* The pitch at a foe's chest (degrees; the game's atan2f runs 0..2 pi, math_atan2f.c, so wrapped) */
+static f32 gevrBotPitchAt(struct player *pl, struct player *op)
+{
+    f32 dx = op->prop->pos.x - pl->prop->pos.x;
+    f32 dz = op->prop->pos.z - pl->prop->pos.z;
+    f32 dy = (op->prop->pos.y - 30.0f) - pl->prop->pos.y;
+    f32 flat = sqrtf(dx * dx + dz * dz);
+
+    return gevrBotWrap(atan2f(dy, flat > 1.0f ? flat : 1.0f) * (180.0f / M_PI_F));
+}
+
 /* The bot's controller and view for this tick */
 /* Along its route; a foe in sight, it shoots back while it walks (fetching
  * under fire, or Capture the flag's runs) */
@@ -1343,6 +1405,10 @@ static void gevrBotWalkFighting(s32 slot, struct player *pl, GevrBot *bot, OSCon
         f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
         f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
 
+        /* pitched at its chest, as the fight's own aim (#432: the walk's level
+         * view sent Capture the flag's runs' rounds over or under a foe up or
+         * down a slope) */
+        bot->verta = gevrBotPitchAt(pl, op);
         if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
             gevrBotCanFire(pl, bot))
         {
@@ -1486,6 +1552,70 @@ static void gevrBotPersonalityLog(s32 slot, struct player *pl, GevrBot *bot)
     h->chased = 0;
 }
 
+/*
+ * A scenario's objective (Capture the flag, Search and destroy) waits while the
+ * bot has only its fists and is on its way to a gun or ammo (the pickup
+ * walk below takes it there). With none it can walk to, the objective, and
+ * another look in three seconds: #432's unarmed bots of both sides fell
+ * through to the deathmatch's fight, closed to punching range and met in the
+ * middle of Surface II; and a pickup with no route there (the floor search's
+ * budget across Surface II) left two bots unarmed and idle a whole match.
+ */
+static s32 gevrBotFetchesFirst(s32 slot, struct player *pl, GevrBot *bot)
+{
+    PropRecord *pickup;
+
+    if (bot->weapon > ITEM_FIST)
+    {
+        return FALSE;
+    }
+    if (bot->gotoprop != NULL)
+    {
+        return TRUE;
+    }
+    if (bot->fetchwait60 > 0)
+    {
+        bot->fetchwait60 -= g_ClockTimer;
+        return FALSE;
+    }
+    pickup = gevrBotFindPickup(slot, pl, bot, TRUE);
+    if (pickup != NULL && gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, pickup->stan, &pickup->pos))
+    {
+        bot->gotoprop = pickup;
+        bot->gotottl60 = 60 * 15;
+        bot->routeticks = 0;
+        bot->distmode = BOT_DIST_NONE;
+        return TRUE;
+    }
+    bot->fetchwait60 = 60 * 3;
+    return FALSE;
+}
+
+/*
+ * Every ten seconds a line per bot of its arms (#432, the play test reads it):
+ * its ticks alive, those with only fists, the trigger presses at a foe and
+ * how many were pitched more than 10 degrees off it.
+ */
+static void gevrBotArmsLog(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
+{
+    bot->armsticks++;
+    if (bot->weapon <= ITEM_FIST) bot->dryticks++;
+    if ((pad->button & Z_TRIG) && bot->target >= 0 && bot->targetinsight && g_playerPointers[bot->target] != NULL &&
+        g_playerPointers[bot->target]->prop != NULL)
+    {
+        f32 off = gevrBotWrap(gevrBotPitchAt(pl, g_playerPointers[bot->target]) - bot->verta);
+
+        bot->shots++;
+        if (off > 10.0f || off < -10.0f) bot->wildshots++;
+    }
+    bot->armslog60 -= g_ClockTimer;
+    if (bot->armslog60 > 0) return;
+    bot->armslog60 = 60 * 10;
+    sysLogPrintf(1, "bots: slot %d arms: %d ticks, %d with fists alone; %d shots, %d pitched over 10 degrees off",
+                 slot, bot->armsticks, bot->dryticks, bot->shots, bot->wildshots);
+    bot->armsticks = bot->dryticks = bot->shots = bot->wildshots = 0;
+}
+
 static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     s32 diff = gevrNetBotDifficulty();
@@ -1528,7 +1658,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotUnstick(slot, pl, bot, pad);
         return;
     }
-    if (netSndPlaying() && bot->weapon > ITEM_FIST)
+    if (netSndPlaying() && !gevrBotFetchesFirst(slot, pl, bot))
     {
         /*
          * Search and destroy (gevr_snd.c gevrSndBotGoal, GE32's bots): to the
@@ -1572,7 +1702,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             return;
         }
     }
-    if (netCtfPlaying() && (bot->weapon > ITEM_FIST || gevrCtfCarries(slot)))
+    if (netCtfPlaying() && (gevrBotFetchesFirst(slot, pl, bot) == 0 || gevrCtfCarries(slot)))
     {
         /*
          * Capture the flag (gevr_ctf.c gevrCtfBotGoal, PD's Capture the Case
@@ -1845,6 +1975,7 @@ s32 gevrBotTickBegin(s32 slot)
         if (!g_gevrBotsStill)
         {
             gevrBotThink(slot, pl, bot, &pad);
+            gevrBotArmsLog(slot, pl, bot, &pad);
         }
     }
     bot->pressed = pad.button & ~bot->pad.button;
