@@ -609,24 +609,6 @@ int main(int argc, const char **argv)
         gevrLoadingStatus("Checking ROM and mods", 0.26f);
         gevrLauncherRun();
     }
-    /*
-     * Issue #54, as gepc-ref D257 (Game.AllUnlocked): the launcher's "Unlock
-     * all missions and cheats" sets the game's own debug unlock flags, which
-     * fileIsStageUnlockedAtDifficulty and the 007-mode gate already OR in:
-     * every solo mission at every difficulty, and 007 mode. The Cheat Options
-     * list is opened in front.c. Nothing is written to the saves.
-     */
-    {
-        extern int VrUnlockAll;
-        extern s32 debug_enable_all_levels_flag;
-        extern s32 debug_007_unlock_flag;
-
-        if (VrUnlockAll) {
-            debug_enable_all_levels_flag = 1;
-            debug_007_unlock_flag = 1;
-            sysLogPrintf(LOG_NOTE, "unlock all: missions, 007 mode and cheats");
-        }
-    }
 #ifndef GEVR_HEADLESS
     /* the loading screen from START until the title (#269): the ROM, packs and
      * the game's set-up, then the shaders this install has needed (gfx_pc.cpp) */
@@ -779,21 +761,12 @@ static int s_webLoopPhase = 0; /* -1 = the sync, 0 = launcher, 1 = boot, 2 = gam
 
 static void gevrWebBootGame(void)
 {
-    extern int VrUnlockAll;
-    extern s32 debug_enable_all_levels_flag;
-    extern s32 debug_007_unlock_flag;
     extern int gfx_prewarm_shaders(void);
     extern const char *gevrBeanCacheStamp;
     extern const char *gevrBeanCacheDir;
     extern const char gevrBuildId[];
     extern void bossWebInit(void);
     static char cacheDir[512];
-
-    if (VrUnlockAll) {
-        debug_enable_all_levels_flag = 1;
-        debug_007_unlock_flag = 1;
-        sysLogPrintf(LOG_NOTE, "unlock all: missions, 007 mode and cheats");
-    }
 
     snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
     gevrBeanCacheDir = cacheDir;

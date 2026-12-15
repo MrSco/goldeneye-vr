@@ -77,7 +77,6 @@ static void vr_log(const char *, ...) {}
 static void gevrRestartTo(const char *) {}
 static bool s_testRestart = true;   // a choice only a fresh boot applies: Restart now, the bar's fullest
 static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Options' Mods tab: the campaign
-static unsigned long long VrCheatMask = ~0ULL;   // every cheat ticked
 static int VrUnlockAll = 1;
 static int customPages;
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
@@ -220,9 +219,9 @@ int main() {
     pages += sweep("Apple, iCloud or Google Drive");
     s_testDriveWaiting = 1;
     pages += sweep("Apple, signing in to Google Drive");
-    // 14 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
+    // 13 a state (Game > Cheats went, 2026-12-15): Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
     // Play > Sync (Google Drive) joined Play's sub-tabs, Controls > Spectating (docs/spectator.md)
-    check(pages == 7 * 14, "every settings page, Ghosts and Sync, in seven states");
+    check(pages == 7 * 13, "every settings page, Ghosts and Sync, in seven states");   // 13: Game > Cheats went (the game's Cheat Options)
     // the update line's other long states stop before Send debug log too
     for (const char *state : {"error", "installing", ""}) {
         upd.state = state;

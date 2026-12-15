@@ -175,6 +175,11 @@ u8 cheat_available[CHEAT_MAX];
 //CODE.bss:800696A0
 u8 g_CheatActivated[CHEAT_MAX];
 
+#ifdef GEVR
+/* whose cheats the Cheat Options page shows (gevrCheatRowsBuild) */
+static s32 gevrCheatsFor;
+#endif
+
 #ifdef VERSION_EU
 
 /**
@@ -3257,6 +3262,12 @@ void init_menu06_modeselect(void)
     gevrOnlineEntering = FALSE;
     gevrOnlineFolderClose();
 #endif
+#ifdef GEVR_PC
+    /* the Cheat Options page's Unlock all, read live (test_cheats_page_play.py) */
+    sysLogPrintf(LOG_NOTE, "cheats: Facility=%d 007=%d",
+                 fileIsStageUnlockedAtDifficulty(selected_folder_num, SP_LEVEL_FACILITY, DIFFICULTY_AGENT),
+                 fileIs007ModeUnlocked(selected_folder_num) || get_debug_007_unlock_flag());
+#endif
     gamemode = GAMEMODE_INTRO;
     tab_next_selected = FALSE;
     tab_prev_selected = FALSE;
@@ -3288,6 +3299,11 @@ void interface_menu06_modesel(void)
             cheat_available[i] = FALSE;
         }
     }
+#ifdef GEVR
+    /* the one cheat page (gevrCheatRowsBuild): its Unlock all and Gun size rows are
+     * there before the file has earned a cheat */
+    if (!netIsActive()) is_cheat_menu_available = TRUE;
+#endif
     viSetFovY(FOV_Y_F);
     viSetAspect(ASPECT_RATIO_SD);
     viSetZRange(100.0f, 10000.0f);
@@ -3364,6 +3380,9 @@ void interface_menu06_modesel(void)
     }
     if (gamemode == GAMEMODE_CHEATS)
     {
+#ifdef GEVR
+        gevrCheatsFor = GEVR_CHEATS_SOLO;
+#endif
         frontChangeMenu(MENU_CHEAT, FALSE);
         return;
     }
@@ -11146,7 +11165,8 @@ Gfx *constructor_menu0A_briefing(Gfx *DL)
 //********************************************************************************************************
 #ifdef GEVR
 /*
- * Launcher cheats (goldeneye-vr.ini Cheats, a CHEAT_IDS bitmask): merged into
+ * The saved cheats (goldeneye-vr.ini Cheats, a CHEAT_IDS bitmask, ticked on the Cheat
+ * Options page, gevrCheatRowsBuild): merged into
  * g_CheatActivated as the game's own cheat menu fills it, so lv.c switches
  * them on as the level starts. Cheats this code set before and the player
  * has since unticked are cleared again. g_AppendCheatSinglePlayer (lv.c only
@@ -11816,6 +11836,235 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
 //CHEAT SCREEN
 //********************************************************************************************************
 
+#ifdef GEVR
+/*
+ * The one cheat page (owner, 2026-12-15): GoldenEye's own Cheat Options, the only
+ * place cheats are chosen. The launcher's Cheats tab and Multiplayer's own cheat
+ * sheets are gone; their choices are this page's rows, by whose page it is:
+ *   GEVR_CHEATS_SOLO      the mode select's Cheat Options. Unlock all and Gun size,
+ *                         then the file's cheats. In GoldenEye's campaign they are the
+ *                         saved settings (Cheats, a CHEAT_IDS bitmask; UnlockAll;
+ *                         GunSizeCheat), switched on as each mission starts
+ *                         (gevrApplyLauncherCheats), and the file select's "Starts
+ *                         with" counts the same three. A hack campaign keeps the
+ *                         game's own per-session ticks (its items differ).
+ *   GEVR_CHEATS_HOST      Host Options' Cheats: the match's rules (MpFunFlags).
+ *   GEVR_CHEATS_PRACTICE  Practice's Cheats (PracticeCheats).
+ * gevr_online.c owns the two Multiplayer lists (gevrOnlineCheat*).
+ */
+enum { GEVR_CROW_CHEAT, GEVR_CROW_SESSION, GEVR_CROW_UNLOCK, GEVR_CROW_GUNSIZE, GEVR_CROW_RULE };
+typedef struct { u8 kind; u8 id; } GevrCheatRow;
+static GevrCheatRow gevrCheatRows[CHEAT_INVALID + 4];
+
+extern unsigned long long VrCheatMask;
+extern int VrUnlockAll, VrGunSizeCheat;
+extern s32 gevrOnlineCheatCount(s32 practice);
+extern const char *gevrOnlineCheatLabel(s32 practice, s32 i);
+extern s32 gevrOnlineCheatOn(s32 practice, s32 i);
+extern void gevrOnlineCheatToggle(s32 practice, s32 i);
+#ifndef GEVR_HEADLESS
+extern void vrSettingsSave(void);
+#endif
+
+/* cheat.c has these but GoldenEye's Cheat Options never listed them (no unlock, #95):
+ * with Unlock all, or once ticked, they are rows too */
+static s32 gevrCheatIsHidden(s32 cheat)
+{
+    switch (cheat)
+    {
+        case CHEAT_LINEMODE: case CHEAT_2X_HEALTH: case CHEAT_10X_HEALTH:
+        case CHEAT_2X_ARMOR: case CHEAT_MAXAMMO: case CHEAT_EXTRA_WEAPONS:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static s32 gevrCheatSaved(s32 cheat)
+{
+    return cheat < 64 && ((VrCheatMask >> cheat) & 1ULL);
+}
+
+/* Multiplayer opens its Cheats here (gevr_online.c, Host Options' and Practice's rows) */
+void gevrCheatsOpenFor(s32 whose)
+{
+    gevrCheatsFor = whose;
+    sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
+    frontChangeMenu(MENU_CHEAT, FALSE);
+}
+
+static void gevrCheatRowsBuild(void)
+{
+    s32 i, n = 0;
+
+    if (gevrCheatsFor != GEVR_CHEATS_SOLO)
+    {
+        const s32 practice = gevrCheatsFor == GEVR_CHEATS_PRACTICE;
+
+        for (i = 0; i < gevrOnlineCheatCount(practice); i++)
+        {
+            gevrCheatRows[n].kind = GEVR_CROW_RULE;
+            gevrCheatRows[n++].id = (u8)i;
+        }
+        totalunlockedcheats = n;
+        return;
+    }
+    gevrCheatRows[n++].kind = GEVR_CROW_UNLOCK;
+    gevrCheatRows[n++].kind = GEVR_CROW_GUNSIZE;
+    for (i = 1; i < CHEAT_INVALID; i++)
+    {
+        if (gevrRomIsVariant())
+        {
+            /* the hack's own list, as the game had it */
+            if (!frontCheckIfCheatIsUnlocked(i)) continue;
+            gevrCheatRows[n].kind = GEVR_CROW_SESSION;
+        }
+        else
+        {
+            /* what the file has earned (or Unlock all lists), and anything already on; the
+             * setting's mask has 64 bits */
+            if (i >= 64) continue;
+            if (!frontCheckIfCheatIsUnlocked(i) && !gevrCheatSaved(i) && !(VrUnlockAll && gevrCheatIsHidden(i))) continue;
+            gevrCheatRows[n].kind = GEVR_CROW_CHEAT;
+        }
+        gevrCheatRows[n++].id = (u8)i;
+    }
+    totalunlockedcheats = n;
+}
+
+/* the page's rows to a column: the game's twelve (Mario's fourteen), more for a longer list */
+static s32 gevrCheatPageRows(void)
+{
+    const s32 base = gevrFootstepsCheatRows();
+    const s32 half = ((s32)totalunlockedcheats + 1) / 2;
+
+    return half > base ? half : base;
+}
+
+/* closer set when there are more rows: the last stays above the folder's foot (y 314) */
+static s32 gevrCheatPagePitch(void)
+{
+    const s32 rows = gevrCheatPageRows();
+    const s32 fit = (314 - gevrFootstepsCheatTop()) / rows;
+
+    return fit < 0x14 ? fit : 0x14;
+}
+
+static char *gevrCheatRowName(const GevrCheatRow *r)
+{
+    switch (r->kind)
+    {
+        case GEVR_CROW_UNLOCK: return "Unlock All\n";
+        case GEVR_CROW_GUNSIZE: return "Gun Size\n";
+        case GEVR_CROW_RULE:
+        {
+            static char label[40];
+
+            snprintf(label, sizeof(label), "%s\n", gevrOnlineCheatLabel(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r->id));
+            return label;
+        }
+        default:
+            switch (r->id)
+            {
+                /* the hidden ones have no name in the ROM's text */
+                case CHEAT_2X_HEALTH: return "2x Health\n";
+                case CHEAT_10X_HEALTH: return "10x Health\n";
+                case CHEAT_2X_ARMOR: return "2x Armor\n";
+                case CHEAT_MAXAMMO: return "Max Ammo\n";
+                case CHEAT_EXTRA_WEAPONS: return "Extra Weapons\n";
+                default: return (char *)cheatGetMenuTextPointer(r->id);
+            }
+    }
+}
+
+static s32 gevrCheatRowOn(const GevrCheatRow *r)
+{
+    switch (r->kind)
+    {
+        case GEVR_CROW_UNLOCK: return VrUnlockAll != 0;
+        case GEVR_CROW_GUNSIZE: return VrGunSizeCheat != 0;
+        case GEVR_CROW_RULE: return gevrOnlineCheatOn(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r->id);
+        case GEVR_CROW_SESSION: return g_CheatActivated[r->id];
+        default: return gevrCheatSaved(r->id);
+    }
+}
+
+static char *gevrCheatRowValue(const GevrCheatRow *r)
+{
+    if (r->kind == GEVR_CROW_GUNSIZE && VrGunSizeCheat)
+    {
+        return VrGunSizeCheat == 1 ? "Tiny\n" : "Big\n";
+    }
+    return (char *)langGet(gevrCheatRowOn(r) ? getStringID(LTITLE, TITLE_STR_115_ON) : getStringID(LTITLE, TITLE_STR_116_OFF));
+}
+
+static void gevrCheatRowToggle(s32 row)
+{
+    const GevrCheatRow r = gevrCheatRows[row];
+
+    switch (r.kind)
+    {
+        case GEVR_CROW_UNLOCK:
+            /* the mission and 007 gates read it live (debugmenu_handler.c), the list too */
+            VrUnlockAll = !VrUnlockAll;
+            break;
+        case GEVR_CROW_GUNSIZE:
+            VrGunSizeCheat = (VrGunSizeCheat + 1) % 3;
+            break;
+        case GEVR_CROW_RULE:
+            gevrOnlineCheatToggle(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r.id);
+            break;
+        case GEVR_CROW_SESSION:
+            g_CheatActivated[r.id] = 1 - g_CheatActivated[r.id];
+            break;
+        default:
+            VrCheatMask ^= 1ULL << r.id;
+            /* 2x and 10x Health both set the health ceiling; cheat.c applies only the first */
+            if (gevrCheatSaved(r.id) && r.id == CHEAT_2X_HEALTH) VrCheatMask &= ~(1ULL << CHEAT_10X_HEALTH);
+            if (gevrCheatSaved(r.id) && r.id == CHEAT_10X_HEALTH) VrCheatMask &= ~(1ULL << CHEAT_2X_HEALTH);
+            break;
+    }
+    gevrCheatRowsBuild();
+#ifndef GEVR_HEADLESS
+    vrSettingsSave();
+#endif
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "cheats: page %d row %d %s, %d rows, Cheats=%llx UnlockAll=%d GunSizeCheat=%d",
+                 (int)gevrCheatsFor, (int)row, gevrCheatRowOn(&r) ? "on" : "off", (int)totalunlockedcheats,
+                 (unsigned long long)VrCheatMask, VrUnlockAll, VrGunSizeCheat);
+#endif
+}
+
+/* the page as the game draws it (constructor_menu15_cheat), from the rows above */
+static Gfx *gevrCheatPageDraw(Gfx *DL)
+{
+    const s32 rows = gevrCheatPageRows(), top = gevrFootstepsCheatTop(), pitch = gevrCheatPagePitch();
+    s32 k;
+
+    for (k = 0; k < (s32)totalunlockedcheats; k++)
+    {
+        const GevrCheatRow *r = &gevrCheatRows[k];
+        const s32 col = k >= rows;
+        const s32 y = ((k - (col ? rows : 0)) * pitch) + top;
+        s32 x = col ? 0xDC : 0x37, yy = y, w, h;
+        u8 *text = (u8 *)gevrCheatRowName(r);
+
+        textMeasure(&h, &w, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        if (k == cheathighlighted && frontCheckCursorOnPreviousTab() == 0)
+        {
+            DL = microcode_constructor_related_to_menus(DL, x - 2, y - 1, x + w + 5, y + 0xE, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &yy, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+        x = col ? 0x158 : 0xB3;
+        yy = y;
+        DL = frontPrintText(DL, &x, &yy, (u8 *)gevrCheatRowValue(r), ptrFontZurichBoldChars, ptrFontZurichBold,
+                            gevrCheatRowOn(r) ? 0xA00000FF : 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    DL = frontAddPreviousTabText(DL);
+    return frontDrawCursor(DL);
+}
+#endif
+
 void init_menu15_cheat(void)
 {
     int i;
@@ -11828,6 +12077,10 @@ void init_menu15_cheat(void)
     tab_start_highlight = FALSE;
     totalunlockedcheats = 0x0;
 
+#ifdef GEVR
+    gevrCheatRowsBuild();
+    if (0)
+#endif
     for (i = 1; i != CHEAT_INVALID; i++) {
         if (cheat_available[i]) {
           arrayUnlockedCheats[totalunlockedcheats] = i;
@@ -11887,10 +12140,11 @@ void interface_menu15_cheat(void)
         else
         {
 #ifdef GEVR
-            /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c) */
-            const s32 rows = gevrFootstepsCheatRows(), top = gevrFootstepsCheatTop();
+            /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c);
+             * a longer list takes more rows, closer set */
+            const s32 rows = gevrCheatPageRows(), top = gevrFootstepsCheatTop(), pitch = gevrCheatPagePitch();
 #else
-            const s32 rows = 0xC, top = 0x35;
+            const s32 rows = 0xC, top = 0x35, pitch = 0x14;
 #endif
 
             if (totalunlockedcheats >= rows + 1)
@@ -11900,7 +12154,7 @@ void interface_menu15_cheat(void)
                 {
                     for (; i >= 0; i--)
                     {
-                        if ((s32) cursor_v_pos >= (i * 0x14) + top)
+                        if ((s32) cursor_v_pos >= (i * pitch) + top)
                         {
                             cheathighlighted = i + rows;
                             break;
@@ -11917,7 +12171,7 @@ void interface_menu15_cheat(void)
 
                 for (; i >= 0; i--)
                 {
-                    if ((s32) cursor_v_pos >= (i * 0x14) + top)
+                    if ((s32) cursor_v_pos >= (i * pitch) + top)
                     {
                         cheathighlighted = i;
                         break;
@@ -11954,6 +12208,14 @@ void interface_menu15_cheat(void)
 
     if (tab_prev_selected)
     {
+#ifdef GEVR
+        if (gevrCheatsFor != GEVR_CHEATS_SOLO)
+        {
+            /* back to Multiplayer's folder, on the page the Cheats row is on */
+            frontChangeMenu(MENU_MP_OPTIONS, 0);
+            return;
+        }
+#endif
         frontChangeMenu(MENU_MODE_SELECT, 0);
         setCursorPOSforMode(gamemode);
         return;
@@ -11961,6 +12223,10 @@ void interface_menu15_cheat(void)
 
     if (MP_menu_selected_option)
     {
+#ifdef GEVR
+        if (cheathighlighted < totalunlockedcheats) gevrCheatRowToggle(cheathighlighted);
+        return;
+#endif
     i = arrayUnlockedCheats[cheathighlighted];
         g_CheatActivated[i] = 1 - g_CheatActivated[i];
     }
@@ -11992,6 +12258,9 @@ Gfx * constructor_menu15_cheat(Gfx *DL)
     DL = frontSetupMenuBackground(DL);
     DL = microcode_constructor(DL);
 
+#ifdef GEVR
+    return gevrCheatPageDraw(DL);
+#endif
 #ifdef GEVR
     /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c) */
     const s32 rows = gevrFootstepsCheatRows(), top = gevrFootstepsCheatTop();

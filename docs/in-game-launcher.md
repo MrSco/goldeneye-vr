@@ -77,6 +77,21 @@ and options live in the game's menus. One release at the end.
      page dispatch gevrOptionsPage both call). Options > Mods has the
      campaign and its hack ROMs (gevrCampaignCombo, gevrCampaignsTick,
      shared with the START row).
+   - **Done: one cheat page (owner, 2026-12-15).** GoldenEye's own Cheat
+     Options (`front.c` gevrCheatRowsBuild) is the only place cheats are
+     chosen; the launcher's Cheats tab and Multiplayer's own cheat sheets
+     are gone. From the mode select (always there now): Unlock All and Gun
+     Size, then the file's earned cheats, every cheat with Unlock all (the
+     hidden 2x/10x Health, 2x Armor, Max Ammo, Extra Weapons and Line Mode
+     with them), and any cheat still on. In GoldenEye's campaign these are
+     the saved `Cheats`, `UnlockAll` and `GunSizeCheat`, so the file
+     select's "Starts with" counts what the page shows; Unlock all opens and
+     re-locks missions and 007 at once (read live, nothing written to the
+     saves). A hack campaign keeps the game's per-session ticks under the
+     two rows. Host Options' and Practice's Cheats rows open the same page
+     with their rules (`gevr_online.c` gevrOnlineCheat*), PREVIOUS back to
+     the folder. Gun size is also in the in-game settings for a mission
+     under way. `test_cheats_page.py`, `test_cheats_page_play.py`.
    - **Done: Restart Game.** The texture pack, the campaign and Bean's
      Community Edition apply at a fresh boot (Bean and GE-X switch live).
      When one differs from the boot's, Options offers Restart now

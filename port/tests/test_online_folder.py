@@ -85,7 +85,7 @@ MAIN = {'practice': 630, 'name': 691, 'face': 752}
 # Practice's Bots (its fourth row, under Mode) and Music (its eighth: Cheats, the ninth, is
 # below the page's eight; the pad's down scrolls to it)
 ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 570, 'music': 814,
-       'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
+       'turbo': 321, 'noradar': 382}   # Cheat Options' third and fourth (front.c, from y 0x35, 0x14 apart)
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths.
 # The pointer, still pointing, takes the next page's row under it: it goes where the pages
 # had it before the first page's rows grew (Online's first row, Quick Play)
@@ -150,7 +150,7 @@ HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
                             '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
 # Practice (Online's fifth row): the pointer on Bots (the fourth row), right: 4; Music, down
-# to Cheats (the ninth), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
+# to Cheats (the ninth): GoldenEye's Cheat Options page, Turbo mode and No radar on, B back to the folder; START plays. In the match: START opens the pause
 # window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
 # the question's Leave
 PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
@@ -355,7 +355,7 @@ def practice(build, rom, folder, lobby):
                     'PracticeCheats=272'):   # its own Cheats (Turbo mode 0x100, No radar 0x10), the host's rules kept
             assert re.search(rf'^{key}$', ini, re.M), f'{key} not in the ini'
         # the Cheats page's Turbo mode and No radar: the match's rules, GoldenEye's fast Bond each round
-        assert 'practice: Turbo mode: On' in vr and 'practice: No radar: On' in vr, 'the Cheats were not toggled'
+        assert 'practice: Turbo Mode On' in vr and 'practice: No Radar On' in vr, 'the Cheats were not toggled'
         assert re.search(r'practice: .*, rules 0x10, Turbo mode', own), 'the Cheats were not played: ' + ' | '.join(
             l for l in own.splitlines() if 'practice:' in l)
         assert own.count('practice: turbo mode on') == 2, 'Turbo mode not on in both rounds'

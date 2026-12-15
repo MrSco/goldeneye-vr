@@ -368,7 +368,8 @@ int main(void)
         gevrSettingInfo(find("Watch face"), &info);
         check(info.launcherSection == GEVR_LSEC_HANDS && info.section == GEVR_SEC_DISPLAY, "watch face: Hands, in game Display");
         gevrSettingInfo(find("Gun size"), &info);
-        check(info.launcherSection == GEVR_LSEC_CHEATS, "gun size is with the cheats");
+        check(!(info.where & GEVR_SET_LAUNCHER) && (info.where & GEVR_SET_INGAME),
+              "gun size: in game only, the launcher's Cheats tab is gone (the Cheat Options page has it)");
         check(gevrSettingSectionRows(GEVR_LSEC_ALLY, GEVR_SET_LAUNCHER, ids, 48) == 6, "the ally's six rows");
         /* (an LSEC past the in-game sections: Cheats was, until Graphics made nine) */
         check(GEVR_LSEC_MP_FUN >= GEVR_SEC_COUNT && gevrSettingSectionRows(GEVR_LSEC_MP_FUN, GEVR_SET_INGAME, ids, 48) == 0,
