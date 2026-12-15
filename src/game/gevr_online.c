@@ -358,7 +358,7 @@ s32 gevrOnlineOpenBotEditor(void)
 {
     if (!s_open) onlineFolderOpenAt(ONLINE_BOTS, "bots");
     else onlineOpenSheet(ONLINE_BOTS);
-    vr_log("bots: editor open");
+    vr_log("bots: editor open, %d bots", (int)netBotEditorCount(s_back[ONLINE_BOTS] == ONLINE_PRACTICE));
     return s_open && s_sheet == ONLINE_BOTS;
 }
 
@@ -2094,7 +2094,7 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_PRACTICE + CFG_BOT_COUNT:
             /* A on Practice's Bots: GE32's BOTS page (left and right still count them) */
             onlineOpenSheet(ONLINE_BOTS);
-            vr_log("bots: editor open");
+            vr_log("bots: editor open, %d bots", (int)netBotEditorCount(s_back[ONLINE_BOTS] == ONLINE_PRACTICE));
             break;
         case ROW_HOST_CHEATS: onlineOpenSheet(ONLINE_HOSTCHEATS); break;
         case ROW_CUSTOM_GUNS:
