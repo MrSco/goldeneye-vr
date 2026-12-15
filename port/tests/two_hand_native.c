@@ -283,8 +283,9 @@ static void testClubBat(void)
     {
         /* its off hand is the watch arm: the rifle is taken, and its end held, at that arm's
          * palm, not at the controller's grip behind it (owner, 2026-11-22: "gripping the
-         * barrel at my wrist"). The palm 10 cm toward the fingers of a wrist 6 cm behind the
-         * grip is 4 cm ahead of the grip. Not until the arm has been drawn and measured. */
+         * barrel at my wrist"). The arm's palm is on the grip (gevrOffWristBackCm: the wrist
+         * as far behind it as the palm is measured ahead, owner 2026-12-09/14), whatever the
+         * gun's fit. Not until the arm has been drawn and measured. */
         float grip[3], gr[3], gu[3], gb[3], palm[3], along = 0, off2 = 0;
         const float unit = GEVR_UNITS_PER_METRE * D_800364CC / 100.0f;
         VrGunOffZ = 0;
@@ -295,14 +296,20 @@ static void testClubBat(void)
         assert(gevrGripAxes(GUNRIGHT, grip, gr, gu, gb) && gevrBatOffPalm(GUNRIGHT, palm));
         for (int i = 0; i < 3; i++) along += (palm[i] - grip[i]) * -gb[i];
         for (int i = 0; i < 3; i++) off2 += (palm[i] - grip[i] + along * gb[i]) * (palm[i] - grip[i] + along * gb[i]);
-        assert(fabsf(along / unit - 4.0f) < 0.01f && off2 < 1e-6f);
+        assert(fabsf(along / unit) < 0.01f && off2 < 1e-6f);
+        VrGunOffZ = -12.35f;   /* the owner's fit moves the gun, not the hand holding the bat */
+        along = 0;
+        assert(gevrBatOffPalm(GUNRIGHT, palm));
+        for (int i = 0; i < 3; i++) along += (palm[i] - grip[i]) * -gb[i];
+        assert(fabsf(along / unit) < 0.01f);
+        VrGunOffZ = 0;
         /* Gun fit's BatOff moves it on from there, in the off hand's own axes (owner,
-         * 2026-11-22: it sat at the wrist): 3 cm toward the fingers is 7 cm ahead */
+         * 2026-11-22: it sat at the wrist): 3 cm toward the fingers is 3 cm ahead */
         VrGexBatFit[8][2] = -3.0f;
         along = 0;
         assert(gevrBatOffPalm(GUNRIGHT, palm));
         for (int i = 0; i < 3; i++) along += (palm[i] - grip[i]) * -gb[i];
-        assert(fabsf(along / unit - 7.0f) < 0.01f);
+        assert(fabsf(along / unit - 3.0f) < 0.01f);
         VrGexBatFit[8][2] = 0;
         VrGexGuns = 1;
         assert(!gevrBatOffPalm(GUNRIGHT, palm));   /* GoldenEye X's left hand has its palm on the grip */
