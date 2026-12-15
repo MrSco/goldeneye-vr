@@ -1207,6 +1207,9 @@ static void gevrAimWatchTick(s32 inlevel)
     }
 }
 
+/* gevr_cheat.txt "hitch<ms>x<frames>": slow frames still to come, and how much slower */
+s32 g_gevrHitchMs, g_gevrHitchFrames;
+
 static void gevrCheatProbe(s32 inlevel)
 {
     static const struct { const char *name; s32 id; } names[] = {
@@ -1225,6 +1228,11 @@ static void gevrCheatProbe(s32 inlevel)
     s32 i, id;
 
     gevrAimWatchTick(inlevel);
+    if (g_gevrHitchFrames > 0)
+    {
+        g_gevrHitchFrames--;
+        sysSleep((s64) g_gevrHitchMs * 10000);
+    }
     if (!inlevel || g_CurrentPlayer == NULL || (++tick % 30) != 0)
     {
         return;
@@ -1241,6 +1249,28 @@ static void gevrCheatProbe(s32 inlevel)
         {
             sysLogPrintf(LOG_NOTE, "cheathook: stalling the game thread for 7 s");
             sysSleep(70000000);
+            continue;
+        }
+        /* "botsstill" / "botsgo": the bots stand still, or think again (gevr_bot.c) */
+        if (strcasecmp(word, "botsstill") == 0 || strcasecmp(word, "botsgo") == 0)
+        {
+            extern s32 g_gevrBotsStill;
+
+            g_gevrBotsStill = strcasecmp(word, "botsstill") == 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
+            continue;
+        }
+        /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
+         * computer's slow frames: big steps a frame), so a play test can put them over a throw
+         * or a walk (test_house_throw.py); x<frames> left out: one */
+        if (strncasecmp(word, "hitch", 5) == 0 && word[5] >= '0' && word[5] <= '9')
+        {
+            extern s32 g_gevrHitchMs, g_gevrHitchFrames;
+            const char *x = strchr(word, 'x');
+
+            g_gevrHitchMs = atoi(word + 5) < 1000 ? atoi(word + 5) : 1000;
+            g_gevrHitchFrames = x != NULL && atoi(x + 1) > 0 ? atoi(x + 1) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: %d frames of %d ms more", g_gevrHitchFrames, g_gevrHitchMs);
             continue;
         }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */
@@ -1820,6 +1850,31 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: objectives count as complete");
             continue;
         }
+        /* "camtag<N>": this machine's camera switches to tagged camera position N as the level's
+         * lists switch it (chrai.c gevrCheatCameraTag); "camback": back to Bond (#83's test) */
+        if ((strncasecmp(word, "camtag", 6) == 0 && word[6] >= '0' && word[6] <= '9') || strcasecmp(word, "camback") == 0)
+        {
+            extern s32 gevrCheatCameraTag(s32 tag);
+            const s32 prev = get_cur_playernum();
+            s32 pad = -1;
+
+            set_cur_player(netIsActive() ? netGetLocalSlot() : prev);
+            if (word[3] == 't' || word[3] == 'T')
+            {
+                pad = gevrCheatCameraTag(atoi(word + 6));
+                sysLogPrintf(LOG_NOTE, "cheathook: camera to tag %d: %s, pad %d, %s", atoi(word + 6),
+                             pad >= 0 ? "on" : "no camera position", pad,
+                             pad < 0 ? "-" : (isNotBoundPad(pad) ? g_CurrentSetup.pads[pad].stan
+                                              : g_CurrentSetup.boundpads[getBoundPadNum(pad)].stan) ? "a floor tile" : "no floor tile");
+            }
+            else
+            {
+                bondviewSetCameraMode(CAMERAMODE_FP_NOINPUT);
+                sysLogPrintf(LOG_NOTE, "cheathook: camera back to Bond");
+            }
+            set_cur_player(prev);
+            continue;
+        }
         /* "tag<N>": where tagged object N is, and its state */
         if (strncasecmp(word, "tag", 3) == 0 && word[3] >= '0' && word[3] <= '9')
         {
@@ -2193,7 +2248,8 @@ void gevrLogGuardsCarried(void)
     sysLogPrintf(LOG_NOTE, "cheathook: carried: %d things", n);
 }
 
-/* gevr_cheat.txt lists: the level's list commands that drop, give, or end a mission on a press (co-op #379) */
+/* gevr_cheat.txt lists: the level's list commands that drop, give, end a mission on a press (co-op #379) or move
+ * the camera */
 void gevrLogListDrops(void)
 {
     extern s32 chraiitemsize(u8 *list, s32 offset);
@@ -2214,7 +2270,9 @@ void gevrLogListDrops(void)
             }
             else if (cmd == AI_ChrEquipObject || cmd == AI_DropObject || cmd == AI_ChrDropAllConcealedItems ||
                      cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
-                     cmd == AI_Surrender || cmd == AI_DoorOpen)
+                     cmd == AI_Surrender || cmd == AI_DoorOpen ||
+                     /* the cutscene cameras and their pads (co-op #83's camera switch) */
+                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
                              g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
@@ -2728,7 +2786,7 @@ static void gevrWarpProbe(s32 inlevel)
         g_CurrentPlayer->vv_theta = gevrWrapDegrees(facing * (180.0f / M_PI_F));
         bondviewUpdatePlayerRoom(g_CurrentPlayer);
         gevrNotifyTeleport();
-        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f", padnum, pos.x, pos.y, pos.z);
+        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f (tick %d)", padnum, pos.x, pos.y, pos.z, g_GlobalTimer);
     }
     else
     {
@@ -10125,9 +10183,16 @@ int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb,
     {
         return 0;
     }
-    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second */
-    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active) && g_GlobalTimer % 60 == 0)
+    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second (on the
+       tick that starts each second: a busy frame takes several ticks and steps over "% 60 == 0") */
+    static s32 lastSecond = -1, lastBand = -1;
+    /* and as the fade turns dark (above 0.9) or lit (below 0.1), however short (test_coop_outro) */
+    const s32 band = pl->colourscreenfrac > 0.9f ? 2 : pl->colourscreenfrac < 0.1f ? 0 : 1;
+    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active)
+        && (g_GlobalTimer / 60 != lastSecond || band != lastBand))
     {
+        lastSecond = g_GlobalTimer / 60;
+        lastBand = band;
         sysLogPrintf(LOG_NOTE, "coop: host view: camera mode %d, fade %.2f (rgb %d %d %d), timer %s, stop_time_flag %d, pad %d",
                      (s32)g_CameraMode, pl->colourscreenfrac, (s32)pl->colourscreenred, (s32)pl->colourscreengreen,
                      (s32)pl->colourscreenblue, is_timer_active ? "on" : "off", stop_time_flag,
@@ -10201,8 +10266,11 @@ void gevrCoopCinemaTick(void)
         return;
     }
     flags = netCoopCinemaState(pos, pos2, &pad, rgb, &frac);
-    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer % 60 == 0))
+    /* once a second, on the tick that starts it (see gevrCoopCinemaCollect), and on each change */
+    static s32 nextSecond[MAX_PLAYER_COUNT];   /* the second logged, plus one (0: none yet) */
+    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer / 60 + 1 != nextSecond[cur]))
     {
+        nextSecond[cur] = g_GlobalTimer / 60 + 1;
         /* #379 (a black, unskippable outro): what this seat shows while it follows the host */
         StandTile *gevrTile = g_CurrentPlayer->cameratile;
         sysLogPrintf(LOG_NOTE, "coop: seat %d cutscene %s: flags %d, camera mode %d, fade %.2f (host's %.2f), "
@@ -10261,9 +10329,15 @@ void gevrCoopCinemaTick(void)
     }
 }
 
-/* The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad */
+/*
+ * The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad.
+ * The other players' slots on it too (#83): every slot ticks on every headset, and theirs took this
+ * copy's own cutscene state, which the host's list never set (pad 0, at 0 0 0, often no floor tile).
+ */
 int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
 {
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    const s32 cur = get_cur_playernum();
     f32 eye[3];
     f32 target[3];
     f32 frac;
@@ -10271,7 +10345,8 @@ int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
     u8 rgb[3];
     s32 i;
 
-    if (!gevrCinemaFollowing() || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
+    if (!(gevrCinemaFollowing() || (gevrCoopPuppets() && !gevrNetSlotIsLocalHuman(cur)))
+        || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
     {
         return FALSE;
     }

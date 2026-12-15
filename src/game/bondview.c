@@ -12,6 +12,9 @@
 #include <str.h>
 #include <options.h>
 #include "bg.h"
+#ifdef GEVR
+#include "system.h"
+#endif
 #include "bgroomtrans.h"
 #include "blood_animation.h"
 #include "bondhead.h"
@@ -1711,6 +1714,26 @@ void bondviewSetCurrentPlayerPosition(coord3d *pos, coord3d *pos2, coord3d *offs
         g_CurrentPlayer->offset.f[2] = offset->f[2];
         g_CurrentPlayer->pos3.f[0] = g_CurrentPlayer->pos.f[0];
         g_CurrentPlayer->pos3.f[2] = g_CurrentPlayer->pos.f[2];
+#ifdef GEVR
+        /*
+         * #83: no tile to start the camera's walk from (a pad whose stan name did not resolve,
+         * gepc-ref D89, or a co-op seat placed by another machine's camera): the N64 read ~0
+         * near NULL and went on; the camera's own height stands in, no fault.
+         */
+        if (g_CurrentPlayer->cameratile == NULL)
+        {
+            static s32 gevrWarned;
+
+            if (gevrWarned++ < 4)
+            {
+                sysLogPrintf(LOG_WARNING, "camera: player %d has no floor tile for its camera (mode %d, start tile %s) at %.0f %.0f %.0f",
+                             get_cur_playernum(), (s32)g_CameraMode, tile != NULL ? "set" : "none",
+                             pos->f[0], pos->f[1], pos->f[2]);
+            }
+            g_CurrentPlayer->pos3.f[1] = pos->f[1];
+            return;
+        }
+#endif
         g_CurrentPlayer->pos3.f[1] = stanGetPositionYValue(g_CurrentPlayer->cameratile, g_CurrentPlayer->pos.f[0], g_CurrentPlayer->pos.f[2]);
     }
 }

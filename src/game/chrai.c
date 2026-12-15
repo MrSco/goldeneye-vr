@@ -4952,3 +4952,37 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
     osSyncPrintf("SERIOUS AI ERROR!!!!!! Null ailist!\n");
 #endif
 } // ai()
+
+#ifdef GEVR
+/*
+ * gevr_cheat.txt "camtag<N>": this machine's camera switches to tagged camera position N, as the
+ * level's AI_CameraSwitch does (GF64's Dam: tag 6, from pad 985, report #83), and "camback" hands
+ * it back (bondview2.c). The camera's pad, or -1 when tag N is no camera position.
+ */
+s32 gevrCheatCameraTag(s32 tagnum)
+{
+    TagObjectRecord *tag;
+    s32 index;
+
+    tag = sub_GAME_7F057080(tagnum);
+    index = tag != NULL ? tagGetCommandIndex(tag) : -1;
+    if (index < 0)
+    {
+        return -1;
+    }
+    {
+        CutsceneRecord *cdef = setupGetPtrToCommandByIndex(tag->OffsetToObj + index);
+
+        if (cdef->type != PROPDEF_CAMERAPOS)
+        {
+            return -1;
+        }
+        g_CameraLookAtBondPad = NULL;
+        gBondViewCutscene = cdef;
+        dword_CODE_bss_80079A18 = 0;
+        dword_CODE_bss_80079A1C = 0;
+        bondviewSetCameraMode(CAMERAMODE_POSEND);
+        return cdef->pad;
+    }
+}
+#endif
