@@ -153,6 +153,7 @@ parts = {
         block(coop, "static void coopApplyOutroSkip("),
     )),
     "ACTIVATED_CASE": block(ai, "case AI_IFObjectWasActivated:\n                {"),
+    "SIGHT_CASE": block(ai, "case AI_IFICouldSeeBond:\n                {"),
     "IN_ROOM_CASE": block(ai, "case AI_IFBondInRoomWithPad:\n                {"),
     "FAR_CASE": block(ai, "case AI_IFBondDistanceToPadGreaterThanDecimeter:\n                {"),
     "GRANT_CASE": block(coop, "case NET_COOP_EVENT_GRANT:"),

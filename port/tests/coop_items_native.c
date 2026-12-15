@@ -128,6 +128,7 @@ static ChrRecord bg_chrs[2];
 ChrRecord *g_ActiveChrs = bg_chrs;
 s32 g_ActiveChrsCount = 2;
 static ChrRecord a_guard;
+bool chrCanSeeBond(ChrRecord *self) { (void)self; return cur_player == 2; }
 static ChrRecord *ChrEntityp;
 static int host_guards;
 s32 gevrCoopHostGuards(void) { return host_guards; }
@@ -243,6 +244,7 @@ static void rewind_written(struct netbuf *b);
 static void run_case_same_run(u8 cmd)
 {
     switch (cmd) {
+        /* INSERT_SIGHT_CASE */
         /* INSERT_IN_ROOM_CASE */
         /* INSERT_FAR_CASE */
         /* INSERT_ACTIVATED_CASE */
@@ -283,6 +285,25 @@ static void test_party_and_presses(void)
     local_slot = 0;
     cur_player = 0;
     goto_offset = 50;
+
+    /* Control #428: only the farther teammate is visible to Natalya. */
+    static u8 sight[] = { AI_IFICouldSeeBond, 9 };
+    ChrEntityp = &a_guard;
+    AiListp = (AIRecord *)sight; Offset = 0;
+    run_case(sight[0]);
+    assert(Offset == sizeof(AiIFICouldSeeBondRecord) && cur_player == 0);
+    a_guard.bodynum = BODY_Natalya_Jungle_Fatigues;
+    downed[2] = 1; Offset = 0;
+    run_case(sight[0]);
+    assert(Offset == sizeof(AiIFICouldSeeBondRecord) && cur_player == 0);
+    downed[2] = 0; Offset = 0;
+    run_case(sight[0]);
+    assert(Offset == 50 && cur_player == 2);
+    cur_player = 0; player_room[2] = 5;
+    AiListp = (AIRecord *)room; Offset = 0;
+    run_case(room[0]);
+    assert(Offset == 50 && cur_player == 2);
+    a_guard.bodynum = 0; cur_player = 0;
 
     /* the room: only player 2 is in it; a background list passes as player 2 */
     player_room[0] = 1; player_room[1] = 1; player_room[2] = 5;

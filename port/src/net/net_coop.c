@@ -2899,7 +2899,12 @@ void gevrCoopPartyRunStart(void)
 int gevrCoopPartyTestBegin(const ChrRecord *self, int all)
 {
     s_party_prev = -1;
-    if (!coopBackgroundList(self) || s_party_pinned) return 1;
+    /* Natalya's mission lists also wait for Bond (Control #428). The
+     * closest player can be behind a wall while a teammate is in sight.
+     * Keep combat guards on their selected target. */
+    if (s_party_pinned || !self || !gevrCoopHostGuards()) return 1;
+    if (self->bodynum != BODY_Natalya_Skirt && self->bodynum != BODY_Natalya_Jungle_Fatigues &&
+        !coopBackgroundList(self)) return 1;
     s_party_prev = get_cur_playernum();
     s_party_all = all;
     return 1 + 4;
