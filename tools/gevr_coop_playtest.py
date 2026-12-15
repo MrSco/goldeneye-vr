@@ -28,7 +28,7 @@ would do. Then it checks what each player would see:
 are checked for every run): --level and --difficulty pick the mission.
 
   probe       the level's guards' carried things, its lists' drop, end and camera
-              commands, and --tags' objects, in the host's log
+              commands, its living characters, and --tags' objects, in the host's log
   camera      the host's camera switches to the tagged camera positions --tags, as a
               level's list switches it mid-mission (GF64 Dam: --campaign gf64 --tags 6,12),
               and back: the client follows each from the camera's pad and lives (#83)
@@ -66,6 +66,9 @@ are checked for every run): --level and --difficulty pick the mission.
               on the host, which runs them, their torsos turn under 20 degrees a game
               tick while they aim (the sway: under 1; the old bug: 80), no swing from one
               aim limit to the other several times a second (#410)
+  control     Control (--level 23): Boris's exit to the armory leaves both screens, Natalya's
+              door list gets past its sight test with only the client in her sight, and her
+              exit leaves both screens (#428); --explore warps players and logs her sight
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -395,7 +398,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'camera'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -411,6 +414,8 @@ def main():
     ap.add_argument('--width', type=int, default=WIDTH,
                     help="the windows' width at 720 high (1612: a 2.24:1 phone, #392)")
     ap.add_argument('--text', type=int, default=13, help="toptext: the level's text slot")
+    ap.add_argument('--ini', action='append', default=[], help='an extra goldeneye-vr.ini line for both copies, e.g. BodiesStay=24')
+    ap.add_argument('--explore', default='', help='control: pads to warp the host to, reporting what Natalya sees')
     args = ap.parse_args()
     level = args.level
 
@@ -436,6 +441,7 @@ def main():
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
         (d / 'goldeneye.ini').write_text(GOLDENEYE_INI.replace(f'DefaultWidth={WIDTH}', f'DefaultWidth={args.width}'))
         (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty)
+                                            + ''.join(line + '\n' for line in args.ini)
                                             + (f'Campaign={campaign}\n' if hack_file else ''))
         if hack_file:
             shutil.copy2(hack_rom, d / hack_file)   # the first place the game looks
@@ -548,11 +554,11 @@ def main():
         return len(c.lines)
 
     def probe():
-        words = 'carried lists ' + ' '.join(f'tag{int(t, 0)}' for t in args.tags.split(',') if t)
+        words = 'carried lists chrs ' + ' '.join(f'tag{int(t, 0)}' for t in args.tags.split(',') if t)
         words += ' ' + ' '.join(f'list{t}' for t in args.dump.split(',') if t) + ' where'
         cheat(host, words, r'cheathook: where: ')
         for line in host.lines:
-            if re.search(r'cheathook: (carried|lists?|tag|where)', line):
+            if re.search(r'cheathook: (carried|lists?|chrs|tag|where)', line):
                 log('  ' + line[line.index('cheathook'):])
         scheck('probe: reported', True)
 
@@ -1168,6 +1174,114 @@ def main():
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
 
+    CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '
+              r'(\w+), alpha (\d+), sees players \[([\d,]*)\](, removed)?')
+
+    def chrs(c):
+        """c's characters: {chrnum: dict(body, list, offset, pos, room, alive, alpha, sees, removed)}. A
+        kept body has given up its script ID (chr -1): those get keys -1, -2, ..."""
+        since = len(c.lines)
+        cheat(c, 'chrs', r'cheathook: chrs: \d+ \(\d+ slots free\)')
+        out = {}
+        for m in c.findall(CHR_RX, since):
+            n = int(m.group(1))
+            out[n if n >= 0 else -1 - sum(1 for k in out if k < 0)] = dict(body=int(m.group(2)), list=int(m.group(3), 16), offset=int(m.group(4)),
+                                        pos=tuple(float(v) for v in m.groups()[4:7]), room=int(m.group(8)),
+                                        alive=m.group(9) == 'alive', alpha=int(m.group(10)),
+                                        sees={int(v) for v in m.group(11).split(',') if v}, removed=bool(m.group(12)))
+        return out
+
+    def control():
+        # #428 (Control): Boris's exit and Natalya's sight of Bond, played by the level's own lists
+        invincible()
+        start = chrs(host)
+        natalya = next((n for n, c in start.items() if c['list'] == 0x0401), None)
+        boris = next((n for n, c in start.items() if c['list'] == 0x0411), None)
+        log(f'  Natalya chr {natalya}, Boris chr {boris}')
+        if args.explore:
+            for pad in args.explore.split(','):
+                who = host
+                if pad.startswith('c'):   # c<x:y:z>: the client goes there instead
+                    who, pad = client, pad[1:]
+                if ':' in pad:   # x:y:z
+                    x, y, z = (float(v) for v in pad.split(':'))
+                    if not warp(who, x, y, z, 0):
+                        log(f'  {pad}: no floor')
+                        continue
+                else:
+                    mark = len(host.lines)
+                    host.hook('gevr_warp.txt', str(int(pad, 0)))   # a pad number alone
+                    wait(f'host at pad {pad}', lambda: host.find(r'warphook: pad -?\d+ (->|has no)', mark), 10)
+                pause(0.5)
+                now = chrs(host)
+                me, other = where(host), where(client)
+                n = now.get(natalya)
+                log(f'  pad {pad}: host at {me[0]:.0f} {me[1]:.0f} {me[2]:.0f}, client at {other[0]:.0f} {other[1]:.0f} {other[2]:.0f}; '
+                    f'Natalya at {n["pos"]} sees {sorted(n["sees"])}'
+                    if n else f'  pad {pad}: no Natalya')
+            return
+        if natalya is None or boris is None:
+            raise Stop('no Natalya (list 0x0401) or Boris (list 0x0411) at the start')
+
+        # a. a living character's scripted exit (AI_RemoveMe) fades him out with Bodies stay on
+        # (--ini BodiesStay=24): Boris sprints to the armory's pad and is removed (list 0x0412),
+        # Natalya runs to hers (0x0404). Before the fix Bodies stay kept them standing for ever
+        def gone(chr, list, label, secs):
+            # found by body: a kept body gives up its script ID (chr -1) once the fade time is over
+            body = start[chr]['body']
+            def find(c):
+                return next((v for v in chrs(c).values() if v['body'] == body), None)
+            cheat(host, f'chrlist{chr}x{list:x}', r'cheathook: chr \d+ runs list ')
+            last = None
+            end = time.time() + secs
+            while time.time() < end:
+                pause(1.0)
+                last = find(host)
+                if last is None or last['removed']:
+                    break
+            def state(c):
+                return ('gone' if c is None else 'removed' if c['removed'] else
+                        f'kept at {c["pos"]}, alpha {c["alpha"]}, {"alive" if c["alive"] else "dead"}, '
+                        f'list 0x{c["list"]:04x} +{c["offset"]}')
+            scheck(f'a. {label} leaves the level (AI_RemoveMe) on the host', last is None or last['removed'], state(last))
+            # and on the client's screen, a few seconds on (#428: the player saw him stay)
+            seen = None
+            end = time.time() + 8
+            while time.time() < end:
+                pause(1.0)
+                seen = find(client)
+                if seen is None or seen['removed'] or seen['alpha'] == 0:
+                    break
+            scheck(f'a. {label} leaves the client\'s screen too', seen is None or seen['removed'] or seen['alpha'] == 0,
+                   state(seen))
+
+        gone(boris, 0x0412, 'Boris, at the armory,', 60)
+
+        # b. Natalya's door list (0x0415) opens her door and waits until she could see Bond. She
+        # looks along +z: the host stands behind her (nearer, out of sight), the client ahead
+        # (farther, seen). Before the fix only her one target counted, the nearer host, and she
+        # waited for ever; the whole party is asked now (gevrStoryCharacter). Her sight test is a
+        # clear line that ends on the player's own floor tile (chrCanSeeBond): 1.3 m behind her
+        # it is cut, 2.1 m ahead and to her right it is clear
+        nx, ny, nz = start[natalya]['pos']
+        warp(host, nx + 60, 167, nz - 111, 0)
+        warp(client, nx - 117, 167, nz + 177, 180)
+        pause(1.0)
+        seen = chrs(host)[natalya]['sees']
+        scheck('b. Natalya sees the client ahead, not the nearer host behind her', seen == {1}, f'sees {sorted(seen)}')
+        cheat(host, f'chrlist{natalya}x415', r'cheathook: chr \d+ runs list ')
+        moved = None
+        end = time.time() + 12
+        while time.time() < end and moved is None:
+            pause(1.0)
+            n = chrs(host)[natalya]
+            if n['list'] != 0x0415 or n['offset'] > 12:
+                moved = n
+        scheck('b. she goes on when the client comes into sight (her door list past its sight test)', moved is not None,
+               f'list 0x{moved["list"]:04x} +{moved["offset"]}' if moved else 'still waiting on her sight test')
+
+        # her own exit, before her next list (0x0414) ends the level with Bond in her room
+        gone(natalya, 0x0404, 'Natalya, at her pad,', 20)
     def camera():
         # #83: a mid-mission camera switch (AI_CameraSwitch) on the host; the client follows
         # it through the host's eye, placed by the camera's pad
@@ -1308,7 +1422,7 @@ def main():
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
-                 'guardaim': guardaim, 'camera': camera}
+                 'guardaim': guardaim, 'control': control, 'camera': camera}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

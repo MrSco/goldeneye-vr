@@ -2899,7 +2899,13 @@ void gevrCoopPartyRunStart(void)
 int gevrCoopPartyTestBegin(const ChrRecord *self, int all)
 {
     s_party_prev = -1;
-    if (!coopBackgroundList(self) || s_party_pinned) return 1;
+    /* A story character's lists wait for Bond too (Control's Natalya, #428): the
+     * closest player can be behind a wall while a teammate is in sight, so the
+     * whole party is asked, as for a background list. Enemy guards keep their
+     * selected target. */
+    extern s32 gevrStoryCharacter(const ChrRecord *chr);
+    if (s_party_pinned || !self || !gevrCoopHostGuards()) return 1;
+    if (!coopBackgroundList(self) && !gevrStoryCharacter(self)) return 1;
     s_party_prev = get_cur_playernum();
     s_party_all = all;
     return 1 + 4;

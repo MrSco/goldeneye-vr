@@ -1928,7 +1928,13 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                 case AI_IFICouldSeeBond:
                 {
                     AiIFICouldSeeBondRecord *ai = AiListp + Offset;
+#ifdef GEVR
+                    s32 gevrVisible;
+                    GEVR_PARTY_TEST(FALSE, gevrVisible, chrCanSeeBond(ChrEntityp))
+                    if (gevrVisible)
+#else
                     if (chrCanSeeBond(ChrEntityp))
+#endif
                     {
                         Offset = chraiGoToLabel(AiListp, Offset, ai->GOTOLABEL);
                     }
