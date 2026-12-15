@@ -1740,6 +1740,78 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogList((s32) strtol(word + 4, NULL, 0));
             continue;
         }
+        /* "chrs": every character, its number, body, list, place, state and the players it could see; "chrlist<chrnum>x<list>"
+         * (list in hex): that character starts the list, as a level's AI_SetChrAiList starts it
+         * (#428's play test: Control's Boris to the armory, Natalya's first sight of Bond) */
+        if (strcasecmp(word, "chrs") == 0)
+        {
+            s32 i, n = 0;
+
+            for (i = 0; i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                const s32 prev = get_cur_playernum();
+                char sees[24] = "";
+                s32 k, list = -1;
+
+                if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR)
+                {
+                    continue;
+                }
+                /* the players it could see now (AI_IFICouldSeeBond's test, each player in turn) */
+                for (k = 0; k < getPlayerCount() && k < 8 && !chrIsDead(chr); k++)
+                {
+                    extern int netSlotOccupied(int slot);
+
+                    if (g_playerPointers[k] == NULL || g_playerPointers[k]->prop == NULL || (netIsActive() && !netSlotOccupied(k)))
+                    {
+                        continue;   /* an empty seat sees nothing and is seen by no one */
+                    }
+                    set_cur_player(k);
+                    if (chrCanSeeBond(chr))
+                    {
+                        sprintf(sees + strlen(sees), "%s%d", sees[0] ? "," : "", k);
+                    }
+                }
+                set_cur_player(prev);
+                for (k = 0; chr->ailist != NULL && g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[k].ailist != NULL; k++)
+                {
+                    if ((void *) g_CurrentSetup.ailists[k].ailist == (void *) chr->ailist)
+                    {
+                        list = g_CurrentSetup.ailists[k].ID;
+                        break;
+                    }
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: chrs: chr %d body %d list 0x%04x +%d at %.0f %.0f %.0f room %d, %s, "
+                             "alpha %d, sees players [%s]%s",
+                             chr->chrnum, chr->bodynum, list, chr->aioffset, (double) chr->prop->pos.x,
+                             (double) chr->prop->pos.y, (double) chr->prop->pos.z,
+                             chr->prop->stan != NULL ? (s32) chr->prop->stan->room : -1,
+                             chrIsDead(chr) ? "dead" : "alive", (s32) chr->fadealpha, sees,
+                             (chr->hidden & CHRHIDDEN_REMOVE) ? ", removed" : "");
+                n++;
+            }
+            {
+                extern s32 chrGetNumFree(void);
+                sysLogPrintf(LOG_NOTE, "cheathook: chrs: %d (%d slots free)", n, chrGetNumFree());
+            }
+            continue;
+        }
+        if (strncasecmp(word, "chrlist", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const s32 list = (s32) strtol(strchr(word, 'x') + 1, NULL, 16);
+
+            if (chr != NULL && ailistFindById(list) != NULL)
+            {
+                chr->ailist = ailistFindById(list);
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d runs list 0x%04x: %s", atoi(word + 7), list,
+                         chr == NULL ? "no such chr" : ailistFindById(list) == NULL ? "no such list" : "started");
+            continue;
+        }
         if (strcasecmp(word, "objdone") == 0)
         {
             extern s32 g_gevrObjectivesDone;
