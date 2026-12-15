@@ -2656,7 +2656,7 @@ static void gevrWarpProbe(s32 inlevel)
         g_CurrentPlayer->vv_theta = gevrWrapDegrees(facing * (180.0f / M_PI_F));
         bondviewUpdatePlayerRoom(g_CurrentPlayer);
         gevrNotifyTeleport();
-        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f", padnum, pos.x, pos.y, pos.z);
+        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f (tick %d)", padnum, pos.x, pos.y, pos.z, g_GlobalTimer);
     }
     else
     {

@@ -35,7 +35,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'port/tests/house_fixture.txt'
 # house metres: in the fixture's kitchen (house room 1), by its window, 3 m from its doors
 KITCHEN = (5.7, 0.0, 3.3)
-WATCH = 50                  # seconds after the warp
+WATCH = 150                 # wall seconds after the warp at most: it ends once the wave is in
+TICKS = 60                  # g_GlobalTimer: game ticks a second; the checks time in game seconds,
+                            # so a busy computer (a slow game) only makes the run longer
 
 
 def split_house(folder):
@@ -69,6 +71,28 @@ def stamped(folder):
     return lines
 
 
+def rooms(text):
+    """the house's living room and kitchen (its first two rooms), or None"""
+    placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', text)
+    return (int(placed.group(1)), int(placed.group(1)) + 1) if placed else None
+
+
+def wave_in(text):
+    """after the warp, every guard that reached Bond in the living room has reached the kitchen"""
+    at, cut = rooms(text), text.find('warphook: pad')
+    if at is None or cut < 0:
+        return False
+    waiting = set(re.findall(rf"horde: guard (\d+) reaches Bond's room {at[0]}\b", text[:cut]))
+    reached = set(re.findall(rf"horde: guard (\d+) reaches Bond's room {at[1]}\b", text[cut:]))
+    return bool(waiting) and waiting <= reached
+
+
+def tick(line):
+    """the game tick a log line carries ("(tick N)"), or None"""
+    m = re.search(r'\(tick (\d+)\)', line)
+    return int(m.group(1)) if m else None
+
+
 def play(build, rom, folder, house):
     cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'})
     (Path(folder) / 'goldeneye-vr.ini').write_text(
@@ -81,7 +105,7 @@ def play(build, rom, folder, house):
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
         start, step, waved, warped, failed = time.time(), 0, 0.0, 0.0, 0
         try:
-            while game.poll() is None and time.time() - start < 240:
+            while game.poll() is None and time.time() - start < 420:
                 text = logs(folder)
                 if step == 0 and text.count('nethook: host failed') > failed:
                     failed = text.count('nethook: host failed')   # another test's host: again once it is free
@@ -100,7 +124,8 @@ def play(build, rom, folder, house):
                 # four of the wave in with him (or a while: they walk in from the level), Bond
                 # into the kitchen
                 elif step == 3 and (len(set(re.findall(r"horde: guard (\d+) reaches Bond's room", text))) >= 4
-                                    or time.time() - waved > 60):
+                                    or len(set(re.findall(r"horde: guard (\d+) reaches Bond's room", text))) >= 3
+                                    and time.time() - waved > 60 or time.time() - waved > 150):
                     o = re.search(r'house: \d+ tiles on \d+ floors added to the stan at (-?\d+) (-?\d+) (-?\d+) cm', text)
                     at = [int(o.group(k + 1)) + 100 * KITCHEN[k] for k in range(3)]
                     (Path(folder) / 'gevr_warp.txt').write_bytes(f'at {at[0]:.0f} {at[1]:.0f} {at[2]:.0f} 90\n'.encode())
@@ -108,7 +133,7 @@ def play(build, rom, folder, house):
                 elif step == 4 and time.time() - warped > 2:
                     (Path(folder) / 'gevr_cheat.txt').write_bytes(b'where\n')
                     step = 5
-                elif step == 5 and time.time() - warped > WATCH:
+                elif step == 5 and (time.time() - warped > WATCH or wave_in(text)):
                     break
                 time.sleep(0.5)
         finally:
@@ -132,9 +157,9 @@ def main():
 
     def round_in(label, house):
         log, lines = play(build, rom, temp / label, house)
-        placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
+        placed = rooms(log)
         check(f'{label}: the house goes into Facility', placed is not None)
-        living, kitchen = (int(placed.group(1)), int(placed.group(1)) + 1) if placed else (-1, -2)
+        living, kitchen = placed or (-1, -2)
         warp = next((i for i, (_, l) in enumerate(lines) if l.startswith('warphook: pad')), None)
         where = re.findall(r'cheathook: where: at .* \(room (-?\d+)\)', log)
         check(f'{label}: Bond is warped into the kitchen', warp is not None and where[-1:] == [str(kitchen)],
@@ -142,13 +167,15 @@ def main():
         before = lines[:warp] if warp is not None else lines
         after = lines[warp:] if warp is not None else []
         # the guards in before the warp: each reached Bond in the living room
-        waiting = {int(g) for _, l in before for g in re.findall(rf"horde: guard (\d+) reaches Bond's room {living}$", l)}
+        waiting = {int(g) for _, l in before for g in re.findall(rf"horde: guard (\d+) reaches Bond's room {living}\b", l)}
         check(f'{label}: the wave comes in to Bond in the living room', len(waiting) >= 3, f'{sorted(waiting)}')
+        # game seconds from the warp (both lines carry g_GlobalTimer), not the wall clock's
         reached = {}
-        for t, l in after:
-            m = re.match(rf"horde: guard (\d+) reaches Bond's room {kitchen}$", l)
-            if m and int(m.group(1)) in waiting and int(m.group(1)) not in reached:
-                reached[int(m.group(1))] = (t - lines[warp][0]).total_seconds()
+        warped = tick(lines[warp][1]) if warp is not None else None
+        for _, l in after:
+            m = re.match(rf"horde: guard (\d+) reaches Bond's room {kitchen}\b", l)
+            if m and int(m.group(1)) in waiting and int(m.group(1)) not in reached and warped is not None:
+                reached[int(m.group(1))] = round((tick(l) - warped) / TICKS, 1)
         round_off = [l for _, l in after if 'goes round off stage' in l]
         return log, waiting, reached, round_off, kitchen
 
