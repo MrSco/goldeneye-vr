@@ -1457,6 +1457,13 @@ char *frontGetPlayersFavoriteWeaponInHand(int player,int hand) {
 
 
 
+#ifdef GEVR
+/* the laser pointer (or a flat game's mouse) owns the cursor until the stick moves it,
+ * or a page puts it on its first row (frontPointerRelease): then until it moves again */
+static s32 s_frontPointing = FALSE;
+void frontPointerRelease(void) { s_frontPointing = FALSE; }
+#endif
+
 void frontUpdateControlStickPosition(void) {
     s8 stickx = joyGetStickX(PLAYER_1);
     s8 sticky = -joyGetStickY(PLAYER_1);
@@ -1534,7 +1541,7 @@ void frontUpdateControlStickPosition(void) {
          */
         extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
         extern void gevrVrScreenPointerOwnCursor(void);
-        static s32 pointing = FALSE;
+        s32 pointing = s_frontPointing;
         f32 u, v;
         s32 hit = gevrVrScreenPointer(&u, &v);
 
@@ -1559,6 +1566,7 @@ void frontUpdateControlStickPosition(void) {
             /* Screen shape 16:9: the folders are a 4:3 canvas centred on the wide screen */
             frontPointerToFrame(u, v, &cursor_h_pos, &cursor_v_pos);
         }
+        s_frontPointing = pointing;
     }
 #endif
 
@@ -12079,6 +12087,10 @@ void init_menu15_cheat(void)
 
 #ifdef GEVR
     gevrCheatRowsBuild();
+    /* the cursor on the first row, as Multiplayer's pages open (a pad's A takes it) */
+    cursor_h_pos = 0x37 + 0x20;
+    cursor_v_pos = gevrFootstepsCheatTop() + 7;
+    frontPointerRelease();
     if (0)
 #endif
     for (i = 1; i != CHEAT_INVALID; i++) {
