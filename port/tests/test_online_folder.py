@@ -162,12 +162,14 @@ PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f
                              '40500 shot pause', '41000 point 400 880', '41500 point 432 912', '42000 click 80',
                              '48500 pad start 100', '49200 pad a 100', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
                              '52900 point 966 520', '53500 click 80', '68500 quit']
-# Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face)
-DOWN = [f'{20700 + 300 * k} pad dpdown 100' for k in range(7)]
-ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
-                              '26500 key Return 100', '40000 quit']
+# Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face).
+# From 22000, 400 ms apart: from 20700, 300 apart, a busy computer (the full suite, 2026-12-15) had the
+# Online page up after the first two, and the A landed two rows short (Hide Button Reload)
+DOWN = [f'{22000 + 400 * k} pad dpdown 100' for k in range(7)]
+ADDRESS = TO_FOLDER + DOWN + ['24800 pad dpdown 100', '25800 pad a 100', '27000 pad a 100', '28000 text 127.0.0.1',
+                              '28500 key Return 100', '42000 quit']
 # LAN Games: the first game is under the Hide Button Reload row (a flat game's one filter row)
-LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '31600 pad a 100', '42000 quit']
+LAN = TO_FOLDER + DOWN + ['25200 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '31600 pad a 100', '42000 quit']
 JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)
