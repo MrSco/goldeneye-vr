@@ -536,6 +536,7 @@ Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
     extern Gfx *gevrHouseMarksDraw(Gfx *gdl, const Mtxf *worldToView, s32 *drawn);
     static s32 lastBodies = -1, lastObjects = -1, lastMarks = -1;
     static u32 draws;
+    static s32 nameNext;   /* the count changed: say what each one is on the next draw */
     Mtxf toPlay, view;
     s32 r, c, k, bodies = 0, objects = 0, marks = 0;
     /* nothing has been in it yet: no body, object or mark to draw (review R7) */
@@ -548,8 +549,10 @@ Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
             view.m[r][c] = sum;
         }
     gdl = gevrRagdollRenderRoom(gdl, &view, &bodies);
-    /* where the objects lie, every couple of seconds (one eye's draw of 240) */
-    gdl = figuresDrawObjects(gdl, &view, (++draws % 240) == 0, &objects);
+    /* where the objects lie, every couple of seconds (one eye's draw of 240) and on the draw
+       after their count changes, so a thing seen only for a moment is named too */
+    gdl = figuresDrawObjects(gdl, &view, (++draws % 240) == 0 || nameNext, &objects);
+    nameNext = objects != lastObjects;
     /* the blood, bullet holes and scorches on its surfaces (gevr_house_decal.h) */
     gdl = gevrHouseMarksDraw(gdl, &view, &marks);
     if (bodies != lastBodies || objects != lastObjects || marks != lastMarks) {
