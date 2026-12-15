@@ -27,8 +27,11 @@ would do. Then it checks what each player would see:
 --scenario plays one of the co-op cases below instead of b. to d. (a. and e.
 are checked for every run): --level and --difficulty pick the mission.
 
-  probe       the level's guards' carried things, its lists' drop and end
+  probe       the level's guards' carried things, its lists' drop, end and camera
               commands, and --tags' objects, in the host's log
+  camera      the host's camera switches to the tagged camera positions --tags, as a
+              level's list switches it mid-mission (GF64 Dam: --campaign gf64 --tags 6,12),
+              and back: the client follows each from the camera's pad and lives (#83)
   surrender   three armed guards surrender alive: one gun each, the same place
               on both screens, the client takes one and it is gone on the host
   keydrop     a guard carrying a setup key or keycard dies on the host (--level
@@ -116,6 +119,11 @@ HOST_ONLY = ('padjoin',)   # scenarios played on the host alone
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 WIDTH, HEIGHT = 1280, 720
 DAM = 33
+# --campaign: GEVR_CAMPAIGN_* (port/include/gevr_romlayout.h), the file name the game loads it
+# from (GEVR_ROM_*_FILE) and the environment variable naming the player's cartridge
+CAMPAIGNS = {'ge': (0, None, None), 'gf64': (1, 'goldfinger64.z64', 'GEVR_GF64_ROM'),
+             'tnd64': (2, 'tnd64.z64', 'GEVR_TND64_ROM'), 'mirror': (3, 'mirror.z64', 'GEVR_MIRROR_ROM'),
+             'mario': (4, 'mario.z64', 'GEVR_MARIO_ROM')}
 
 # ERROR lines every run logs, and why they are harmless (e. below)
 KNOWN_ERRORS = [
@@ -387,9 +395,13 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'camera'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
+    ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
+                    help="a ROM hack campaign both copies play (its cartridge: --hack-rom, else the "
+                         "campaign's GEVR_*_ROM); default GoldenEye's")
+    ap.add_argument('--hack-rom', default='', help="--campaign's cartridge (the player's own)")
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
     ap.add_argument('--xbla', default=os.environ.get('GEVR_XBLA_ROM', ''),
                     help="chaselist: a Footsteps cartridge (mario.z64), whose list 0x000D is XBLA's")
@@ -407,6 +419,10 @@ def main():
         sys.exit(f'no {EXE} in {exe_dir}')
     if not args.rom or not Path(args.rom).is_file():
         sys.exit(f'no ROM at {args.rom}')
+    campaign, hack_file, hack_env = CAMPAIGNS[args.campaign]
+    hack_rom = args.hack_rom or (os.environ.get(hack_env, '') if hack_env else '')
+    if hack_file and not Path(hack_rom).is_file():
+        sys.exit(f'no {args.campaign} cartridge at {hack_rom!r} (--hack-rom or {hack_env})')
     work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix='gevr-coop-playtest-'))
     copies = []
     for name, player in (('host', 'Host Agent'), ('client', 'Client Agent')):
@@ -419,7 +435,10 @@ def main():
             shutil.copy2(dll, d / dll.name)
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
         (d / 'goldeneye.ini').write_text(GOLDENEYE_INI.replace(f'DefaultWidth={WIDTH}', f'DefaultWidth={args.width}'))
-        (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty))
+        (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty)
+                                            + (f'Campaign={campaign}\n' if hack_file else ''))
+        if hack_file:
+            shutil.copy2(hack_rom, d / hack_file)   # the first place the game looks
         # an axis at rest: the script's virtual pad is there from the start, as a player's
         (d / 'script.txt').write_text('0 axis leftx 0 1\n')
         copies.append(Copy(name, d))
@@ -1149,6 +1168,36 @@ def main():
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
 
+    def camera():
+        # #83: a mid-mission camera switch (AI_CameraSwitch) on the host; the client follows
+        # it through the host's eye, placed by the camera's pad
+        tags = [int(t, 0) for t in args.tags.split(',') if t]
+        if not tags:
+            raise Stop('--tags: the camera positions to switch to')
+        invincible()
+        for tag in tags:
+            mark = {c.name: len(c.lines) for c in copies}
+            cheat(host, f'camtag{tag}', r'cheathook: camera to tag ')
+            on = host.find(r'cheathook: camera to tag \d+: on, pad (\d+)', mark['host'])
+            scheck(f'camera {tag}: the host\'s camera switches to it', on, '' if on else 'no camera position')
+            if not on:
+                continue
+            wait(f'camera {tag}: the client follows it',
+                 lambda: client.find(r"the host's cutscene on \(camera the host's, pad %s\)" % on.group(1), mark['client']), 10)
+            for n in range(3):
+                pause(1.0)
+                log(f'  shot {shot(client, f"camera{tag}_{n}_client")}')
+            scheck(f'camera {tag}: the client lives through it', client.alive())
+            # every slot on the client is placed by the host's camera: none is left without a
+            # floor tile (bondview.c's stand-in, which kept #83 from crashing)
+            bare = [c.find(r'camera: player \d+ has no floor tile.*', mark[c.name]) for c in copies]
+            scheck(f'camera {tag}: every player\'s camera has a floor tile', not any(bare),
+                   '; '.join(m.group(0) for m in bare if m))
+            cheat(host, 'camback', r'cheathook: camera back to Bond')
+            wait(f'camera {tag}: the client\'s cutscene ends',
+                 lambda: client.find(r'seat \d cutscene ends', mark['client']), 15)
+            scheck(f'camera {tag}: the client lives on after it', client.alive())
+
     def toptext():
         cheat(host, f'toptext{args.text}', r'cheathook: top text ')
         pause(1.0)
@@ -1259,7 +1308,7 @@ def main():
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
-                 'guardaim': guardaim}
+                 'guardaim': guardaim, 'camera': camera}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
