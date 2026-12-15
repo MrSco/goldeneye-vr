@@ -1251,6 +1251,15 @@ static void gevrCheatProbe(s32 inlevel)
             sysSleep(70000000);
             continue;
         }
+        /* "botsstill" / "botsgo": the bots stand still, or think again (gevr_bot.c) */
+        if (strcasecmp(word, "botsstill") == 0 || strcasecmp(word, "botsgo") == 0)
+        {
+            extern s32 g_gevrBotsStill;
+
+            g_gevrBotsStill = strcasecmp(word, "botsstill") == 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
+            continue;
+        }
         /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
          * computer's slow frames: big steps a frame), so a play test can put them over a throw
          * or a walk (test_house_throw.py); x<frames> left out: one */

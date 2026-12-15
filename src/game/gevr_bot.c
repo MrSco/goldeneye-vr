@@ -232,8 +232,13 @@ static GevrBotHold s_hold[MAX_PLAYER_COUNT];
 static PropRecord *s_blockdoor[MAX_PLAYER_COUNT];   /* below: the door each player's moves last ran into */
 static u32 s_blockdoorframe[MAX_PLAYER_COUNT];
 
+/* gevr_cheat.txt "botsstill" / "botsgo" (bondview2.c): the live bots stand where they are, facing
+ * as they were, so a play test's camera in front of one finds it there (test_bot_face_play.py) */
+s32 g_gevrBotsStill;
+
 void gevrBotStageLoaded(void)
 {
+    g_gevrBotsStill = FALSE;
     memset(s_bots, 0, sizeof(s_bots));
     memset(s_killedby, -1, sizeof(s_killedby));
     memset(s_hold, 0, sizeof(s_hold));
@@ -1837,7 +1842,10 @@ s32 gevrBotTickBegin(s32 slot)
             bot->spawn60 = bot->frame60;
         }
         bot->deadticks = 0;
-        gevrBotThink(slot, pl, bot, &pad);
+        if (!g_gevrBotsStill)
+        {
+            gevrBotThink(slot, pl, bot, &pad);
+        }
     }
     bot->pressed = pad.button & ~bot->pad.button;
     bot->pad = pad;
