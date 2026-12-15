@@ -505,6 +505,10 @@ s32 gevrHouseShotHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3],
  * machine has, so the thrower's and a peer's mine stick in one place. A hit on a see-through
  * floor (3 cm under the real one, GEVR_HOUSE_OCCLUDE_FLOOR_DROP) goes up onto the real floor, or
  * a mine would lie sunk in the carpet. */
+/* the last throw test (gevrHouseThrowHit), house metres: logged with a thrown thing that
+ * settled instead of sticking, so a test that sees one knows what the house was asked */
+static struct { f32 from[3], to[3]; s32 hit, n; } s_lastThrow;
+
 s32 gevrHouseThrowHit(const f32 from[3], const f32 to[3], f32 hit[3], f32 normal[3])
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
@@ -513,7 +517,14 @@ s32 gevrHouseThrowHit(const f32 from[3], const f32 to[3], f32 hit[3], f32 normal
     const f32 len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     float p[3];
     s32 r;
+    s_lastThrow.n++;
+    s_lastThrow.hit = 0;
+    if (pl) {
+        gevrHouseFromWorld(pl, from, s_lastThrow.from);
+        gevrHouseFromWorld(pl, to, s_lastThrow.to);
+    }
     if (!(len > 0.0f) || !houseSurfaceHit(s_occShared, from, dir, len, hit, normal, NULL)) return 0;
+    s_lastThrow.hit = 1;
     if (s_occFloorDrop > 0.0f && normal[1] > 0.7f && pl && h) {
         gevrHouseFromWorld(pl, hit, p);
         r = gevrHouseRoomAt(h, p[0], p[1] + s_occFloorDrop, p[2]);
@@ -537,6 +548,11 @@ void gevrHouseThrownLog(s32 item, const f32 pos[3], const f32 normal[3], const c
     sysLogPrintf(LOG_NOTE, "house: thrown item %d %s at %.0f %.0f %.0f (house %.2f %.2f %.2f) facing %.2f %.2f %.2f",
                  (int)item, how, pos[0], pos[1], pos[2], p[0], p[1], p[2],
                  normal ? normal[0] : 0.0f, normal ? normal[1] : 1.0f, normal ? normal[2] : 0.0f);
+    if (strcmp(how, "settled") == 0)
+        sysLogPrintf(LOG_NOTE, "house: thrown item %d settled; the house's last throw test (%d so far): "
+                     "%.2f %.2f %.2f to %.2f %.2f %.2f, %s", (int)item, (int)s_lastThrow.n,
+                     s_lastThrow.from[0], s_lastThrow.from[1], s_lastThrow.from[2],
+                     s_lastThrow.to[0], s_lastThrow.to[1], s_lastThrow.to[2], s_lastThrow.hit ? "a hit" : "no hit");
 }
 
 void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4])
