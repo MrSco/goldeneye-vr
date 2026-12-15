@@ -4121,16 +4121,18 @@ static f32 gevrOffWristBackCm(void)
 }
 
 /*
- * ... and the off palm the saved holds are measured from: the bat's rifle end (BatOff,
- * gevrBatOffPalm) and the Gun fit grab's free hand (gevrStereoTwoHandFollow). Those fits were
- * set against the wrist 6 cm behind the grip plus GunOffZ, so it stays, and every hold the
- * owner set stays where it was (owner, 2026-12-09: "I just hope this doesn't screw up any
- * other gun fit positions I set"). A held arm is drawn onto its hold point (gevrWatchArmDraw
- * `hold`, gevrBatOffHandPin), not from this.
+ * ... and how far that moved the arm back (cm along the grip's back): from the old wrist, 6 cm
+ * behind the grip plus GunOffZ, to the palm on the grip. What the empty arm holds moves with
+ * it, as a hand's contents do: the magazine in it (gevrBeanHeldPalm, Gun fit's held ammo, set
+ * from the raw grip against the old arm), and so the places it takes a magazine or racks the
+ * gun from (gevrReloadOffHandAt). The bat's off palm and the Gun fit grab's free hand are the
+ * arm's own palm (gevrOffWristBackCm). Until 2026-12-14 they all kept the old base, so the
+ * owner's fit (GunOffZ -12.35) left the magazines and grip points 14 cm ahead of the hand
+ * (owner: "all the magazines... are back where the hand used to be... and also the grip points").
  */
-static f32 gevrOffFitWristBackCm(void)
+static f32 gevrOffHandMovedCm(void)
 {
-    return GEVR_WRIST_BEHIND_CM + VrGunOffZ;
+    return gevrOffWristBackCm() - (GEVR_WRIST_BEHIND_CM + VrGunOffZ);
 }
 
 /* the hand: the first display list right under the wrist, not under a switch */
@@ -5397,7 +5399,7 @@ static s32 gevrBatOffPalm(s32 gun, f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = pos[i] + gevrOffFitWristBackCm() * b[i] * cm
+        out[i] = pos[i] + gevrOffWristBackCm() * b[i] * cm
                + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm
                + (side * fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
     }
@@ -7102,7 +7104,7 @@ s32 gevrStereoTwoHandFollow(f32 out[6])
         }
         for (i = 0; i < 3; i++)
         {
-            palm[i] = spos[i] + gevrOffFitWristBackCm() * sb[i] * cm
+            palm[i] = spos[i] + gevrOffWristBackCm() * sb[i] * cm
                     + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm;
         }
     }
@@ -23698,6 +23700,10 @@ s32 gevrBeanHeldPalm(f32 out[3])
     /* the primary hand reloading a gun in the other holds it its own way (gun.c) */
     const f32 *fit = gevrBeanMagFit(getCurrentPlayerWeaponId(gunHand), gunHand == GUNLEFT ? 2 : 0);
     f32 cm = GEVR_UNITS_PER_METRE * D_800364CC / 100.0f;
+    /* the off controller's hand is the watch arm: the magazine goes where it moved
+     * (gevrOffHandMovedCm, drawn at the gun's size as the arm is); the primary hand's fist
+     * keeps the gun's fit and did not move */
+    const f32 moved = gunHand == GUNRIGHT ? gevrOffHandMovedCm() * gevrGunSizeFactor() : 0.0f;
     f32 off[3], r[3], u[3], b[3];
     s32 i;
 
@@ -23707,7 +23713,7 @@ s32 gevrBeanHeldPalm(f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = off[i] + (fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
+        out[i] = off[i] + (fit[0] * r[i] + fit[1] * u[i] + (fit[2] + moved) * b[i]) * cm;
     }
     return TRUE;
 }
