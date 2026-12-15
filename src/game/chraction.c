@@ -907,8 +907,15 @@ void chrlvActorFadeAway(ChrRecord *self)
     if (self->actiontype != ACT_DEAD)
     {
         chrStopFiring(self);
-        self->actiontype = ACT_DEAD;
+#ifdef GEVR
+        /* AI_RemoveMe also dismisses living actors (Control's Boris). Both
+         * negative values start the original fade clock next tick, but
+         * only a completed death animation is eligible for Bodies stay. */
+        self->act_dead.allowfade = self->actiontype == ACT_DIE ? -1 : -2;
+#else
         self->act_dead.allowfade = -1;
+#endif
+        self->actiontype = ACT_DEAD;
         self->sleep = 0;
     }
 }
@@ -5628,9 +5635,9 @@ static s32 gevrBodyKeepTick(ChrRecord *self)
             return TRUE;
         }
     }
-    if (self->act_init.padding[0] >= 0 || chrGetNumFree() < GEVR_BODY_SLOT_RESERVE)
+    if (self->act_dead.allowfade != -1 || chrGetNumFree() < GEVR_BODY_SLOT_RESERVE)
     {
-        return FALSE;   /* already fading */
+        return FALSE;   /* scripted exit, already fading, or short on slots */
     }
     if (s_gevrBodyCount >= limit)
     {
