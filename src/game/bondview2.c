@@ -1207,6 +1207,9 @@ static void gevrAimWatchTick(s32 inlevel)
     }
 }
 
+/* gevr_cheat.txt "hitch<ms>x<frames>": slow frames still to come, and how much slower */
+s32 g_gevrHitchMs, g_gevrHitchFrames;
+
 static void gevrCheatProbe(s32 inlevel)
 {
     static const struct { const char *name; s32 id; } names[] = {
@@ -1225,6 +1228,11 @@ static void gevrCheatProbe(s32 inlevel)
     s32 i, id;
 
     gevrAimWatchTick(inlevel);
+    if (g_gevrHitchFrames > 0)
+    {
+        g_gevrHitchFrames--;
+        sysSleep((s64) g_gevrHitchMs * 10000);
+    }
     if (!inlevel || g_CurrentPlayer == NULL || (++tick % 30) != 0)
     {
         return;
@@ -1241,6 +1249,28 @@ static void gevrCheatProbe(s32 inlevel)
         {
             sysLogPrintf(LOG_NOTE, "cheathook: stalling the game thread for 7 s");
             sysSleep(70000000);
+            continue;
+        }
+        /* "botsstill" / "botsgo": the bots stand still, or think again (gevr_bot.c) */
+        if (strcasecmp(word, "botsstill") == 0 || strcasecmp(word, "botsgo") == 0)
+        {
+            extern s32 g_gevrBotsStill;
+
+            g_gevrBotsStill = strcasecmp(word, "botsstill") == 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
+            continue;
+        }
+        /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
+         * computer's slow frames: big steps a frame), so a play test can put them over a throw
+         * or a walk (test_house_throw.py); x<frames> left out: one */
+        if (strncasecmp(word, "hitch", 5) == 0 && word[5] >= '0' && word[5] <= '9')
+        {
+            extern s32 g_gevrHitchMs, g_gevrHitchFrames;
+            const char *x = strchr(word, 'x');
+
+            g_gevrHitchMs = atoi(word + 5) < 1000 ? atoi(word + 5) : 1000;
+            g_gevrHitchFrames = x != NULL && atoi(x + 1) > 0 ? atoi(x + 1) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: %d frames of %d ms more", g_gevrHitchFrames, g_gevrHitchMs);
             continue;
         }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */
@@ -2656,7 +2686,7 @@ static void gevrWarpProbe(s32 inlevel)
         g_CurrentPlayer->vv_theta = gevrWrapDegrees(facing * (180.0f / M_PI_F));
         bondviewUpdatePlayerRoom(g_CurrentPlayer);
         gevrNotifyTeleport();
-        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f", padnum, pos.x, pos.y, pos.z);
+        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f (tick %d)", padnum, pos.x, pos.y, pos.z, g_GlobalTimer);
     }
     else
     {

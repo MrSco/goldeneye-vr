@@ -68,10 +68,23 @@ def face_count(path, colour):
                if max(px) >= 40 and all(abs(c / max(px) - k) < 0.2 for c, k in zip(px, hue)))
 
 
-def look_at(copy, slot, name, copies, tries=16, me=0):
+def still(copy, copies, on=True):
+    """the copy's bots stand where they are, facing as they were (gevr_cheat.txt "botsstill"), or
+    think again ("botsgo"): whether the game took it"""
+    mark = len(copy.log())
+    put(copy, 'gevr_cheat.txt', 'botsstill' if on else 'botsgo')
+    said = 'cheathook: bots stand still' if on else 'cheathook: bots think again'
+    return wait(lambda: said in copy.log()[mark:], 20, copies)
+
+
+def look_at(copy, slot, name, copies, tries=16, me=0, bots=None):
     """stand REACH in front of the slot's player facing them, and shoot the window: the shots.
     The bots keep moving: about one try in four finds the face square on, so sixteen.
-    The bots fight: shot dead (the screen red, PRESS START), the copy presses START first."""
+    The bots fight: shot dead (the screen red, PRESS START), the copy presses START first.
+    bots, the copy the bots run on, holds them still over each warp and shot and lets them walk
+    between tries: a moving bot walked off between the warp and the shot on a busy computer
+    (Linux, the full suite, 2026-12-14), and one held still all along stood facing a wall corner,
+    the spot in front of it inside the wall, for every try."""
     shots = []
     seen = len(copy.log())
     for n in range(tries):
@@ -80,6 +93,11 @@ def look_at(copy, slot, name, copies, tries=16, me=0):
             put(copy, 'gevr_script.txt', '0 pad start 100')
             time.sleep(4)
         seen = len(log)
+        if bots is not None:
+            if n:
+                still(bots, copies, False)
+                time.sleep(1.5)   # a new spot and way to face for this try
+            still(bots, copies)
         mark = len(copy.log())
         # in front, facing them, in one warp (a second warp's wait let the bot walk off), the shot at once
         put(copy, 'gevr_warp.txt', f'front {slot} {REACH}')
@@ -140,7 +158,7 @@ def main():
                 if slot is None:
                     check(f'1. a bot in {name}', False)
                     continue
-                shots = look_at(practice, slot, f'practice_{name}', [practice])
+                shots = look_at(practice, slot, f'practice_{name}', [practice], bots=practice)
                 c = colours(shots)
                 own = [r if colour == RED else b for r, b in c]
                 other = [b if colour == RED else r for r, b in c]
@@ -191,7 +209,7 @@ def main():
             put(player, 'gevr_cheat.txt', 'invincible')   # as Practice's: the bots can't kill the one looking
             time.sleep(2)
             for slot, colour, name in ((blue, BLUE, 'blue'), (red, RED, 'red')):
-                shots = look_at(player, slot, f'player_{name}', both, me=me)
+                shots = look_at(player, slot, f'player_{name}', both, me=me, bots=host)
                 c = colours(shots)
                 own = [r if colour == RED else b for r, b in c]
                 other = [b if colour == RED else r for r, b in c]

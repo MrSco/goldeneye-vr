@@ -19,6 +19,7 @@
 #include "stan.h"
 #include "net_game.h"
 #include "net_coop.h"
+extern s32 g_GlobalTimer;   /* lv.c: game ticks (60 a second) for the logs tests time by */
 #include "net_horde.h"
 #include "system.h"
 #include "gevr_ally.h"
@@ -1722,7 +1723,7 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
         PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
         if (bond && bond->stan && bond->stan->room==chr->prop->stan->room && (s32)bond->stan->room!=s_room[slot]) {
             s_room[slot]=bond->stan->room;
-            sysLogPrintf(LOG_NOTE,"horde: guard %u reaches Bond's room %d",s_id[slot],s_room[slot]);
+            sysLogPrintf(LOG_NOTE,"horde: guard %u reaches Bond's room %d (tick %d)",s_id[slot],s_room[slot],g_GlobalTimer);
         }
     }
     if ((s_door_ticks[slot]-=ticks)<=0) {
