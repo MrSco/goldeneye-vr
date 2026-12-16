@@ -183,6 +183,9 @@ typedef struct GevrBot {
     PropRecord *skipprop[4];   /* pickups it failed to reach, each passed over a minute */
     s32 skip60[4];
     coord3d leafpos;        /* where the first of them was */
+    s32 creepticks;         /* walking ticks since it last got 40 units from creeppos */
+    const void *blastlogged;   /* the blast it last logged keeping off */
+    coord3d creeppos;
     /* Perfect Dark's aibot fields (bot.c), by the same names */
     s32 frame60;            /* the bot's own clock, 60 Hz ticks */
     s32 queryslot;          /* the player the next sight check is for */
@@ -607,13 +610,49 @@ static void gevrBotUnstick(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
         return;
     }
     /* the first three seconds in the round don't count: a bot stands still a
-     * moment as the round starts, and every bot was logged stuck at its pad.
-     * Getting somewhere is 40 units from where the spell began, not 2 a tick:
-     * a bot creeping along a wall a unit at a time (Surface II, by start
-     * pad 0's door, toward a point 1.7 m below it for 15 s, 2026-12-16) moved
-     * 2 from its last mark about once a second and never counted stuck */
+     * moment as the round starts, and every bot was logged stuck at its pad */
+    if (!moving || lvlGetControlsLockedFlag() || bot->frame60 - bot->spawn60 < 60 * 3)
+    {
+        bot->creepticks = 0;
+        bot->creeppos = pl->prop->pos;
+    }
+    else
+    {
+        /* Creeping is stuck too: under 40 units in three seconds of walking.
+         * A bot creeping along a wall a unit at a time (Surface II, by start
+         * pad 0's door, toward a point 1.7 m below it for 15 s, 2026-12-16)
+         * moved 2 a tick about once a second and never counted stuck. Not in
+         * the stuck count below: 40 units in its third of a second also
+         * caught a bot waiting on a double door's swing, which stepped off
+         * one leaf and then the other for minutes (Bunker II, CTF, 2026-12-16) */
+        const f32 cx = pl->prop->pos.x - bot->creeppos.x;
+        const f32 cy = pl->prop->pos.y - bot->creeppos.y;
+        const f32 cz = pl->prop->pos.z - bot->creeppos.z;
+
+        if (cx * cx + cy * cy + cz * cz > 40.0f * 40.0f)
+        {
+            bot->creepticks = 0;
+            bot->creeppos = pl->prop->pos;
+        }
+        else
+        {
+            bot->creepticks += g_ClockTimer < 4 ? g_ClockTimer : 4;
+        }
+        if (bot->creepticks >= 60 * 3)
+        {
+            sysLogPrintf(1, "bots: slot %d creeps at %.0f,%.0f,%.0f; sidestepping, new route",
+                         slot, pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z);
+            bot->creepticks = 0;
+            bot->creeppos = pl->prop->pos;
+            bot->stillticks = 0;
+            bot->unstickticks = 30;
+            bot->unstickdir = gevrBotRandom() & 1;
+            bot->route.count = 0;
+            return;
+        }
+    }
     if (!moving || lvlGetControlsLockedFlag() || bot->frame60 - bot->spawn60 < 60 * 3
-        || dx * dx + dy * dy + dz * dz > 40.0f * 40.0f)
+        || dx * dx + dy * dy + dz * dz > 2.0f * 2.0f * (g_ClockTimer > 0 ? g_ClockTimer : 1))
     {
         bot->stillticks = 0;
         bot->lastpos = pl->prop->pos;
@@ -640,7 +679,8 @@ static void gevrBotUnstick(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
             const f32 lx = pl->prop->pos.x - bot->leafpos.x;
             const f32 lz = pl->prop->pos.z - bot->leafpos.z;
 
-            if (bot->leafsteps > 0 && lx * lx + lz * lz < 100.0f * 100.0f)
+            /* 250: a double door's two leaves are one place (Bunker II's, 185 apart) */
+            if (bot->leafsteps > 0 && lx * lx + lz * lz < 250.0f * 250.0f)
             {
                 bot->leafsteps++;
             }
@@ -1937,7 +1977,7 @@ static void gevrBotArmsLog(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
  * reach, it walks straight away from it, whoever set it off.
  */
 extern s_explosiontype g_ExplosionTypes[];
-static void gevrBotKeepOffBlasts(struct player *pl, GevrBot *bot, OSContPad *pad)
+static void gevrBotKeepOffBlasts(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     const f32 rad = bot->theta * (M_PI_F / 180.0f);
     const f32 fx = -sinf(rad);   /* gevrBotHeading's forward */
@@ -1973,6 +2013,13 @@ static void gevrBotKeepOffBlasts(struct player *pl, GevrBot *bot, OSContPad *pad
             /* straight away from it, ahead or back, no sidestep across it */
             pad->stick_y = dx * fx + dz * fz > 0.0f ? -BOT_STICK_FULL / 2 : BOT_STICK_FULL / 2;
             pad->button &= ~(L_CBUTTONS | R_CBUTTONS);
+            if (bot->blastlogged != e)
+            {
+                bot->blastlogged = e;
+                sysLogPrintf(1, "bots: slot %d keeps off a blast at %.0f,%.0f,%.0f from %.0f,%.0f,%.0f (%.0f away, age %d)",
+                             slot, e->prop->pos.x, e->prop->pos.y, e->prop->pos.z,
+                             pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z, sqrtf(dx * dx + dz * dz), (s32)e->age);
+            }
             return;
         }
     }
@@ -2022,6 +2069,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         }
         bot->gotoprop = NULL;
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+        gevrBotKeepOffBlasts(slot, pl, bot, pad);   /* every path: off live blasts */
         gevrBotUnstick(slot, pl, bot, pad);
         return;
     }
@@ -2042,6 +2090,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             bot->gotoprop = NULL;
             bot->distmode = BOT_DIST_NONE;
             gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             return;
         }
         if (go == 1)
@@ -2065,6 +2114,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
                 gevrBotWalkFighting(slot, pl, bot, pad, diff);
             }
             gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
@@ -2108,6 +2158,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
                 gevrBotWalkFighting(slot, pl, bot, pad, diff);
             }
             gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
@@ -2126,6 +2177,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             }
             bot->gotoprop = NULL;
             gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);   /* every path: off live blasts */
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
@@ -2284,7 +2336,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
     }
     gevrBotAvoidPlayers(slot, pl, bot, pad);
-    gevrBotKeepOffBlasts(pl, bot, pad);
+    gevrBotKeepOffBlasts(slot, pl, bot, pad);
     gevrBotUnstick(slot, pl, bot, pad);
     gevrBotPersonalityLog(slot, pl, bot);
     /* PD's speedtheta: the turn, radians a tick, scaled as bot.c scales it */
