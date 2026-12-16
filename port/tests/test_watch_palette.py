@@ -34,6 +34,10 @@ int main(void) {
  assert(fabsf((7450*.25f*fog[0]+fog[1])/255-.5f)<1e-5f);
  assert(gevrBeanFogLine(33,2782,0.25f,fog,rgb));
  assert(fabsf((80000*.25f*fog[0]+fog[1])/255-1)<1e-5f);
+ /* #433: Dam's spawn sits at z 16892, where the release's fog ends at 15000 (read
+  * live in Xenia); the far end of the level (z under 2782) reaches 80000 */
+ { float reach; assert(gevrBeanFogRange(33,16892,0,&reach,rgb)&&reach==15000);
+   assert(gevrBeanFogRange(33,2000,0,&reach,rgb)&&reach==80000); }
  const int stages[]={22,23,24,25,27,28,29,30,31,32,33,34,35,36,37,38,39,41,43};
  for(unsigned i=0;i<sizeof(stages)/sizeof(stages[0]);i++) {
   float reach; assert(gevrBeanFogRange(stages[i],9161,0,&reach,rgb));
@@ -71,3 +75,9 @@ with tempfile.TemporaryDirectory(prefix="gevr-watch-") as temp:
     subprocess.run([shutil.which("gcc") or "cc", "-std=c11", "-O2", "-D_LANGUAGE_C", "-DGEVR",
                     "-DPLATFORM_64BIT=1", "-I"+str(ROOT / "include"), "-I"+str(ROOT / "port/include"), str(path), "-lm", "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+# #433: the caller feeds Dam's rule the player prop's z (the release reads player
+# +0x5bc, its prop's z), never the camera's height as Dab did
+world = (ROOT / "port/src/gevr_bean_world.c").read_text()
+room_fog = world[world.index("int gevrBeanRoomFog("):]
+room_fog = room_fog[:room_fog.index("\n}")]
+assert "prop->pos.z" in room_fog and "->y" not in room_fog, "Dam fog must follow the player prop's z (#433)"
