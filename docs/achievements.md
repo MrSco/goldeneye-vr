@@ -30,9 +30,10 @@ when one unlocks, a page to browse them and a picture to share.
 - **On an unlock:** the game's top message, a chime, a buzz of both
   controllers. The debrief lists the mission's.
 - **Browse in the game's own menus** (owner, 2026-12-15): the mode select's
-  fourth row, ACHIEVEMENTS with the count, opens a page of the list, twelve
-  rows at a time (the cursor pushed above or below scrolls it), the
-  highlighted one's description under it. **And in the in-game panel** (hold
+  fourth row, ACHIEVEMENTS with the count, opens the list in five pages of
+  twelve, turned as the briefing's are (NEXT and PREVIOUS, or left and right:
+  the d-pad, L and R, the C buttons; owner: pages, not scrolling), the
+  highlighted one's description under it. PREVIOUS or B on page 1 goes back. **And in the in-game panel** (hold
   Menu): an Achievements button beside Resume, to browse mid-mission. Two
   views of the one list; the rules and the data are gevr_achievements.c's. **Share:** a picture of the progress, saved beside the saves.
 - **Every game build;** the dedicated server compiles the rules and keeps

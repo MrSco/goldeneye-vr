@@ -1,13 +1,14 @@
 """The Achievements page in GoldenEye's own menus (owner, 2026-12-15: the panel keeps
-its page, the native menus get one too), played on the hidden PC build with two
-unlocks in the ini (Dam's, and Old School):
+its page, the native menus get one too, in pages rather than a scrolling list),
+played on the hidden PC build with two unlocks in the ini (Dam's, and Old School):
 
   a. the mode select's fourth row (its rows 0x1C apart now, so it fits) opens the
-     page, which reads the rules' count: 2 of 60;
-  b. the cursor pushed below the list scrolls it a row at a time (quicker as it is
-     held), to the end: the last twelve, Old School highlighted;
-  c. pushed above the list, it scrolls back to the top;
-  d. B goes back to the mode select;
+     page, which reads the rules' count: 2 of 60, five pages of twelve;
+  b. NEXT turns to page 2, as the briefing's tab does; right on the d-pad and R
+     turn on, and stop at page 5 (no NEXT past the last);
+  c. the cursor over page 5's last row highlights Old School;
+  d. PREVIOUS, B and left on the d-pad turn back a page each, PREVIOUS or B on
+     page 1 goes back to the mode select;
   e. the mode select's Cheat Options row still opens at its old place (the
      cheat page's own play test clicks it there too).
 Fails on a build without the page: the fourth row is not there.
@@ -18,10 +19,11 @@ import tempfile
 
 from test_boot_straight import find_build, find_rom, run
 
-# window thousandths of the 640x360 window (a pillarboxed 4:3; y = 3.03 a game unit + 18).
-# The mode select's fourth row is at y 0x12C (front.c MODE_ROW_Y(3)); the page's list
-# runs y 0x3C to 0xFC, so 840 (y 271) is below it and 150 (y 44) above it; Cheat Options
-# is clicked at 866 (y 280), as test_cheats_page_play.py does.
+# window thousandths of the 640x360 window (a pillarboxed 4:3; y = 3.03 a game unit + 18,
+# x = 125 + 1.7 a unit). The mode select's fourth row is at y 0x12C (front.c
+# MODE_ROW_Y(3)): 945. The tabs (front.h): NEXT at x 399, y 160 (803 503), PREVIOUS
+# at y 260 (803 806). Page 5's last row, y 0x3C + 11 * 0x10 + 8 = 244: 757. Cheat
+# Options is clicked at 866 (y 280), as test_cheats_page_play.py does.
 SCRIPT = """6000 pad start 100
 8000 pad start 100
 10000 pad start 100
@@ -30,15 +32,28 @@ SCRIPT = """6000 pad start 100
 16000 mouse 490 945
 16300 mouse 491 946
 17000 pad a 100
-19000 mouse 490 840
-19300 mouse 491 841
-29000 mouse 490 150
-29300 mouse 491 151
-39000 pad b 100
-41000 mouse 490 866
-41300 mouse 491 867
-42000 pad a 100
-44000 quit
+18500 mouse 803 503
+18800 mouse 804 504
+19500 pad a 100
+20500 pad dpright 100
+21500 pad rightshoulder 100
+22500 pad dpright 100
+23500 pad dpright 100
+24500 mouse 490 757
+24800 mouse 491 758
+25800 mouse 803 806
+26100 mouse 804 807
+26800 pad a 100
+27800 pad b 100
+28800 pad dpleft 100
+29800 mouse 490 300
+30100 mouse 491 301
+30800 pad b 100
+31800 pad b 100
+33500 mouse 490 866
+33800 mouse 491 867
+34500 pad a 100
+36500 quit
 """
 INI = ('[VR]\nFrameRate=60\nAchScanned=1\nAch.m.dam=1797303332\nAch.vr.reload=1797303332\n'
        'Cheats=0\nUnlockAll=0\nGunSizeCheat=0\n')
@@ -51,22 +66,26 @@ def main():
         return 0
     with tempfile.TemporaryDirectory(prefix='gevr-ach-page-') as folder:
         code, log = run(build, rom, folder, SCRIPT, {'goldeneye-vr.ini': INI})
-    opened = re.findall(r'achievements page: open, (\d+) of (\d+) unlocked', log)
-    rows = re.findall(r'achievements page: rows (\d+)-(\d+) of (\d+), highlighted (\d+) \(([\w.]+)\)', log)
+    opened = re.findall(r'achievements page: open, (\d+) of (\d+) unlocked, (\d+) pages', log)
+    moves = re.findall(r'achievements page: page (\d+) of (\d+) \(rows (\d+)-(\d+)\), highlighted (\d+) \(([\w.]+)\)', log)
+    pages = []
+    for m in moves:   # the pages in the order they were shown (a highlight move repeats one)
+        if not pages or pages[-1] != m[0]:
+            pages.append(m[0])
+    if pages[:1] == ['1']:
+        pages = pages[1:]   # a highlight moved on page 1 before NEXT
     modesel = len(re.findall(r'cheats: Facility=\d 007=\d', log))   # init_menu06_modeselect's line
-    ends = [r for r in rows if r[1] == r[2]]
-    tops_after_end = rows[rows.index(ends[0]) + 1:] if ends else []
     print('opened:', opened)
-    print('scrolled to the end:', ends[:1], 'then back to', tops_after_end[-1:] if tops_after_end else None)
+    print('pages shown:', pages)
     checks = [
         ('the game ran to the end', code == 0),
-        ('the fourth row opens the page: 2 of 60', opened[:1] == [('2', '60')]),
-        ('below the list it scrolls to the end, Old School highlighted',
-         bool(ends) and ends[0][:2] == ('49', '60') and ends[0][4] == 'vr.reload'),
-        ('it scrolled a row at a time', len(rows) >= 48 and all(int(b[0]) - int(a[0]) in (-1, 0, 1)
-                                                                for a, b in zip(rows, rows[1:]))),
-        ('above the list it scrolls back to the top', bool(tops_after_end) and tops_after_end[-1][0] == '1'),
-        ('B goes back to the mode select', modesel >= 2),
+        ('the fourth row opens the page: 2 of 60, five pages', opened[:1] == [('2', '60', '5')]),
+        ('NEXT, then right and R, turn to page 5 and stop there, then back to page 1',
+         pages[:8] == ['2', '3', '4', '5', '4', '3', '2', '1']),   # run() hands back the log twice
+        ('page 5 holds rows 49-60', any(m[0] == '5' and m[2:4] == ('49', '60') for m in moves)),
+        ('the cursor on page 5\'s last row highlights Old School',
+         any(m[0] == '5' and m[5] == 'vr.reload' for m in moves)),
+        ('B on page 1 goes back to the mode select', modesel >= 2),
         ('Cheat Options still opens at its old place (two rows on this file)', 'cheats: page 0 open, 2 rows' in log),
     ]
     failed = [name for name, ok in checks if not ok]
