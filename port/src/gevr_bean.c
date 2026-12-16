@@ -715,11 +715,17 @@ static s16 posClamp(float v)
 	return (s16)(v < 0.0f ? v - 0.5f : v + 0.5f);
 }
 
+/* the batch's fog bits (s_emitNoFog), on its faces' and its backs' state alike */
+static uint32_t beanFogBits(void)
+{
+    return s_emitNoFog == 1 ? GEVR_ROOM_NOFOG : s_emitNoFog == 2 ? GEVR_ROOM_RADIAL : 0;
+}
+
 static uint32_t beanRenderMode(Gfx **next, int mode1, int mode2, int room)
 {
     Gfx *g = *next;
     g->words.w0 = ((uintptr_t)G_GEVR_ROOM_STATE << 24) | (room == 2 ? 2 : room ? 0 : 1) |
-                  (s_emitSide ? GEVR_ROOM_FACES : 0) | (s_emitNoFog == 1 ? GEVR_ROOM_NOFOG : s_emitNoFog == 2 ? GEVR_ROOM_RADIAL : 0);
+                  (s_emitSide ? GEVR_ROOM_FACES : 0) | beanFogBits();
     g->words.w1 = (uint32_t)(G_RM_PASS | mode2 | (mode1 & 0xffff));
     *next = g + 1;
     return (uint32_t)g->words.w1;
@@ -1016,8 +1022,10 @@ int gevrBeanEmitList(const struct gevrBeanMesh *mesh, const struct gevrEmitVert 
         const int first = batch;
         for (int side = 0; side < (s_emitSide == GEVR_BEAN_SIDE_FIGHTS ? 2 : 1) && g - gdl <= cmdcap - 16; side++) {
         if (side) {
-            /* a level's list (s_sortSides): room material 1 */
-            g->words.w0 = ((uintptr_t)G_GEVR_ROOM_STATE << 24) | GEVR_ROOM_BACKS;
+            /* a level's list (s_sortSides): room material 1. The batch's fog
+             * bits too: without them a NOFOG batch's backs (Caverns' water)
+             * were fogged and a RADIAL one's (DAB's backdrop) fogged by depth */
+            g->words.w0 = ((uintptr_t)G_GEVR_ROOM_STATE << 24) | GEVR_ROOM_BACKS | beanFogBits();
             g++->words.w1 = ownMode;
             batch = first;
         }
