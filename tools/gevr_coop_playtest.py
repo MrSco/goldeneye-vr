@@ -967,14 +967,26 @@ def main():
 
         def watch(label, slot):
             pause(3.0)   # they reach the player and open fire
-            since = len(host.lines)
-            m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
-                      rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
-            n, samples, aiming, fastest, jumps, snaps = (int(m.group(1)), int(m.group(2)), int(m.group(3)),
-                                                         float(m.group(4)), int(m.group(5)), int(m.group(6)))
-            for line in host.lines[since:]:
-                if 'cheathook: aimwatch' in line:
-                    log('  ' + line[line.index('cheathook'):])
+            # up to three watches of 180 frames until 60 samples aim: guards still turning from
+            # the client warped away had one firing at the host in the first (2026-12-16); a
+            # swing in any watch still fails it
+            n = samples = aiming = jumps = snaps = 0
+            fastest = 0.0
+            for attempt in range(3):
+                since = len(host.lines)
+                m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
+                          rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
+                n = max(n, int(m.group(1)))
+                samples += int(m.group(2))
+                aiming += int(m.group(3))
+                fastest = max(fastest, float(m.group(4)))
+                jumps += int(m.group(5))
+                snaps += int(m.group(6))
+                for line in host.lines[since:]:
+                    if 'cheathook: aimwatch' in line:
+                        log('  ' + line[line.index('cheathook'):])
+                if aiming >= 60:
+                    break
             # the turn a game tick, between two frames in a row while he aims: a busy computer's
             # slow frames hold more ticks, not faster turns; the aim frames' own snaps (the game
             # resets the twist outside them) are not turns
