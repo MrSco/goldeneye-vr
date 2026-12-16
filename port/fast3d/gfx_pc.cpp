@@ -3455,14 +3455,16 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             float fog_z = s_beanRoomFogLinear ? fogDepth * s_beanRoomFogLine[0] + s_beanRoomFogLine[1] :
                 z * winv * rsp.fog_mul + rsp.fog_offset;
             /*
-             * The flat screen: Bean's fog line is linear in w, so carried
-             * unclamped it is exact at every pixel and the fragment clamps it
-             * (DAB SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped
-             * here, a big floor triangle whose far corner lies past the full
-             * fog lost fog all along it. GoldenEye's own fog is redone per
-             * triangle in gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
+             * Bean's fog line is linear in w, so carried unclamped it is exact
+             * at every pixel and the fragment clamps it (DAB
+             * SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped here, a
+             * big floor triangle whose far corner lies past the full fog lost
+             * fog all along it. Both eyes as the flat screen: the stereo pass
+             * clamped it, and its big faces' fog came in patches (#433
+             * review). GoldenEye's own fog is redone per triangle in
+             * gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
              */
-            d->fog = !gevr_fog_on() ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
+            d->fog = !gevr_fog_on() ? 0.0f : s_beanRoomFogLinear ? fog_z : clampf(fog_z, 0.f, 255.f);
         } else {
             d->fog = rdp.fog_color.a;
         }
@@ -5990,9 +5992,9 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
         if (params.fog_linear) { params.fog_mul = s_beanRoomFogLine[0]; params.fog_offset = s_beanRoomFogLine[1]; }
         memset(params.fog_radial, 0, sizeof(params.fog_radial));
         if (params.fog_linear && s_beanRoomFogRadial) { gevr_fog_radial_scale(params.fog_radial); params.fog_radial[3] = 1.0f; }
-        // Bean's line unclamped at the corners on the flat screen (the fragment clamps, see gfx_sp_vertex)
+        // Bean's line unclamped at the corners, flat and stereo (the fragment clamps, see gfx_sp_vertex)
         // (uMeshFogEye.z, gfx_opengl.cpp)
-        params.fog_radial[2] = params.fog_linear && gevr_screen_pass ? 1.0f : 0.0f;
+        params.fog_radial[2] = params.fog_linear ? 1.0f : 0.0f;
         if (!gevr_fog_on() && params.fog_enabled) {   // Fog Off: a line of nothing
             params.fog_linear = true;
             params.fog_mul = 0.0f;
