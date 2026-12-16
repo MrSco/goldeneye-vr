@@ -104,6 +104,14 @@ def main():
         check(f'{name}: no bot keeps only its fists for a minute running', not stuck, f'slots {stuck}')
         check(f'{name}: the bots have a gun most of the time (fists alone under 60% of their ticks)',
               ticks > 0 and dry * 100 < ticks * 60, f'{dry} of {ticks} ticks')
+        if name == 'pickups':
+            # every bot spawns with fists alone and no gun to load: its first fetch is a gun, not a
+            # crate or armour (gevr_bot.c gevrBotFindPickup; they walked Surface II for a minute)
+            first = {}
+            for slot, kind in re.findall(r'bots: slot (\d+) fetches (item|object) ', own):
+                first.setdefault(slot, kind)
+            check(f'{name}: an unarmed bot goes for a gun first', len(first) >= 7 and set(first.values()) == {'item'},
+                  f'{first}')
         kills = [(int(a), int(b)) for a, b in re.findall(r'net: kill: player (\d+) killed player (\d+)', own)]
         selves = [a for a, b in kills if a == b]
         check(f'{name}: no bot kills itself (a launcher at its own feet)', not selves,

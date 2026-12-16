@@ -456,6 +456,62 @@ static f32 navFlatDist(const coord3d *a, const coord3d *b)
     return sqrtf(dx * dx + dz * dz);
 }
 
+/*
+ * Whether the ground along a straight line is walkable: the floor a step at a
+ * time neither climbs nor drops more than a body walks, nor bulges far off
+ * the line between its ends. The floor walk only says the tiles join: on
+ * Surface II a shortcut 26 points ahead ran over a hill too steep to climb,
+ * and the bot slid back down it against the slope for 15 s
+ * (test_ctf_bot_arms.py, 2026-12-16); the route round it was walkable.
+ */
+#define NAV_GROUND_STEP 50.0f
+#define NAV_GROUND_RISE 40.0f    /* a step's rise or drop: about 39 degrees */
+#define NAV_GROUND_BULGE 60.0f   /* off the straight line between the ends */
+static s32 navGroundWalkable(StandTile *tile, const coord3d *from, const coord3d *to)
+{
+    const f32 dx = to->x - from->x;
+    const f32 dz = to->z - from->z;
+    const f32 flat = sqrtf(dx * dx + dz * dz);
+    f32 x = from->x;
+    f32 z = from->z;
+    f32 start;
+    f32 end;
+    f32 last;
+    f32 s;
+    StandTile *endtile = tile;
+
+    if (tile == NULL || flat < NAV_GROUND_STEP * 2.0f)
+    {
+        return TRUE;
+    }
+    if (!walkTilesBetweenPoints_NoCallback(&endtile, from->x, from->z, to->x, to->z) || endtile == NULL)
+    {
+        return FALSE;
+    }
+    start = last = stanGetPositionYValue(tile, from->x, from->z);
+    end = stanGetPositionYValue(endtile, to->x, to->z);
+    for (s = NAV_GROUND_STEP; s < flat; s += NAV_GROUND_STEP)
+    {
+        const f32 nx = from->x + dx * s / flat;
+        const f32 nz = from->z + dz * s / flat;
+        f32 y;
+
+        if (!walkTilesBetweenPoints_NoCallback(&tile, x, z, nx, nz) || tile == NULL)
+        {
+            return FALSE;
+        }
+        y = stanGetPositionYValue(tile, nx, nz);
+        if (fabsf(y - last) > NAV_GROUND_RISE || fabsf(y - (start + (end - start) * s / flat)) > NAV_GROUND_BULGE)
+        {
+            return FALSE;
+        }
+        last = y;
+        x = nx;
+        z = nz;
+    }
+    return TRUE;
+}
+
 s32 gevrBotNavNext(GevrBotRoute *route, const coord3d *pos, StandTile *tile, coord3d *aim)
 {
     s32 k;
@@ -496,11 +552,16 @@ s32 gevrBotNavNext(GevrBotRoute *route, const coord3d *pos, StandTile *tile, coo
         return FALSE;
     }
     s_navglass = FALSE;
-    /* Cut corners only when both floor and path blockers allow the shortcut. */
+    /* Cut corners only when the floor, path blockers and open doors allow the
+     * shortcut: a door's open leaf stands where the floor knows nothing of it,
+     * and a shortcut across one walked the bot into it again and again
+     * (Surface II, test_ctf_bot_arms.py, 2026-12-15). And only over ground a
+     * body walks (navGroundWalkable). */
     best = route->next;
     for (k = route->next + 1; tile != NULL && k < route->count && k <= route->next + 4; k++)
     {
-        if (!navWalkClear(tile, pos, &route->points[k]))
+        if (!navWalkClearTypes(tile, pos, &route->points[k], CDTYPE_PATHBLOCKER | CDTYPE_OPENDOORS)
+            || !navGroundWalkable(tile, pos, &route->points[k]))
         {
             break;
         }
