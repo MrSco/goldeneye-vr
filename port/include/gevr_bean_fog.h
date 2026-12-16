@@ -4,7 +4,9 @@
 #include <stdint.h>
 
 /* DAB retail/CE tables and transition rules, MIT (port/licenses/dabs-mod.txt).
- * Coordinates remain GoldenEye's: no Perfect Dark recentering offset. */
+ * Coordinates remain GoldenEye's: no Perfect Dark recentering offset.
+ * "height" is Dab's name; the release's Dam rule reads the player prop's z in
+ * world units (default.xex 0x82118168, player +0x5bc), not its height (#433). */
 static inline int gevrBeanFogRange(int stage, float height, int community, float *end, uint8_t rgb[3])
 {
     static const struct { int stage, end; uint32_t rgb; } rows[] = {
