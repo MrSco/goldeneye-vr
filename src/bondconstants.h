@@ -1841,6 +1841,7 @@ typedef enum MENU
     MENU_SPECTRUM_EMU,
 #ifdef GEVR
     MENU_MP_LOBBY,   /* online: the pre-match lobby (front.c, mpmenu.c gevrLobbyStage*, docs/match-lobby.md) */
+    MENU_ACHIEVEMENTS,   /* the mode select's fourth row (front.c init_menu_achievements, docs/achievements.md) */
 #endif
     MENU_MAX
 } MENU;

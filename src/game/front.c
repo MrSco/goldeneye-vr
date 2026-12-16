@@ -178,7 +178,20 @@ u8 g_CheatActivated[CHEAT_MAX];
 #ifdef GEVR
 /* whose cheats the Cheat Options page shows (gevrCheatRowsBuild) */
 static s32 gevrCheatsFor;
+/* the mode select's Achievements row taken this frame (interface_menu06_modesel) */
+static s32 gevrAchPageWanted;
+#include "gevr_achievements.h"   /* its count, and the page (init_menu_achievements) */
 #endif
+
+/* the mode select's rows: GEVR has four (Achievements the fourth), 0x1C apart
+ * where GoldenEye's three were 0x20, so the fourth fits the page; a row is
+ * picked from 9 above its text (243 and 275 in GoldenEye's) */
+#ifdef GEVR
+#define MODE_ROW_Y(n) (0xD8 + (n) * 0x1C)
+#else
+#define MODE_ROW_Y(n) (0xDC + (n) * 0x20)
+#endif
+#define MODE_ROW_AT(n) ((f32) (MODE_ROW_Y(n) - 9))
 
 #ifdef VERSION_EU
 
@@ -3335,7 +3348,18 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, 0);
         }
     }
-    else if ((is_cheat_menu_available) && (275.0f <= cursor_v_pos))
+#ifdef GEVR
+    else if (MODE_ROW_AT(3) <= cursor_v_pos)
+    {
+        mission_difficulty_highlighted = DIFFICULTY_007;   /* the fourth row's highlight */
+        if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
+        {
+            gevrAchPageWanted = TRUE;
+            sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, 0);
+        }
+    }
+#endif
+    else if ((is_cheat_menu_available) && (MODE_ROW_AT(2) <= cursor_v_pos))
     {
         mission_difficulty_highlighted = DIFFICULTY_00;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3344,7 +3368,7 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, 0);
         }
     }
-    else if ((243.0f <= cursor_v_pos) && GEVR_MP_SELECTABLE())
+    else if ((MODE_ROW_AT(1) <= cursor_v_pos) && GEVR_MP_SELECTABLE())
     {
         mission_difficulty_highlighted = DIFFICULTY_SECRET;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3394,6 +3418,14 @@ void interface_menu06_modesel(void)
         frontChangeMenu(MENU_CHEAT, FALSE);
         return;
     }
+#ifdef GEVR
+    if (gevrAchPageWanted)
+    {
+        gevrAchPageWanted = FALSE;
+        frontChangeMenu(MENU_ACHIEVEMENTS, FALSE);
+        return;
+    }
+#endif
     if (tab_prev_selected)
     {
         frontChangeMenu(MENU_FILE_SELECT, FALSE);
@@ -3513,7 +3545,7 @@ Gfx *frontSetupMenuBackground(Gfx *DL)
 void setCursorPOSforMode(int mode)
 {
     cursor_h_pos = 126.0f;
-    cursor_v_pos = mode * 0x20 + 0xe2;
+    cursor_v_pos = MODE_ROW_Y(mode) + 6;
 }
 
 
@@ -3538,7 +3570,7 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
     DL = microcode_constructor(DL);
 
     x = 0x96;
-    y = 0xdc;
+    y = MODE_ROW_Y(0);
     DL = frontPrintText(DL, &x, &y, "1.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
     textstring = langGet((g_AppendCheatSinglePlayer != 0) ? getStringID(LTITLE, TITLE_STR_117_CHEATSELECTMISSION) : getStringID(LTITLE, TITLE_STR_29_SELECTMISSION));
@@ -3546,16 +3578,16 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
     x = 0xAA;
-    y = 0xdc;
+    y = MODE_ROW_Y(0);
     if (mission_difficulty_highlighted == 0)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xDA, y2 + 0xAF, 0xEA, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, 0x94, MODE_ROW_Y(0) - 2, y2 + 0xAF, MODE_ROW_Y(0) + 0xE, 0x32);
     }
 
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
     x = 0x96;
-    y = 0xFC;
+    y = MODE_ROW_Y(1);
     if (GEVR_MP_SELECTABLE())
     {
         text_color = 0xFF;
@@ -3571,36 +3603,323 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
     x = 0xAA;
-    y = 0xFC;
+    y = MODE_ROW_Y(1);
     if (mission_difficulty_highlighted == 1)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xFA, y2 + 0xAF, 0x10A, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, 0x94, MODE_ROW_Y(1) - 2, y2 + 0xAF, MODE_ROW_Y(1) + 0xE, 0x32);
     }
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, text_color, viGetX(), viGetY(), 0, 0);
 
     if (is_cheat_menu_available != 0)
     {
         x = 0x96;
-        y = 0x11C;
+        y = MODE_ROW_Y(2);
         DL = frontPrintText(DL, &x, &y, "3.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
         textstring = langGet(getStringID(LTITLE, TITLE_STR_31_CHEATOPTIONS));
 
         textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
         x = 0xAA;
-        y = 0x11C;
+        y = MODE_ROW_Y(2);
         if (mission_difficulty_highlighted == 2)
         {
-            DL = microcode_constructor_related_to_menus(DL, 0x94, 0x11A, y2 + 0xAF, 0x12A, 0x32);
+            DL = microcode_constructor_related_to_menus(DL, 0x94, MODE_ROW_Y(2) - 2, y2 + 0xAF, MODE_ROW_Y(2) + 0xE, 0x32);
         }
         DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     }
+
+#ifdef GEVR
+    {
+        /* 4. Achievements, with the count (the page: init_menu_achievements) */
+        char label[40];
+
+        x = 0x96;
+        y = MODE_ROW_Y(3);
+        DL = frontPrintText(DL, &x, &y, is_cheat_menu_available ? "4.\n" : "3.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+        snprintf(label, sizeof(label), "ACHIEVEMENTS %d/%d\n", gevrAchUnlockedCount(), gevrAchCount());
+        textMeasure(&x2, &y2, label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = 0xAA;
+        y = MODE_ROW_Y(3);
+        if (mission_difficulty_highlighted == DIFFICULTY_007)
+        {
+            DL = microcode_constructor_related_to_menus(DL, 0x94, MODE_ROW_Y(3) - 2, y2 + 0xAF, MODE_ROW_Y(3) + 0xE, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &y, label, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+#endif
 
     DL = frontAddPreviousTabText(DL);
     DL = frontDrawCursor(DL);
     return DL;
 }
 
+
+#ifdef GEVR
+/*
+ * The Achievements page (docs/achievements.md), the mode select's fourth row:
+ * the game's own view of the list the in-game panel also shows
+ * (port/vr/gevr_achievements_ui.h). The rules and what is unlocked are
+ * gevr_achievements.c's, read here each frame; this page keeps only where it
+ * is scrolled to. Twelve rows at a time in the rules' order: the name ("???"
+ * for a secret one still locked, "[VR]" for a headset's), and on the right the
+ * day it was unlocked (red), a counted one's progress, or Locked. The cursor
+ * pushed above or below the list scrolls it a row at a time, quicker as it is
+ * held; the highlighted
+ * one's description sits under the list. A on PREVIOUS, or B, goes back.
+ */
+#include <time.h>
+#include "gevr_achievements.h"
+
+#define GEVR_ACHP_ROWS  12
+#define GEVR_ACHP_TOP   0x3C
+#define GEVR_ACHP_PITCH 0x10
+#define GEVR_ACHP_LEFT  0x37
+#define GEVR_ACHP_RIGHT 0x17A
+/* frames between rows while it scrolls: quicker the longer it is held */
+#define GEVR_ACHP_WAIT(run) ((run) < 3 ? 8 : (run) < 8 ? 4 : 2)
+
+static s32 gevrAchPageTop;      /* the first row shown */
+static s32 gevrAchPageHi;       /* the highlighted one, of the whole list */
+static s32 gevrAchPageWait;
+static s32 gevrAchPageRun;     /* rows scrolled since the cursor left the list */
+
+static s32 gevrAchPageRows(void)
+{
+    const s32 n = gevrAchCount();
+    return n < GEVR_ACHP_ROWS ? n : GEVR_ACHP_ROWS;
+}
+
+static void gevrAchPageName(s32 i, char *out, s32 size)
+{
+    const GevrAchDef *d = gevrAchDef(i);
+    const s32 secret = !gevrAchUnlockedAt(i) && (d->flags & GEVR_ACH_HIDDEN);
+
+    snprintf(out, size, "%s%s\n", secret ? "???" : d->name, (d->flags & GEVR_ACH_VRONLY) ? " [VR]" : "");
+}
+
+static void gevrAchPageStatus(s32 i, char *out, s32 size)
+{
+    const long long at = gevrAchUnlockedAt(i);
+    s32 got = 0, need = 0;
+
+    if (at)
+    {
+        time_t t = (time_t)at;
+        struct tm *tm = localtime(&t);
+
+        if (!tm || !strftime(out, size, "%Y-%m-%d\n", tm)) snprintf(out, size, "Unlocked\n");
+        return;
+    }
+    gevrAchProgress(i, &got, &need);
+    if (need > 0) snprintf(out, size, "%d/%d\n", (int)got, (int)need);
+    else snprintf(out, size, "Locked\n");
+}
+
+/* the scroll and the highlight from where the cursor is (interface_menu_achievements) */
+static void gevrAchPageFollow(void)
+{
+    const s32 count = gevrAchCount(), rows = gevrAchPageRows();
+    const s32 y = (s32)cursor_v_pos;
+    s32 row = y < GEVR_ACHP_TOP ? -1 : (y - GEVR_ACHP_TOP) / GEVR_ACHP_PITCH;
+
+    if (gevrAchPageWait > 0) gevrAchPageWait--;
+    if (row < 0)
+    {
+        if (gevrAchPageTop > 0 && gevrAchPageWait == 0)
+        {
+            gevrAchPageTop--;
+            gevrAchPageWait = GEVR_ACHP_WAIT(gevrAchPageRun);
+            gevrAchPageRun++;
+        }
+        row = 0;
+    }
+    else if (row >= rows)
+    {
+        if (gevrAchPageTop + rows < count && gevrAchPageWait == 0)
+        {
+            gevrAchPageTop++;
+            gevrAchPageWait = GEVR_ACHP_WAIT(gevrAchPageRun);
+            gevrAchPageRun++;
+        }
+        row = rows - 1;
+    }
+    else
+    {
+        gevrAchPageRun = 0;
+    }
+    gevrAchPageHi = gevrAchPageTop + row;
+}
+
+/* text in the page's width, broken at spaces, from y down; returns the y under it */
+static Gfx *gevrAchPageWrap(Gfx *DL, const char *text, s32 *y)
+{
+    char line[200];
+    const char *p = text;
+
+    while (*p && *y < 0x13A)
+    {
+        const char *end = NULL, *q = p;
+        s32 h = 0, w = 0, x = GEVR_ACHP_LEFT, n;
+
+        while (*q)
+        {
+            const char *e = q;
+
+            while (*e == ' ') e++;
+            while (*e && *e != ' ') e++;
+            n = (s32)(e - p) < (s32)sizeof(line) - 2 ? (s32)(e - p) : (s32)sizeof(line) - 2;
+            memcpy(line, p, n);
+            line[n] = '\n';
+            line[n + 1] = 0;
+            textMeasure(&h, &w, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            if (end != NULL && w > GEVR_ACHP_RIGHT - GEVR_ACHP_LEFT) break;
+            end = e;
+            q = e;
+        }
+        n = (s32)(end - p) < (s32)sizeof(line) - 2 ? (s32)(end - p) : (s32)sizeof(line) - 2;
+        memcpy(line, p, n);
+        line[n] = '\n';
+        line[n + 1] = 0;
+        {
+            s32 yy = *y;
+            DL = frontPrintText(DL, &x, &yy, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0x404040FF,
+                                viGetX(), viGetY(), 0, 0);
+        }
+        textMeasure(&h, &w, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        *y += h + 2;
+        p = end;
+        while (*p == ' ') p++;
+    }
+    return DL;
+}
+
+void init_menu_achievements(void)
+{
+    tab_start_selected = FALSE;
+    tab_next_selected = FALSE;
+    tab_prev_selected = FALSE;
+    tab_prev_highlight = FALSE;
+    tab_next_highlight = FALSE;
+    tab_start_highlight = FALSE;
+    gevrAchPageTop = 0;
+    gevrAchPageHi = 0;
+    gevrAchPageWait = 0;
+    gevrAchPageRun = 0;
+    /* the cursor on the first row, as Cheat Options opens */
+    cursor_h_pos = GEVR_ACHP_LEFT + 0x20;
+    cursor_v_pos = GEVR_ACHP_TOP + 7;
+    frontPointerRelease();
+    load_walletbond();
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "achievements page: open, %d of %d unlocked", gevrAchUnlockedCount(), gevrAchCount());
+#endif
+}
+
+void interface_menu_achievements(void)
+{
+#ifdef GEVR_PC
+    const s32 wasTop = gevrAchPageTop, wasHi = gevrAchPageHi;
+#endif
+
+    viSetFovY(FOV_Y_F);
+    viSetAspect(ASPECT_RATIO_SD);
+    viSetZRange(100.0f, 10000.0f);
+    viSetUseZBuf(0);
+
+    tab_prev_highlight = frontCheckCursorOnPreviousTab() ? TRUE : FALSE;
+    if (!tab_prev_highlight)
+    {
+        gevrAchPageFollow();
+    }
+    if ((tab_prev_highlight && joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON|Z_TRIG|START_BUTTON))
+        || joyGetButtonsPressedThisFrame(PLAYER_1, B_BUTTON))
+    {
+        tab_prev_selected = TRUE;
+        sndPlaySfx((struct ALBankAlt_s *)g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+    }
+
+    disable_all_switches(walletinst[0]);
+    set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
+    set_item_visibility_in_objinstance(walletinst[0], SW_BLANK, 1);
+    set_item_visibility_in_objinstance(walletinst[0], SW_CLASSIFIED, 1);
+    frontUpdateControlStickPosition();
+
+#ifdef GEVR_PC
+    if (gevrAchPageTop != wasTop || gevrAchPageHi != wasHi)
+    {
+        sysLogPrintf(LOG_NOTE, "achievements page: rows %d-%d of %d, highlighted %d (%s)", gevrAchPageTop + 1,
+                     gevrAchPageTop + gevrAchPageRows(), gevrAchCount(), gevrAchPageHi, gevrAchDef(gevrAchPageHi)->key);
+    }
+#endif
+    if (tab_prev_selected)
+    {
+        frontChangeMenu(MENU_MODE_SELECT, 0);
+        setCursorPOSforMode(3);   /* back on the Achievements row */
+    }
+}
+
+Gfx *constructor_menu_achievements(Gfx *DL)
+{
+    const s32 count = gevrAchCount(), rows = gevrAchPageRows();
+    char text[96];
+    s32 k, x, y, h, w;
+
+    DL = viSetFillColor(DL, 0, 0, 0);
+    DL = viFillScreen(DL);
+    DL = frontSetupMenuBackground(DL);
+    DL = microcode_constructor(DL);
+
+    /* the heading: how many, and where the list is scrolled to */
+    x = GEVR_ACHP_LEFT;
+    y = GEVR_ACHP_TOP - 0x16;
+    snprintf(text, sizeof(text), "ACHIEVEMENTS  %d OF %d\n", gevrAchUnlockedCount(), count);
+    DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    if (count > rows)
+    {
+        snprintf(text, sizeof(text), "%d-%d\n", gevrAchPageTop + 1, gevrAchPageTop + rows);
+        textMeasure(&h, &w, (u8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = GEVR_ACHP_RIGHT - w;
+        y = GEVR_ACHP_TOP - 0x13;
+        DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0x404040FF,
+                            viGetX(), viGetY(), 0, 0);
+    }
+
+    for (k = 0; k < rows && gevrAchPageTop + k < count; k++)
+    {
+        const s32 i = gevrAchPageTop + k, at = gevrAchUnlockedAt(i) != 0;
+        const s32 ry = GEVR_ACHP_TOP + k * GEVR_ACHP_PITCH;
+
+        gevrAchPageName(i, text, sizeof(text));
+        textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = GEVR_ACHP_LEFT;
+        y = ry;
+        if (i == gevrAchPageHi && !tab_prev_highlight)
+        {
+            DL = microcode_constructor_related_to_menus(DL, x - 2, ry - 1, x + w + 5, ry + 0xE, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, at ? 0xA00000FF : 0xFF,
+                            viGetX(), viGetY(), 0, 0);
+        gevrAchPageStatus(i, text, sizeof(text));
+        textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = GEVR_ACHP_RIGHT - w;
+        y = ry;
+        DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, at ? 0xA00000FF : 0x70,
+                            viGetX(), viGetY(), 0, 0);
+    }
+
+    /* what earns the highlighted one */
+    if (!tab_prev_highlight && gevrAchPageHi < count)
+    {
+        const GevrAchDef *d = gevrAchDef(gevrAchPageHi);
+        const s32 secret = !gevrAchUnlockedAt(gevrAchPageHi) && (d->flags & GEVR_ACH_HIDDEN);
+
+        y = GEVR_ACHP_TOP + rows * GEVR_ACHP_PITCH + 6;
+        DL = gevrAchPageWrap(DL, secret ? "A secret achievement." : d->desc, &y);
+    }
+    DL = frontAddPreviousTabText(DL);
+    return frontDrawCursor(DL);
+}
+#endif
 
 s32 pull_and_display_text_for_folder_a0(s32 arg0)
 {
@@ -12087,6 +12406,9 @@ void init_menu15_cheat(void)
 
 #ifdef GEVR
     gevrCheatRowsBuild();
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "cheats: page %d open, %d rows", (int)gevrCheatsFor, (int)totalunlockedcheats);
+#endif
     /* the cursor on the first row, as Multiplayer's pages open (a pad's A takes it) */
     cursor_h_pos = 0x37 + 0x20;
     cursor_v_pos = gevrFootstepsCheatTop() + 7;
@@ -13398,6 +13720,7 @@ void menu_init(void)
             case MENU_SPECTRUM_EMU:           init_menu19_spectrum();               break;
 #ifdef GEVR
             case MENU_MP_LOBBY:               init_menu_mplobby();                  break;
+            case MENU_ACHIEVEMENTS:           init_menu_achievements();             break;
 #endif
         }
     }
@@ -13430,6 +13753,7 @@ void menu_init(void)
         case MENU_SPECTRUM_EMU:           interface_menu19_spectrum();              break;
 #ifdef GEVR
         case MENU_MP_LOBBY:               interface_menu_mplobby();                 break;
+        case MENU_ACHIEVEMENTS:           interface_menu_achievements();            break;
 #endif
         case MENU_RUN_STAGE:
             if (interface_menu0B_runstage())
@@ -13553,6 +13877,9 @@ Gfx * menu_jump_constructor_handler(Gfx *DL)
             break;
         case MENU_MP_LOBBY:
             DL = constructor_menu_mplobby(DL);
+            break;
+        case MENU_ACHIEVEMENTS:
+            DL = constructor_menu_achievements(DL);
 #endif
     }
 

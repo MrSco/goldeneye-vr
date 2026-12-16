@@ -29,8 +29,12 @@ when one unlocks, a page to browse them and a picture to share.
   only the match's end and one kill check.
 - **On an unlock:** the game's top message, a chime, a buzz of both
   controllers. The debrief lists the mission's.
-- **Browse in the in-game panel** (hold Menu): an Achievements button beside
-  Resume. **Share:** a picture of the progress, saved beside the saves.
+- **Browse in the game's own menus** (owner, 2026-12-15): the mode select's
+  fourth row, ACHIEVEMENTS with the count, opens a page of the list, twelve
+  rows at a time (the cursor pushed above or below scrolls it), the
+  highlighted one's description under it. **And in the in-game panel** (hold
+  Menu): an Achievements button beside Resume, to browse mid-mission. Two
+  views of the one list; the rules and the data are gevr_achievements.c's. **Share:** a picture of the progress, saved beside the saves.
 - **Every game build;** the dedicated server compiles the rules and keeps
   nothing. The VR extras say "[VR]" and only unlock in a headset.
 
@@ -115,6 +119,10 @@ Multiplayer's sets, decided here (not the Xbox's, whose maps differ):
   tag's 5x7 letters (`gevr_bitmap_font.h`), written by `gevrPngWrite` as
   `achievements.png` in the save folder (`fsFullPath("$S/...")`; the web
   build syncs its storage after).
+- `src/game/front.c` `init_menu_achievements` (`MENU_ACHIEVEMENTS`): the native
+  page, beside the mode select it opens from. The mode select's rows sit
+  0x1C apart (`MODE_ROW_Y`), not GoldenEye's 0x20, so the fourth fits.
+  `port/tests/test_achievements_page_play.py` plays it.
 - `port/vr/gevr_achievements_ui.h`: the panel's page (ImGui), included by
   `vr_pause_menu.cpp`. `gevr_panel_ui.h` has the button (`drawAchievements`,
   null in the layout tests' panels).
