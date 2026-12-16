@@ -2,7 +2,8 @@
 compiled as written with the headset panel's fit (mpmenu.c gevrMenuPanelFit): the folder fits a full view
 (4:3 and wide), a split screen's half and quarter views and the head-locked HUD panel on each headset; the
 rows stay above the info line and left of the START / PREVIOUS tabs, at least three show in any view (all of
-a short list), a quarter view goes compact, and the scroll keeps the cursor (a row or the START tab) in view."""
+a short list), a quarter view goes compact, and a long list turns in pages (owner, 2026-12-15: pages, not
+scrolling): the page shown is the cursor's (a row, or the START tab on the last row's)."""
 from pathlib import Path
 import re, shutil, subprocess, tempfile
 
@@ -55,12 +56,12 @@ static void view(s32 vw, s32 vh, const char *what) {
         CHECK(!l.titled || l.top >= zline + 2, "%s: the title over the rows", what);
         if (vw < 200) CHECK(l.compact && l.small, "%s %dx%d: a narrow view is compact", what, vw, vh);
         if (vw >= 300 && vh >= 200) CHECK(!l.small && l.titled, "%s %dx%d: a full view keeps the folder's own font and title", what, vw, vh);
-        /* the scroll: every cursor (the rows, then the START tab) stays in view, from any scroll */
+        /* the pages: every cursor (the rows, then the START tab) on its own page, from anywhere */
         for (s32 from = 0; from < count; from++)
         for (s32 cursor = 0; cursor <= count; cursor++) {
             s32 s = frontMpOptionsScroll(from, cursor, count, l.shown);
             s32 c = cursor < count ? cursor : count - 1;
-            CHECK(s >= 0 && s + l.shown <= count && c >= s && c < s + l.shown,
+            CHECK(s >= 0 && s % l.shown == 0 && s < count && c >= s && c < s + l.shown,
                   "%s: cursor %d of %d from %d: scroll %d shows %d", what, cursor, count, from, s, l.shown);
         }
     }
@@ -86,7 +87,7 @@ int main(void) {
         }
     }
     if (failures) { printf("%d failures\n", failures); return 1; }
-    printf("PASS: the Multiplayer Options folder fits every view and the HUD panel, and scrolls to its cursor\n");
+    printf("PASS: the Multiplayer Options folder fits every view and the HUD panel, and shows its cursor's page\n");
     return 0;
 }
 '''

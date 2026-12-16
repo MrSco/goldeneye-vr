@@ -1,13 +1,13 @@
-"""The lists' wheel and scroll arrows (owner, 2026-12-10: "the mouse wheel should let you scroll the
-list too"), compiled as written from src/game/front.c (frontPointerSlot, frontPanelWheel,
+"""The lists' wheel and page arrows (owner, 2026-12-10: "the mouse wheel should let you scroll the
+list too"; 2026-12-15: pages, not scrolling), compiled as written from src/game/front.c (frontPointerSlot, frontPanelWheel,
 frontMpOptionsScroll, frontPanelScrollBy, frontFolderScrollBy) and src/game/mpmenu.c
 (gevrSetupScroll, the in-match folder's and Scenario list's):
 
-  a. a scroll by the wheel or an arrow survives the next draw, on any list, from any row or the
-     START tab: on the tab the wheel up did nothing (the draw, keeping the tab's scroll as the last
-     row's, scrolled straight back);
-  b. the in-match folder: a click on its arrows scrolls it a row and takes the click (it was a
-     dead target over the first and last rows); the wheel moves the cursor a row and stops at the
+  a. a page turned by the wheel or an arrow survives the next draw, on any list, from any row or
+     the START tab, the cursor keeping its place on the page: on the tab the wheel up did nothing
+     (the draw, keeping the tab on the last row's page, turned straight back);
+  b. the in-match folder: a click on its arrows turns a page and takes the click (it was a dead
+     target over the first and last rows); the wheel moves the cursor a row and stops at the
      list's ends (it went round from the last row to the first);
   c. the pointer's and the wheel's slot: the folder's (0) on the title stage whatever slot a game
      being joined or hosted gave this machine (they did nothing there for a machine not slot 0);
@@ -73,34 +73,41 @@ static void draw(s32 slot, s32 cursor, s32 count, s32 shown)
 }
 
 int main(void) {
-    /* a. every list longer than its view, every scroll a draw keeps, every row and the START tab */
+    /* a. every list longer than its view, every page, every row and the START tab */
     for (s32 shown = 1; shown <= 10; shown++)
     for (s32 count = shown + 1; count <= 20; count++)
-    for (s32 s0 = 0; s0 <= count - shown; s0++)
+    for (s32 s0 = 0; s0 < count; s0 += shown)
     for (s32 c = 0; c <= count; c++)
     for (s32 rows = -1; rows <= 1; rows += 2) {
-        s32 want = s0 + rows, cursor;
+        const s32 pages = (count + shown - 1) / shown;
+        s32 want = s0 / shown + rows, cursor, end;
         s_mpOptScroll[1] = s0;
-        if (frontMpOptionsScroll(s0, c, count, shown) != s0) continue;   /* not a place the draw leaves it */
+        if (frontMpOptionsScroll(s0, c, count, shown) != s0) continue;   /* not a page the draw shows it on */
         draw(1, c, count, shown);
         if (want < 0) want = 0;
-        if (want > count - shown) want = count - shown;
+        if (want > pages - 1) want = pages - 1;
+        want *= shown;
+        end = want + shown < count ? want + shown : count;
         cursor = frontPanelScrollBy(1, rows, c, count);
         draw(1, cursor, count, shown);
-        CHECK(s_mpOptScroll[1] == want, "a. %d rows, %d shown, from %d with the cursor on %s%d: %+d scrolled to %d, not %d",
+        CHECK(s_mpOptScroll[1] == want, "a. %d rows, %d shown, from %d with the cursor on %s%d: %+d turned to %d, not %d",
               count, shown, s0, c == count ? "the START tab " : "row ", c, rows, s_mpOptScroll[1], want);
-        CHECK(cursor == count ? c == count && want == s0 : cursor >= want && cursor < want + shown,
+        CHECK(cursor == count ? c == count && want == s0 : cursor >= want && cursor < end,
               "a. %d rows, %d shown, from %d, cursor %d: %+d left the cursor on %d", count, shown, s0, c, rows, cursor);
+        /* its place on the page, where the new page has the row */
+        if (c < count && want != s0 && want + (c - s0) < count)
+            CHECK(cursor == want + (c - s0), "a. %d rows, %d shown: row %d's place on page %d is %d, not %d",
+                  count, shown, c, want / shown + 1, want + (c - s0), cursor);
     }
     /* the folder's Practice: nine rows, eight shown, the START tab: the wheel up takes it to rows 1 to 8 */
     {
         s32 cursor = 9;
         s_mpOptScroll[0] = 0;
         draw(0, cursor, 9, 8);
-        CHECK(s_mpOptScroll[0] == 1, "a. the tab shows rows 2 to 9");
+        CHECK(s_mpOptScroll[0] == 8, "a. the tab is on the last row's page (row 9)");
         cursor = frontFolderScrollBy(1, cursor, 9);
         draw(0, cursor, 9, 8);
-        CHECK(cursor == 9 && s_mpOptScroll[0] == 1, "a. the wheel down at the end leaves the tab (cursor %d)", cursor);
+        CHECK(cursor == 9 && s_mpOptScroll[0] == 8, "a. the wheel down on the last page leaves the tab (cursor %d)", cursor);
         cursor = frontFolderScrollBy(-1, cursor, 9);
         draw(0, cursor, 9, 8);
         CHECK(s_mpOptScroll[0] == 0 && cursor == 7, "a. the wheel up on the tab: rows 1 to 8 (from %d), the cursor on the 8th (%d)",
@@ -116,16 +123,16 @@ int main(void) {
         s_ptrId = FRONT_HIT_DOWN; s_ptrClick = 1;
         cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
         draw(2, cursor, 12, 5);
-        CHECK(took && s_mpOptScroll[2] == 1 && cursor == 1, "b. a click on the down arrow scrolls a row (took %d, scroll %d, cursor %d)",
+        CHECK(took && s_mpOptScroll[2] == 5 && cursor == 5, "b. a click on the down arrow turns a page (took %d, scroll %d, cursor %d)",
               took, s_mpOptScroll[2], cursor);
         s_ptrId = FRONT_HIT_UP;
         cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
         draw(2, cursor, 12, 5);
-        CHECK(took && s_mpOptScroll[2] == 0 && cursor == 1, "b. the up arrow scrolls back (took %d, scroll %d, cursor %d)",
+        CHECK(took && s_mpOptScroll[2] == 0 && cursor == 0, "b. the up arrow turns back (took %d, scroll %d, cursor %d)",
               took, s_mpOptScroll[2], cursor);
         s_ptrClick = 0;
         cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
-        CHECK(!took && cursor == 1, "b. pointing at an arrow without a click: nothing");
+        CHECK(!took && cursor == 0, "b. pointing at an arrow without a click: nothing");
         s_ptrId = -1;
         /* the wheel: a row, stopped at the ends (the tab the last) */
         s_wheel = -120;
@@ -163,7 +170,7 @@ int main(void) {
     CHECK(frontPanelWheel(3) == 1, "c. the wheel down: a row down");
 
     if (failures) { printf("%d failures\n", failures); return 1; }
-    printf("PASS: the lists' wheel and arrows scroll them, from the START tab too; the in-match folder's arrows "
+    printf("PASS: the lists' wheel and arrows turn their pages, from the START tab too; the in-match folder's arrows "
            "work and its wheel stops at the ends; the folder takes the wheel whatever this machine's slot\n");
     return 0;
 }

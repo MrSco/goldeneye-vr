@@ -1,21 +1,22 @@
-"""The folder's long lists scroll by the mouse wheel and by big arrows (owner, 2026-12-10:
+"""The folder's long lists turn in pages by the mouse wheel and by big arrows (owner, 2026-12-10:
 "arrows on menu scrolling need to be much bigger and more noticeable and the mouse wheel
-should let you scroll the list too"), played on the hidden PC build (src/game/front.c
+should let you scroll the list too"; 2026-12-15: pages, not scrolling, as the Achievements
+page), played on the hidden PC build (src/game/front.c
 frontFolderOptionsDraw, frontScrollArrow, frontFolderScrollBy; port/src/input.c
 inputMenuWheel; the script's `wheel` is SDL's wheel event, port/pc/pc_testinput.c):
 
-  a. Online Multiplayer has ten rows and the page shows eight: rows 1 to 8, and a big dark
-     down arrow beside the last row (the old "v" was a few pixels of a small font);
-  b. the wheel down two notches scrolls to rows 3 to 10: the up arrow shows, the down one
-     goes; the wheel chooses nothing (it was A, the weapon change, which the front end
-     drops): the page is still Online Multiplayer's;
-  c. the wheel up two notches scrolls back to rows 1 to 8 (a row a notch);
-  d. a click on the down arrow scrolls one row (rows 2 to 9), choosing nothing;
+  a. Online Multiplayer has ten rows and the page shows eight: rows 1 to 8, page 1 of 2, and a
+     big dark down arrow beside the last row (the old "v" was a few pixels of a small font);
+  b. the wheel down two notches turns to page 2, rows 9 and 10, and stops there: the up arrow
+     shows, the down one goes; the wheel chooses nothing (it was A, the weapon change, which
+     the front end drops): the page is still Online Multiplayer's;
+  c. the wheel up two notches turns back to rows 1 to 8 (a page a notch, stopping at the first);
+  d. a click on the down arrow turns to page 2, choosing nothing;
   e. the Select Level grid (Practice's Level, the wheel there): a row of photos down;
   f. Practice's nine rows with the cursor on the START tab (the pad's down from Bots, past
-     Cheats): the wheel down leaves it, the wheel up scrolls to rows 1 to 8, starting nothing
-     (it did nothing there: the draw kept the tab's scroll as the last row's, front.c
-     frontPanelScrollBy; test_panel_scroll.py has every list).
+     Cheats, onto page 2's one row): the wheel down leaves it, the wheel up turns to rows 1 to 8,
+     starting nothing (it did nothing there: the draw kept the tab on the last row's page,
+     front.c frontPanelScrollBy; test_panel_scroll.py has every list).
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -88,17 +89,18 @@ def main():
     if len(shots) < 4:
         print(f'FAIL (log in {folder})')
         return 1
-    check('a. Online shows rows 1 to 8 of 10', seen[:1] == [('1', '8', '10')], f'{seen}')
+    check('a. Online shows rows 1 to 8 of 10, page 1 of 2', seen[:1] == [('1', '8', '10')] and
+          'folder: rows 1 to 8 of 10, page 1 of 2' in gevr, f'{seen}')
     check('a. a big down arrow beside the last row', dark(shots['top'], DOWN) > 0.4, f'{dark(shots["top"], DOWN):.2f} dark')
     check('a. no up arrow at the top', dark(shots['top'], UP) < 0.2, f'{dark(shots["top"], UP):.2f} dark')
-    check('b. the wheel scrolls to rows 3 to 10', ('3', '10', '10') in seen, f'{seen}')
+    check('b. the wheel turns to page 2, rows 9 to 10, and stops there', seen[1:2] == [('9', '10', '10')], f'{seen}')
     check('b. the up arrow shows, the down one goes',
           dark(shots['scrolled'], UP) > 0.4 and dark(shots['scrolled'], DOWN) < 0.2,
           f'up {dark(shots["scrolled"], UP):.2f}, down {dark(shots["scrolled"], DOWN):.2f}')
     opened = [l for l in gevr.splitlines() if re.search(r'online: (host|quick|join|play or watch)|folder: .* list|bots: editor', l)]
     check('b. the wheel chooses nothing', not opened, f'{opened}')
-    check('c. the wheel up scrolls back to rows 1 to 8', seen[3:5] == [('2', '9', '10'), ('1', '8', '10')], f'{seen}')
-    check('d. a click on the down arrow scrolls a row', seen[-1:] == [('2', '9', '10')], f'{seen}')
+    check('c. the wheel up turns back to rows 1 to 8', seen[2:3] == [('1', '8', '10')], f'{seen}')
+    check('d. a click on the down arrow turns to page 2', seen[3:] == [('9', '10', '10')], f'{seen}')
 
     folder = root / 'level'
     code, log = run(build, rom, folder, script(LEVEL))
@@ -110,9 +112,9 @@ def main():
     code, log = run(build, rom, folder, script(TAB))
     gevr = (folder / 'gevr.log').read_text(errors='replace') if (folder / 'gevr.log').exists() else log
     seen = [s for s in re.findall(r'folder: rows (\d+) to (\d+) of (\d+)', gevr) if s[2] == '9']   # Practice's
-    check('f. the pad down to the START tab: rows 2 to 9 of 9', seen[:2] == [('1', '8', '9'), ('2', '9', '9')],
+    check('f. the pad down to the START tab: page 2, row 9 of 9', seen[:2] == [('1', '8', '9'), ('9', '9', '9')],
           f'exit {code}, {seen}; log in {folder}')
-    check('f. the wheel up on the START tab scrolls to rows 1 to 8', seen[2:] == [('1', '8', '9')], f'{seen}')
+    check('f. the wheel up on the START tab turns to rows 1 to 8', seen[2:] == [('1', '8', '9')], f'{seen}')
     check('f. the wheel starts nothing', 'practice: start' not in gevr)
 
     print('FAIL' if failed else 'PASS', f'({len(failed)} failed; logs in {root})')

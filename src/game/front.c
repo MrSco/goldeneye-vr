@@ -8003,7 +8003,7 @@ s32 frontStageSelectPhoto(s32 level)
  * The grid for a view vw wide with gridh for its rows: four photos across as
  * the screen has them, at least two rows tall, at most twice the screen's
  * size; a view with width to spare (a wide half of a split screen) takes
- * more columns. The rows past those shown scroll.
+ * more columns. The rows past those shown are further pages.
  */
 void frontStageSelectLayout(s32 vw, s32 gridh, s32 count, f32 *scale, s32 *cols, s32 *rows)
 {
@@ -8074,6 +8074,7 @@ static s32 s_stageSelCursor[MAX_PLAYER_COUNT];
 static s32 s_stageSelOnFolder;   /* the next draw is the front end's folder's: menu 12's place and paper */
 static s32 s_stageSelScroll[MAX_PLAYER_COUNT];
 static s32 s_stageSelCols[MAX_PLAYER_COUNT];
+static s32 s_stageSelRows[MAX_PLAYER_COUNT];   /* the rows of photos the grid last showed: a page */
 static s32 s_stageSelStick[MAX_PLAYER_COUNT];
 static s32 s_stageSelHeld[MAX_PLAYER_COUNT];
 
@@ -8157,7 +8158,12 @@ s32 frontStageSelectTick(s32 slot, const FrontStageTile *tiles, s32 count)
             if (id == FRONT_HIT_BACK) return -1;
             if (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN)
             {
-                next = frontStageSelectStep(tiles, count, s_stageSelCols[slot], cur, 0, id == FRONT_HIT_UP ? -1 : 1);
+                /* a page arrow: a page of rows up or down, as far as the grid goes */
+                s32 k;
+
+                next = cur;
+                for (k = 0; k < (s_stageSelRows[slot] > 0 ? s_stageSelRows[slot] : 1); k++)
+                    next = frontStageSelectStep(tiles, count, s_stageSelCols[slot], next, 0, id == FRONT_HIT_UP ? -1 : 1);
                 if (next != cur)
                 {
                     s_stageSelCursor[slot] = next;
@@ -8287,8 +8293,10 @@ static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 sta
  * A list's scroll arrow (owner, 2026-12-10: the folder's "^" and "v" were "tiny", they
  * "need to be much bigger and more noticeable"): a solid triangle of the paper's colour
  * in a dark box, FRONT_SCROLL_W x FRONT_SCROLL_H with its top middle at (cx, y), noted
- * for the pointer as FRONT_HIT_UP or FRONT_HIT_DOWN (a click scrolls). Every list that
- * scrolls draws these: the folder's pages, the in-match folder, the Select Level grid.
+ * for the pointer as FRONT_HIT_UP or FRONT_HIT_DOWN (a click turns a page: owner,
+ * 2026-12-15, pages, not scrolling). Every list longer than its view draws these, with
+ * its page between them (frontPageLabel): the folder's pages, the in-match folder, the
+ * Select Level grid.
  */
 #define FRONT_SCROLL_W 22
 #define FRONT_SCROLL_H 14
@@ -8309,6 +8317,22 @@ static Gfx *frontScrollArrow(Gfx *DL, s32 cx, s32 y, s32 down)
     frontPanelHit(down ? FRONT_HIT_DOWN : FRONT_HIT_UP, cx - FRONT_SCROLL_W / 2 - 3, y - 3, cx + FRONT_SCROLL_W / 2 + 3,
                   y + FRONT_SCROLL_H + 3);
     return DL;
+}
+
+/* the page a list longer than its view is on, "2/3" in the small font centred at cx,
+ * between its page arrows (the arrows turn its pages: frontPanelScrollBy) */
+static Gfx *frontPageLabel(Gfx *DL, s32 cx, s32 y, s32 page, s32 pages)
+{
+    char text[16];
+    s32 th;
+    s32 tw;
+    s32 x;
+
+    if (pages < 2) return DL;
+    snprintf(text, sizeof(text), "%d/%d\n", page + 1, pages);
+    textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    x = cx - tw / 2;
+    return textRender(DL, &x, &y, text, ptrFontBankGothicChars, ptrFontBankGothic, 0x202020FF, viGetX(), viGetY(), 0, 0);
 }
 
 /* the mouse wheel over the menus this frame, as rows: -1 up, 1 down, 0 none (input.c
@@ -8383,12 +8407,10 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     else frontStageSelectLayout(vw, vh - 2 * headh - 6 - 2 * STAGESEL_DOTS_ROOM, count, &s, &cols, &rows);
     s_stageSelCols[slot] = cols;
     total = (count + cols - 1) / cols;
-    scroll = s_stageSelScroll[slot];
-    if (scroll > cur / cols) scroll = cur / cols;
-    if (scroll < cur / cols - rows + 1) scroll = cur / cols - rows + 1;
-    if (scroll > total - rows) scroll = total - rows;
-    if (scroll < 0) scroll = 0;
+    /* the cursor's page of rows (owner, 2026-12-15: pages, not scrolling) */
+    scroll = rows > 0 ? (cur / cols) / rows * rows : 0;
     s_stageSelScroll[slot] = scroll;
+    s_stageSelRows[slot] = rows;
 
     pitchx = (s32)(STAGESEL_PITCH_X * s);
     pitchy = (s32)(STAGESEL_PITCH_Y * s);
@@ -8656,6 +8678,19 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
         if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
         DL = frontScrollArrow(DL, x + 4, y + th - FRONT_SCROLL_H + 2, 1);
+    }
+    if (total > rows && rows > 0)
+    {
+        /* the page: on the folder midway along its foot, else midway down past the band */
+        x = bandr + 1;
+        y = gy + gridh / 2 - STAGESEL_LINE(ptrFontBankGothicChars) / 2;
+        if (folder)
+        {
+            x = vx + (cursor_xpos_table_mission_select[0] + cursor_xpos_table_mission_select[STAGESEL_FOLDER_COLS - 1]) / 2;
+            y = vy + STAGESEL_FOLDER_FOOT;
+        }
+        if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
+        DL = frontPageLabel(DL, x + 4, y, scroll / rows, (total + rows - 1) / rows);
     }
     /* GoldenEye's Select Mission page has no foot line: the lit photo is the choice
      * (owner, 2026-12-07: the foot ran over the last strip on the headset) */
@@ -9308,15 +9343,17 @@ void frontMpOptionsLayout(s32 vw, s32 vh, s32 count, s32 zline, s32 bline, Front
     out->line = line;
 }
 
-/* the first row shown, keeping the cursor (a row, or count: the START tab) in view */
+/* the first row shown: the cursor's page (a row, or count: the START tab, on the last
+ * row's). A list longer than its view turns in pages of shown rows, the last one short
+ * (owner, 2026-12-15: pages, not scrolling, as the Achievements page); scroll, the row
+ * shown first before, no longer matters. */
 s32 frontMpOptionsScroll(s32 scroll, s32 cursor, s32 count, s32 shown)
 {
+    (void)scroll;
+    if (shown < 1) shown = 1;
     if (cursor >= count) cursor = count - 1;
-    if (scroll > cursor) scroll = cursor;
-    if (scroll < cursor - shown + 1) scroll = cursor - shown + 1;
-    if (scroll > count - shown) scroll = count - shown;
-    if (scroll < 0) scroll = 0;
-    return scroll;
+    if (cursor < 0) cursor = 0;
+    return (cursor / shown) * shown;
 }
 
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
@@ -9477,6 +9514,9 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     if (scroll + lay.shown < count)
         DL = frontScrollArrow(DL, right - FRONT_SCROLL_W / 2 - 3,
                               vy + lay.top + (lay.shown - 1) * lay.pitch + (lay.pitch - FRONT_SCROLL_H) / 2, 1);
+    if (count > lay.shown)
+        DL = frontPageLabel(DL, right - FRONT_SCROLL_W / 2 - 3, vy + lay.top + (lay.shown - 1) * lay.pitch / 2 + (lay.pitch - bline) / 2,
+                            scroll / lay.shown, (count + lay.shown - 1) / lay.shown);
 
     /* the tabs: START above PREVIOUS (a list: PREVIOUS alone), PREVIOUS as BACK where it is cut */
     DL = microcode_constructor_related_to_menus(DL, right, vy, right + 1, vy + vh, 0x00000060);
@@ -9575,30 +9615,35 @@ void frontFolderUnnumbered(void)
 }
 
 /*
- * Slot's list scrolled by rows (the wheel, a scroll arrow's click) as its last draw showed
- * it (frontMpOptionsDraw; the folder's pages are slot 0's, frontFolderOptionsDraw). The
- * cursor (a row, or count: the START tab) comes back on a row in view, so the draw keeps
- * the scroll. The draw keeps the START tab's scroll as the last row's (frontMpOptionsScroll),
- * so a scroll that moves takes the cursor off the tab, to the row in view nearest it: on the
- * tab the wheel up did nothing, the draw scrolling straight back (2026-12-10).
+ * Slot's list turned a page (rows: its sign, from the wheel or a page arrow's click) as its
+ * last draw showed it (frontMpOptionsDraw; the folder's pages are slot 0's,
+ * frontFolderOptionsDraw). The cursor keeps its place on the page (the last row of a short
+ * last page), so the draw shows the page turned to. From the START tab (count) a turn
+ * takes the cursor to the new page's last row: the draw keeps the tab on the last row's
+ * page, so the tab staying would turn straight back (2026-12-10).
  */
 s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count)
 {
     s32 shown;
-    s32 scroll;
+    s32 pages;
+    s32 page;
     s32 was;
+    s32 last;
 
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return cursor;
     shown = s_mpOptShown[slot] > 0 ? s_mpOptShown[slot] : 1;
-    if (count <= shown) return cursor;   /* all in view: nothing to scroll */
-    was = s_mpOptScroll[slot];
-    scroll = was + rows;
-    if (scroll > count - shown) scroll = count - shown;
-    if (scroll < 0) scroll = 0;
-    s_mpOptScroll[slot] = scroll;
-    if (cursor >= count) return scroll != was ? scroll + shown - 1 : cursor;
-    if (cursor < scroll) cursor = scroll;
-    if (cursor > scroll + shown - 1) cursor = scroll + shown - 1;
+    if (count <= shown) return cursor;   /* all in view: one page */
+    pages = (count + shown - 1) / shown;
+    was = s_mpOptScroll[slot] / shown;
+    page = was + (rows < 0 ? -1 : rows > 0 ? 1 : 0);
+    if (page > pages - 1) page = pages - 1;
+    if (page < 0) page = 0;
+    s_mpOptScroll[slot] = page * shown;
+    last = (page * shown + shown < count ? page * shown + shown : count) - 1;
+    if (cursor >= count) return page != was ? last : cursor;
+    if (page != was) cursor = page * shown + (cursor - was * shown);
+    if (cursor < page * shown) cursor = page * shown;
+    if (cursor > last) cursor = last;
     return cursor;
 }
 
@@ -9709,12 +9754,15 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     /* rows out of view above or below: the arrows beside the first and the last row shown */
     if (scroll > 0) DL = frontScrollArrow(DL, arrowsx, top - 2, 0);
     if (scroll + shown < count) DL = frontScrollArrow(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH - 2, 1);
+    if (count > shown) DL = frontPageLabel(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH / 2 + 3, scroll / shown, (count + shown - 1) / shown);
     {
         /* what the page shows of its list, once a change (test_folder_scroll.py) */
         static s32 s_scrollLogged = -1;
         const s32 now = count > shown ? scroll * 100 + count : -1;
 
-        if (now != s_scrollLogged && now >= 0) sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d", scroll + 1, scroll + shown, count);
+        if (now != s_scrollLogged && now >= 0)
+            sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d, page %d of %d", scroll + 1,
+                         scroll + shown < count ? scroll + shown : count, count, scroll / shown + 1, (count + shown - 1) / shown);
         s_scrollLogged = now;
     }
 
