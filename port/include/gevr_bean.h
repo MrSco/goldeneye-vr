@@ -51,6 +51,9 @@ void gevrBeanBeginFrame(void);
 void gevrBeanWorldBeginView(int authored);
 /* this view's camera stands outside the level: HD rooms cull their backs */
 int gevrBeanWorldCullsBackFaces(void);
+/* the view's Bean state as a G_GEVR_BEAN_VIEW command at gdl (after
+ * gevrBeanWorldBeginView, its player current); returns the next */
+void *gevrBeanWorldViewMark(void *gdl);
 int gevrBeanIsAvailable(void);
 int gevrBeanIsEnabled(void);
 /* the first of the release's level surfaces on a shot between near and far

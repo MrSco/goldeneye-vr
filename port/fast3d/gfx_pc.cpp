@@ -78,6 +78,27 @@ static const void *s_depthPullFirstPicture;
  * env alpha, G_RM_AA_ZB_XLU_SURF2); Bean's set theirs, so the renderer applies
  * it: shade alpha scaled, blended without depth writes, on the CPU path. */
 static uint8_t s_beanFadeAlpha = 255;
+/* G_GEVR_BEAN_VIEW: the view being played's Bean fog and cull, as its player
+ * saw them while the game built it (gevrBeanWorldViewMark); none before the
+ * frame's first view, when they are read live */
+static const struct gevrBeanViewState *s_beanView;
+/* the frame's views' fog ends (clip w, -1 none), logged every 2 s with two or
+ * more (split screen; test_bean_split_fog.py) */
+static int s_beanViewCount;
+static float s_beanViewEnds[4];
+static uint64_t s_beanViewLogUs;
+extern "C" int gevrBeanRoomFog(float line[2], uint8_t rgb[3]);   /* gevr_bean.h, included below */
+static bool beanViewRoomFog(float line[2], uint8_t rgb[3]) {
+    if (!s_beanView) return gevrBeanRoomFog(line, rgb) != 0;
+    if (!s_beanView->fog) return false;
+    line[0] = s_beanView->line[0]; line[1] = s_beanView->line[1];
+    rgb[0] = s_beanView->rgb[0]; rgb[1] = s_beanView->rgb[1]; rgb[2] = s_beanView->rgb[2];
+    return true;
+}
+extern "C" int gevrBeanWorldCullsBackFaces(void);
+static bool beanViewCullsBackFaces(void) {
+    return s_beanView ? s_beanView->cullOutside != 0 : gevrBeanWorldCullsBackFaces() != 0;
+}
 extern uint8_t gevrFadeDepthAlpha;   /* gfx_opengl.cpp: VR_FADE_DEPTH, the fading prop's fade */
 extern int gevrDlSetId;              /* gfx_opengl.cpp: dynamic lights (#386), the view's staged set */
 extern uint8_t gevrDlMask;           /* ... and the lights the room being drawn lets in */
@@ -6791,7 +6812,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 if (model && s_beanModelCull) rsp.geometry_mode = (rsp.geometry_mode & ~G_CULL_BOTH) | G_CULL_BACK;
                 if (model && s_beanNodeSaved) break;   // the node's fog and mode stand (G_GEVR_NODE_STATE)
                 s_beanRoomFogLinear = !(cmd->words.w0 & (2 | GEVR_ROOM_NOFOG)) && (model ? !vr_dl_is_pause_or_menu : gevrRoomDl && (rsp.geometry_mode & G_FOG))
-                    && gevrBeanRoomFog(s_beanRoomFogLine, rgb);
+                    && beanViewRoomFog(s_beanRoomFogLine, rgb);
                 s_beanRoomFogRadial = s_beanRoomFogLinear && !model && (cmd->words.w0 & GEVR_ROOM_RADIAL);
                 if (model) {
                     if (s_beanRoomFogLinear) rsp.geometry_mode |= G_FOG;
@@ -6802,19 +6823,17 @@ static void gfx_run_dl(Gfx* cmd) {
                 if ((cmd->words.w0 & 3) == 0) {
                     /* an HD room seen from outside the level (gevrBeanWorldCullsBackFaces):
                      * solid surfaces cull their backs; cut-outs and glass stay two-sided */
-                    extern int gevrBeanWorldCullsBackFaces(void);
                     rsp.geometry_mode &= ~G_CULL_BOTH;
-                    if (gevrBeanWorldCullsBackFaces() && !(mode & (CVG_X_ALPHA | FORCE_BL))) rsp.geometry_mode |= G_CULL_BACK;
+                    if (beanViewCullsBackFaces() && !(mode & (CVG_X_ALPHA | FORCE_BL))) rsp.geometry_mode |= G_CULL_BACK;
                 }
                 /* DAB writeLeaf(): a two-faced sheet's face or one back to back with
                  * another over part of it culls its back (FACES); the second draw of
                  * the latter is its back alone, pushed away (BACKS), and none for a
                  * camera outside the level, which culls every back */
                 if (!model && (cmd->words.w0 & (GEVR_ROOM_FACES | GEVR_ROOM_BACKS))) {
-                    extern int gevrBeanWorldCullsBackFaces(void);
                     const bool backs = (cmd->words.w0 & GEVR_ROOM_BACKS) != 0;
                     rsp.geometry_mode &= ~G_CULL_BOTH;
-                    rsp.geometry_mode |= !backs ? G_CULL_BACK : gevrBeanWorldCullsBackFaces() ? G_CULL_BOTH : G_CULL_FRONT;
+                    rsp.geometry_mode |= !backs ? G_CULL_BACK : beanViewCullsBackFaces() ? G_CULL_BOTH : G_CULL_FRONT;
                     s_beanBackPush = backs;
                 }
                 if (model && s_beanFadeAlpha < 255) {
@@ -6827,6 +6846,13 @@ static void gfx_run_dl(Gfx* cmd) {
             }
             case G_GEVR_NODE_STATE:
                 gfx_bean_node_state(cmd->words.w0, (uint32_t)cmd->words.w1);
+                break;
+            case G_GEVR_BEAN_VIEW:
+                s_beanView = (const struct gevrBeanViewState *)cmd->words.w1;
+                if (s_beanViewCount < 4)
+                    s_beanViewEnds[s_beanViewCount] = s_beanView->fog && s_beanView->line[0] > 0.0f
+                        ? (255.0f - s_beanView->line[1]) / s_beanView->line[0] : -1.0f;
+                s_beanViewCount++;
                 break;
             case G_GEVR_BEAN_FADE:
                 gfx_flush();
@@ -7517,6 +7543,17 @@ static void gevr_flat_mesh_report(void) {
 
 extern "C" void gfx_run(Gfx* commands) {
     ++num_dls;
+    s_beanView = nullptr;   // G_GEVR_BEAN_VIEW: each frame's views mark their own
+    if (s_beanViewCount >= 2) {
+        const uint64_t now = sysGetMicroseconds();
+        if (now - s_beanViewLogUs >= 2000000) {
+            s_beanViewLogUs = now;
+            sysLogPrintf(LOG_NOTE, "bean views: %d this frame, fog ends %.0f %.0f %.0f %.0f", s_beanViewCount,
+                         s_beanViewEnds[0], s_beanViewEnds[1], s_beanViewCount > 2 ? s_beanViewEnds[2] : -1.0f,
+                         s_beanViewCount > 3 ? s_beanViewEnds[3] : -1.0f);
+        }
+    }
+    s_beanViewCount = 0;
     s_gevrCapture = s_gevrCapRecord = false;   // a watch capture never runs past its frame
     s_surfaceSampleFrame = false;
     if (gevrSurfaceProbeEnabled()) {

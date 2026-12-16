@@ -21,6 +21,7 @@
 
 #include <ultra64.h>
 #include <PR/gbi.h>
+#include "gevr_bean_room_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,6 +113,22 @@ void gevrBeanWorldBeginView(int authored)
 int gevrBeanWorldCullsBackFaces(void)
 {
 	return s_cullOutside;
+}
+
+void *gevrBeanWorldViewMark(void *mark)
+{
+	Gfx *gdl = (Gfx *)mark;
+	struct gevrBeanViewState *v;
+
+	if (!s_ok || !gevrBeanIsEnabled()) return gdl;
+	v = (struct gevrBeanViewState *)dynAllocate((s32)sizeof(*v));
+	if (!v) return gdl;
+	memset(v, 0, sizeof(*v));
+	v->fog = gevrBeanRoomFog(v->line, v->rgb) ? 1 : 0;
+	v->cullOutside = s_cullOutside ? 1 : 0;
+	gdl->words.w0 = (uintptr_t)G_GEVR_BEAN_VIEW << 24;
+	gdl->words.w1 = (uintptr_t)v;
+	return gdl + 1;
 }
 
 int gevrBeanWorldAuthoredView(void)
