@@ -3,10 +3,11 @@ its page, the native menus get one too, in pages rather than a scrolling list),
 played on the hidden PC build with two unlocks in the ini (Dam's, and Old School):
 
   a. the mode select's fourth row (its rows 0x1C apart now, so it fits) opens the
-     page, which reads the rules' count: 2 of 60, five pages of twelve;
+     page, which reads the rules' count: 2 of 60, four pages of fifteen (owner: the foot
+     of a page of twelve was empty);
   b. NEXT turns to page 2, as the briefing's tab does; right on the d-pad and R
-     turn on, and stop at page 5 (no NEXT past the last);
-  c. the cursor over page 5's last row highlights Old School;
+     turn on, and stop at page 4 (no NEXT past the last);
+  c. the cursor over page 4's last row highlights Old School;
   d. PREVIOUS, B and left on the d-pad turn back a page each, PREVIOUS or B on
      page 1 goes back to the mode select;
   e. the mode select's Cheat Options row still opens at its old place (the
@@ -22,7 +23,7 @@ from test_boot_straight import find_build, find_rom, run
 # window thousandths of the 640x360 window (a pillarboxed 4:3; y = 3.03 a game unit + 18,
 # x = 125 + 1.7 a unit). The mode select's fourth row is at y 0x12C (front.c
 # MODE_ROW_Y(3)): 945. The tabs (front.h): NEXT at x 399, y 160 (803 503), PREVIOUS
-# at y 260 (803 806). Page 5's last row, y 0x3C + 11 * 0x10 + 8 = 244: 757. Cheat
+# at y 260 (803 806). Page 4's last row, y 0x36 + 14 * 0x0F + 7 = 271: 839. Cheat
 # Options is clicked at 866 (y 280), as test_cheats_page_play.py does.
 SCRIPT = """6000 pad start 100
 8000 pad start 100
@@ -39,8 +40,8 @@ SCRIPT = """6000 pad start 100
 21500 pad rightshoulder 100
 22500 pad dpright 100
 23500 pad dpright 100
-24500 mouse 490 757
-24800 mouse 491 758
+24500 mouse 490 839
+24800 mouse 491 840
 25800 mouse 803 806
 26100 mouse 804 807
 26800 pad a 100
@@ -49,7 +50,6 @@ SCRIPT = """6000 pad start 100
 29800 mouse 490 300
 30100 mouse 491 301
 30800 pad b 100
-31800 pad b 100
 33500 mouse 490 866
 33800 mouse 491 867
 34500 pad a 100
@@ -79,12 +79,12 @@ def main():
     print('pages shown:', pages)
     checks = [
         ('the game ran to the end', code == 0),
-        ('the fourth row opens the page: 2 of 60, five pages', opened[:1] == [('2', '60', '5')]),
-        ('NEXT, then right and R, turn to page 5 and stop there, then back to page 1',
-         pages[:8] == ['2', '3', '4', '5', '4', '3', '2', '1']),   # run() hands back the log twice
-        ('page 5 holds rows 49-60', any(m[0] == '5' and m[2:4] == ('49', '60') for m in moves)),
-        ('the cursor on page 5\'s last row highlights Old School',
-         any(m[0] == '5' and m[5] == 'vr.reload' for m in moves)),
+        ('the fourth row opens the page: 2 of 60, four pages', opened[:1] == [('2', '60', '4')]),
+        ('NEXT, then right and R, turn to page 4 and stop there, then back to page 1',
+         pages[:6] == ['2', '3', '4', '3', '2', '1']),   # run() hands back the log twice
+        ('page 4 holds rows 46-60', any(m[0] == '4' and m[2:4] == ('46', '60') for m in moves)),
+        ('the cursor on page 4\'s last row highlights Old School',
+         any(m[0] == '4' and m[5] == 'vr.reload' for m in moves)),
         ('B on page 1 goes back to the mode select', modesel >= 2),
         ('Cheat Options still opens at its old place (two rows on this file)', 'cheats: page 0 open, 2 rows' in log),
     ]

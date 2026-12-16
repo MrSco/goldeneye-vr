@@ -3660,7 +3660,7 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
  * the game's own view of the list the in-game panel also shows
  * (port/vr/gevr_achievements_ui.h). The rules and what is unlocked are
  * gevr_achievements.c's, read here each frame; this page keeps only which
- * page it is on. Twelve to a page in the rules' order, turned as the
+ * page it is on. Fifteen to a page in the rules' order, turned as the
  * briefing's are (owner, 2026-12-15: pages, not a scrolling list): NEXT and
  * PREVIOUS, or left and right (the d-pad, L and R, the C buttons); PREVIOUS
  * or B on the first page goes back. A row: the name ("???" for a secret one
@@ -3670,9 +3670,9 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
  */
 #include <time.h>
 
-#define GEVR_ACHP_ROWS  12
-#define GEVR_ACHP_TOP   0x3C
-#define GEVR_ACHP_PITCH 0x10
+#define GEVR_ACHP_ROWS  15      /* four pages of the sixty (owner: the page's foot was empty) */
+#define GEVR_ACHP_TOP   0x36
+#define GEVR_ACHP_PITCH 0x0F
 #define GEVR_ACHP_LEFT  0x37
 #define GEVR_ACHP_RIGHT 0x17A
 
@@ -3876,13 +3876,13 @@ Gfx *constructor_menu_achievements(Gfx *DL)
 
     /* the heading: how many, and which page */
     x = GEVR_ACHP_LEFT;
-    y = GEVR_ACHP_TOP - 0x16;
+    y = GEVR_ACHP_TOP - 0x14;
     snprintf(text, sizeof(text), "ACHIEVEMENTS  %d OF %d\n", gevrAchUnlockedCount(), count);
     DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     snprintf(text, sizeof(text), "PAGE %d/%d\n", gevrAchPage + 1, gevrAchPageCount());
     textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     x = GEVR_ACHP_RIGHT - w;
-    y = GEVR_ACHP_TOP - 0x16;
+    y = GEVR_ACHP_TOP - 0x14;
     DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
 
     for (k = 0; k < rows; k++)
@@ -3914,7 +3914,7 @@ Gfx *constructor_menu_achievements(Gfx *DL)
         const GevrAchDef *d = gevrAchDef(gevrAchPageHi);
         const s32 secret = !gevrAchUnlockedAt(gevrAchPageHi) && (d->flags & GEVR_ACH_HIDDEN);
 
-        y = GEVR_ACHP_TOP + GEVR_ACHP_ROWS * GEVR_ACHP_PITCH + 6;
+        y = GEVR_ACHP_TOP + GEVR_ACHP_ROWS * GEVR_ACHP_PITCH + 5;
         DL = gevrAchPageWrap(DL, secret ? "A secret achievement." : d->desc, &y);
     }
     if (gevrAchPage < gevrAchPageCount() - 1)
@@ -9587,6 +9587,10 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 #define FOLDER_ROWS_Y 0x79      /* menu0E's first row */
 #define FOLDER_PITCH 0x14       /* menu0E's row pitch */
 #define FOLDER_FOOT_Y 0x128     /* the info line */
+/* a list longer than the page at menu0E's place moves up into the room under the folder's
+ * OHMSS (owner, 2026-12-15): its rows by FOLDER_LIFT (ten fit), its title a little less */
+#define FOLDER_LIFT 0x1B
+#define FOLDER_TITLE_LIFT 0x13
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
@@ -9658,7 +9662,10 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     char text[96];
     char value[64];
     char num[8];
-    const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
+    const s32 at = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;   /* menu0E's first row */
+    const s32 lifted = count > (FOLDER_FOOT_Y - 2 - at) / FOLDER_PITCH;
+    const s32 top = at - (lifted ? FOLDER_LIFT : 0);
+    const s32 titley = FOLDER_TITLE_Y - (lifted ? FOLDER_TITLE_LIFT : 0);
     const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
     const s32 arrowsx = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - FRONT_SCROLL_W / 2 - 2;
     /* a list longer than the page: its rows stop short of the scroll arrows */
@@ -9684,7 +9691,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     if (title != NULL)
     {
         x = FOLDER_LEFT;
-        y = FOLDER_TITLE_Y;
+        y = titley;
         DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     }
 
@@ -9758,11 +9765,13 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     {
         /* what the page shows of its list, once a change (test_folder_scroll.py) */
         static s32 s_scrollLogged = -1;
-        const s32 now = count > shown ? scroll * 100 + count : -1;
+        const s32 now = count > shown ? scroll * 100 + count : -1 - count;
 
         if (now != s_scrollLogged && now >= 0)
             sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d, page %d of %d", scroll + 1,
                          scroll + shown < count ? scroll + shown : count, count, scroll / shown + 1, (count + shown - 1) / shown);
+        else if (now != s_scrollLogged)
+            sysLogPrintf(LOG_NOTE, "folder: all %d rows on one page", count);
         s_scrollLogged = now;
     }
 

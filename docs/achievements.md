@@ -30,8 +30,8 @@ when one unlocks, a page to browse them and a picture to share.
 - **On an unlock:** the game's top message, a chime, a buzz of both
   controllers. The debrief lists the mission's.
 - **Browse in the game's own menus** (owner, 2026-12-15): the mode select's
-  fourth row, ACHIEVEMENTS with the count, opens the list in five pages of
-  twelve, turned as the briefing's are (NEXT and PREVIOUS, or left and right:
+  fourth row, ACHIEVEMENTS with the count, opens the list in four pages of
+  fifteen, turned as the briefing's are (NEXT and PREVIOUS, or left and right:
   the d-pad, L and R, the C buttons; owner: pages, not scrolling), the
   highlighted one's description under it. PREVIOUS or B on page 1 goes back. **And in the in-game panel** (hold
   Menu): an Achievements button beside Resume, to browse mid-mission. Two

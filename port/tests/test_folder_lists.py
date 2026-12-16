@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 from test_boot_straight import logs, prepare, run
-from test_online_folder import TO_FOLDER, TO_MULTIPLAYER, TO_PRACTICE, kill_copies, script
+from test_online_folder import LIFT, TO_FOLDER, TO_MULTIPLAYER, TO_PRACTICE, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,21 +52,24 @@ def point(at, y):
 
 # a sub-page's rows by the pointer (test_online_folder.py ROW: 0x14 apart from 387 thousandths)
 ROWS = [387 + 61 * k for k in range(8)]
+# a list longer than eight rows sits LIFT higher (front.c FOLDER_LIFT): Practice's nine
+LROWS = [y - LIFT for y in ROWS] + [387 - LIFT + 61 * 8]
 # Practice on Horde (PracticeMode=2 in the ini): its rows Mode, Level, Start Wave
 TO_HORDE = TO_PRACTICE
 HORDE_INI = '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nPracticeMode=2\n'
 # a. Practice's Mode (its first row), A: the list's second, Horde; Start Wave (now the third)
 # right twice; Level (the second), A, the grid: right, A; START
-HORDE = TO_PRACTICE + point(21000, ROWS[0]) + [
+HORDE = TO_PRACTICE + point(21000, LROWS[0]) + [
     '22500 shot modes'] + point(23000, ROWS[1]) + ['24500 shot horde', f'25000 mouse 300 {ROWS[2]}', f'25300 mouse 301 {ROWS[2] + 1}'] + pads(
     26000, 'dpright', 'dpright') + point(27500, ROWS[1]) + ['29000 shot grid'] + pads(29500, 'dpright', 'a') + [
     '31500 shot horde_picked', '32500 pad start 100', '74000 quit']
-# b. Practice's rows by the pointer, A on each: Scenario (second, under Mode), the list's second;
+# b. Practice's rows by the pointer, A on each (Practice and the Scenario and Music lists are longer
+# than eight rows: lifted): Scenario (second, under Mode), the list's second;
 # Level (third), the grid's next by the pad; Music (eighth, the Weapons set not Custom), the
 # list's third; START
-PRACTICE = (TO_PRACTICE + point(21000, ROWS[1]) + ['22500 shot scenarios'] + point(23000, ROWS[1])
-            + point(24500, ROWS[2]) + ['26500 shot practice_grid'] + pads(27000, 'dpright', 'a')
-            + point(29000, ROWS[7]) + ['30500 shot music'] + point(31500, ROWS[2])
+PRACTICE = (TO_PRACTICE + point(21000, LROWS[1]) + ['22500 shot scenarios'] + point(23000, LROWS[1])
+            + point(24500, LROWS[2]) + ['26500 shot practice_grid'] + pads(27000, 'dpright', 'a')
+            + point(29000, LROWS[7]) + ['30500 shot music'] + point(31500, LROWS[2])   # Music's 19: lifted
             + ['33500 shot practice_done', '34500 pad start 100', '45000 quit'])
 # c. Online's second row Host a Game; Mode (its first): A, down twice, A; Level: down, A; B
 HOST = (TO_FOLDER + pads(21000, 'dpdown', 'a') + pads(22500, 'a') + ['23500 shot modes']

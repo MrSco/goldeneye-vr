@@ -80,16 +80,19 @@ TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 1
 FIRST_X = 452
 FIRST = {'coop': 639, 'online': 724, 'local': 809}
 # a sub-page's rows: menu0E's places (front.c frontFolderOptionsDraw), under its title from
-# 0x79, 0x14 apart. Online's fifth to seventh are GE32's Practice, Name and Face
-MAIN = {'practice': 630, 'name': 691, 'face': 752}
-# Practice's Bots (its fourth row, under Mode) and Music (its eighth: Cheats, the ninth, is
-# below the page's eight; the pad's down scrolls to it)
-ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 570, 'music': 814,
+# 0x79, 0x14 apart; a list longer than eight rows (Online's ten, Practice's nine) sits LIFT
+# higher, 0x1B of 330 (front.c FOLDER_LIFT, owner 2026-12-15: all ten on one page). Online's
+# fifth to seventh are GE32's Practice, Name and Face
+LIFT = 82
+MAIN = {'practice': 630 - LIFT, 'name': 691 - LIFT, 'face': 752 - LIFT}
+# Online's Host a Game and Join with a Code; the code page's box; Practice's Bots (its fourth
+# row, under Mode) and Music (its eighth; Cheats, the ninth, on the same page)
+ROW = {'host': 448 - LIFT, 'code': 570 - LIFT, 'box': 388, 'bots': 570 - LIFT, 'music': 814 - LIFT,
        'turbo': 321, 'noradar': 382}   # Cheat Options' third and fourth (front.c, from y 0x35, 0x14 apart)
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths.
 # The pointer, still pointing, takes the next page's row under it: it goes where the pages
-# had it before the first page's rows grew (Online's first row, Quick Play)
-PARK = 370
+# had it before the first page's rows grew (just over Online's first row, Quick Play, lifted)
+PARK = 370 - LIFT
 
 
 def park(at, y=PARK):
@@ -111,7 +114,7 @@ def to_online_row(y, parked):
 
 
 # Practice's, Names' and FACE's pages, through Online
-TO_PRACTICE = to_online_row(MAIN['practice'], 548)
+TO_PRACTICE = to_online_row(MAIN['practice'], 548 - LIFT)   # Practice is lifted too
 TO_NAMES = to_online_row(MAIN['name'], 492)
 TO_FACE = to_online_row(MAIN['face'], 606)
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right

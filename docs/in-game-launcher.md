@@ -992,8 +992,11 @@ and options live in the game's menus. One release at the end.
        From 2026-12-06 to 12-07 it was a fourth first-page row, 4. Horde; that
        row is gone and the first page has GE32's three again. Practice's first
        row is Mode (Deathmatch or Horde, saved as `PracticeMode`; a ROM hack's
-       campaign keeps Deathmatch). Practice's page shows eight rows and scrolls
-       to the ninth, Cheats, as Host a Game's does.
+       campaign keeps Deathmatch). A folder page shows eight rows; a longer
+       list moves up into the room under the title and shows ten (`front.c`
+       FOLDER_LIFT, 2026-12-15), so Online's ten and Practice's nine are one
+       page. Longer lists (Scenario, Music) turn in pages of ten by the wheel,
+       the arrows or the pad (`test_folder_scroll.py`).
      - On Horde, Practice has Level, Start Wave, and Your House when there is a
        room scan. While the house is on, a Theme row picks the map the house's
        guards and doors come from.
