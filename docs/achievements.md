@@ -89,6 +89,11 @@ Multiplayer's sets, decided here (not the Xbox's, whose maps differ):
   it), and the host no longer gets the guest's.
 - **Reload by hand** counts a reload that started from idle, a fresh magazine
   that raised the ammo, or a round inserted.
+- **The log** (logcat on a headset, the game log elsewhere) has a line for each
+  unlock (`achievements: unlocked vr.reload "Old School"`, marked when the
+  first run credits it from the saves), and for each VR feat that did not
+  count: unlocked already, or why not (not in VR, another campaign, GE-X guns,
+  a cheat, or either earlier in the mission).
 - **Mostly Harmless** reads the award screen's own pick, after it is made.
 - **The debrief** lists this mission's unlocks (by unlock order, not by
   matching names), one row lower in co-op and under the speedrun stamp,

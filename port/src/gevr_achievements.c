@@ -10,6 +10,7 @@
  * extras. A key is the ini's name for it and never changes once shipped; the
  * order is the page's.
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,6 +116,7 @@ static int s_latest = -1;
 
 static void (*s_saver)(void);
 static long long (*s_clock)(void);
+static void (*s_log)(const char *format, ...);
 
 int gevrAchCount(void) { return ACH_COUNT; }
 
@@ -206,6 +208,8 @@ static int unlock(int i)
     }
     s_unlocked[i] = now();
     s_latest = i;
+    gevrAchLogf("achievements: unlocked %s \"%s\"%s", s_defs[i].key, s_defs[i].name,
+                s_quiet ? " (credited from the saves)" : "");
     if (!s_quiet) {
         s_seqOf[i] = ++s_seq;
     }
@@ -256,6 +260,21 @@ int gevrAchToastCredited(void)
 
 void gevrAchSetSaver(void (*fn)(void)) { s_saver = fn; }
 void gevrAchSetClock(long long (*fn)(void)) { s_clock = fn; }
+void gevrAchSetLog(void (*fn)(const char *format, ...)) { s_log = fn; }
+
+void gevrAchLogf(const char *format, ...)
+{
+    char line[256];
+    va_list ap;
+
+    if (!s_log) {
+        return;
+    }
+    va_start(ap, format);
+    vsnprintf(line, sizeof(line), format, ap);
+    va_end(ap);
+    s_log("%s", line);
+}
 int gevrAchScanned(void) { return s_scanned; }
 
 void gevrAchSetScanned(void)

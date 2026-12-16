@@ -352,9 +352,25 @@ static s32 achOwnPlayer(void)
 
 void gevrAchGameVrFeat(s32 feat)
 {
-    if (achVrCounts() && achOwnPlayer()) {
-        gevrAchVrFeat(feat);
+    const s32 i = gevrAchFind(GEVR_ACH_VR, feat);
+    const char *key = i >= 0 ? gevrAchDef(i)->key : "?";
+
+    if (!achOwnPlayer()) {
+        return;   /* another player's feat, run on this machine: not this device's */
     }
+    if (achVrCounts()) {
+        if (gevrAchUnlockedAt(i)) {
+            gevrAchLogf("achievements: %s earned again, unlocked already", key);
+        }
+        gevrAchVrFeat(feat);
+        return;
+    }
+    gevrAchLogf("achievements: %s does not count: %s", key,
+                !g_gevrStereo ? "not in VR"
+                : gevrRomCampaign() != GEVR_CAMPAIGN_GE ? "not GoldenEye's campaign"
+                : VrGexGuns ? "GoldenEye X guns are on"
+                : achCheatOn() ? "a cheat is on"
+                : "a cheat or GoldenEye X guns were on earlier in this mission");
 }
 
 /* gun.c, a knife thrown by the current player: with the arm (VR's throw), or the trigger */

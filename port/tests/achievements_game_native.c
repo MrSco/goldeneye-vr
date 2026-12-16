@@ -6,6 +6,7 @@
  */
 #include <ultra64.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -316,6 +317,76 @@ static void testToastsAndDebrief(void)
     g_CurrentPlayer = NULL;
 }
 
+/* the log (gevrAchSetLog): every line, kept to search */
+static char s_log[4096];
+static void logLine(const char *format, ...)
+{
+    char line[300];
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(line, sizeof(line), format, ap);
+    va_end(ap);
+    strncat(s_log, line, sizeof(s_log) - strlen(s_log) - 2);
+    strcat(s_log, "\n");
+}
+static int logged(const char *text) { return strstr(s_log, text) != NULL; }
+
+static void soloMission(void)
+{
+    fresh();
+    gamemode = GAMEMODE_SOLO; s_players = 1; s_stage = LEVELID_DAM;
+    gevrAchGameStageReset(s_stage);
+    s_log[0] = 0;
+}
+
+static void testUnlockLog(void)
+{
+    /* a headset's report (2026-12-15): a reload that was unlocked already showed
+     * nothing; the log says what each feat did */
+    gevrAchSetLog(logLine);
+    soloMission();
+    gevrAchGameHandReload();
+    CHECK(got("vr.reload"));
+    CHECK(logged("achievements: unlocked vr.reload \"Old School\""));
+    s_log[0] = 0;
+    gevrAchGameHandReload();
+    CHECK(logged("achievements: vr.reload earned again, unlocked already"));
+    CHECK(!logged("unlocked vr.reload \""));
+
+    /* each reason a VR feat does not count, and no unlock */
+    soloMission();
+    VrGexGuns = 1;
+    gevrAchGameHandReload();
+    CHECK(!got("vr.reload") && logged("vr.reload does not count: GoldenEye X guns are on"));
+    soloMission();
+    VrGexGuns = 1; gevrAchGameToastFrame(1); VrGexGuns = 0;
+    gevrAchGameHandReload();
+    CHECK(!got("vr.reload") && logged("vr.reload does not count: a cheat or GoldenEye X guns were on earlier in this mission"));
+    soloMission();
+    s_campaign = GEVR_CAMPAIGN_GE + 1;
+    gevrAchGameHandReload();
+    CHECK(!got("vr.reload") && logged("vr.reload does not count: not GoldenEye's campaign"));
+    soloMission();
+    g_gevrStereo = 0;
+    gevrAchGameHandReload();
+    g_gevrStereo = 1;
+    CHECK(!got("vr.reload") && logged("vr.reload does not count: not in VR"));
+    /* another player's reload, run on this machine: not this device's, no line */
+    soloMission();
+    s_players = 2; s_cur = 1;
+    gevrAchGameHandReload();
+    CHECK(!got("vr.reload") && s_log[0] == 0);
+    /* the first run's credit from the saves says so */
+    fresh();
+    memset(s_saveDone, 0, sizeof(s_saveDone));
+    s_saveDone[1][0] = 1;
+    s_log[0] = 0;
+    gevrAchGameSavesRead();
+    CHECK(logged("achievements: unlocked m.facility \"") && logged("(credited from the saves)"));
+    memset(s_saveDone, 0, sizeof(s_saveDone));
+    gevrAchSetLog(NULL);
+}
+
 int main(void)
 {
     testSplitScreen();
@@ -326,7 +397,8 @@ int main(void)
     testStreak();
     testGuardFeats();
     testToastsAndDebrief();
+    testUnlockLog();
     if (s_fail) return 1;
-    printf("achievements game side: split screen, spectators, cheats, GE-X, Low Blow, streak, guard feats, toasts OK\n");
+    printf("achievements game side: split screen, spectators, cheats, GE-X, Low Blow, streak, guard feats, toasts, unlock log OK\n");
     return 0;
 }

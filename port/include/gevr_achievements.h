@@ -102,6 +102,10 @@ void gevrAchSetScanned(void);
 void gevrAchSetSaver(void (*save)(void));
 /* the time source (tests) */
 void gevrAchSetClock(long long (*now)(void));
+/* the log (the game's vr_log; the tests capture it): each unlock, and why a
+ * VR feat did not count (gevr_achievements_game.c), one line each */
+void gevrAchSetLog(void (*log)(const char *format, ...));
+void gevrAchLogf(const char *format, ...);
 
 /*
  * The campaign. A save, as the rules need it: completed[mission][difficulty]

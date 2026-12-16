@@ -849,6 +849,7 @@ extern "C" void vrSettingsLoad(void)
     vrSettingsFlush();   // a save still being written
     s_settingsLoaded = true;   // with no file yet, the defaults are the settings
     gevrAchSetSaver(vrSettingsSave);   // an unlock saves the file at once
+    gevrAchSetLog(vr_log);   // and logs it (logcat on a headset)
     gevrSettingsReadBuiltIn();   // gevr_settings.c: the defaults Reset all settings returns to
     vrHapticsInit();
     FILE *f = fopen(VR_INI_PATH, "r");
