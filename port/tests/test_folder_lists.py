@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 from test_boot_straight import logs, prepare, run
-from test_online_folder import LIFT, TO_FOLDER, TO_MULTIPLAYER, TO_PRACTICE, kill_copies, script
+from test_online_folder import LIFT, LROWS, ROWS, TO_FOLDER, TO_MULTIPLAYER, TO_PRACTICE, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,10 +50,7 @@ def point(at, y):
     return [f'{at} mouse 300 {y}', f'{at + 300} mouse 301 {y + 1}', f'{at + 800} pad a 100']
 
 
-# a sub-page's rows by the pointer (test_online_folder.py ROW: 0x14 apart from 387 thousandths)
-ROWS = [387 + 61 * k for k in range(8)]
-# a list longer than eight rows sits LIFT higher (front.c FOLDER_LIFT): Practice's nine
-LROWS = [y - LIFT for y in ROWS] + [387 - LIFT + 61 * 8]
+# a sub-page's rows by the pointer: ROWS, LROWS for a page longer than eight (test_online_folder.py)
 # Practice on Horde (PracticeMode=2 in the ini): its rows Mode, Level, Start Wave
 TO_HORDE = TO_PRACTICE
 HORDE_INI = '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nPracticeMode=2\n'

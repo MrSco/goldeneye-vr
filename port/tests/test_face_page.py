@@ -41,16 +41,16 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import run
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-HEAD, OUTFIT = 448, 509   # FACE's second and third rows (thousandths); FACE is Online's seventh (TO_FACE)
+HEAD, OUTFIT = 448 - LIFT, 509 - LIFT   # FACE's second and third rows (thousandths; its nine lifted); FACE is Online's seventh (TO_FACE)
 STEPS = TO_FACE + [
     '20200 shot face0', '21000 shot face',
     f'21500 mouse 300 {HEAD}', f'21800 mouse 301 {HEAD + 1}', '22500 pad a 100', '24000 shot heads',
     '24500 pad dpright 100', '25000 pad dpright 100', '25500 pad dpdown 100', '26500 shot heads2',
     '27000 pad a 100', '28500 shot face2', f'29000 mouse 300 {OUTFIT}', f'29300 mouse 301 {OUTFIT + 1}',
-    '30000 pad a 100', '31500 shot outfits', '32000 pad dpright 100', '32500 pad dpright 100', '33000 pad a 100',
+    '29700 mouse 30 960', '30000 pad a 100', '31500 shot outfits',   # parked: over the grid it opens it moves the cursor '32000 pad dpright 100', '32500 pad dpright 100', '33000 pad a 100',
     '34500 shot face3', '35000 pad rightshoulder 600', '36200 shot turned',
     # a press on the figure dragged right: 100 thousandths of the window
     '36500 mouse 650 550', '36800 mouse 651 551', '37000 click 1300', '37300 mouse 700 551', '37600 mouse 751 551',

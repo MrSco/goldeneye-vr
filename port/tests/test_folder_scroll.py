@@ -29,7 +29,7 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import logs, run
-from test_online_folder import LIFT, TO_FOLDER, TO_PRACTICE, script
+from test_online_folder import LROWS, TO_FOLDER, TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
 # the front end's 440 x 330 canvas in the 640 x 360 window: the 4:3 picture 480 wide from x 80
@@ -45,8 +45,6 @@ UP = (*win(ARROW_X - 11, TOP - 2), *win(ARROW_X + 11, TOP - 2 + 14))
 DOWN = (*win(ARROW_X - 11, TOP + 9 * 0x14 - 2), *win(ARROW_X + 11, TOP + 9 * 0x14 - 2 + 14))
 # the down arrow's middle, window thousandths, for the click
 DOWN_AT = (round(win(ARROW_X, 0)[0] / 640 * 1000), round(win(0, TOP + 9 * 0x14 + 5)[1] / 360 * 1000))
-# a lifted sub-page's rows, window thousandths (test_folder_lists.py LROWS)
-LROWS = [387 - LIFT + 61 * k for k in range(10)]
 
 
 def point(at, y):

@@ -93,6 +93,11 @@ ROW = {'host': 448 - LIFT, 'code': 570 - LIFT, 'box': 388, 'bots': 570 - LIFT, '
 # The pointer, still pointing, takes the next page's row under it: it goes where the pages
 # had it before the first page's rows grew (just over Online's first row, Quick Play, lifted)
 PARK = 370 - LIFT
+# a sub-page's rows by the pointer (window thousandths, 0x14 apart): eight or fewer from 387; a
+# longer page sits LIFT higher and shows ten (front.c FOLDER_LIFT): Practice's nine, FACE's
+# nine, Host Options' and the long lists' ten a page
+ROWS = [387 + 61 * k for k in range(8)]
+LROWS = [387 - LIFT + 61 * k for k in range(10)]
 
 
 def park(at, y=PARK):
