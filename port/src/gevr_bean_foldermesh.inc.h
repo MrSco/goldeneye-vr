@@ -87,24 +87,12 @@ void gevrBeanFolderPlain(int on)
 	s_folderPlain = on != 0;
 }
 
-/*
- * The release draws its 4:3 menu stretched across a wide television. On the
- * 16:9 screen shape the front end does the same while this folder is up
- * (front.c leaves its pillarbox off); the 4:3 shape, and a window wider than
- * 16:9 (Fit window), keep the pillarbox (owner, 2026-12-16).
- */
-extern float portNativeAspect(void);
-
-/* the release's own folder is up: front.c lays its menus out as the release does */
+/* the release's own folder is up: front.c lays its menus out as the release
+ * does, and on a 16:9 screen stretches them across it (frontBeanStretched) */
 int gevrBeanFolderUp(void)
 {
-	return s_folderOwner != NULL;
-}
-
-int gevrBeanFolderStretched(void)
-{
-	const float aspect = portNativeAspect();
-	return s_folderOwner != NULL && aspect > 1.3334f && aspect < 1.7790f;
+	/* built with Bean's files present, drawn only while Bean is on (activeSwap) */
+	return s_folderOwner != NULL && gevrBeanIsEnabled();
 }
 
 static int beanFolderPlain(const ModelFileHeader *owner)

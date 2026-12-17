@@ -1602,7 +1602,7 @@ Gfx *frontDrawCursor(Gfx *DL)
 
 
 #ifdef GEVR
-extern int gevrBeanFolderUp(void);
+extern int gevrBeanFolderUp(void);   /* gevr_bean_foldermesh.inc.h */
 extern const void *gevrBeanButtonTile(const char *button);
 
 /* one of the release's button pictures, w by h canvas pixels */
@@ -5963,9 +5963,16 @@ static s32 frontCharSelTile(s32 slot, s32 tile)
 #endif
 
 #ifdef GEVR
-/* Bean's own folder on a 16:9 screen: the front end stretched across it, as the
- * release draws its 4:3 menu on a wide television (gevr_bean_foldermesh.inc.h) */
-extern int gevrBeanFolderStretched(void);
+/*
+ * Bean's own folder on a 16:9 screen: the front end stretched across it, as the
+ * release draws its 4:3 menu on a wide television (owner, 2026-12-16). The 4:3
+ * shape, and a window wider than 16:9 (Fit window), keep the pillarbox.
+ */
+static int gevrBeanFolderStretched(void)
+{
+    const f32 aspect = portNativeAspect();
+    return gevrBeanFolderUp() && aspect > 1.3334f && aspect < 1.7790f;
+}
 /*
  * A pointer at the screen (the headset's laser on the virtual screen, a flat
  * window's free mouse: gevrVrScreenPointer) as a point of the viGetX x viGetY

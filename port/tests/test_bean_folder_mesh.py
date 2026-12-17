@@ -9,7 +9,8 @@ select twice, Bean on and Bean off, and its shots and log are checked:
   a. Bean on: the build lays a list on all 46 of GoldenEye's list nodes, and corrects the
      release's known vertex faults (the white shadows, the black strip)
   b. Bean on: mode select shows the release's back cover and spine left of the page, which
-     GoldenEye's folder never had (dark there); Bean off: GoldenEye's cloth (lighter)
+     GoldenEye's folder never had (dark there), stretched across the 16:9 window as the
+     release draws it; Bean off: GoldenEye's cloth (lighter), pillarboxed
   c. Bean on: the file select's folders do not draw the release's desk over the screen's
      background between them (the grey gun barrel stays grey)
   d. Bean on: mission select's open mission (Dam) is lit and the locked ones dark: the
@@ -37,9 +38,12 @@ SCRIPT = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12
           '13500 shot files', '14000 pad start 100', '16500 shot mode', '18000 pad a 100', '20500 shot missions',
           '22000 quit']
 WIDTH, HEIGHT = 1280, 720
-SPINE = (0.152, 0.5)          # mode select: left of the page, the release's spine
-GAP = (0.5, 0.139)            # file select: between the two top folders
-DAM, LOCKED = (0.25, 0.1875), (0.367, 0.1875)   # mission select: the first two slides
+# Points in fractions of the 16:9 window. GoldenEye's folder is pillarboxed in it; the
+# release's is stretched across it, as the release draws it (front.c gevrBeanFolderStretched)
+SPINE = (0.0225, 0.5)         # mode select, Bean on: left of the page, the release's spine
+CLOTH = (0.152, 0.5)          # mode select, Bean off: left of the page, GoldenEye's cloth
+GAP = (0.5, 0.139)            # file select: between the two top folders (GoldenEye's, pillarboxed)
+DAM, LOCKED = (0.1667, 0.1875), (0.3227, 0.1875)   # mission select, Bean on: the first two slides
 
 
 def patch(shot, at, r=3):
@@ -94,7 +98,7 @@ def main():
     check('a. built', bool(built) and built.group(2) == built.group(3) == '46' and int(built.group(4)) >= 19,
           built.group(0) if built else 'no build line in the log')
     if all(on.values()) and off['mode']:
-        spine_on, spine_off = patch(on['mode'], SPINE), patch(off['mode'], SPINE)
+        spine_on, spine_off = patch(on['mode'], SPINE), patch(off['mode'], CLOTH)
         check('b. spine, Bean on', sum(spine_on) < 150, f'{spine_on} (the release\'s spine: dark)')
         check('b. cloth, Bean off', sum(spine_off) > 180, f'{spine_off} (GoldenEye\'s cloth: lighter)')
         gap = patch(on['files'], GAP)
