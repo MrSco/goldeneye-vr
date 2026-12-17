@@ -72,6 +72,11 @@ if [ $ARCH = aarch64 ]; then
 	CROSS="-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_FIND_ROOT_PATH=$X/usr/aarch64-linux-gnu
 		-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
 		-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY"
+	# ... and pkg-config's too: with the build machine's libpulse-dev installed, SDL
+	# found its x86-64 libpulse and put -L/usr/lib/x86_64-linux-gnu -lpulse on the
+	# ARM64 link, which lld refused (2026-12-17, the 0.6.3 server gate)
+	export PKG_CONFIG_LIBDIR="$X/usr/lib/aarch64-linux-gnu/pkgconfig:$X/usr/aarch64-linux-gnu/lib/pkgconfig"
+	export PKG_CONFIG_PATH=
 fi
 
 mkdir -p "$BUILD"
