@@ -2972,19 +2972,8 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
         if (walletinst[j] == NULL || walletinst[j]->render_pos == NULL)
             continue;
 #endif
-#ifdef GEVR
-        {
-            /* the release has no screen of folders: GoldenEye's own here, repainted (Bean) */
-            extern void gevrBeanFolderPlain(int on);
-
-            gevrBeanFolderPlain(1);
-            subdraw(&renderdata, walletinst[j]);
-            gevrBeanFolderPlain(0);
-        }
-#else
         // Render the folder wall model.
         subdraw(&renderdata, walletinst[j]);
-#endif
 
         DL = renderdata.gdl;
 
@@ -3828,14 +3817,6 @@ void interface_menu07_missionsel(void)
                 temp_s1->Vertices[i].a = 0xff;
             }
         }
-#ifdef GEVR
-        {
-            /* the release's own folder (Bean) draws slides of its own, lit the same way */
-            extern void gevrBeanFolderColourSlides(void *node, const void *vertices, int numvertices);
-
-            gevrBeanFolderColourSlides(mnode, temp_s1->Vertices, temp_s4->numVertices);
-        }
-#endif
     }
 
     if (joyGetButtonsPressedThisFrame(0, A_BUTTON | START_BUTTON | Z_TRIG) != 0)

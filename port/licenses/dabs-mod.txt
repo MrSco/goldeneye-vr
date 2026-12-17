@@ -24,8 +24,3 @@ SOFTWARE.
 Importer mapping and fit algorithms adapted from DabDavis/perfect-dark-dabs-mod,
 commit adef1dc2d4eca1a5c453a7f2bf03a3b6cdad99b8 (dabs-mod branch).
 https://github.com/DabDavis/perfect-dark-dabs-mod
-
-The release's own briefing folder (port/src/gevr_bean_foldermesh.inc.h and
-gevr_bean_folderwalk.inc.h) is adapted from DAB's port/src/gefolder.c
-(geFolderBeanBuild) and port/src/gebean.c (gebeanPicturesWalk) at commit
-cc90f3635adb570352c55a7ca73ce7198a10769e.
