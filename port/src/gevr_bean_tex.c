@@ -856,6 +856,45 @@ const void *gevrBeanTexTurnPatches(const void *from, const char *key, const floa
 
 
 /*
+ * A picture made here rather than read out of a file, registered as a stand-in
+ * under key (DAB xblatex.c xblaTexBindImage()): rgba is RGBA8 in the decoded
+ * row order, bottom row first, and the registry's from now on. The briefing
+ * folder's (gevr_bean_foldermesh.inc.h). A key already registered is that one.
+ */
+/* a key's stand-in if gevrBeanTexBindRgba has it, else NULL */
+const void *gevrBeanTexFind(const char *key)
+{
+	for (int i = 0; key && i < s_ntex; i++)
+		if (!strcmp(s_tex[i].key, key))
+			return s_tex[i].standin;
+	return NULL;
+}
+
+const void *gevrBeanTexBindRgba(const char *key, uint8_t *rgba, int w, int h)
+{
+	for (int i = 0; key && i < s_ntex; i++)
+		if (!strcmp(s_tex[i].key, key)) {
+			free(rgba);
+			return s_tex[i].standin;
+		}
+	uint8_t *standin = key && rgba && w > 0 && h > 0 && s_ntex < TEX_SLOTS ? calloc(16 * 16, 2) : NULL;
+	if (!standin) {
+		free(rgba);
+		return NULL;
+	}
+	struct texSlot *slot = s_tex + s_ntex++;
+	memset(slot, 0, sizeof(*slot));
+	snprintf(slot->key, sizeof(slot->key), "%s", key);
+	slot->rgba = rgba;
+	slot->standin = standin;
+	slot->w = w;
+	slot->h = h;
+	texIndexAdd((int)(slot - s_tex));
+	return standin;
+}
+
+
+/*
  * DAB gebean.c beanKeyStencil() (port/licenses/dabs-mod.txt): lettering and
  * signs Rare drew on black in pictures with no alpha, which the release puts
  * over walls and crates in the blended pass: Dam's CTON, Facility's ВАДКО,

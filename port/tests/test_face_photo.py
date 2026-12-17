@@ -70,8 +70,8 @@ HEAD_BOX = (375, 120, 450, 230)                    # the figure's head on FACE, 
                                                    # at about 222 since the preview leaves room over every head)
 
 
-def head_count(path, want):
-    im = Image.open(path).convert('RGB').crop(HEAD_BOX)
+def head_count(path, want, box=HEAD_BOX):
+    im = Image.open(path).convert('RGB').crop(box)
     return sum(1 for px in im.get_flattened_data() if want(*px))
 
 

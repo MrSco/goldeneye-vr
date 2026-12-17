@@ -467,6 +467,31 @@ void gevrBeanImageLoaded(int image, const void *data, int width, int height, int
     }
 }
 
+/* The release's own button pictures (texture/attract/button<name>) for the
+ * front end's hint and tabs on Bean's folder: a stand-in the renderer draws
+ * the picture in, NULL without the picture */
+const void *gevrBeanButtonTile(const char *button)
+{
+	char name[48], key[64];
+	const void *tile;
+	const u8 *rgba;
+	u8 *copy;
+	int w = 0, h = 0;
+	if (!gevrBeanIsEnabled() || !button)
+		return NULL;
+	snprintf(key, sizeof(key), "gefront/button/%s", button);
+	if ((tile = gevrBeanTexFind(key)) != NULL)
+		return tile;
+	snprintf(name, sizeof(name), "attract/button%s", button);
+	rgba = picture(name, &w, &h);
+	if (!rgba || w <= 0 || h <= 0 || !(copy = malloc((size_t)w * h * 4)))
+		return NULL;
+	/* decoded bottom row first; the front end's rectangle reads top down */
+	for (int y = 0; y < h; y++)
+		memcpy(copy + (size_t)y * w * 4, rgba + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
+	return gevrBeanTexBindRgba(key, copy, w, h);
+}
+
 void gevrBeanImagesReset(void)
 {
 	free(lastRgba);
