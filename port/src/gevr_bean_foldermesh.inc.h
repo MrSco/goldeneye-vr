@@ -61,6 +61,7 @@ struct beanfoldertri {
 	s16 rom;
 	s16 tex;
 	s16 node;   /* the release's node number, -1 for none */
+	int seq;    /* its place in the release's order (beanFolderByDepth) */
 	struct gevrBeanWalkVtx v[3];
 };
 
@@ -178,6 +179,28 @@ static void beanFolderFix(const struct gevrBeanWalkDraw *d, struct gevrBeanWalkV
 		beanFolder.fixed++;
 		return;
 	}
+}
+
+/*
+ * The release draws its folder with the depth buffer on: the back cover (z -30)
+ * comes after the desk's frame (z -20) in its order but stays behind it where
+ * they overlap, as do the spine's strips. Our lists draw without depth (as
+ * GoldenEye's folder does), so each node's triangles go back to front, the
+ * release's own order kept among those at one depth: else the back cover's
+ * pale notched edge shows down the frame's right side, over the desk.
+ */
+static float beanFolderDepth(const struct beanfoldertri *t)
+{
+	return (t->v[0].pos[2] + t->v[1].pos[2] + t->v[2].pos[2]) * (1.0f / 3.0f);
+}
+
+static int beanFolderByDepth(const void *a, const void *b)
+{
+	const struct beanfoldertri *x = a, *y = b;
+	const float dx = beanFolderDepth(x), dy = beanFolderDepth(y);
+	if (dx != dy)
+		return dx < dy ? -1 : 1;
+	return (x->seq > y->seq) - (x->seq < y->seq);
 }
 
 static int beanFolderGrow(int more)
@@ -656,6 +679,9 @@ static int beanFolderBuild(ModelFileHeader *header, const struct gevrCaff *caff)
 	if (walked == 0 || beanFolder.numtris == 0)
 		goto done;
 	beanFolderDeskWings();
+	for (int i = 0; i < beanFolder.numtris; i++)
+		beanFolder.tris[i].seq = i;
+	qsort(beanFolder.tris, (size_t)beanFolder.numtris, sizeof(*beanFolder.tris), beanFolderByDepth);
 	/* the shift, off the paper with the crest (node 2, picture 2): the middle
 	 * of the release's rectangle less a fifth of the middle of GoldenEye's */
 	if (!beanFolderRomExtent(beanFolder.nodes[2], romlo, romhi) || !beanFolderBeanExtent(2, 2, beanlo, beanhi)) {
