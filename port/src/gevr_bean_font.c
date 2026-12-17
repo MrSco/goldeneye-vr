@@ -12,6 +12,7 @@
 struct beanFont {
     unsigned char *atlas, *records;
     int w, h, count, tried;
+    int space, cap;   /* the release's space advance and H height, its pixels */
 };
 static struct beanFont fonts[2];
 static unsigned be32(const unsigned char *p) {
@@ -58,6 +59,11 @@ static void loadFont(struct beanFont *f, int gothic) {
     if (!count || count > 4096 || !fits(pointers, 16, length)) goto done;
     glyphs=be32(record+pointers+8);
     if (!fits(glyphs, count*20, length)) goto done;
+    /* the metrics (DAB gebeanFontOpen): line height, ascent, space */
+    {
+        unsigned metrics=be32(record+pointers);
+        if (fits(metrics, 12, length)) f->space=(int)be32(record+metrics+8);
+    }
     for (unsigned i=0; i<c.numfiles && !f->atlas; i++) {
         unsigned n;
         const unsigned char *p=gevrCaffBlob(&c, i, &n);
@@ -69,6 +75,8 @@ static void loadFont(struct beanFont *f, int gothic) {
     if (!f->records) { free(f->atlas); f->atlas=NULL; goto done; }
     memcpy(f->records, record+glyphs, count*20);
     f->count=count;
+    for (unsigned i=0; i<count; i++)   /* the H's top above the baseline */
+        if (be16(f->records+i*20+18) == 'H') f->cap=(int16_t)be16(f->records+i*20+16);
 done:
     gevrCaffClose(&c);
     free(bytes);
@@ -112,4 +120,44 @@ void gevrBeanFontRepaint(struct fontchar *native, int gothic, int character) {
         gevrBeanRepaintBind(GEVR_PAINT_FONT, native->pixeldata, rgba, pw, h);
         return;
     }
+}
+
+/* The release's spacing (owner, 2026-12-16): its glyphs are drawn at their own
+ * advance and offsets, not in GoldenEye's cells, scaled so its H is as tall as
+ * GoldenEye's. A glyph record (DAB gebeanFontOpen) is {s8 left, pad, u8 width,
+ * height, s16 u0, v0, u1, v1, u16 advance, kerning index, s16 top above the
+ * baseline, u16 character}; neither font kerns. */
+static struct beanFont *spacedFont(int gothic) {
+    struct beanFont *f=&fonts[!!gothic];
+    if (!gevrBeanIsEnabled()) return NULL;
+    if (!f->tried) loadFont(f, gothic);
+    return f->atlas && f->cap > 0 ? f : NULL;
+}
+
+/* GoldenEye's H cell is taller than its ink: the release's text, measured on
+ * its own difficulty page in Xenia (2026-12-16), is this share of a release H
+ * drawn as tall as GoldenEye's H cell */
+#define BEAN_FONT_INK 0.84f
+
+int gevrBeanFontGlyph(int gothic, int character, float cap, struct gevrBeanGlyph *out) {
+    struct beanFont *f=spacedFont(gothic);
+    if (!f || cap <= 0.0f || character < 0x21 || character > 0x7e) return 0;
+    const float k=cap*BEAN_FONT_INK/(float)f->cap;
+    for (int i=0; i<f->count; i++) {
+        const unsigned char *g=f->records+i*20;
+        if (be16(g+18) != (unsigned)character) continue;
+        if (!g[2] || !g[3]) return 0;
+        out->left=(int8_t)g[0]*k;
+        out->width=g[2]*k;
+        out->height=g[3]*k;
+        out->advance=be16(g+12)*k;
+        out->top=(int16_t)be16(g+16)*k;
+        return 1;
+    }
+    return 0;
+}
+
+float gevrBeanFontSpace(int gothic, float cap) {
+    struct beanFont *f=spacedFont(gothic);
+    return f && cap > 0.0f && f->space > 0 ? f->space*cap*BEAN_FONT_INK/(float)f->cap : 0.0f;
 }

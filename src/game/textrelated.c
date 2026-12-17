@@ -192,6 +192,159 @@ Gfx * microcode_constructor_related_to_menus(Gfx *gdl, s32 ulx, s32 uly, s32 lrx
 /**
  * Render a single character with no outline.
  */
+#ifdef GEVR
+/*
+ * Bean's font at the release's own spacing (owner, 2026-12-16): a glyph is
+ * drawn at the release's advance and offsets, scaled so its H is as tall as
+ * GoldenEye's, with no kerning (the release has none). Measuring and wrapping
+ * use the same advances, so a line still centres and breaks where it is drawn.
+ * The pen keeps its fraction of a pixel along a line in text_bean_frac.
+ */
+static f32 text_bean_frac = 0.0f;
+
+static s32 textFloor(f32 v)
+{
+    const s32 i = (s32)v;
+    return v < (f32)i ? i - 1 : i;
+}
+
+static s32 textBeanGlyph(struct font *font, struct fontchar *curchar, s32 *ch, struct gevrBeanGlyph *g)
+{
+    if (j_text_trigger || text_orientation || !font || curchar < font->chars || curchar >= font->chars + 94 || curchar->index >= 0x80)
+        return 0;
+    *ch = (s32)(curchar - font->chars) + 0x21;
+    return gevrBeanFontGlyph(font == ptrFontBankGothic, *ch, (f32)font->chars['H' - 0x21].height, g);
+}
+
+static f32 textBeanSpace(struct font *font)
+{
+    if (j_text_trigger || text_orientation || !font)
+        return 0.0f;
+    return gevrBeanFontSpace(font == ptrFontBankGothic, (f32)font->chars['H' - 0x21].height);
+}
+
+/* a space at the release's advance: 1 if Bean's font took it */
+static s32 textBeanAdvanceSpace(struct font *font, s32 *x)
+{
+    const f32 space = textBeanSpace(font);
+    f32 pen;
+    if (space <= 0.0f)
+        return 0;
+    pen = *x + text_bean_frac + space;
+    *x = textFloor(pen);
+    text_bean_frac = pen - *x;
+    return 1;
+}
+
+/* the glyph's box, its texels spread over it, clipped top and bottom */
+static Gfx *textBeanQuad(Gfx *gdl, f32 xl, f32 yl, f32 w, f32 h, const struct fontchar *c, s32 clipY, s32 clipHeight)
+{
+    f32 sx = (f32)c->width / w, ty = (f32)c->height / h, t = 0.0f, yh;
+    if (text_scale != 1.0f) {
+        xl = text_scale_ox + (xl - text_scale_ox) * text_scale;
+        yl = text_scale_oy + (yl - text_scale_oy) * text_scale;
+        w *= text_scale;
+        h *= text_scale;
+        sx /= text_scale;
+        ty /= text_scale;
+        yh = yl + h;
+    } else {
+        yh = yl + h;
+        if (yl < clipY) {
+            t = (clipY - yl) * ty;
+            yl = (f32)clipY;
+        }
+        if (yh > clipY + clipHeight)
+            yh = (f32)(clipY + clipHeight);
+        if (yh <= yl)
+            return gdl;
+    }
+    gSPTextureRectangle(gdl++,
+        /* xl */ (s32)(xl * 4) + text_x,
+        /* yl */ (s32)(yl * 4) + text_y,
+        /* xh */ (s32)((xl + w) * 4) + text_x,
+        /* yh */ (s32)(yh * 4) + text_y,
+        /* tile */ G_TX_RENDERTILE,
+        /* s */ text_s,
+        /* t */ (s32)(t * 32) + text_t,
+        /* dsdx */ (s32)(sx * 0x400),
+        /* dsdy */ (s32)(ty * 0x400));
+    return gdl;
+}
+
+/* one glyph, plain or outlined (eight offsets in the outline's colour first) */
+static Gfx *textRenderBeanGlyph(Gfx *gdl, s32 *x, s32 *y, struct fontchar *curchar, struct font *font, s32 ch,
+        const struct gevrBeanGlyph *g, s32 clipX, s32 clipY, s32 clipWidth, s32 clipHeight, s32 yOffset,
+        s32 outlined, u32 textColour, u32 outlineColour)
+{
+    const struct fontchar *capital = &font->chars['H' - 0x21];
+    f32 pen = *x + text_bean_frac - text_spacing;
+    const f32 base = *y + yOffset + capital->baseline + capital->height;
+    const f32 xl = pen + g->left, yl = base - g->top;
+
+    if (curchar->width > 0 && curchar->height > 0 && xl > 0 && xl <= viGetX() && yl <= viGetY()
+            && pen >= clipX - 1 && xl + g->width <= clipX + clipWidth + 1
+            && yl + g->height >= clipY && yl <= clipY + clipHeight) {
+        gevrBeanFontRepaint(curchar, font == ptrFontBankGothic, ch);
+        gDPSetTextureLUT(gdl++, G_TT_NONE);
+        gDPLoadTextureBlock(gdl++, curchar->pixeldata, G_IM_FMT_I, G_IM_SIZ_8b, ((curchar->width + 7) & 0xF8), curchar->height, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, 0, 0);
+        if (outlined) {
+            gDPSetPrimColor(gdl++, 0, 0, M_COLOR_R(outlineColour), M_COLOR_G(outlineColour), M_COLOR_B(outlineColour), M_COLOR_A(outlineColour));
+            for (s32 ox = -1; ox < 2; ox++)
+                for (s32 oy = -1; oy < 2; oy++)
+                    if (ox != 0 || oy != 0)
+                        gdl = textBeanQuad(gdl, xl + ox, yl + oy, g->width, g->height, curchar, clipY, clipHeight);
+            gDPSetPrimColor(gdl++, 0, 0, M_COLOR_R(textColour), M_COLOR_G(textColour), M_COLOR_B(textColour), M_COLOR_A(textColour));
+        }
+        gdl = textBeanQuad(gdl, xl, yl, g->width, g->height, curchar, clipY, clipHeight);
+    }
+    pen += g->advance;
+    *x = textFloor(pen);
+    text_bean_frac = pen - *x;
+    return gdl;
+}
+
+/* textMeasure at the release's spacing: 1 if Bean's font took it */
+static s32 textBeanMeasure(s32 *textheight, s32 *textwidth, char *text, struct font *font, s32 lineheight)
+{
+    struct gevrBeanGlyph g;
+    const f32 space = textBeanSpace(font);
+    f32 width = 0.0f, longest = 0.0f;
+    s32 ch;
+    if (space <= 0.0f)
+        return 0;
+    *textheight = 0;
+    for (; *text != '\0'; text++) {
+        if (*text == ' ') {
+            if (text[1] != '\n')
+                width += space;
+        } else if (*text == '\n') {
+            if (width > longest)
+                longest = width;
+            width = 0.0f;
+            *textheight += lineheight;
+        } else {
+            struct fontchar *c = &font->chars[((u8)*text < '!' || (u8)*text > '~' ? '?' : *text) - 0x21];
+            if (textBeanGlyph(font, c, &ch, &g))
+                width += g.advance - text_spacing;
+            else
+                width += c->width - text_spacing;
+        }
+    }
+    if (width < longest)
+        width = longest;
+    *textwidth = (s32)(width + 0.5f);
+    return 1;
+}
+
+/* a space's width for wrapping */
+static s32 textSpaceWidth(struct font *font)
+{
+    const f32 space = textBeanSpace(font);
+    return space > 0.0f ? (s32)(space + 0.5f) : SPACE_WIDTH;
+}
+#endif
+
 Gfx *textRenderGlyph(Gfx *gdl, s32 *x, s32 *y, struct fontchar *curchar, struct fontchar *prevchar,
 		struct font *font, s32 clipX, s32 clipY, s32 clipWidth, s32 clipHeight, s32 yOffset)
 {
@@ -200,6 +353,14 @@ Gfx *textRenderGlyph(Gfx *gdl, s32 *x, s32 *y, struct fontchar *curchar, struct 
 	s32 kerningOffset;
     s32 drawY;
 
+#ifdef GEVR
+    {
+        struct gevrBeanGlyph bean;
+        s32 ch;
+        if (textBeanGlyph(font, curchar, &ch, &bean))
+            return textRenderBeanGlyph(gdl, x, y, curchar, font, ch, &bean, clipX, clipY, clipWidth, clipHeight, yOffset, 0, 0, 0);
+    }
+#endif
 	drawY = *y + yOffset;
 	kerningOffset = font->kerning[prevchar->kerningindex * 13 + curchar->kerningindex] + text_spacing;
     *x -= (kerningOffset - 1);
@@ -392,6 +553,9 @@ Gfx *textRender(Gfx *gdl, s32 *x, s32 *y, char *text,
     savedx = *x;
 	savedy = *y;
     prevchar = 'H';
+#ifdef GEVR
+    text_bean_frac = 0.0f;
+#endif
 
 	if (lineheight == 0) {
 		lineheight = chars['['].height + chars['['].baseline;
@@ -407,6 +571,9 @@ Gfx *textRender(Gfx *gdl, s32 *x, s32 *y, char *text,
     while (*text != '\0')
     {
 		if (*text == ' ') {
+#ifdef GEVR
+			if (!textBeanAdvanceSpace(font, x))
+#endif
 			*x += 5;
 			prevchar = 'H';
 			text++;
@@ -424,6 +591,9 @@ Gfx *textRender(Gfx *gdl, s32 *x, s32 *y, char *text,
             
 			text++;
 			*x = savedx;
+#ifdef GEVR
+			text_bean_frac = 0.0f;
+#endif
 #ifdef GEVR
 		} else if (!j_text_trigger && ((u8)*text < '!' || (u8)*text > '~')) {
 			/* The English font has no glyph cache for high bytes or controls. */
@@ -481,6 +651,14 @@ Gfx *textRenderGlyphOutlined(Gfx *gdl, s32 *x, s32 *y, struct fontchar *curchar,
     s32 tmpy;
     u32 rgba;
 
+#ifdef GEVR
+    {
+        struct gevrBeanGlyph bean;
+        s32 ch;
+        if (textBeanGlyph(font, curchar, &ch, &bean))
+            return textRenderBeanGlyph(gdl, x, y, curchar, font, ch, &bean, clipX, clipY, clipWidth, clipHeight, yOffset, 1, textColour, outlineColour);
+    }
+#endif
     drawY = *y + yOffset;
 
     kerningOffset = font->kerning[prevchar->kerningindex * 13 + curchar->kerningindex] + text_spacing;
@@ -643,6 +821,9 @@ Gfx *textRenderOutlined(Gfx *gdl, s32 *x, s32 *y,
     savedx = *x;
 	savedy = *y;
     prevchar = 'H';
+#ifdef GEVR
+    text_bean_frac = 0.0f;
+#endif
 
 	if (lineheight == 0) {
 		lineheight = chars['['].height + chars['['].baseline;
@@ -655,12 +836,18 @@ Gfx *textRenderOutlined(Gfx *gdl, s32 *x, s32 *y,
     while (*text != '\0')
     {
 		if (*text == ' ') {
+#ifdef GEVR
+			if (!textBeanAdvanceSpace(font, x))
+#endif
 			*x += SPACE_WIDTH;
 			prevchar = 'H';
 			text++;
 		} else if (*text == '\n') {
 			prevchar = 'H';
 			*x = savedx;
+#ifdef GEVR
+			text_bean_frac = 0.0f;
+#endif
 			*y += lineheight;
 			text++;
 #ifdef GEVR
@@ -726,6 +913,10 @@ void textMeasure(s32 *textheight, s32 *textwidth, char *text, struct fontchar *f
     {
         lineheight = 14;
     }
+#ifdef GEVR
+    if (textBeanMeasure(textheight, textwidth, text, font2, lineheight))
+        return;
+#endif
 
     while (*text != '\0')
     {
@@ -880,10 +1071,18 @@ void textWrap(s32 wrapwidth, char *src, char *dst, struct fontchar *chars, struc
 					dst++;
 				}
 
+#ifdef GEVR
+				curlinewidth = text_wordwrap * textSpaceWidth(font) + wordwidth;
+#else
 				curlinewidth = text_wordwrap * SPACE_WIDTH + wordwidth;
+#endif
 			}
 
+#ifdef GEVR
+			curlinewidth += textSpaceWidth(font);
+#else
 			curlinewidth += SPACE_WIDTH;
+#endif
 
 			// Write the current word
 			for (i = 0; i < wordlen; i++) {
