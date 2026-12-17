@@ -1,5 +1,8 @@
 #include <ultra64.h>
 #include "frametiming.h"
+#ifdef GEVR
+#include "system.h"
+#endif
 
 // data
 s32 lastFrameCounter = -1;
@@ -75,6 +78,19 @@ void updateFrameCounters(s32 deltaFrames)
 void waitForNextFrame(void) //maybe WaitForTick
 {
   u32 nextFrameTime; //next frame time?
+#ifdef GEVR
+  /*
+   * osGetCount is the frame pump's retrace clock (libultra.c): it moves on
+   * only while the game blocks on the frame queue, plus at most 16 ms of real
+   * time inside the current frame. This loop does not block, so when no
+   * retrace has come since the last tick took copy_of_osgetcount_value_1 -
+   * after a stage load that showed no frame - the count stops short and the
+   * wait spun for ever (the joining copy in test_mute_everyone_play, Dec 17).
+   * Once the count has not moved for 20 ms, a frame is due: go on.
+   */
+  u32 lastCount = osGetCount();
+  u64 stillSinceUs = sysGetMicroseconds();
+#endif
   
   do {
     #ifdef REFRESH_PAL
@@ -82,6 +98,20 @@ void waitForNextFrame(void) //maybe WaitForTick
     #else
     nextFrameTime = ((osGetCount() - copy_of_osgetcount_value_1) + 387937) / 775875; //current time + 1/5
     #endif
+#ifdef GEVR
+    if (nextFrameTime < frameDelay) {
+      const u32 count = osGetCount();
+      const u64 nowUs = sysGetMicroseconds();
+      if (count != lastCount) {
+        lastCount = count;
+        stillSinceUs = nowUs;
+      } else if (nowUs - stillSinceUs > 20000) {
+        sysLogPrintf(LOG_NOTE, "frame wait: no retrace since the last tick, went on after 20 ms");
+        nextFrameTime = frameDelay;
+        break;
+      }
+    }
+#endif
   } while (nextFrameTime < frameDelay);
 
   frameDelay = 1;
