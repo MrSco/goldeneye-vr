@@ -10,6 +10,11 @@ split_start = source.index('static std::vector<std::string> gevrSplit(')
 split_end = source.index('// Issue #25: the Mods page.', split_start)
 fixture = r'''
 #include "gevr_launcher_ui.h"
+#include "gevr_modpack.h"
+static int gevrCampaignChosen() { return 0; }
+static const char *gevrCampaignModChosen() { return ""; }
+static void gevrCampaignChoose(int, const char *) {}
+static bool netIsActive() { return false; }
 #include "gevr_romlayout.h"
 #include "imgui/imgui_internal.h"
 #include <cstdio>
@@ -74,6 +79,30 @@ for(ceApplied=0;ceApplied<2;ceApplied++)
             }
             ImGui::End();ImGui::Render();
         }
+    }
+    // The Campaigns tab with a restart pending and long install feedback.
+    s_modsView.mods.resize(150);
+    s_modsView.message = "Installed a community campaign with a deliberately long filename. Select it under Campaign. Custom game code may differ.";
+    for (int i=0; i<3; ++i) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0,0));
+        ImGui::SetNextWindowSize(ImVec2(1244,700));
+        ImGui::Begin("Campaigns",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Dummy(ImVec2(0,2*ImGui::GetFrameHeightWithSpacing()));
+        gevrLauncherBeginPage("campaigns-page",3*ImGui::GetFrameHeightWithSpacing());
+        ImGui::Button("GoldenEye 007 (USA)   Change...");
+        ImGui::TextUnformatted("CAMPAIGN"); ImGui::SameLine();
+        int campaign=0; const bool installed[5]={true,true,true,true,true};
+        char id[GEVR_MOD_ID_MAX+1]={};
+        gevrCampaignCombo(&campaign,installed,false,ImGui::GetFontSize()*28,id);
+        ImGui::TextWrapped("This community campaign uses its own save and requires all players to have the same pack.");
+        gevrHackLibrary(ImVec4(1,.8f,.3f,1),ImVec4(.5f,1,.5f,1),ImVec4(1,.5f,.4f,1));
+        auto *win=ImGui::GetCurrentWindow();
+        if (i==2 && (win->DC.CursorMaxPos.y>win->ClipRect.Max.y || win->DC.CursorMaxPos.x>win->ClipRect.Max.x)) {
+            fprintf(stderr,"Campaigns overflow: %.1f %.1f limit %.1f %.1f\n",win->DC.CursorMaxPos.x,win->DC.CursorMaxPos.y,win->ClipRect.Max.x,win->ClipRect.Max.y);
+            return 1;
+        }
+        ImGui::EndChild(); ImGui::End(); ImGui::Render();
     }
     ImGui::DestroyContext();puts("PASS: production Mods tab, including Bean and its Community Edition, progress, errors and updates, fits above START at Quest font size without scrolling");
 }

@@ -1,6 +1,7 @@
 /* Native picker path. Canonicalize a patch and its resulting cartridge to
  * identical pack bytes, regardless of filename, platform or source format. */
 #include "gevr_romhack.h"
+#include "gevr_romimport.h"
 #include "gevr_modpack.h"
 #include "gevr_patch.h"
 #include "gevr_romcheck.h"
@@ -118,7 +119,7 @@ static int install(const char *dir, const char *label, const uint8_t *base, size
         FILE *out = fopen(tmp, "wb");
         if (!out) return fail(why, cap, "Cannot write to the campaign folder.");
         int complete = fwrite(rom, 1, n, out) == n;
-        if (fclose(out) || !complete || rename(tmp, path)) {
+        if (fclose(out) || !complete || !gevrRomImportReplace(tmp, path)) {
             remove(tmp);
             return fail(why, cap, "Could not stage this campaign. Try again.");
         }

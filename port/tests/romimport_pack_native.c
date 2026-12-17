@@ -3,6 +3,11 @@
 #include "romcampaign_native.c"
 #undef main
 #include "gevr_romhack.h"
+/* Test fixture stages into its private temporary directory. */
+int gevrRomImportReplace(const char *from, const char *to) {
+    remove(to);
+    return rename(from, to) == 0;
+}
 int main(int argc, char **argv)
 {
     char why[512] = {0};

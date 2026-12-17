@@ -12,6 +12,11 @@ page = source[start:end].replace("ImGui::RadioButton(", "radio(").replace("ImGui
 page = page.replace('ImGui::SmallButton("CE...")', "cePick()").replace('ImGui::Checkbox("CE", &ce)', "ceBox(&ce)")
 fixture = r'''
 #include "gevr_launcher_ui.h"
+#include "gevr_modpack.h"
+static int gevrCampaignChosen() { return 0; }
+static const char *gevrCampaignModChosen() { return ""; }
+static void gevrCampaignChoose(int, const char *) {}
+static bool netIsActive() { return false; }
 #include "imgui/imgui_internal.h"
 #include <cassert>
 #include <cstdio>

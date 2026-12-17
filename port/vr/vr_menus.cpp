@@ -54,6 +54,8 @@
 #include <string>
 #include <utility>
 #include <algorithm>
+#include <memory>
+#include <cctype>
 #include <chrono>
 #include <future>
 #include <vector>
@@ -1363,10 +1365,12 @@ static const LauncherModCampaign *gevrLauncherModCampaign(const char *id)
 struct LauncherModRow {
     std::string id, title, by, version;
     std::string reason;   // why it can't run (a broken install, a missing cartridge, the Play mode); "" when it can
+    int base = -1;
     unsigned playModes = 0;   // its manifest's (GEVR_MOD_PLAY_*); 0 when it didn't load
 };
 static struct {
     std::vector<LauncherModRow> mods;
+    bool updatedActive = false;
     bool busy = false;        // an install is running
     std::string message;      // the last pick's, install's or remove's outcome
     bool bad = false;
@@ -1389,7 +1393,7 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     const LauncherModCampaign *chosen = mod ? gevrLauncherModCampaign(mod) : nullptr;
     char preview[96];
 
-    if (chosen) snprintf(preview, sizeof(preview), "%s (ROM hack)", chosen->title.c_str());
+    if (chosen) snprintf(preview, sizeof(preview), "%s", chosen->title.c_str());
     else snprintf(preview, sizeof(preview), "%s", names[shown]);
     ImGui::SetNextItemWidth(width);
     // online the party plays one campaign (net_core.c's join check): not changed mid-session
@@ -1409,8 +1413,14 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
                 if (mod) mod[0] = '\0';
                 action = GEVR_START_ROW_CAMPAIGN;
             }
+            if (shown == c && !chosen) ImGui::SetItemDefaultFocus();
             ImGui::EndDisabled();
         }
+        ImGui::Separator();
+        if (ImGui::Selectable("Add Goldfinger 64 ROM...")) action = GEVR_START_ROW_PICK_GF;
+        if (ImGui::Selectable("Add Tomorrow Never Dies ROM...")) action = GEVR_START_ROW_PICK_TND;
+        if (ImGui::Selectable("Add Mirror Mode ROM...")) action = GEVR_START_ROW_PICK_MIRROR;
+        if (ImGui::Selectable("Add Mario Characters ROM...")) action = GEVR_START_ROW_PICK_MARIO;
         // campaign mods (Mods page), each on its cartridge
         if (mod && !s_modCampaigns.empty()) {
             ImGui::Separator();
@@ -1428,6 +1438,7 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
                     snprintf(mod, GEVR_MOD_ID_MAX + 1, "%s", m.id.c_str());
                     action = GEVR_START_ROW_CAMPAIGN;
                 }
+                if (chosen == &m) ImGui::SetItemDefaultFocus();
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     gevrTooltip("%s %s by %s\nA ROM hack on %s, with its own save.", m.title.c_str(), m.version.c_str(),
@@ -1435,11 +1446,6 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
                 ImGui::PopID();
             }
         }
-        ImGui::Separator();
-        if (ImGui::Selectable("Add Goldfinger 64 ROM...")) action = GEVR_START_ROW_PICK_GF;
-        if (ImGui::Selectable("Add Tomorrow Never Dies ROM...")) action = GEVR_START_ROW_PICK_TND;
-        if (ImGui::Selectable("Add Mirror Mode ROM...")) action = GEVR_START_ROW_PICK_MIRROR;
-        if (ImGui::Selectable("Add Mario Characters ROM...")) action = GEVR_START_ROW_PICK_MARIO;
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
@@ -1510,7 +1516,7 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
             ImGui::TableNextColumn();
             // Bean's meshes are GoldenEye's models remade: off in a hack campaign
             // but Mirror Mode, which keeps GoldenEye's (and Bean flips them with it)
-            ImGui::BeginDisabled(!usable || (bean && (!gevrCampaignRetailArt(VrCampaign) || VrCampaignMod[0])));
+            ImGui::BeginDisabled(!usable || (bean && (!gevrCampaignRetailArt(gevrCampaignChosen()) || gevrCampaignModChosen()[0])));
             if (ImGui::RadioButton(title, active)) {
                 snprintf(g_ActiveExtTexPack, 256, "%s", p.id.c_str());
                 gevrBeanSetEnabled(bean);
@@ -1586,12 +1592,14 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
         }
         ImGui::EndTable();
     }
+    ImGui::BeginDisabled(!gevrCampaignRetailArt(gevrCampaignChosen()) || gevrCampaignModChosen()[0]);
     if (!beanListed && gevrBeanIsAvailable() && ImGui::RadioButton("XBLA / Bean (local files)", gevrBeanIsEnabled())) {
         gevrBeanSetEnabled(1);
         vrSettingsSave();
     }
-    if ((!gevrCampaignRetailArt(VrCampaign) || VrCampaignMod[0]) && gevrBeanIsAvailable())
-        ImGui::TextWrapped("XBLA / Bean is off while the Goldfinger 64, Tomorrow Never Dies or Mario Characters campaign is chosen.");
+    ImGui::EndDisabled();
+    if ((!gevrCampaignRetailArt(gevrCampaignChosen()) || gevrCampaignModChosen()[0]) && gevrBeanIsAvailable())
+        ImGui::TextWrapped("XBLA / Bean is off while this ROM hack is chosen.");
     else if (gevrBeanIsEnabled()) {
         // How to toggle Bean in game is the Bean row's tooltip: with the HD fill
         // row and Done's blood patch, its two lines ran the page past the panel.
@@ -1654,7 +1662,7 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
     bool gex = VrGexGuns != 0;
     // Off for a Goldfinger 64 or Tomorrow Never Dies run (gevr_romload.c): its
     // models would replace the hack's guns and its textures share Goldfinger's ids.
-    ImGui::BeginDisabled(VrCampaign != GEVR_CAMPAIGN_GE || VrCampaignMod[0]);
+    ImGui::BeginDisabled(gevrCampaignChosen() != GEVR_CAMPAIGN_GE || gevrCampaignModChosen()[0]);
     if (ImGui::Checkbox("GE-X guns, hands and watch", &gex)) { VrGexGuns = gex ? 1 : 0; vrSettingsSave(); }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -1665,7 +1673,7 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
     }
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", !s_gexMessage.empty() ? s_gexMessage.c_str()
-                       : (VrCampaign != GEVR_CAMPAIGN_GE || VrCampaignMod[0]) ? "Off while a hack campaign is chosen."
+                       : (gevrCampaignChosen() != GEVR_CAMPAIGN_GE || gevrCampaignModChosen()[0]) ? "Off while a hack campaign is chosen."
                        : s_gexRom ? "Uses your GoldenEye X ROM."
                                   : "Needs your own GoldenEye X ROM: Perfect Dark 1.1 with the GE-X 6a patch.");
     ImGui::PopStyleColor();
@@ -1711,7 +1719,10 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
         ImGui::PopID();
     }
 
-    // Keep the installed list in a popup so the page fits in VR.
+}
+
+static void gevrHackLibrary(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
+{
     ImGui::Separator();
     ImGui::PushID("mod-packs");
     ImGui::TextColored(gold, "ROM HACKS");
@@ -1725,21 +1736,42 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
     char installedLabel[48];
     snprintf(installedLabel, sizeof(installedLabel), "Installed (%d)...", (int)s_modsView.mods.size());
     if (ImGui::SmallButton(installedLabel)) ImGui::OpenPopup("installed-mods");
-    ImGui::SameLine();
     if (s_modsView.busy) {
         ImGui::TextColored(gold, "Installing...");
     } else if (!s_modsView.message.empty()) {
-        // cut to the line; hovering shows it whole
+
         ImGui::PushStyleColor(ImGuiCol_Text, s_modsView.bad ? bad : good);
-        gevrLauncherStatus(s_modsView.message.c_str());
+        ImGui::TextWrapped("%s", s_modsView.message.c_str());
         ImGui::PopStyleColor();
     }
     if (ImGui::BeginPopup("installed-mods")) {
         static std::string confirm;   // Remove asks once more
         if (s_modsView.mods.empty()) ImGui::TextDisabled("No ROM hacks installed.");
-        for (const LauncherModRow &m : s_modsView.mods) {
+        static int page = 0;
+        if (ImGui::IsWindowAppearing()) { confirm.clear(); page = 0; }
+        const int count = (int)s_modsView.mods.size(), pages = (count + 3) / 4;
+        if (page >= pages) page = pages ? pages - 1 : 0;
+        if (pages > 1) {
+            ImGui::BeginDisabled(!page);
+            if (ImGui::Button("Previous")) { --page; confirm.clear(); }
+            ImGui::EndDisabled();
+            ImGui::SameLine(); ImGui::Text("%d / %d", page + 1, pages); ImGui::SameLine();
+            ImGui::BeginDisabled(page + 1 >= pages);
+            if (ImGui::Button("Next")) { ++page; confirm.clear(); }
+            ImGui::EndDisabled();
+        }
+        for (int i = page * 4; i < count && i < page * 4 + 4; ++i) {
+            const LauncherModRow &m = s_modsView.mods[i];
             ImGui::PushID(m.id.c_str());
             ImGui::BeginDisabled(s_modsView.busy);
+            const bool selected = m.id == gevrCampaignModChosen();
+            ImGui::BeginDisabled(selected || !m.reason.empty() || netIsActive());
+            if (ImGui::SmallButton(selected ? "Selected" : "Select")) {
+                gevrCampaignChoose(m.base, m.id.c_str());
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
             // one ID for both labels (###), so a pad's focus stays on it for the second A
             if (ImGui::SmallButton(confirm == m.id ? "Sure?###remove" : "Remove###remove")) {
                 if (confirm == m.id) {
@@ -1751,13 +1783,10 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            ImGui::Text("%s %s", m.title.c_str(), m.version.c_str());
-            ImGui::SameLine();
-            ImGui::TextDisabled("by %s", m.by.empty() ? "?" : m.by.c_str());
-            if (!m.reason.empty()) {
-                ImGui::SameLine();
-                ImGui::TextColored(bad, "%s", m.reason.c_str());
-            }
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 36);
+            ImGui::TextWrapped("%s %s", m.title.c_str(), m.version.c_str());
+            if (!m.reason.empty()) ImGui::TextColored(bad, "%s", m.reason.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::PopID();
         }
         ImGui::EndPopup();
@@ -2126,14 +2155,20 @@ static struct {
 } s_modInstall;
 
 // The installed mods again: the Mods page's list and the campaign list's mods.
-static std::vector<int> s_modRowBase;   // each row's cartridge (-1: not a campaign, or broken)
 static void gevrLauncherModsRescan()
 {
-    static char ids[128][GEVR_MOD_ID_MAX + 1];
-    const int n = gevrModList(ids, 128);
+    using Id = char[GEVR_MOD_ID_MAX + 1];
+    int capacity = 128, n;
+    std::unique_ptr<Id[]> ids;
+    do {
+        ids.reset(new Id[capacity]);
+        n = gevrModList(ids.get(), capacity);
+        if (n < capacity) break;
+        capacity *= 2;
+    } while (true);
 
     s_modsView.mods.clear();
-    s_modRowBase.clear();
+
     s_modCampaigns.clear();
     for (int i = 0; i < n; i++) {
         gevrModInfo info;
@@ -2163,8 +2198,8 @@ static void gevrLauncherModsRescan()
             row.title = ids[i];
             row.reason = why;   // listed, so it can be removed
         }
+        row.base = base;
         s_modsView.mods.push_back(row);
-        s_modRowBase.push_back(base);
     }
     // Different downloads can share a filename. Use the same identifying
     // label when selecting a campaign and when removing it.
@@ -2172,13 +2207,18 @@ static void gevrLauncherModsRescan()
         int matches = 0;
         for (const auto &row : s_modsView.mods)
             if (row.title == c.title) ++matches;
-        if (matches > 1) c.title = "[" + c.id + "] " + c.title;
+        for (int i = 0; i < GEVR_CAMPAIGN_COUNT; ++i)
+            if (c.title == gevrCampaignTitle(i)) ++matches;
+        if (matches > 1) c.title += " [" + c.id.substr(c.id.size() > 8 ? c.id.size() - 8 : 0) + "]";
     }
     for (auto &row : s_modsView.mods)
         if (const auto *c = gevrLauncherModCampaign(row.id.c_str())) row.title = c->title;
-    std::sort(s_modCampaigns.begin(), s_modCampaigns.end(), [](const auto &a, const auto &b) {
-        return a.title < b.title;
-    });
+    const auto byTitle = [](const auto &a, const auto &b) {
+        return std::lexicographical_compare(a.title.begin(), a.title.end(), b.title.begin(), b.title.end(),
+            [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
+    };
+    std::sort(s_modCampaigns.begin(), s_modCampaigns.end(), byTitle);
+    std::sort(s_modsView.mods.begin(), s_modsView.mods.end(), byTitle);
 }
 
 // Each frame on Options > Mods: the row's asks, a pick that
@@ -2200,9 +2240,8 @@ static void gevrLauncherModsTick()
         const char *mode = gevrModPlayModeRefusal(c.playModes, playMode);
         c.modeReason = mode ? mode : "";
     }
-    for (size_t i = 0; i < s_modsView.mods.size() && i < s_modRowBase.size(); i++) {
-        LauncherModRow &row = s_modsView.mods[i];
-        const int base = s_modRowBase[i];
+    for (LauncherModRow &row : s_modsView.mods) {
+        const int base = row.base;
         if (!row.playModes) continue;   // a broken install keeps what's wrong with it
         const char *mode = gevrModPlayModeRefusal(row.playModes, playMode);
         row.reason = base >= 0 && !s_campaignInstalled[base] ? std::string("needs ") + gevrCampaignTitle(base)
@@ -2235,7 +2274,7 @@ static void gevrLauncherModsTick()
         if (!r.empty()) {
             s_modPicking = false;
             s_modsView.message = r;
-            s_modsView.bad = false;
+            s_modsView.bad = r.find("ancel") == std::string::npos;
         }
     }
     if (!s_modInstall.running) {
@@ -2273,6 +2312,14 @@ static void gevrLauncherModsTick()
             if (!s_modInstall.removeAfter.empty()) remove(s_modInstall.removeAfter.c_str());
             s_modsView.bad = s_modInstall.rc != 0;
             s_modsView.message = s_modInstall.why;
+            if (!s_modsView.bad) {
+                if (const auto *active = gevrModActive()) {
+                    gevrModInfo disk;
+                    char why[256];
+                    s_modsView.updatedActive = !gevrModLoad(active->m.id, &disk, why, sizeof(why))
+                        && memcmp(disk.content, active->content, sizeof(disk.content)) != 0;
+                }
+            }
             gevrLauncherModsRescan();
         }
     }
@@ -3495,6 +3542,9 @@ extern "C" void gevrLobbyGameTick(void)
     static bool keepalivePaused = false;
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
+    // A file picker can return after the player closes Options.
+    if (s_modPicking || s_modInstall.running || s_modsView.wantPick || !s_modsView.wantRemove.empty())
+        gevrLauncherModsTick();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
     else {
         gevrHouseNoticeTick();   // Your House's warning, asked in a session's lobby
@@ -4041,15 +4091,13 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
     char mod[GEVR_MOD_ID_MAX + 1];
     snprintf(mod, sizeof(mod), "%s", gevrCampaignModChosen());
     // the combo writes chosen and mod: its own statement, so the action reads the new values
-    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f, mod);
+    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 28.0f, mod);
     gevrCampaignAction(action, chosen, mod);
     const std::string modNote = gevrLauncherModFooter();
     const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
                             : !c.mirrorNote.empty() ? c.mirrorNote : !c.marioNote.empty() ? c.marioNote : modNote;
     if (!news.empty()) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(news.find("not ") != std::string::npos ? bad : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", news.c_str());
+        ImGui::TextWrapped("%s", news.c_str());
     }
 }
 
@@ -4325,13 +4373,17 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         // Cheats are GoldenEye's own Cheat Options page, the one cheat page (front.c gevrCheatRowsBuild)
         break;
     case GEVR_LTAB_MODS:
-        // the base ROM, changed at Add your ROM after a restart (v0.5.34's ROM details' Change...)
-        if (gevrBaseRomRow(gold, "GoldenEye 007 (USA)", !netIsActive())) {
-            vr_log("options: base ROM: Change... (restarting at Add your ROM)");
-            gevrRestartTo(GEVR_RESUME_ROM);
+        if (sub == GEVR_LSUB_VISUALS) {
+            gevrModsPage(now, gold, good, bad);
+        } else {
+            // the base ROM, changed at Add your ROM after a restart (v0.5.34's ROM details' Change...)
+            if (gevrBaseRomRow(gold, "GoldenEye 007 (USA)", !netIsActive() && !s_modsView.busy && !s_modPicking)) {
+                vr_log("options: base ROM: Change... (restarting at Add your ROM)");
+                gevrRestartTo(GEVR_RESUME_ROM);
+            }
+            gevrCampaignRow(now, gold, bad);   // the campaign and its hack ROMs (docs/in-game-launcher.md)
+            gevrHackLibrary(gold, good, bad);
         }
-        gevrCampaignRow(now, gold, bad);   // the campaign and its hack ROMs (docs/in-game-launcher.md)
-        gevrModsPage(now, gold, good, bad);
         break;
     }
 }
@@ -5013,15 +5065,15 @@ extern "C" void gevrSaveCheckLetGo(void)
  * gfx_pc.cpp, gevr_oddjobhat.c). Cheats count as the old page did: the gun size, Unlock
  * all, and the ticked cheats with GoldenEye's campaign only. "" with none of them.
  */
-static std::string gevrStartsWith(int campaign)
+static std::string gevrStartsWith(int campaign, bool hack)
 {
     std::string parts;
     int cheats = (VrGunSizeCheat ? 1 : 0) + (VrUnlockAll ? 1 : 0);
-    const bool retailArt = gevrCampaignRetailArt(campaign);
+    const bool retailArt = !hack && gevrCampaignRetailArt(campaign);
     for (int b = 0; b < 64 && campaign == GEVR_CAMPAIGN_GE; b++) cheats += (int)((VrCheatMask >> b) & 1ULL);
     if (retailArt && gevrBeanIsEnabled()) parts = "Bean";
     else if (retailArt && g_ActiveExtTexPack[0]) parts = "HD";
-    if (VrGexGuns && campaign == GEVR_CAMPAIGN_GE) parts += parts.empty() ? "GE-X" : ", GE-X";
+    if (!hack && VrGexGuns && campaign == GEVR_CAMPAIGN_GE) parts += parts.empty() ? "GE-X" : ", GE-X";
     if (retailArt && VrOddjobHat && gevrHatAvailable()) parts += parts.empty() ? "Oddjob's hat" : ", Oddjob's hat";
     if (cheats) parts += (parts.empty() ? "" : ", ") + std::to_string(cheats) + (cheats == 1 ? " cheat" : " cheats");
     return parts;
@@ -5040,7 +5092,7 @@ extern "C" const char *gevrTitleInfoLine(void)
         const int campaign = gevrCampaignChosen();
         const char *mod = gevrCampaignModChosen();
         const bool next = campaign != VrCampaign || strcmp(mod, VrCampaignMod) != 0;
-        std::string parts = gevrStartsWith(campaign);
+        std::string parts = gevrStartsWith(campaign, mod[0] != 0);
         std::string lead;
         if (mod[0]) {
             const LauncherModCampaign *m = gevrLauncherModCampaign(mod);
@@ -5342,7 +5394,9 @@ void gevrOptionsDraw(float footerH)
     const ImVec4 good(0.5f, 0.9f, 0.5f, 1.0f);
     const ImVec4 bad(0.95f, 0.5f, 0.4f, 1.0f);
     // a choice only a fresh boot applies: Restart Game, back here (gevr_resume.h)
-    const bool restart = gevrBootChoiceNow() != s_bootChoice;
+    // A failed pack boot falls back to the actual running campaign.
+    if (!VrCampaignMod[0]) s_bootChoice.mod.clear();
+    const bool restart = gevrBootChoiceNow() != s_bootChoice || s_modsView.updatedActive;
     // the bottom row: the updater's line and Send debug log; Restart Game's above it
     const float row = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
     const float bar = row + (restart ? row : 0.0f);
@@ -5362,12 +5416,14 @@ void gevrOptionsDraw(float footerH)
         const char *label = "Restart now", *what = "Applies when the game restarts.";
 #endif
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(gold, "%s", what);
+        ImGui::TextColored(gold, "%s", s_modsView.busy ? "Wait for installation to finish." : what);
         ImGui::SameLine();
+        ImGui::BeginDisabled(s_modsView.busy || s_modPicking);
         if (ImGui::Button(label)) {
             vrSettingsSave();
             gevrRestartTo(GEVR_RESUME_OPTIONS);
         }
+        ImGui::EndDisabled();
     }
     {
         // the launcher's update line, and its Send debug log (both its, until the frame went)

@@ -5,7 +5,7 @@ GoldenEye VR currently ships hand-measured layout rows (`g_Layouts` in
 campaign-specific C checks for four N64 ROM hacks: **Goldfinger 64 1.0**,
 **Tomorrow Never Dies 64 Expanded 06-22**, **Wreck's Mirror Mode**, and
 **GoldenEye with Mario Characters V3.17**. Since v0.6.0 removed the pre-game
-launcher, campaign selection lives in **Options -> Mods -> Campaign**
+launcher, campaign selection lives in **Options -> Mods -> Campaigns -> Campaign**
 (`gevrCampaignCombo` in `port/vr/vr_menus.cpp`).
 
 This document specifies how to make community GoldenEye 007 (USA) ROM hacks
@@ -16,7 +16,7 @@ first audit across all four built-in hacks plus **Enemy Xenias**.
 ## Install a hack in the game
 
 1. Install your own GoldenEye 007 USA cartridge as usual.
-2. Open **Options → Mods → ROM Hacks → Install from file**. Choose an IPS, BPS or
+2. Open **Options → Mods → Campaigns → ROM Hacks → Install from file**. Choose an IPS, BPS or
    xdelta patch, a patched Z64, V64 or N64 cartridge, or a ZIP containing one
    supported file. For archives with several versions, extract the one you want.
    A converted ROM pack ZIP works too.
@@ -24,6 +24,9 @@ first audit across all four built-in hacks plus **Enemy Xenias**.
    game is already running. Each imported campaign has its own saves and ghosts.
 
 You can also choose **Install ROM hack or patch** directly in the Campaign list.
+Use **Installed** to page through community packs, select one, or remove it.
+Use **Mods > Visuals** for texture packs and Bean settings.
+
 Exact matches for the supported Goldfinger 64, Tomorrow Never Dies, Mario
 Characters and Mirror Mode releases use their existing campaign entries, saves
 and co-op identity. The original Add ROM choices remain available. Modified

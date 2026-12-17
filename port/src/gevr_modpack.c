@@ -1489,6 +1489,7 @@ const gevrModInfo *gevrModPlay(void)
         chosenStamp = stamp;
         chosenGeneration = generation;
         chosenOk = loadMod(VrCampaignMod, &chosen, why, sizeof(why), 0) == 0 && gevrModKindCampaign(chosen.m.kind);
+        if (chosenOk) gevrRomLocalTitle(&chosen, NULL);
     }
     return chosenOk ? &chosen : NULL;
 }
@@ -2085,7 +2086,9 @@ void gevrModBoot(void)
     if (!VrCampaignMod[0]) {
         return;
     }
-    if (loadMod(VrCampaignMod, &s_active, why, sizeof(why), 2) != 0) {
+    int result = loadMod(VrCampaignMod, &s_active, why, sizeof(why), 2);
+    if (!result) gevrRomLocalTitle(&s_active, NULL);
+    if (result != 0) {
         note("%s did not start: %s. GoldenEye started instead.", s_active.m.title[0] ? s_active.m.title : "ROM hack", why);
     } else if (!gevrModKindCampaign(s_active.m.kind)) {
         note("%s is an overlay, not a campaign, so it did not start.", s_active.m.title);

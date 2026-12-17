@@ -97,6 +97,7 @@ typedef unsigned int Uint32;
 struct ImVec4 { float x, y, z, w; };
 enum { ImGuiCol_TextDisabled };
 namespace ImGui {
+static void TextWrapped(const char *, ...) {}
 static void AlignTextToFramePadding() {}
 static void SameLine() {}
 static void TextColored(const ImVec4 &, const char *, ...) {}
@@ -145,6 +146,8 @@ PICKER_FIXTURE = r'''
 #include <string>
 #include <thread>
 #include <algorithm>
+#include <memory>
+#include <cctype>
 #include <vector>
 enum { GEVR_CAMPAIGN_COUNT = 5 };
 bool s_campaignInstalled[5] = {true};
@@ -159,7 +162,12 @@ unsigned gevrModSessionPlayMode() { return GEVR_MOD_PLAY_FLAT; }
 const gevrModInfo *gevrModActive() { return nullptr; }
 int gevrModRemove(const char *, char *, size_t) { return -1; }
 static bool installed;
-int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int) {
+static bool many;
+int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int cap) {
+    if (many) {
+        for (int i=0; i<cap && i<150; ++i) snprintf(ids[i], GEVR_MOD_ID_MAX+1, "hack-%03d", i);
+        return cap < 150 ? cap : 150;
+    }
     strcpy(ids[0], "overlay");
     strcpy(ids[1], "hack");
     strcpy(ids[2], "other");
@@ -198,6 +206,9 @@ int main() {
     assert(s_modCampaigns.front().title == "Alpha");
     for (auto &row : s_modsView.mods) assert(row.title == gevrLauncherModCampaign(row.id.c_str())->title);
     assert(!s_modsView.bad && s_modsView.message == "Imported");
+    many = true;
+    gevrLauncherModsRescan();
+    assert(s_modsView.mods.size() == 150 && gevrLauncherModCampaign("hack-149"));
 }
 '''
 
