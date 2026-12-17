@@ -33,8 +33,12 @@ from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'port/tests/house_fixture.txt'
-# house metres: in the fixture's kitchen (house room 1), by its window, 3 m from its doors
-KITCHEN = (5.7, 0.0, 3.3)
+# house metres: in the fixture's kitchen (house room 1), in the corner beside the door from the
+# living room, where the doorway shows him only from a sliver of the living room by that wall.
+# At (5.7, 3.3), seen through the door, a guard could stand at the doorway shooting him (GoldenEye's
+# own choice, Bond invincible here) past 20 s, three of four once (the full suite, 2026-12-17);
+# the unseen guard's follow (gevr_horde.c) is what this checks
+KITCHEN = (5.5, 0.0, 3.7)
 WATCH = 150                 # wall seconds after the warp at most: it ends once the wave is in
 TICKS = 60                  # g_GlobalTimer: game ticks a second; the checks time in game seconds,
                             # so a busy computer (a slow game) only makes the run longer
