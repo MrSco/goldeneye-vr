@@ -1078,6 +1078,11 @@ void set_debug_VisCVG_flag(s32 flag) {
 
 
 s32 get_debug_007_unlock_flag(void) {
+#ifdef GEVR
+    /* The title panel can change this after boot. Keep debug overrides independent. */
+    extern int VrUnlockAll;
+    if (VrUnlockAll) return 1;
+#endif
 #if defined(LEFTOVERDEBUG)
     return debug_007_unlock_flag;
 #else
@@ -1094,6 +1099,11 @@ s32 get_debug_enable_agent_levels_flag(void) {
 }
 
 s32 get_debug_enable_all_levels_flag(void) {
+#ifdef GEVR
+    /* The title panel can change this after boot. Keep debug overrides independent. */
+    extern int VrUnlockAll;
+    if (VrUnlockAll) return 1;
+#endif
 #if defined(LEFTOVERDEBUG)
     return debug_enable_all_levels_flag;
 #else

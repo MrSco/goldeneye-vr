@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 /* gfx_pc.cpp: a lens surface in the display list (w1: a GevrOpticSurface) */
-#define G_GEVR_OPTIC_SURFACE 0x67
+#define G_GEVR_OPTIC_SURFACE 0x66
 /* lv.c: keep the world for an optic's lens this frame (gfx_pc.cpp) */
 #define GEVR_OPTIC_SCOPE_RECORD 0x566d0000u
 

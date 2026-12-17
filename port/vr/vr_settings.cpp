@@ -39,6 +39,7 @@ extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include "vr_mr.h"
 #include "vr_haptics.h"
 #include "gevr_settings.h"
+#include "gevr_achievements.h"
 #include "../src/net/net_match.h"
 #include "../src/net/net_rules.h" /* NET_FUN_MASK: the deathmatch fun rules */
 
@@ -824,6 +825,12 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; weapon-cycle tap keeps the gun it switched to instead of stepping past it.\n");
     iniPrintf(f, "; 0 = off (every tap cycles).\n");
     iniPrintf(f, "AutoSwitchKeepMs=%d\n", VrAutoSwitchKeepMs);
+    // Achievements (gevr_achievements.c, docs/achievements.md): a line per unlock and per
+    // item of progress, before [Haptics]; the syncs merge them key by key
+    iniPrintf(f, "\n");
+    iniPrintf(f, "; Achievements: when each was unlocked (seconds since 1970) and the progress\n");
+    iniPrintf(f, "; toward the multiplayer ones. Kept by the game; edit at your own risk.\n");
+    gevrAchIniWrite([](void *out, const char *line) { iniPrintf((std::string *)out, "%s\n", line); }, f);
     vrHapticsSaveIni(f);
     // no vrHapticsDumpCTable here: ~60 log lines, a file open each, took
     // ~115 ms of every save on the Apple TV HD (#269 #7); a debug log's Send has it
@@ -844,6 +851,8 @@ extern "C" void vrSettingsLoad(void)
     if (s_settingsLoaded) return;
     vrSettingsFlush();   // a save still being written
     s_settingsLoaded = true;   // with no file yet, the defaults are the settings
+    gevrAchSetSaver(vrSettingsSave);   // an unlock saves the file at once
+    gevrAchSetLog(vr_log);   // and logs it (logcat on a headset)
     gevrSettingsReadBuiltIn();   // gevr_settings.c: the defaults Reset all settings returns to
     vrHapticsInit();
     FILE *f = fopen(VR_INI_PATH, "r");
@@ -1123,6 +1132,14 @@ extern "C" void vrSettingsLoad(void)
             VrFaceName[i][sizeof(VrFaceName[i]) - 1] = '\0';
             VrFaceName[i][strcspn(VrFaceName[i], "\r\n")] = '\0';
             continue;
+        }
+
+        // an achievement's line (gevr_achievements.c)
+        if (strncmp(line, "Ach", 3) == 0) {
+            char ach[160];
+            snprintf(ach, sizeof(ach), "%s", line);
+            ach[strcspn(ach, "\r\n")] = '\0';
+            if (gevrAchIniRead(ach)) continue;
         }
 
         // Custom Haptics line (Intensity,Duration)

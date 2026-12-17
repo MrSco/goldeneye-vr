@@ -24,7 +24,7 @@ def build(directory, sources, name, pal=False, baseline=False):
     end = action.index("\n#endif", start) + len("\n#endif")
     fixture = (ROOT / "port/tests/reinforcements_native.c").read_text(encoding="utf-8")
     parts = {
-        "BODIES": action[start:end] + "\n" + block(action, "void chrlvTickDead("),
+        "BODIES": block(action, "void chrlvActorFadeAway(ChrRecord *self)\n{") + "\n" + action[start:end] + "\n" + block(action, "void chrlvTickDead("),
         "LOOKUPS": "\n".join((block(chr_source, "ChrRecord* chrFindByLiteralId("),
                                block(action, "s32 chrResolveId("),
                                block(action, "ChrRecord *chrFindById("))),

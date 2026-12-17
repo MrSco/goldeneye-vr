@@ -1358,8 +1358,10 @@ static const Row s_rows[] = {
     /* the launcher's Mods tab draws these with their packs (vr_menus.cpp gevrModsPage) */
     { .label = "GoldenEye X", .tooltip = "GoldenEye X's guns, hands and reloads.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .ivar = &VrGexGuns, .def = NAN, .blocked = blockedGex },
+    /* also a row of GoldenEye's Cheat Options page (front.c), the one cheat page; here for a
+     * mission under way. The launcher's Cheats tab is gone. */
     { .label = "Gun size", .headset = 1, .tooltip = "Tiny or big guns, as the cheat.", .kind = GEVR_SET_CHOICE,
-      .section = GEVR_SEC_MODS, .lsection = L(GEVR_LSEC_CHEATS), .where = GEVR_SET_BOTH, .ivar = &VrGunSizeCheat,
+      .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .ivar = &VrGunSizeCheat,
       .ivalues = s_three, .names = s_gunSizeNames, .count = 3, .def = NAN },
     { .label = "Blood patch", .tooltip = "Shot guards spray the red blood sparks Rare left in the game (by Wreck), and leave blood on the walls and pools on the floor.",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .ivar = &VrBloodPatch, .def = NAN },

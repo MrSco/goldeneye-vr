@@ -30,10 +30,10 @@ from PIL import Image, ImageDraw
 
 from test_boot_straight import run
 from test_face_page import tile
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-HEAD, FRONT, SIDE, FACE_ROW = 448, 570, 631, 813   # FACE's rows: Head, Front photo, Side photo, Face (its last)
+HEAD, FRONT, SIDE, FACE_ROW = (y - LIFT for y in (448, 570, 631, 813))   # FACE's nine rows, lifted: Head, Front photo, Side photo, Face (its last)
 REMOVE = 509                                       # the Faces page's third row (New face, Name, Remove photos)
 DONE, DONE_SIDE = 631, 692                         # the line-up's Done: its fifth row, the side's sixth (Mirror)
 BOX = (264, 129, 394, 259)                         # the line-up's box, 640 x 360 window pixels
@@ -70,8 +70,8 @@ HEAD_BOX = (375, 120, 450, 230)                    # the figure's head on FACE, 
                                                    # at about 222 since the preview leaves room over every head)
 
 
-def head_count(path, want):
-    im = Image.open(path).convert('RGB').crop(HEAD_BOX)
+def head_count(path, want, box=HEAD_BOX):
+    im = Image.open(path).convert('RGB').crop(box)
     return sum(1 for px in im.get_flattened_data() if want(*px))
 
 

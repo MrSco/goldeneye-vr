@@ -89,7 +89,7 @@ def build_core():
     keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netTeamHumansBut","netSideHuman","netSlotSideChoice","netBalanceSides","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable","netHostSetBotCharacter",
                  "netBotFreeCharacter","netBotFaceValid","netBotFaceWanted","netBotWearFace","netBotTakeOffFace","netHostSetBotFace","netBotFaceOf","netHostSetBotsFace","netPhotoOf",
                  "netBotName","netBotOwnLook","netBotPersonality","netBotPersonalityName","netBotsPersonalityName",
-                 "netBotsPersonalityStep","netBotEditorCount","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
+                 "netBotsPersonalityStep","netBotEditorCount","netBotSeatsOf","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
                  "netBotLookStep","netBotPersonalityStep","netBotLookSet","netBotsPersonalitySet","netBotsPersonalityMixed","netBotsLookMixed"})
     keep.update({"netSlotOwnsItself","netSlotReady"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})

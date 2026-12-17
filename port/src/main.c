@@ -88,6 +88,12 @@ extern void bossEntry(void);
 #include "input.h"
 #include "fs.h"
 #include "gevr_icloud.h"
+#if (defined(ANDROID) || defined(GEVR_PC)) && !defined(GEVR_HEADLESS)
+extern void gevrLoadingBoot(const char *status, float progress);
+extern void gevrLoadingStatus(const char *status, float progress);
+#else
+#define gevrLoadingStatus(status, progress) ((void)0)
+#endif
 #include "gevr_sync.h"
 #include "romdata.h"
 #include "config.h"
@@ -561,10 +567,16 @@ int main(int argc, const char **argv)
     signal(SIGPIPE, SIG_IGN);
 #endif
 
+#if defined(GEVR_IOS) && defined(GEVR_FLAT)
+    extern void gevrOpenLoadingWindow(void);
+    gevrOpenLoadingWindow();
+    gevrLoadingBoot("Opening game files", 0.03f);
+#endif
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "fsInit starting");
     fsInit();
     /* Apple builds: the other devices' settings and saves into the files
      * before they are read, and the ROM/pack sync started (port/ios/ios_icloud.mm) */
+    if (gevrCloudAvailable()) gevrLoadingStatus("Checking iCloud", 0.06f);
     gevrCloudLaunch();
     /* then the cross-platform sync, once a store is linked (port/pc/gevr_sync.cpp):
      * after iCloud, so what iCloud brought goes on to the other devices */
@@ -580,8 +592,10 @@ int main(int argc, const char **argv)
         return 0;
     }
 #else
+    gevrLoadingStatus("Checking synced saves", 0.10f);
     gevrSyncLaunch();
 #endif
+    gevrLoadingStatus("Loading settings", 0.14f);
     if (gevrInitSystems() != 0) return -1;
 #if defined(ANDROID) || defined(GEVR_HEADLESS) || defined(GEVR_PC)
     /*
@@ -592,31 +606,13 @@ int main(int argc, const char **argv)
      */
     {
         extern void gevrLauncherRun(void);
+        gevrLoadingStatus("Checking ROM and mods", 0.26f);
         gevrLauncherRun();
-    }
-    /*
-     * Issue #54, as gepc-ref D257 (Game.AllUnlocked): the launcher's "Unlock
-     * all missions and cheats" sets the game's own debug unlock flags, which
-     * fileIsStageUnlockedAtDifficulty and the 007-mode gate already OR in:
-     * every solo mission at every difficulty, and 007 mode. The Cheat Options
-     * list is opened in front.c. Nothing is written to the saves.
-     */
-    {
-        extern int VrUnlockAll;
-        extern s32 debug_enable_all_levels_flag;
-        extern s32 debug_007_unlock_flag;
-
-        if (VrUnlockAll) {
-            debug_enable_all_levels_flag = 1;
-            debug_007_unlock_flag = 1;
-            sysLogPrintf(LOG_NOTE, "unlock all: missions, 007 mode and cheats");
-        }
     }
 #ifndef GEVR_HEADLESS
     /* the loading screen from START until the title (#269): the ROM, packs and
      * the game's set-up, then the shaders this install has needed (gfx_pc.cpp) */
     {
-        extern void gevrLoadingBegin(void);
         extern const char *gevrBeanCacheStamp;   /* gevr_bean_load.c: Bean's disk cache, this build's */
         extern const char *gevrBeanCacheDir;
         extern const char gevrBuildId[];
@@ -624,7 +620,7 @@ int main(int argc, const char **argv)
         snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
         gevrBeanCacheDir = cacheDir;
         gevrBeanCacheStamp = gevrBuildId;
-        gevrLoadingBegin();
+        gevrLoadingStatus("Loading ROM", 0.30f);
     }
 #endif
 #endif
@@ -639,6 +635,7 @@ int main(int argc, const char **argv)
         extern void gevrModScriptStart(void);
         gevrModScriptStart();
     }
+    gevrLoadingStatus("Loading texture packs", 0.42f);
     extTexInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "extTexInit complete");
 
@@ -646,6 +643,7 @@ int main(int argc, const char **argv)
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "GBC ROM check complete");
 
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "gameInit starting");
+    gevrLoadingStatus("Preparing game data", 0.50f);
     gameInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "gameInit complete");
 
@@ -705,10 +703,10 @@ int main(int argc, const char **argv)
 #if (defined(ANDROID) || defined(GEVR_PC)) && !defined(GEVR_HEADLESS)
     {
         extern int gfx_prewarm_shaders(void);
-        extern void gevrLoadingEnd(void);
         const u64 t0 = sysGetMicroseconds();
+        gevrLoadingStatus("Compiling shaders", 0.60f);
         const int made = gfx_prewarm_shaders();
-        gevrLoadingEnd();
+        gevrLoadingStatus("Starting game", 0.85f);
         sysLogPrintf(LOG_NOTE, "boot: %d shaders compiled ahead of play, %llu ms", made,
                      (unsigned long long)((sysGetMicroseconds() - t0) / 1000));
     }
@@ -744,7 +742,13 @@ static int gevrInitSystems(void)
 #endif
 
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "videoInit starting");
+    gevrLoadingStatus("Starting graphics", 0.18f);
     videoInit();
+#if !(defined(GEVR_IOS) && defined(GEVR_FLAT)) && !defined(GEVR_HEADLESS) && (defined(ANDROID) || defined(GEVR_PC))
+    gevrLoadingBoot("Connecting controllers", 0.21f);
+#else
+    gevrLoadingStatus("Connecting controllers", 0.21f);
+#endif
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "inputInit starting");
     inputInit();
     /*
@@ -752,6 +756,7 @@ static int gevrInitSystems(void)
      * plays through the game's output device while players wait to start.
      */
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "audioInit starting");
+    gevrLoadingStatus("Starting audio", 0.23f);
     audioInit();
     return 0;
 }
@@ -761,11 +766,6 @@ static int s_webLoopPhase = 0; /* -1 = the sync, 0 = launcher, 1 = boot, 2 = gam
 
 static void gevrWebBootGame(void)
 {
-    extern int VrUnlockAll;
-    extern s32 debug_enable_all_levels_flag;
-    extern s32 debug_007_unlock_flag;
-    extern void gevrLoadingBegin(void);
-    extern void gevrLoadingEnd(void);
     extern int gfx_prewarm_shaders(void);
     extern const char *gevrBeanCacheStamp;
     extern const char *gevrBeanCacheDir;
@@ -773,22 +773,17 @@ static void gevrWebBootGame(void)
     extern void bossWebInit(void);
     static char cacheDir[512];
 
-    if (VrUnlockAll) {
-        debug_enable_all_levels_flag = 1;
-        debug_007_unlock_flag = 1;
-        sysLogPrintf(LOG_NOTE, "unlock all: missions, 007 mode and cheats");
-    }
-
     snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
     gevrBeanCacheDir = cacheDir;
     gevrBeanCacheStamp = gevrBuildId;
-    gevrLoadingBegin();
 
     if (romdataInit() != 0) {
         sysUserError("%s", romdataLastError());
     }
+    gevrLoadingStatus("Loading texture packs", 0.42f);
     extTexInit();
     g_ValidGbcRomFound = romdataCheckGbcRom();
+    gevrLoadingStatus("Preparing game data", 0.50f);
     gameInit();
 
     if (fsGetModDir()) {
@@ -821,8 +816,9 @@ static void gevrWebBootGame(void)
 
     {
         const u64 t0 = sysGetMicroseconds();
+        gevrLoadingStatus("Compiling shaders", 0.60f);
         const int made = gfx_prewarm_shaders();
-        gevrLoadingEnd();
+        gevrLoadingStatus("Starting game", 0.85f);
         sysLogPrintf(LOG_NOTE, "boot: %d shaders compiled ahead of play, %llu ms", made,
                      (unsigned long long)((sysGetMicroseconds() - t0) / 1000));
     }
@@ -853,6 +849,7 @@ static void gevrWebMainLoopTick(void)
     }
     if (s_webLoopPhase == 0) {
         if (!gevrLauncherWebStep()) {
+            gevrLoadingStatus("Loading ROM", 0.30f);
             s_webLoopPhase = 1;
         }
         return;

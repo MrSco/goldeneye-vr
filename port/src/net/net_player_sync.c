@@ -398,6 +398,16 @@ static void netSyncCopyOrientation(struct player *pl, const struct netplayermove
     pl->field_2A0C = 0;
 }
 
+/* What each remote player held while alive (its last packet before dying):
+ * a copy's hands are emptied once its owner dies (bondviewKillCurrentPlayer),
+ * before the kill reaches the copy here. The achievements' unarmed kill reads
+ * it (bondview2.c record_damage_kills). */
+static bool s_alive_armed[GEVR_MAX_PLAYERS];
+
+int netCopyWasArmed(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_alive_armed[slot];
+}
+
 void netPlayerSyncBeforeTick(s32 playernum) {
     if (!netIsActive()) return;
     
@@ -412,6 +422,10 @@ void netPlayerSyncBeforeTick(s32 playernum) {
         const struct netplayermove *m = netGetRemotePlayerMove(playernum);
         struct player *pl = g_playerPointers[playernum];
         if (!pl || !m) return;
+        if (!m->dead) {
+            s_alive_armed[playernum] = netRemoteWeapon(playernum, GUNRIGHT) > ITEM_FIST
+                || netRemoteWeapon(playernum, GUNLEFT) > ITEM_FIST;
+        }
         
         if (pl->prop) {
             /*

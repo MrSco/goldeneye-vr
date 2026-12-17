@@ -3927,6 +3927,23 @@ void mpCalculateAwards(bool gameoverdelay)
             }
         }
     }
+
+#ifdef GEVR
+    /* achievements (gevr_achievements_game.c): the match, its kills and Mostly
+     * Harmless when it is one of the two awards shown (a player can earn more
+     * than two; the game shows two picked at random) */
+    for (i = 0; i < player_count; i++)
+    {
+        extern void gevrAchGameMatchEnd(s32 slot, s32 kills, s32 mostHarmless);
+        if (gevrSlotInWorld(i))
+        {
+            const char *harmless = (const char *) langGet(g_AwardNames[7]);   /* MOSTLYHARMLESS */
+            gevrAchGameMatchEnd(i, metrics[i].num_kills,
+                                harmless != NULL && (g_playerPointers[i]->ptr_text_first_mp_award == harmless
+                                                     || g_playerPointers[i]->ptr_text_second_mp_award == harmless));
+        }
+    }
+#endif
 }
 
 
@@ -4222,7 +4239,17 @@ void mpwatchMenuTick(void)
 #endif
                         g_CurrentPlayer->mpmenuon = FALSE;
                         g_CurrentPlayer->healthdisplaytime = 0;
+#ifdef GEVR
+                        {
+                            /* quit, not finished: no match for the achievements (gevr_achievements_game.c) */
+                            extern s32 g_gevrAchMpQuit;
+                            g_gevrAchMpQuit = 1;
+                            mpCalculateAwards(FALSE);
+                            g_gevrAchMpQuit = 0;
+                        }
+#else
                         mpCalculateAwards(FALSE);
+#endif
                     }
                 }
 

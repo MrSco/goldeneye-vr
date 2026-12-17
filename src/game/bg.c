@@ -730,6 +730,7 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
 
         gevrBeanWorldBeginView(mode != CAMERAMODE_FP && mode != CAMERAMODE_FP_NOINPUT && mode != CAMERAMODE_MP
                                && mode != CAMERAMODE_NONE);
+        gdl = (Gfx *)gevrBeanWorldViewMark(gdl);   /* this view's player's fog and cull, for the renderer */
     }
 #endif
 #ifdef VERSION_EU

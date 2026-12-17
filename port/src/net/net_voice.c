@@ -241,11 +241,77 @@ static void voiceTestTone(int16_t *pcm) {
     for (int i = 0; i < VOICE_FRAME; i++, phase++) pcm[i] = (int16_t)(8000.0 * sin(phase * (2.0 * 3.14159265358979 * 440.0 / VOICE_RATE)));
 }
 
+#ifdef _WIN32
+enum { MIC_IDLE, MIC_OPENING, MIC_READY, MIC_CLOSING };
+static struct {
+    SDL_atomic_t state;
+    SDL_sem *closeRequested;
+    SDL_AudioSpec want, have;
+    SDL_AudioDeviceID device;
+    char error[256];
+} mic_open;
+static uint32_t mic_retry_ms = 2000;
+
+static void voiceScheduleRetry(void) {
+    capture_retry_at = SDL_GetTicks() + mic_retry_ms;
+    mic_retry_ms = mic_retry_ms < 15000 ? mic_retry_ms * 2 : 30000;
+}
+
+static int SDLCALL voiceOpenWorker(void *unused) {
+    (void)unused;
+    mic_open.device = SDL_OpenAudioDevice(NULL, 1, &mic_open.want, &mic_open.have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+    if (!mic_open.device) SDL_strlcpy(mic_open.error, SDL_GetError(), sizeof(mic_open.error));
+    SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_READY);
+    SDL_SemWait(mic_open.closeRequested);
+    if (mic_open.device) SDL_CloseAudioDevice(mic_open.device);
+    SDL_AtomicSet(&mic_open.state, MIC_IDLE);
+    return 0;
+}
+
+static void voiceRequestClose(void) {
+    capture = 0;
+    if (SDL_AtomicCAS(&mic_open.state, MIC_OPENING, MIC_CLOSING) ||
+        SDL_AtomicCAS(&mic_open.state, MIC_READY, MIC_CLOSING))
+        SDL_SemPost(mic_open.closeRequested);
+}
+
+static int voicePollOpen(const SDL_AudioSpec *want, SDL_AudioSpec *have) {
+    int state = SDL_AtomicGet(&mic_open.state);
+    if (state == MIC_READY) {
+        capture = mic_open.device;
+        if (capture) *have = mic_open.have;
+        else {
+            SDL_SetError("%s", mic_open.error);
+            voiceRequestClose();
+        }
+        return 1;
+    }
+    if (state != MIC_IDLE) return 0;
+    if (!mic_open.closeRequested) {
+        mic_open.closeRequested = SDL_CreateSemaphore(0);
+        if (!mic_open.closeRequested) return 1;
+    }
+    mic_open.want = *want;
+    SDL_AtomicSet(&mic_open.state, MIC_OPENING);
+    SDL_Thread *worker = SDL_CreateThread(voiceOpenWorker, "gevr-mic", NULL);
+    if (!worker) {
+        SDL_AtomicSet(&mic_open.state, MIC_IDLE);
+        return 1;
+    }
+    SDL_DetachThread(worker);
+    return 0;
+}
+#endif
+
 static void voiceCloseCapture(void) {
+#ifdef _WIN32
+    voiceRequestClose();
+#else
     if (capture) {
         SDL_CloseAudioDevice(capture);
         capture = 0;
     }
+#endif
     if (s_micConv) {
         SDL_FreeAudioStream(s_micConv);
         s_micConv = NULL;
@@ -275,6 +341,9 @@ void netVoiceSetMuted(int muted) {
     VrMicMuted = muted;
     vrSettingsSave();
     if (muted) voiceCloseCapture();
+#ifdef _WIN32
+    else capture_retry_at = 0;
+#endif
 }
 void netVoiceToggleMuted(void) { netVoiceSetMuted(!VrMicMuted); }
 int netVoiceMuteOthers(void) { return VrMuteOthers != 0; }
@@ -306,6 +375,9 @@ void netVoiceReset(void) {
     send_sequence = 0;
     capture_retry_at = 0;
     capture_failed = 0;
+#ifdef _WIN32
+    mic_retry_ms = 2000;
+#endif
     players_ticked = 0;
     stage_ticked = 0;
     s_talkLatched = 0;   /* a Toggle left on ends with the session */
@@ -374,8 +446,16 @@ void netVoiceTick(void) {
             want.format = AUDIO_S16SYS;
             want.channels = 1;
             want.samples = VOICE_FRAME;
+#ifdef _WIN32
+            const int completed = voicePollOpen(&want, &have);
+#else
             capture = SDL_OpenAudioDevice(NULL, 1, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+            const int completed = 1;
+#endif
             if (capture) {
+#ifdef _WIN32
+                mic_retry_ms = 2000;
+#endif
                 capture_failed = 0;
                 micConvMake(have.freq);
                 s_micMeasureStart = 0;
@@ -396,11 +476,15 @@ void netVoiceTick(void) {
                     s_micStats.wavFrames = 0;
                     if (s_micStats.wav) micWavHeader(s_micStats.wav, 0);
                 }
-            } else {
+            } else if (completed) {
                 if (!capture_failed)
                     sysLogPrintf(LOG_ERROR, "voice: capture open failed: %s", SDL_GetError());
                 capture_failed = 1;
+#ifdef _WIN32
+                voiceScheduleRetry();
+#else
                 capture_retry_at = SDL_GetTicks() + 2000;
+#endif
             }
         }
         if (capture && s_micConv) {

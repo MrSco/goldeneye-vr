@@ -61,6 +61,7 @@ void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float h
 { (void)enabled; (void)clipMat16; (void)halfX; (void)halfY; (void)halfZ; (void)roofHeight; (void)p00; (void)p11; }
 /* port/vr/gevr_loading.cpp: no screen to load behind */
 void gevrLoadingBegin(void) { }
+void gevrLoadingStatus(const char *status, float progress) { (void)status; (void)progress; }
 void gevrLoadingProgress(float progress) { (void)progress; }
 void gevrLoadingEnd(void) { }
 void gevrLoadingBehind(void (*work)(void *), void *arg) { work(arg); }

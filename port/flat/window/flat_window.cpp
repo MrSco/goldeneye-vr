@@ -534,6 +534,16 @@ static void get_drawable_size(int *w, int *h) {
 static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     window_width = set->width;
     window_height = set->height;
+#ifdef GEVR_IOS
+    if (wnd && ctx) {
+        const int display = SDL_GetWindowDisplayIndex(wnd);
+        if (display >= 0) vidDisplay = display;
+        fullscreen_flag = set->fullscreen_is_exclusive ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_FULLSCREEN_DESKTOP;
+        if (set->fullscreen) set_fullscreen(true, false);
+        if (set->maximized) set_maximize_window(true);
+        return;
+    }
+#endif
 
 #ifdef SDL_HINT_VIDEO_HIGHDPI_DISABLED
     if (!set->allow_hidpi) {
@@ -710,6 +720,17 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
 
     qpc_freq = SDL_GetPerformanceFrequency();
 }
+
+#ifdef GEVR_IOS
+extern "C" void gevrOpenLoadingWindow(void) {
+    GfxWindowInitSettings settings = {};
+    settings.title = "GoldenEye VR";
+    settings.width = window_width;
+    settings.height = window_height;
+    settings.allow_hidpi = true;
+    gfx_sdl_init(&settings);
+}
+#endif
 
 static void gfx_sdl_close(void) {
     is_running = false;

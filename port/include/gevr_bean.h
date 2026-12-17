@@ -36,6 +36,14 @@ void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4]);
 struct fontchar;
 void gevrBeanFontRepaint(struct fontchar *glyph, int gothic, int character);
 void gevrBeanFontReset(void);
+/* Bean's font at the release's own spacing (gevr_bean_font.c): a glyph's
+ * advance, its box left of the pen and above the baseline, and its size, in
+ * GoldenEye's pixels with the release's H as tall as `cap`. 0 when Bean's
+ * font is not up or the release has no such glyph. */
+struct gevrBeanGlyph { float advance, left, top, width, height; };
+int gevrBeanFontGlyph(int gothic, int character, float cap, struct gevrBeanGlyph *out);
+float gevrBeanFontSpace(int gothic, float cap);   /* a space's advance, or 0 */
+const void *gevrBeanFontTurnedTile(int gothic, int character);   /* turned a quarter clockwise */
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,6 +59,9 @@ void gevrBeanBeginFrame(void);
 void gevrBeanWorldBeginView(int authored);
 /* this view's camera stands outside the level: HD rooms cull their backs */
 int gevrBeanWorldCullsBackFaces(void);
+/* the view's Bean state as a G_GEVR_BEAN_VIEW command at gdl (after
+ * gevrBeanWorldBeginView, its player current); returns the next */
+void *gevrBeanWorldViewMark(void *gdl);
 int gevrBeanIsAvailable(void);
 int gevrBeanIsEnabled(void);
 /* the first of the release's level surfaces on a shot between near and far

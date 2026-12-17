@@ -4,7 +4,9 @@
 #include <stdint.h>
 
 /* DAB retail/CE tables and transition rules, MIT (port/licenses/dabs-mod.txt).
- * Coordinates remain GoldenEye's: no Perfect Dark recentering offset. */
+ * Coordinates remain GoldenEye's: no Perfect Dark recentering offset.
+ * "height" is Dab's name; the release's Dam rule reads the player prop's z in
+ * world units (default.xex 0x82118168, player +0x5bc), not its height (#433). */
 static inline int gevrBeanFogRange(int stage, float height, int community, float *end, uint8_t rgb[3])
 {
     static const struct { int stage, end; uint32_t rgb; } rows[] = {
@@ -22,15 +24,20 @@ static inline int gevrBeanFogRange(int stage, float height, int community, float
             float t=(9161-height)/(9161-2782);
             *end+=65000*fminf(1,fmaxf(0,t));
         }
-        /* The Community Edition (gevr_bean_ce.c): its table's distances and,
-         * with its domes, its colours (DAB gebeanstage.c fogTableLoad(), read off
-         * its patched default.xex); Surface 2's is its sf2 dome's horizon
-         * (DAB gebeansky.c ceHorizons[]). */
+        /* The Community Edition's table (DAB gebeanstage.c fogTableLoad(),
+         * beanFogsCe[], read off its patched default.xex): its distances on
+         * every copy, retail too, as DAB builds them in (Surface 2's 6500
+         * "to closer match N64"); its colours only with its own domes
+         * (community: gevr_bean_ce.c, its sf2 dome), Surface 2's being that
+         * dome's horizon (DAB gebeansky.c ceHorizons[]). */
+        switch(stage) {
+        case 22:*end=5000;break; case 24:case 25:case 37:*end=4500;break;
+        case 38:*end=22500;break; case 43:*end=6500;break;
+        }
         if(community) {
             switch(stage) {
-            case 22:*end=5000;c=0x090708;break; case 24:case 25:*end=4500;break;
-            case 37:*end=4500;c=0x797c79;break; case 38:*end=22500;c=0x103060;break;
-            case 41:c=0x6e8196;break; case 43:*end=6500;c=0x575f5d;break;
+            case 22:c=0x090708;break; case 37:c=0x797c79;break; case 38:c=0x103060;break;
+            case 41:c=0x6e8196;break; case 43:c=0x575f5d;break;
             }
         }
         rgb[0]=(uint8_t)(c>>16);rgb[1]=(uint8_t)(c>>8);rgb[2]=(uint8_t)c;

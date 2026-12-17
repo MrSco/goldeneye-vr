@@ -1779,96 +1779,6 @@ int nameCharFilter(ImGuiInputTextCallbackData *data)
     return data->EventChar < 0x20 || data->EventChar > 0x7e || data->EventChar == '|';
 }
 
-// GoldenEye's cheats (issue #1's idea: the tiny guns as a cheat), Rules >
-// Cheats. Ticked cheats are switched on as each mission starts, the way the
-// game's own cheat menu does (front.c init_menu0B_runstage).
-static void gevrCheatsPage(const GevrSettingsApi &settings, const ImVec4 &gold)
-{
-    // excl: a cheat ticking this one unticks (2x and 10x Health both
-    // set the health ceiling; cheat.c applies only the first)
-    struct CheatRow { const char *name; int id; bool cosmetic; int excl; };
-    static const CheatRow fun[] = {
-        { "DK mode (big heads)", 12, true }, { "Paintball mode", 15, true }, { "Line mode", 7, true },
-        { "Tiny Bond", 14, false }, { "Turbo mode", 24, false }, { "Invisibility", 10, false },
-        { "Fast animation", 26, false }, { "Slow animation", 27, false }, { "Enemy rockets", 28, false },
-    };
-    // with the retail game's hidden cheats (#95): 2x/10x Health,
-    // 2x Armor, Max ammo, Extra weapons are in cheat.c but have no
-    // unlock in the game's Cheat Options
-    static const CheatRow health[] = {
-        { "Invincibility", 2, false }, { "2x Health", 8, false, 16 }, { "10x Health", 16, false, 8 },
-        { "2x Armor", 9, false }, { "Infinite ammo", 11, false }, { "Max ammo", 4, false },
-    };
-    static const CheatRow arms[] = {
-        { "All guns", 3, false }, { "Extra weapons", 13, false },
-        { "Golden Gun", 19, false }, { "Silver PP7", 20, false }, { "Gold PP7", 21, false },
-        { "Magnum", 17, false }, { "Laser", 18, false }, { "2x Rocket launcher", 29, false },
-        { "2x Grenade launcher", 30, false }, { "2x RC-P90", 31, false }, { "2x Throwing knife", 32, false },
-        { "2x Hunting knife", 33, false }, { "2x Laser", 34, false },
-    };
-    auto row = [](const CheatRow& c) {
-        bool on = (VrCheatMask >> c.id) & 1ULL;
-        char label[64];
-        snprintf(label, sizeof(label), "%s%s", c.name, c.cosmetic ? "" : " *");
-        if (ImGui::Checkbox(label, &on)) {
-            if (on) VrCheatMask |= 1ULL << c.id;
-            else VrCheatMask &= ~(1ULL << c.id);
-            if (on && c.excl) VrCheatMask &= ~(1ULL << c.excl);
-            vrSettingsSave();
-        }
-    };
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    // a hack campaign skips this list (front.c gevrApplyLauncherCheats)
-    const bool hackCampaign = VrCampaign != GEVR_CAMPAIGN_GE;
-    ImGui::TextWrapped(hackCampaign ? "Off with a hack campaign chosen: use the game's own Cheat Options."
-                                    : "On from the next mission. * stops missions saving, as in the original game.");
-    ImGui::PopStyleColor();
-    // three even columns of eleven, closer set than the other pages: under the
-    // two tab rows and above START the page does not scroll
-    const ImGuiStyle &style = ImGui::GetStyle();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y * 0.4f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, style.ItemSpacing.y * 0.3f));
-    if (ImGui::BeginTable("cheats", 3, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn();
-        // the VR gun size, a settings row (gevr_settings.c)
-        gevrSettingsSection(settings, GEVR_LSEC_CHEATS, GEVR_SET_LAUNCHER);
-        ImGui::BeginDisabled(hackCampaign);
-        ImGui::TextColored(gold, "FUN");
-        for (int i = 0; i < 7; i++) row(fun[i]);
-        ImGui::EndDisabled();
-        if (ImGui::Button("All off")) {
-            VrCheatMask = 0;
-            VrGunSizeCheat = 0;
-            vrSettingsSave();
-        }
-        // Issue #54, as gepc-ref D257 Game.AllUnlocked: the game's own mission
-        // select and Cheat Options, fully open (port/src/main.c, front.c).
-        // Nothing is written to the saves.
-        bool unlock = VrUnlockAll != 0;
-        if (ImGui::Checkbox("Unlock all", &unlock)) {
-            VrUnlockAll = unlock ? 1 : 0;
-            vrSettingsSave();
-        }
-        if (ImGui::IsItemHovered()) {
-            gevrTooltip("Every mission at every difficulty, 007 mode, and every cheat\n"
-                        "in the game's own Cheat Options. Your save files are left as\n"
-                        "they are; missions you finish still count as usual.");
-        }
-        ImGui::BeginDisabled(hackCampaign);
-        ImGui::TableNextColumn();
-        for (int i = 7; i < 9; i++) row(fun[i]);
-        ImGui::TextColored(gold, "HEALTH & AMMO");
-        for (const CheatRow& c : health) row(c);
-        ImGui::TextColored(gold, "WEAPONS");
-        for (int i = 0; i < 2; i++) row(arms[i]);
-        ImGui::TableNextColumn();
-        for (int i = 2; i < (int)(sizeof(arms) / sizeof(arms[0])); i++) row(arms[i]);
-        ImGui::EndDisabled();
-        ImGui::EndTable();
-    }
-    ImGui::PopStyleVar(2);
-}
-
 extern "C" uint16_t get_mTrack2Vol(void);
 extern "C" void set_mTrack2Vol(uint16_t);
 extern "C" void musicTrack1ApplySeqpVol(uint16_t);
@@ -4431,9 +4341,8 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
             note("GoldenEye solo, campaign co-op and Horde: one companion for the party. The host chooses; "
                  "changes apply from the next mission or Horde retry.");
             gevrSettingsSection(settings, GEVR_LSEC_ALLY, GEVR_SET_LAUNCHER);
-        } else {
-            gevrCheatsPage(settings, gold);
         }
+        // Cheats are GoldenEye's own Cheat Options page, the one cheat page (front.c gevrCheatRowsBuild)
         break;
     case GEVR_LTAB_MODS:
         // the base ROM, changed at Add your ROM after a restart (v0.5.34's ROM details' Change...)

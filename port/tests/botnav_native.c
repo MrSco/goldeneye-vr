@@ -56,6 +56,14 @@ static s32 slab(f32 start, f32 delta, f32 lo, f32 hi, f32 *enter, f32 *leave) {
     return *enter <= *leave;
 }
 
+/* stan.c: the floor's height at a point: the tile's middle (the fixture's tiles are flat) */
+f32 stanGetPositionYValue(StandTile *tile, f32 x, f32 z) {
+    coord3d mid;
+    (void)x; (void)z;
+    getTileMidPoint(tile, &mid);
+    return mid.y;
+}
+
 /* stan.c: the prop the last line test hit, NULL when it hit floor's edge or nothing */
 PropRecord *stanSavedColl_posData;
 

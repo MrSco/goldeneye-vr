@@ -160,9 +160,9 @@ static void settingsChecks() {
     check(activeSub == GEVR_LSUB_GAME_RULES, "Game keeps its own sub-tab");
     settingsClick(tabButtons[GEVR_LTAB_CONTROLS]);
     check(activeSub == GEVR_LSUB_THROWING, "Controls remembers its sub-tab");
-    tabs.open(GEVR_LTAB_GAME, GEVR_LSUB_CHEATS);
+    tabs.open(GEVR_LTAB_GAME, GEVR_LSUB_ALLY);
     for (int i = 0; i < 4; i++) settingsFrame();   // a tab, then its sub-tab: a frame each
-    check(activeTab == GEVR_LTAB_GAME && activeSub == GEVR_LSUB_CHEATS, "the launcher can bring up a tab and sub-tab (a friend's invite)");
+    check(activeTab == GEVR_LTAB_GAME && activeSub == GEVR_LSUB_ALLY, "the launcher can bring up a tab and sub-tab (a friend's invite)");
     tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
     for (int i = 0; i < 4; i++) settingsFrame();
     check(activeTab == GEVR_LTAB_ONLINE && activeSub == GEVR_LSUB_JOIN, "deep link lands on Online > Join");

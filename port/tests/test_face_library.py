@@ -25,10 +25,10 @@ from PIL import Image
 
 from test_boot_straight import run
 from test_face_photo import head_count, red
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FACE_ROW = 813                 # FACE's last row, Face (Player, Head, Outfit, the photos, Others', Character)
+FACE_ROW = 813 - LIFT          # FACE's eighth row (its nine lifted), Face (Player, Head, Outfit, the photos, Others', Character)
 # the Faces page's rows: New face, Name, (Remove photos), Delete face, No face, then each face
 NEW, NAME = 388, 448
 INI = '[VR]\nFrameRate=60\nPlayerName=Bond\nMpChr=0\nMpOutfit=0\nMpHead=0\n'

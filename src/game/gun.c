@@ -4410,8 +4410,10 @@ s32 gevrBeanBatPose(s32 hand, Mtxf *rifle)
                 gevrBeanBatIn(t, e1, e2, e3, grip[0]);
             }
         }
-        if ((g_GlobalTimer % 120) == 0)
+        static s32 lastBatLog = -1;
+        if (g_GlobalTimer / 120 != lastBatLog)   /* every two seconds, however many ticks a frame takes */
         {
+            lastBatLog = g_GlobalTimer / 120;
             /* for tuning in the headset */
             sysLogPrintf(LOG_NOTE, "bat: controllers %.1f cm apart, %.0f degrees off the fist's own line, held %.2f",
                          apart, acosf(fminf(1.0f, fmaxf(-1.0f, t[0] * ey[0] + t[1] * ey[1] + t[2] * ey[2]))) * 57.29578f, amt);
@@ -7303,6 +7305,11 @@ void generate_player_thrown_knife(s32 hand)
     mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32*)&base_speed_vec);
 
 #ifdef GEVR
+    {
+        /* achievements (gevr_achievements_game.c): thrown with the arm, or the trigger */
+        extern void gevrAchGameKnifeThrown(s32 byArm);
+        gevrAchGameKnifeThrown(g_gevrMotionThrowActive[hand]);
+    }
     if (g_gevrMotionThrowActive[hand])
     {
         throw_speed_vec.f[0] = g_gevrMotionThrowVel[hand].x;

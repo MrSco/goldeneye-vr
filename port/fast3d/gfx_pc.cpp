@@ -78,6 +78,27 @@ static const void *s_depthPullFirstPicture;
  * env alpha, G_RM_AA_ZB_XLU_SURF2); Bean's set theirs, so the renderer applies
  * it: shade alpha scaled, blended without depth writes, on the CPU path. */
 static uint8_t s_beanFadeAlpha = 255;
+/* G_GEVR_BEAN_VIEW: the view being played's Bean fog and cull, as its player
+ * saw them while the game built it (gevrBeanWorldViewMark); none before the
+ * frame's first view, when they are read live */
+static const struct gevrBeanViewState *s_beanView;
+/* the frame's views' fog ends (clip w, -1 none), logged every 2 s with two or
+ * more (split screen; test_bean_split_fog.py) */
+static int s_beanViewCount;
+static float s_beanViewEnds[4];
+static uint64_t s_beanViewLogUs;
+extern "C" int gevrBeanRoomFog(float line[2], uint8_t rgb[3]);   /* gevr_bean.h, included below */
+static bool beanViewRoomFog(float line[2], uint8_t rgb[3]) {
+    if (!s_beanView) return gevrBeanRoomFog(line, rgb) != 0;
+    if (!s_beanView->fog) return false;
+    line[0] = s_beanView->line[0]; line[1] = s_beanView->line[1];
+    rgb[0] = s_beanView->rgb[0]; rgb[1] = s_beanView->rgb[1]; rgb[2] = s_beanView->rgb[2];
+    return true;
+}
+extern "C" int gevrBeanWorldCullsBackFaces(void);
+static bool beanViewCullsBackFaces(void) {
+    return s_beanView ? s_beanView->cullOutside != 0 : gevrBeanWorldCullsBackFaces() != 0;
+}
 extern uint8_t gevrFadeDepthAlpha;   /* gfx_opengl.cpp: VR_FADE_DEPTH, the fading prop's fade */
 extern int gevrDlSetId;              /* gfx_opengl.cpp: dynamic lights (#386), the view's staged set */
 extern uint8_t gevrDlMask;           /* ... and the lights the room being drawn lets in */
@@ -772,7 +793,7 @@ extern "C" int gfx_prewarm_shaders(void) {
             rendering_state.shader_program = gfx_rapi->create_and_load_new_shader(id.first, id.second);
             made++;
         }
-        gevrLoadingProgress(0.6f + 0.4f * (float)++i / (float)(total ? total : 1));
+        gevrLoadingProgress(0.6f + 0.25f * (float)++i / (float)(total ? total : 1));
     }
     return made;
 }
@@ -1917,6 +1938,11 @@ static int s_tpWarmOutside;
 
 extern "C" int g_StageNum;   // src/boss.c
 static std::unordered_set<std::string> s_tdSeen;
+/* the axes the texture being imported is drawn within one wrap period of, as a
+ * texture rectangle (gevr_rect_one_copy): its wrap is never seen, so the dump
+ * gives them clamped and tools/texai upscales them without wrapping round (the
+ * HD + AI pack's Copy and Erase icons had their opposite edges blended in) */
+static bool s_tdOneCopy[2];
 
 /* the texture-dump name for a texture the pack lacks; the upload that follows writes it */
 static void gevr_packdump_note(uint32_t tex, uint32_t pal, bool ci, uint8_t fmt, uint8_t siz, int w, int h,
@@ -2046,7 +2072,8 @@ static int gevr_texpack_lookup(int tile, const LoadedTexture &lt, uint32_t *hw, 
     }
 
     if (s_tdOn && id < 0) {
-        gevr_packdump_note(tex, pal, ci, t.orig_fmt, (uint8_t)size, w, h, t.orig_cms, t.orig_cmt, t.masks, t.maskt);
+        gevr_packdump_note(tex, pal, ci, t.orig_fmt, (uint8_t)size, w, h, t.orig_cms | (s_tdOneCopy[0] ? G_TX_CLAMP : 0),
+                           t.orig_cmt | (s_tdOneCopy[1] ? G_TX_CLAMP : 0), t.masks, t.maskt);
     }
     if (s_tpProbe != 0 && tex == s_tpProbe) {
         static unsigned lines;
@@ -3487,14 +3514,16 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             float fog_z = s_beanRoomFogLinear ? fogDepth * s_beanRoomFogLine[0] + s_beanRoomFogLine[1] :
                 z * winv * rsp.fog_mul + rsp.fog_offset;
             /*
-             * The flat screen: Bean's fog line is linear in w, so carried
-             * unclamped it is exact at every pixel and the fragment clamps it
-             * (DAB SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped
-             * here, a big floor triangle whose far corner lies past the full
-             * fog lost fog all along it. GoldenEye's own fog is redone per
-             * triangle in gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
+             * Bean's fog line is linear in w, so carried unclamped it is exact
+             * at every pixel and the fragment clamps it (DAB
+             * SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped here, a
+             * big floor triangle whose far corner lies past the full fog lost
+             * fog all along it. Both eyes as the flat screen: the stereo pass
+             * clamped it, and its big faces' fog came in patches (#433
+             * review). GoldenEye's own fog is redone per triangle in
+             * gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
              */
-            d->fog = !gevr_fog_on() ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
+            d->fog = !gevr_fog_on() ? 0.0f : s_beanRoomFogLinear ? fog_z : clampf(fog_z, 0.f, 255.f);
         } else {
             d->fog = rdp.fog_color.a;
         }
@@ -3903,6 +3932,33 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
 }
 #endif
 
+#ifdef GEVR
+/*
+ * Which axes a texture rectangle samples within one copy of its picture, 0..size
+ * texels from the tile's origin: the RDP's samples never leave it, so its wrap
+ * is never seen on the cartridge. gfx_sp_tri1 samples those axes clamped, and
+ * the texture dump gives them clamped (s_tdOneCopy).
+ */
+static void gevr_rect_one_copy(const struct LoadedVertex* const* v, uint32_t tile, const float size[2], bool out[2]) {
+    const auto& rt = rdp.texture_tile[tile];
+    const int shift[2] = { rt.shifts, rt.shiftt };
+    for (int a = 0; a < 2; a++) {
+        float k = 1.0f / 32.0f;
+        if (shift[a] != 0) {
+            k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
+        }
+        const float origin = (a == 0 ? rt.uls : rt.ult) / 4.0f;
+        float lo = 1e30f, hi = -1e30f;
+        for (int j = 0; j < 3; j++) {
+            const float c = (a == 0 ? v[j]->u : v[j]->v) * k - origin;
+            lo = std::min(lo, c);
+            hi = std::max(hi, c);
+        }
+        out[a] = lo >= -1e-3f && hi <= size[a] + 1e-3f;
+    }
+}
+#endif
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
 #ifdef GEVR
     if (s_gevrCapture) {   // the watch's capture: recorded, never drawn
@@ -4171,6 +4227,16 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         const uint32_t tile = rdp.first_tile_index + gfx_lod_tile_offset(i);
         if (comb->used_textures[i]) {
             if (rdp.textures_changed[i]) {
+#ifdef GEVR
+                if (s_tdOn) {
+                    /* for the dump: the axes drawn within one wrap period (2^mask) */
+                    const auto& rt = rdp.texture_tile[tile];
+                    const float period[2] = { rt.masks ? (float)(1 << rt.masks) : 1e30f,
+                                              rt.maskt ? (float)(1 << rt.maskt) : 1e30f };
+                    s_tdOneCopy[0] = s_tdOneCopy[1] = false;
+                    if (is_rect) gevr_rect_one_copy(v_arr, tile, period, s_tdOneCopy);
+                }
+#endif
                 /* the flush, if the texture really changes, is in gfx_texture_cache_lookup */
                 import_texture(i, tile, is_rect);
                 rdp.textures_changed[i] = false;
@@ -4225,6 +4291,24 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 tm |= 1 << (2 * i + 1);
             }
 
+#ifdef GEVR
+            /*
+             * A texture rectangle that stays inside one copy of its picture
+             * (gevr_rect_one_copy): its wrap is never seen on the cartridge. This
+             * quad's samples are taken between the RDP's, and bilinear's at its
+             * edge half a texel further out: wrapped, that blended in the
+             * picture's opposite edge (a line down the sides of the front end's
+             * Copy and Erase icons, under its crosshair). Clamped, the edge
+             * texel carries out, as the RDP's own last sample has it.
+             */
+            if (is_rect) {
+                const float size[2] = { (float)tex_width[i], (float)tex_height[i] };
+                bool one[2];
+                gevr_rect_one_copy(v_arr, tile, size, one);
+                if (one[0]) cms = G_TX_CLAMP;
+                if (one[1]) cmt = G_TX_CLAMP;
+            }
+#endif
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
@@ -5315,27 +5399,53 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
 
     const int16_t width = flip ? lry - uly : lrx - ulx;
     const int16_t height = flip ? lrx - ulx : lry - uly;
-    const float lrs = ((uls << 7) + dsdx * width) >> 7;
-    const float lrt = ((ult << 7) + dtdy * height) >> 7;
+    float lrs = ((uls << 7) + dsdx * width) >> 7;
+    float lrt = ((ult << 7) + dtdy * height) >> 7;
+#ifdef GEVR
+    /*
+     * A picture drawn turned over (a negative step: draw_textured_rectangle's
+     * flipX/flipY, the front end's crosshair, its Copy/Erase icons, the HUD
+     * sight) starts at the far side of its first texel. The RDP samples each
+     * pixel at its corner, texel n at whole n, so its first pixel shows texel
+     * uls whichever way the step goes. This quad is sampled at pixel centres
+     * over texel areas, texel n covering n..n+1: a positive step enters texel
+     * uls at uls, a negative one at uls + 1. Left at uls, the turned-over
+     * picture sat a whole texel over, and its last row read texel -1: under a
+     * wrap the picture's opposite edge (the red sliver under the crosshair),
+     * under a clamp its edge row again.
+     */
+    float sOfs = 0.0f, tOfs = 0.0f;
+    {
+        const auto texel = [](uint8_t shift) {   // one texel in S10.5, past the tile's shift
+            return shift == 0 ? 32.0f : shift <= 10 ? (float)(32 << shift) : 32.0f / (float)(1 << (16 - shift));
+        };
+        if (dsdx < 0) sOfs = texel(rdp.texture_tile[tile].shifts);
+        if (dtdy < 0) tOfs = texel(rdp.texture_tile[tile].shiftt);
+        lrs += sOfs;
+        lrt += tOfs;
+    }
+#else
+    const float sOfs = 0.0f, tOfs = 0.0f;
+#endif
 
     struct LoadedVertex* ul = &rsp.loaded_vertices[MAX_VERTICES + 0];
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
     ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
-    ul->u = uls;
-    ul->v = ult;
+    ul->u = uls + sOfs;
+    ul->v = ult + tOfs;
     lr->u = lrs;
     lr->v = lrt;
     if (!flip) {
-        ll->u = uls;
+        ll->u = uls + sOfs;
         ll->v = lrt;
         ur->u = lrs;
-        ur->v = ult;
+        ur->v = ult + tOfs;
     } else {
         ll->u = lrs;
-        ll->v = ult;
-        ur->u = uls;
+        ll->v = ult + tOfs;
+        ur->u = uls + sOfs;
         ur->v = lrt;
     }
 
@@ -6022,9 +6132,9 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
         if (params.fog_linear) { params.fog_mul = s_beanRoomFogLine[0]; params.fog_offset = s_beanRoomFogLine[1]; }
         memset(params.fog_radial, 0, sizeof(params.fog_radial));
         if (params.fog_linear && s_beanRoomFogRadial) { gevr_fog_radial_scale(params.fog_radial); params.fog_radial[3] = 1.0f; }
-        // Bean's line unclamped at the corners on the flat screen (the fragment clamps, see gfx_sp_vertex)
+        // Bean's line unclamped at the corners, flat and stereo (the fragment clamps, see gfx_sp_vertex)
         // (uMeshFogEye.z, gfx_opengl.cpp)
-        params.fog_radial[2] = params.fog_linear && gevr_screen_pass ? 1.0f : 0.0f;
+        params.fog_radial[2] = params.fog_linear ? 1.0f : 0.0f;
         if (!gevr_fog_on() && params.fog_enabled) {   // Fog Off: a line of nothing
             params.fog_linear = true;
             params.fog_mul = 0.0f;
@@ -6876,7 +6986,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 if (model && s_beanModelCull) rsp.geometry_mode = (rsp.geometry_mode & ~G_CULL_BOTH) | G_CULL_BACK;
                 if (model && s_beanNodeSaved) break;   // the node's fog and mode stand (G_GEVR_NODE_STATE)
                 s_beanRoomFogLinear = !(cmd->words.w0 & (2 | GEVR_ROOM_NOFOG)) && (model ? !vr_dl_is_pause_or_menu : gevrRoomDl && (rsp.geometry_mode & G_FOG))
-                    && gevrBeanRoomFog(s_beanRoomFogLine, rgb);
+                    && beanViewRoomFog(s_beanRoomFogLine, rgb);
                 s_beanRoomFogRadial = s_beanRoomFogLinear && !model && (cmd->words.w0 & GEVR_ROOM_RADIAL);
                 if (model) {
                     if (s_beanRoomFogLinear) rsp.geometry_mode |= G_FOG;
@@ -6887,19 +6997,17 @@ static void gfx_run_dl(Gfx* cmd) {
                 if ((cmd->words.w0 & 3) == 0) {
                     /* an HD room seen from outside the level (gevrBeanWorldCullsBackFaces):
                      * solid surfaces cull their backs; cut-outs and glass stay two-sided */
-                    extern int gevrBeanWorldCullsBackFaces(void);
                     rsp.geometry_mode &= ~G_CULL_BOTH;
-                    if (gevrBeanWorldCullsBackFaces() && !(mode & (CVG_X_ALPHA | FORCE_BL))) rsp.geometry_mode |= G_CULL_BACK;
+                    if (beanViewCullsBackFaces() && !(mode & (CVG_X_ALPHA | FORCE_BL))) rsp.geometry_mode |= G_CULL_BACK;
                 }
                 /* DAB writeLeaf(): a two-faced sheet's face or one back to back with
                  * another over part of it culls its back (FACES); the second draw of
                  * the latter is its back alone, pushed away (BACKS), and none for a
                  * camera outside the level, which culls every back */
                 if (!model && (cmd->words.w0 & (GEVR_ROOM_FACES | GEVR_ROOM_BACKS))) {
-                    extern int gevrBeanWorldCullsBackFaces(void);
                     const bool backs = (cmd->words.w0 & GEVR_ROOM_BACKS) != 0;
                     rsp.geometry_mode &= ~G_CULL_BOTH;
-                    rsp.geometry_mode |= !backs ? G_CULL_BACK : gevrBeanWorldCullsBackFaces() ? G_CULL_BOTH : G_CULL_FRONT;
+                    rsp.geometry_mode |= !backs ? G_CULL_BACK : beanViewCullsBackFaces() ? G_CULL_BOTH : G_CULL_FRONT;
                     s_beanBackPush = backs;
                 }
                 if (model && s_beanFadeAlpha < 255) {
@@ -6912,6 +7020,13 @@ static void gfx_run_dl(Gfx* cmd) {
             }
             case G_GEVR_NODE_STATE:
                 gfx_bean_node_state(cmd->words.w0, (uint32_t)cmd->words.w1);
+                break;
+            case G_GEVR_BEAN_VIEW:
+                s_beanView = (const struct gevrBeanViewState *)cmd->words.w1;
+                if (s_beanViewCount < 4)
+                    s_beanViewEnds[s_beanViewCount] = s_beanView->fog && s_beanView->line[0] > 0.0f
+                        ? (255.0f - s_beanView->line[1]) / s_beanView->line[0] : -1.0f;
+                s_beanViewCount++;
                 break;
             case G_GEVR_BEAN_FADE:
                 gfx_flush();
@@ -7602,6 +7717,17 @@ static void gevr_flat_mesh_report(void) {
 
 extern "C" void gfx_run(Gfx* commands) {
     ++num_dls;
+    s_beanView = nullptr;   // G_GEVR_BEAN_VIEW: each frame's views mark their own
+    if (s_beanViewCount >= 2) {
+        const uint64_t now = sysGetMicroseconds();
+        if (now - s_beanViewLogUs >= 2000000) {
+            s_beanViewLogUs = now;
+            sysLogPrintf(LOG_NOTE, "bean views: %d this frame, fog ends %.0f %.0f %.0f %.0f", s_beanViewCount,
+                         s_beanViewEnds[0], s_beanViewEnds[1], s_beanViewCount > 2 ? s_beanViewEnds[2] : -1.0f,
+                         s_beanViewCount > 3 ? s_beanViewEnds[3] : -1.0f);
+        }
+    }
+    s_beanViewCount = 0;
     s_gevrCapture = s_gevrCapRecord = false;   // a watch capture never runs past its frame
     s_surfaceSampleFrame = false;
     if (gevrSurfaceProbeEnabled()) {

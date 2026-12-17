@@ -77,6 +77,21 @@ and options live in the game's menus. One release at the end.
      page dispatch gevrOptionsPage both call). Options > Mods has the
      campaign and its hack ROMs (gevrCampaignCombo, gevrCampaignsTick,
      shared with the START row).
+   - **Done: one cheat page (owner, 2026-12-15).** GoldenEye's own Cheat
+     Options (`front.c` gevrCheatRowsBuild) is the only place cheats are
+     chosen; the launcher's Cheats tab and Multiplayer's own cheat sheets
+     are gone. From the mode select (always there now): Unlock All and Gun
+     Size, then the file's earned cheats, every cheat with Unlock all (the
+     hidden 2x/10x Health, 2x Armor, Max Ammo, Extra Weapons and Line Mode
+     with them), and any cheat still on. In GoldenEye's campaign these are
+     the saved `Cheats`, `UnlockAll` and `GunSizeCheat`, so the file
+     select's "Starts with" counts what the page shows; Unlock all opens and
+     re-locks missions and 007 at once (read live, nothing written to the
+     saves). A hack campaign keeps the game's per-session ticks under the
+     two rows. Host Options' and Practice's Cheats rows open the same page
+     with their rules (`gevr_online.c` gevrOnlineCheat*), PREVIOUS back to
+     the folder. Gun size is also in the in-game settings for a mission
+     under way. `test_cheats_page.py`, `test_cheats_page_play.py`.
    - **Done: Restart Game.** The texture pack, the campaign and Bean's
      Community Edition apply at a fresh boot (Bean and GE-X switch live).
      When one differs from the boot's, Options offers Restart now
@@ -977,8 +992,11 @@ and options live in the game's menus. One release at the end.
        From 2026-12-06 to 12-07 it was a fourth first-page row, 4. Horde; that
        row is gone and the first page has GE32's three again. Practice's first
        row is Mode (Deathmatch or Horde, saved as `PracticeMode`; a ROM hack's
-       campaign keeps Deathmatch). Practice's page shows eight rows and scrolls
-       to the ninth, Cheats, as Host a Game's does.
+       campaign keeps Deathmatch). A folder page shows eight rows; a longer
+       list moves up into the room under the title and shows ten (`front.c`
+       FOLDER_LIFT, 2026-12-15), so Online's ten and Practice's nine are one
+       page. Longer lists (Scenario, Music) turn in pages of ten by the wheel,
+       the arrows or the pad (`test_folder_scroll.py`).
      - On Horde, Practice has Level, Start Wave, and Your House when there is a
        room scan. While the house is on, a Theme row picks the map the house's
        guards and doors come from.

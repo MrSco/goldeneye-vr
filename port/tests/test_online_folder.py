@@ -75,21 +75,39 @@ from test_split_playtest import find_build, find_rom
 # page (Coop Campaign, Online Multiplayer, Local Multiplayer)
 TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
+# Bean's folder puts the mode select's rows where the release does (front.c MODESEL_ROW: 125, 27
+# apart, of 330), so Multiplayer is higher up: its row's middle, 158, is 479 thousandths. The last
+# row (Achievements) takes every point below its own, GoldenEye's 780 among them.
+BEAN_MULTIPLAYER = ('16000 mouse 490 780', '16000 mouse 490 479'), ('16300 mouse 491 781', '16300 mouse 491 480')
+
+
+def bean_steps(steps):
+    """steps through the mode select made for Bean's folder (BEAN_MULTIPLAYER)"""
+    swap = dict(BEAN_MULTIPLAYER)
+    return [swap.get(s, s) for s in steps]
 # the first page's three big rows (front.c frontFolderFirstPageDraw, the mode select's places:
 # 0xCC, 0x1C apart, of 330), under the Bond photo; window thousandths
 FIRST_X = 452
 FIRST = {'coop': 639, 'online': 724, 'local': 809}
 # a sub-page's rows: menu0E's places (front.c frontFolderOptionsDraw), under its title from
-# 0x79, 0x14 apart. Online's fifth to seventh are GE32's Practice, Name and Face
-MAIN = {'practice': 630, 'name': 691, 'face': 752}
-# Practice's Bots (its fourth row, under Mode) and Music (its eighth: Cheats, the ninth, is
-# below the page's eight; the pad's down scrolls to it)
-ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 570, 'music': 814,
-       'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
+# 0x79, 0x14 apart; a list longer than eight rows (Online's ten, Practice's nine) sits LIFT
+# higher, 0x1B of 330 (front.c FOLDER_LIFT, owner 2026-12-15: all ten on one page). Online's
+# fifth to seventh are GE32's Practice, Name and Face
+LIFT = 82
+MAIN = {'practice': 630 - LIFT, 'name': 691 - LIFT, 'face': 752 - LIFT}
+# Online's Host a Game and Join with a Code; the code page's box; Practice's Bots (its fourth
+# row, under Mode) and Music (its eighth; Cheats, the ninth, on the same page)
+ROW = {'host': 448 - LIFT, 'code': 570 - LIFT, 'box': 388, 'bots': 570 - LIFT, 'music': 814 - LIFT,
+       'turbo': 321, 'noradar': 382}   # Cheat Options' third and fourth (front.c, from y 0x35, 0x14 apart)
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths.
 # The pointer, still pointing, takes the next page's row under it: it goes where the pages
-# had it before the first page's rows grew (Online's first row, Quick Play)
-PARK = 370
+# had it before the first page's rows grew (just over Online's first row, Quick Play, lifted)
+PARK = 370 - LIFT
+# a sub-page's rows by the pointer (window thousandths, 0x14 apart): eight or fewer from 387; a
+# longer page sits LIFT higher and shows ten (front.c FOLDER_LIFT): Practice's nine, FACE's
+# nine, Host Options' and the long lists' ten a page
+ROWS = [387 + 61 * k for k in range(8)]
+LROWS = [387 - LIFT + 61 * k for k in range(10)]
 
 
 def park(at, y=PARK):
@@ -102,13 +120,16 @@ TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["online"]}', f'1880
 
 def to_online_row(y, parked):
     """Online's row at y (thousandths) chosen, the pad's A at 19500 as TO_FOLDER's; the pointer
-    then parked at parked (the first page's old row's place: the next page's row there as before)"""
+    then parked at parked (the first page's old row's place: the next page's row there as before).
+    The park waits 900 ms after the A, not 300: parked at once, a slow frame (a busy computer,
+    Linux, 2026-12-15) took the A after the pointer had moved, on the row under the park (Join
+    with a Code, not Practice). 20400 is still before any test's next step (20500 at the earliest)."""
     return TO_MULTIPLAYER + [f'17800 mouse {FIRST_X} {FIRST["online"]}', f'18000 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
-                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(19800, parked)
+                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(20400, parked)
 
 
 # Practice's, Names' and FACE's pages, through Online
-TO_PRACTICE = to_online_row(MAIN['practice'], 548)
+TO_PRACTICE = to_online_row(MAIN['practice'], 548 - LIFT)   # Practice is lifted too
 TO_NAMES = to_online_row(MAIN['name'], 492)
 TO_FACE = to_online_row(MAIN['face'], 606)
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
@@ -147,7 +168,7 @@ HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
                             '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
 # Practice (Online's fifth row): the pointer on Bots (the fourth row), right: 4; Music, down
-# to Cheats (the ninth), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
+# to Cheats (the ninth): GoldenEye's Cheat Options page, Turbo mode and No radar on, B back to the folder; START plays. In the match: START opens the pause
 # window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
 # the question's Leave
 PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
@@ -159,12 +180,14 @@ PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f
                              '40500 shot pause', '41000 point 400 880', '41500 point 432 912', '42000 click 80',
                              '48500 pad start 100', '49200 pad a 100', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
                              '52900 point 966 520', '53500 click 80', '68500 quit']
-# Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face)
-DOWN = [f'{20700 + 300 * k} pad dpdown 100' for k in range(7)]
-ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
-                              '26500 key Return 100', '40000 quit']
+# Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face).
+# From 22000, 400 ms apart: from 20700, 300 apart, a busy computer (the full suite, 2026-12-15) had the
+# Online page up after the first two, and the A landed two rows short (Hide Button Reload)
+DOWN = [f'{22000 + 400 * k} pad dpdown 100' for k in range(7)]
+ADDRESS = TO_FOLDER + DOWN + ['24800 pad dpdown 100', '25800 pad a 100', '27000 pad a 100', '28000 text 127.0.0.1',
+                              '28500 key Return 100', '42000 quit']
 # LAN Games: the first game is under the Hide Button Reload row (a flat game's one filter row)
-LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '31600 pad a 100', '42000 quit']
+LAN = TO_FOLDER + DOWN + ['25200 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '31600 pad a 100', '42000 quit']
 JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)
@@ -318,28 +341,52 @@ def hosting(build, rom, folder, lobby):
     return 'co-op hosted: the Hosting page, the code copied, the missions and back, Stop Hosting'
 
 
+def invincible_each_round(folder, stop):
+    """gevr_cheat.txt's invincible, written as each round comes into play: a bot's kill
+    closes the pause window (mpmenu.c, GoldenEye's own: a dead player's menu goes off), and
+    on a busy computer (the full suite, 2026-12-17) one landed between Leave match... and the
+    question's Leave, whose click then went to the game as a shot"""
+    rounds = 0
+    while not stop.wait(0.5):
+        path = folder / 'gevr.log'
+        n = path.read_text(errors='replace').count('round: loaded, into play') if path.exists() else 0
+        if n > rounds:
+            rounds = n
+            (folder / 'gevr_cheat.txt').write_text('invincible\n')
+
+
 def practice(build, rom, folder, lobby):
     """t. Practice: the page, Bots stepped, Cheats on, START: against four bots, straight into play"""
     SlowLobby.seen.clear()
     # the Host page's own choices, which Practice must leave alone
     ini = '[VR]\nFrameRate=60\nMpMaxPlayers=6\nMpBotMode=1\nMpBotCount=3\nMpLobby=1\n'
+    stop = threading.Event()
+    guard = threading.Thread(target=invincible_each_round, args=(folder, stop), daemon=True)
     try:
-        code, log = run(build, rom, folder, script(PRACTICE), {'goldeneye-vr.ini': ini}, env_extra=lobby)
+        guard.start()
+        try:
+            code, log = run(build, rom, folder, script(PRACTICE), {'goldeneye-vr.ini': ini}, env_extra=lobby)
+        finally:
+            stop.set()
+            guard.join()
+        # bondview2.c deletes the file once it has turned the cheat on
+        assert not (folder / 'gevr_cheat.txt').exists(), 'the invincible cheat was never read'
         vr = (folder / 'vr_debug.txt').read_text(errors='replace') if (folder / 'vr_debug.txt').exists() else ''
         assert 'practice: start' in vr, f'Practice START not reached (exit {code})'
         assert re.search(r'practice: [^,]+, [^,]+, 4 bot\(s\)', log), 'not four bots: ' + ' | '.join(
             l for l in log.splitlines() if 'practice:' in l or 'bots:' in l)
         assert 'bots: 4 of 4' in log, 'the bots were not seated'
         assert not any(r.startswith('POST /v1/lobbies') for r in SlowLobby.seen), f'listed: {SlowLobby.seen}'
-        launched = None
-        for gevrlog in (folder / 'gevr.log', folder / 'gevr.prev.log'):
-            try:
-                lines = gevrlog.read_text(errors='replace').splitlines()
-            except FileNotFoundError:
-                continue
-            launched = next((index for index, line in enumerate(lines) if 'Match launched' in line), None)
-            if launched is not None:
-                break
+        # the game's own log (logs() runs three files together): the first load and Restart match's,
+        # each into play. Leave match restarts the game (to online), and the new run moves gevr.log
+        # to gevr.prev.log as it starts: once it has (a busy computer, 2026-12-14, Linux), the
+        # match is in gevr.prev.log and gevr.log is the new run's few lines. The folder is this
+        # test's own, so a gevr.prev.log is that restart's: both, in order.
+        lines = []
+        for name in ('gevr.prev.log', 'gevr.log'):
+            path = folder / name
+            lines += path.read_text(errors='replace').splitlines() if path.exists() else []
+        launched = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
         assert launched is not None, 'no match launched'
         own = '\n'.join(lines[launched:])
         switches = [l.split('switching to ')[1].strip() for l in lines[launched:] if 'stage: switching to' in l]
@@ -351,7 +398,7 @@ def practice(build, rom, folder, lobby):
                     'PracticeCheats=272'):   # its own Cheats (Turbo mode 0x100, No radar 0x10), the host's rules kept
             assert re.search(rf'^{key}$', ini, re.M), f'{key} not in the ini'
         # the Cheats page's Turbo mode and No radar: the match's rules, GoldenEye's fast Bond each round
-        assert 'practice: Turbo mode: On' in vr and 'practice: No radar: On' in vr, 'the Cheats were not toggled'
+        assert 'practice: Turbo Mode On' in vr and 'practice: No Radar On' in vr, 'the Cheats were not toggled'
         assert re.search(r'practice: .*, rules 0x10, Turbo mode', own), 'the Cheats were not played: ' + ' | '.join(
             l for l in own.splitlines() if 'practice:' in l)
         assert own.count('practice: turbo mode on') == 2, 'Turbo mode not on in both rounds'

@@ -3396,6 +3396,18 @@ EXPORT int test_core_bot_personality(void) {
     s_state=NET_STATE_CLIENT_LOBBY;CHECK(netBotPersonality(1)==NET_PERS_NORMAL);s_state=NET_STATE_HOSTING_LOBBY;
     /* the editor: its rows the match's bots */
     CHECK(netBotEditorCount(1)==3 && netBotEditorCount(0)==3);
+    /* before hosting, Host Options' Bot Looks row: the bots its saved choices seat, not the
+     * unhosted lobby's config (#431: only Bot 1 to edit, with Fill or 7 bots) */
+    {
+        const NetState was=s_state;const int mode=VrMpBotMode,count=VrMpBotCount,max=VrMpMaxPlayers;
+        s_state=NET_STATE_OFFLINE;VrMpMaxPlayers=8;
+        VrMpBotMode=NET_BOT_FILL;CHECK(netBotEditorCount(0)==7);
+        VrMpBotMode=NET_BOT_FIXED;VrMpBotCount=7;CHECK(netBotEditorCount(0)==7);
+        VrMpBotCount=4;CHECK(netBotEditorCount(0)==4);
+        VrMpMaxPlayers=4;VrMpBotCount=7;CHECK(netBotEditorCount(0)==3);   /* as many as there is room for */
+        VrMpBotMode=NET_BOT_OFF;CHECK(netBotEditorCount(0)==1);           /* the row is greyed then; one row */
+        s_state=was;VrMpBotMode=mode;VrMpBotCount=count;VrMpMaxPlayers=max;
+    }
     /* bot 1's look: a character, taken at once, its name kept */
     char name[GEVR_MAX_NAME_LEN];snprintf(name,sizeof(name),"%s",s_lobby_state.slots[1].name);
     CHECK(netBotLookStep(0,1) && VrMpBotLook[0]==100 && s_lobby_state.slots[1].chr_id==0 && !strcmp(s_lobby_state.slots[1].name,name));

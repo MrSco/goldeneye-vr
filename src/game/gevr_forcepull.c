@@ -48,6 +48,7 @@
 #include "propobj.h"
 #include "loadobjectmodel.h"
 #include "gevr_pull.h"
+#include "gevr_achievements.h"
 
 extern int VrForcePull;   /* one setting: the disarm, the visuals and walk-over pickup are always on */
 extern s32 g_gevrStereo;
@@ -67,6 +68,7 @@ extern s32 gevrPullInPlay(void);
 extern s32 gevrPullHandFree(s32 ctrl);
 extern s32 gevrPullHandRay(s32 ctrl, f32 p[3], f32 f[3]);
 extern void gevrDisarmedMark(ChrRecord *chr);   /* gevr_disarmed.c */
+extern void gevrAchGameVrFeat(s32 feat);        /* gevr_achievements_game.c */
 extern s32 gevrPullCollect(PropRecord *prop);
 extern s32 gevrPullEquip(s32 ctrl, s32 item);
 extern s32 gevrWeaponOwned(s32 item);
@@ -881,6 +883,7 @@ static void gevrPullStart(s32 ctrl, PropRecord *prop, const f32 p[3], const f32 
         guard->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
         gevrDisarmedMark(guard);   /* he goes for a gun or his fists (gevr_disarmed.c) */
         pl->disarm = TRUE;
+        gevrAchGameVrFeat(GEVR_ACH_VR_DISARM);   /* achievements (gevr_achievements_game.c) */
         /* online: the host's guard lets go too (this one is its copy here) */
         gevrPullSend(GEVR_PULL_NET_DISARM, ctrl, NULL, obj->type, pl->item, guard->weapons_held[GUNLEFT] == prop ? GUNLEFT : GUNRIGHT,
                      netIsActive() ? netCoopGuardHostSlot(guard) : -1, NULL, NULL, 0.0f, -1);
@@ -1098,6 +1101,7 @@ static void gevrPullArrive(s32 ctrl)
         /* caught: the fuse runs on (propobj.c's weapon tick) */
         gevrPullHold(ctrl);
         sysLogPrintf(LOG_NOTE, "stereo: pull (%s): caught a live grenade", ctrl ? "gun hand" : "off hand");
+        gevrAchGameVrFeat(GEVR_ACH_VR_CATCH_GRENADE);   /* achievements (gevr_achievements_game.c) */
         return;
     }
     pl->prop = NULL;   /* no longer ours: walking over and the game's rules again */

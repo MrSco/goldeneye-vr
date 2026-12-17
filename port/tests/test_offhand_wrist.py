@@ -5,15 +5,16 @@ the wrist is where my trigger finger is, and it should be where my hand is"; the
 off hand is off position compared to controller... is the gun fit screwing things up?". The off
 hand's watch arm moved with the gun's fit (GunOffZ; the owner's -12.35 cm put the palm 14 cm ahead
 of the real hand). Now the empty arm's palm goes on the grip in every mode, as the Diorama's arm
-has it. The saved holds stay as set (owner: "I just hope this doesn't screw up any other gun fit
-positions I set"): the bat's rifle end (BatOff) and the Gun fit grab's free hand are measured from
-the old off palm, which keeps the fit (gevrOffFitWristBackCm); a held arm is drawn onto its hold.
+has it. What it holds moves with it (owner 2026-12-14: "all the magazines that you're holding when
+you do the hand reload are back where the hand used to be... and also the grip points"): the held
+magazine (gevrBeanHeldPalm, by gevrOffHandMovedCm), and so the places it grabs and racks from; the
+bat's off palm and the Gun fit grab's free hand are the arm's own palm.
 
 Checked natively, both helpers: the empty hand's palm on the grip (its measured distance from the
-wrist, or 8.2 cm before the first draw has measured it), whatever the gun's fit; the fits' base
-the old sum, 6 cm plus GunOffZ. And the class: the drawn arm, the Diorama's and the watch face
-raised take the first, so the watch raised is the one drawn; the bat's and a two-handed gun's off
-palm take the second; no site works the sum out itself.
+wrist, or 8.2 cm before the first draw has measured it), whatever the gun's fit; how far that moved
+it from the old base (6 cm plus GunOffZ). And the class: the drawn arm, the Diorama's, the watch
+face raised, the bat's and a two-handed gun's off palm take the first; the held magazine the
+second; no site works the old sum out itself.
 """
 from pathlib import Path
 import re
@@ -45,7 +46,7 @@ def main():
             failed.append(label)
 
     helper = function(VIEW, "static f32 gevrOffWristBackCm(void)")
-    fit_helper = function(VIEW, "static f32 gevrOffFitWristBackCm(void)")
+    fit_helper = function(VIEW, "static f32 gevrOffHandMovedCm(void)")
     defines = "\n".join(re.search(r"^#define " + name + r"\s+[^\n]+", VIEW, re.M).group()
                         for name in ("GEVR_WRIST_BEHIND_CM", "GEVR_PALM_FROM_WRIST_CM"))
     program = f"""
@@ -70,10 +71,11 @@ int main(void) {{
     CHECK(fabsf(gevrOffWristBackCm() - 9.0f) < 1e-4f, "another fit moves nothing");
     VrGunOffZ = 0.0f;
     CHECK(fabsf(gevrOffWristBackCm() - 9.0f) < 1e-4f, "nor the default fit");
+    s_gevrWatchPalmKnown = 0;
     VrGunOffZ = -12.35f;
-    CHECK(fabsf(gevrOffFitWristBackCm() - (6.0f - 12.35f)) < 1e-4f, "the saved holds' base: 6 cm plus the owner's fit, as set");
-    VrGunOffZ = 4.0f;
-    CHECK(fabsf(gevrOffFitWristBackCm() - 10.0f) < 1e-4f, "the saved holds' base follows the fit");
+    CHECK(fabsf(gevrOffHandMovedCm() - 14.55f) < 1e-4f, "the owner's fit: the arm moved 14.55 cm back, and what it holds with it");
+    VrGunOffZ = 0.0f;
+    CHECK(fabsf(gevrOffHandMovedCm() - 2.2f) < 1e-4f, "the default fit: 2.2 cm");
     return fails;
 }}
 """
@@ -84,7 +86,7 @@ int main(void) {{
         subprocess.run([shutil.which("gcc") or "gcc", "-std=gnu11", "-O2", str(source), "-o", str(exe), "-lm"], check=True)
         run = subprocess.run([str(exe)], capture_output=True, text=True)
         print(run.stdout, end="")
-        check("the helpers: the empty palm on the grip; the holds' base as set", run.returncode == 0)
+        check("the helpers: the empty palm on the grip; how far it moved", run.returncode == 0)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -95,10 +97,15 @@ int main(void) {{
     for name, pattern in (("the drawn arm", r"want\.m\[3\]\[i\] = pos\[i\] \+ gevrOffWristBackCm\(\) \* back\[i\] \* cm \* gevrGunSizeFactor\(\)"),
                           ("the Diorama's arm", r"want\.m\[3\]\[i\] = pos\[i\] \+ gevrOffWristBackCm\(\) \* back\[i\] \* cm;"),
                           ("the watch face raised", r"o\[i\] = pos\[i\] \+ gevrOffWristBackCm\(\) \* back\[i\] \* unit"),
-                          ("the bat's off palm (a saved hold)", r"out\[i\] = pos\[i\] \+ gevrOffFitWristBackCm\(\) \* b\[i\] \* cm"),
-                          ("a two-handed gun's off palm (a saved hold)", r"palm\[i\] = spos\[i\] \+ gevrOffFitWristBackCm\(\) \* sb\[i\] \* cm")):
+                          ("the bat's off palm", r"out\[i\] = pos\[i\] \+ gevrOffWristBackCm\(\) \* b\[i\] \* cm"),
+                          ("a two-handed gun's off palm", r"palm\[i\] = spos\[i\] \+ gevrOffWristBackCm\(\) \* sb\[i\] \* cm")):
         check(f"{name} takes it", re.search(pattern, VIEW) is not None)
-    print("FAIL" if failed else "PASS: the off hand's wrist: the empty palm on the grip in every mode, the saved holds as set")
+    held = function(VIEW, "s32 gevrBeanHeldPalm(f32 out[3])\n{")
+    check("the held magazine moves with the watch arm, not the primary hand's fist",
+          re.search(r"gunHand == GUNRIGHT \? gevrOffHandMovedCm\(\) \* gevrGunSizeFactor\(\) : 0\.0f", held) is not None
+          and "(fit[2] + moved) * b[i]" in held)
+    check("the grab and rack places come from the held palm", "gevrBeanHeldPalm(out)" in function(VIEW, "static void gevrReloadOffHandAt("))
+    print("FAIL" if failed else "PASS: the off hand's wrist: the palm on the grip in every mode, what it holds with it")
     return 1 if failed else 0
 
 

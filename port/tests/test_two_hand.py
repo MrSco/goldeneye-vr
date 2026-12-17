@@ -33,7 +33,7 @@ gun = read('src/game/gunfire.c')
 math = read('src/game/matrixmath.c')
 buttons = read('port/vr/vr_input.cpp')
 definitions = re.findall(r'^#define GEVR_TWOHAND_[^\n]+', view, re.M)
-for name in ('GEVR_UNITS_PER_METRE', 'GEVR_VIEWMODEL_CM', 'GEVR_GRIP_TO_ORIGIN_CM', 'GEVR_WRIST_BEHIND_CM'):
+for name in ('GEVR_UNITS_PER_METRE', 'GEVR_VIEWMODEL_CM', 'GEVR_GRIP_TO_ORIGIN_CM', 'GEVR_WRIST_BEHIND_CM', 'GEVR_PALM_FROM_WRIST_CM'):
     definitions.append(re.search(r'^#define ' + name + r'\s+[^\n]+', view, re.M).group())
 definitions.append(re.search(r'^#define GEVR_RECOIL_TWOHAND_SHARE[^\n]+', buttons, re.M).group())
 definitions.append(re.search(r'static const f32 s_gevrTwoHandPalm\[3\] = [^;]+;', view).group())
@@ -49,7 +49,7 @@ production.extend(function(view, signature) for signature in (
     'static s32 gevrGripAxesRaw(', 'static s32 gevrGripAxes(',
     's32 gevrGexHeldPalm(f32 out[3])\n{',
     's32 gevrStereoGunMatrix(s32 handnum, Mtxf *out)',
-    's32 gevrStereoTwoHandItem(', 's32 gevrStereoHandClub(', 's32 gevrStereoClubBatGlove(', 's32 gevrStereoClubBat(', 'static f32 gevrOffFitWristBackCm(', 'static s32 gevrBatOffPalm(', 'static s32 gevrTwoHandBare(',
+    's32 gevrStereoTwoHandItem(', 's32 gevrStereoHandClub(', 's32 gevrStereoClubBatGlove(', 's32 gevrStereoClubBat(', 'static f32 gevrOffWristBackCm(', 'static s32 gevrBatOffPalm(', 'static s32 gevrTwoHandBare(',
     'static s32 gevrTwoHandGunCandidate(',
     's32 gevrStereoTwoHandGun(void)', 's32 gevrStereoTwoHandSupportCtrl(void)',
     'static s32 gevrTwoHandIsHandgun(', 'static s32 gevrTwoHandBarrel(',

@@ -25,16 +25,20 @@ from gevr_testcc import link_dir, unlink_dir
 from test_boot_straight import run
 from test_face_photo import HEAD_BOX, blue, head_count, red
 from test_oddjob_hats_play import bean_files
-from test_online_folder import TO_FACE, script
+from test_online_folder import TO_FACE, bean_steps, script
 from test_split_playtest import find_build, find_rom
 
+# Bean's folder on the 16:9 shape is stretched across the screen as the release draws it
+# (front.c gevrBeanFolderStretched), the figure with it: 4/3 wider about the middle
+STRETCHED_BOX = (320 + (HEAD_BOX[0] - 320) * 4 // 3, HEAD_BOX[1], 320 + (HEAD_BOX[2] - 320) * 4 // 3, HEAD_BOX[3])
 INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=0\n'
 
-STEPS = TO_FACE + [
+STEPS = bean_steps(TO_FACE) + [
     '21500 shot front',
-    # a press on the figure dragged right 78 thousandths of the window: about 90 degrees (test_face_photo)
+    # a press on the figure dragged right 78 thousandths of the window: about 90 degrees (test_face_photo),
+    # then the pointer off it (on the stretched folder the drag ends on the head, its red cross in the shot)
     '22000 mouse 650 550', '22300 mouse 651 551', '22500 click 1300', '22800 mouse 690 551', '23100 mouse 729 551',
-    '24300 shot side', '24800 quit']
+    '23900 mouse 120 680', '24300 shot side', '24800 quit']
 
 
 def photos(path):
@@ -113,11 +117,11 @@ def main():
         print(f'FAIL (logs in {root})')
         return 1
 
-    front = head_count(shots['photo']['front'], red)
+    front = head_count(shots['photo']['front'], red, STRETCHED_BOX)
     check("a. the Bean figure's face is the front photo (its red on the head)", front > 150, f'{front} red pixels')
-    side = head_count(shots['photo']['side'], blue)
+    side = head_count(shots['photo']['side'], blue, STRETCHED_BOX)
     check('b. turned, the side of its head is the side photo (its blue)', side > 60, f'{side} blue pixels')
-    plain = [head_count(shots['plain'][n], f) for n in ('front', 'side') for f in (red, blue)]
+    plain = [head_count(shots['plain'][n], f, STRETCHED_BOX) for n in ('front', 'side') for f in (red, blue)]
     check("c. without photos the Bean head is the model's own (no red, no blue)", max(plain) < 15, str(plain))
     print('PASS' if not failed else f'FAIL: {", ".join(failed)} (logs in {root})')
     return 1 if failed else 0

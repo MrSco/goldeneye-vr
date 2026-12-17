@@ -5,42 +5,33 @@ in docs/archive/ (0.6.0's batch log is
 [status-2026-12-10](docs/archive/status-2026-12-10.md)); features keep their own
 notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.6.1 (versionCode 149, protocol 33), 2026-12-12, tag on
-52f17bab ([notes](docs/releases/v0.6.1.md)), main fast-forwarded to the batch
-branch t3/prepare-v0-6-1-release (PR #419, with #411 and #413). Does not play
-online with 0.6.0.
-- **In:** Bond's mission outfits and the Face page's Hands row (#405, #413:
-  the lobby slot's third look byte, hence protocol 33); dynamic lights only on
-  guns (#404, #411); the #418 crash hosting co-op from the save folders
-  (3fbc9455; reports 78 and 79 were the same crash, on PC and Quest 3); launch
-  syncs no longer hold the start (iCloud decides the next launch, with a
-  first-device claim keyed to the iCloud account; Drive has a whole-request
-  8 s budget on every HTTP backend); the Apple Watch theme on by default and
-  fetched at the menus, the theme's file carrying its hash, Settings as a menu
-  of screens; #416's fixes that don't need the mod system (a9f65ec7).
-- **Not in 0.6.1 (owner 2026-12-11):** the mod system (draft #331, branch
-  mod-system), #412 and #366 (they target it), and t3/rom-hack-packs (#417,
-  needs gevr_modpack.c) go out together in a later release.
-- **Review:** gpt-6.3-astra code review of the batch, 4 findings: the protocol
-  bump (done at the bump), the iCloud first-device race (37687aec), Drive's
-  trickling answers (f18d663b, test_sync_drive trickle step), the watch theme
-  stored under the wrong hash (f488294a).
-- **Gates:** Windows suite with every ROM, each failure fixed (634c54ed,
-  79782375) or passing alone (two clashed with another session's games) except
-  test_house_rooms (below); WSL 20/20; Java (quest, mobile, frame, quest1); the
-  Release web build and its browser tests; the server and visionOS links; the
-  co-op play test and all scenarios; test_multiplayer and test_look_sync after
-  the bump; Quest 3 smoke test of the release APK (Dam, 115-120/120 fps, no
-  errors). 10 downloads from 52f17bab, digests checked; symbols on the reports repo.
-- **TestFlight:** iOS 159, visionOS 34, tvOS 21, all from the tag.
-- **Deployed:** the play page with the tag's game (protocol 33, both wasm builds),
-  on the website-overhaul thread's launch page that was live since 12-11 23:55.
-  Trap: goldeneyevr.com main's play/stage.mjs still lacks the gevr-compat files
-  (only in the overhaul worktree, uncommitted); staging from main drops Safari's
-  build (it happened once today, redeployed within minutes).
-- **Closed as MrSco:** #404, #405, #418, reports #78 and #79.
+**Release:** v0.6.3 (versionCode 151, protocol 33), 2026-12-17, tag on
+2709fa47 ([notes](docs/releases/v0.6.3.md)), main fast-forwarded to the batch
+branch t3/prepare-v0-6-3-release. Plays online with 0.6.2 and 0.6.1 (no
+network message changed; bots and guards run on the host).
+- **In:** achievements (60 badges, a page in GoldenEye's own menus, synced);
+  GoldenEye's Cheat Options as the one cheat page; menu lists in pages; Bean's
+  own briefing folder (#435, PRs #436 reverted, #438, then the folder thread's
+  78d946f5..59d8b4a4); Bean fog (#433); bots (#432) and Bot Looks (#431);
+  co-op in Control (#428); the co-op cutscene camera crash (reports 83, 84);
+  the off hand's watch arm (#426); menu picture edges (gfx_pc.cpp).
+- **Found by the gates and fixed:** a stage load could freeze for good in
+  waitForNextFrame (e6326f8c, test_stage_load_stall; in every release before);
+  the ARM64 server link picked up the host's x86 libpulse through pkg-config
+  on the new PC (ef525186). Test fixes: Bean main-menu rows, online folder
+  invincible, test_house_rooms Bond in the kitchen corner.
+- **Gates:** Windows suite 0 failures (e6326f8c; 8bc95bb7's own tests after);
+  WSL 20/20; Java (quest, mobile, frame, quest1); Release web build; server
+  and visionOS links; co-op play test and all 13 scenarios; Quest 3 smoke test
+  of the release APK (Dam, 120/120 fps, no errors, ini and save unchanged).
+  10 downloads from 2709fa47, digests checked; 10 symbols on the reports repo.
+- **TestFlight:** iOS 161, visionOS 36, tvOS 23, all from the tag.
+- **HD + AI pack:** ai-2026.12.17 on MrSco/GoldenEye-007-HD (the Copy and
+  Erase icons only; a full rebuild with Pillow 13 changes ~50 other edges).
+- **Release scripts (private) fixed for the new PC:** win_release.sh's JDK
+  (Temurin 17) and its APK check (python, no unzip in Git Bash).
 
-**Next numbers:** versionCode 150, TestFlight iOS 160 / visionOS 35 / tvOS 22.
+**Next numbers:** versionCode 152, TestFlight iOS 162 / visionOS 37 / tvOS 24.
 
 **Owed on devices (not checked before release):** a signed iCloud build on two
 devices (a new device's first and second launch, the first-device claim); the
@@ -53,9 +44,8 @@ owner's real Meta-button recenter in Your House; an online house round with the
 PC joiner.
 
 **Open:**
-- test_house_rooms flakes: 1 pass in 4 runs on 2026-12-11/12, failing a
-  different way each time, even with the PC quiet. It times guards by wall
-  clock; move it to game ticks.
+- test_house_rooms times guards by wall clock; the kitchen-corner spot
+  (0af0685a) passed 5 of 5 and two suites, but game ticks would be sturdier.
 - The owner's own house scans fail two tests at 0.5.34's batch base too:
   owner-2026-12-03 (house_pads_native: pads walkable between, not linked, floor
   -3.34) and owner-2026-12-08 (house_stan_native.c:1078 found == tried). Newer
@@ -121,7 +111,7 @@ MULTIPLAYER.md describe it all.
 ## How to work on it
 
 - Build (Quest): android/gradlew.bat assembleQuestRelease with
-  JAVA_HOME=C:/Program Files/Java/jdk-20; signing from gitignored
+  JAVA_HOME=C:/Program Files/Eclipse Adoptium/jdk-17.0.21.10002-hotspot; signing from gitignored
   android/keystore.properties and the .jks. PC: `python tools/build_pc.py`.
   Web: `tools/build_web.ps1 -BuildDir build\web-release -BuildType Release`.
 - Tests: `python tools/gevr_run_tests.py` before merging anything into a

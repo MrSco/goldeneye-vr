@@ -45,6 +45,7 @@
 #include "net_game.h"
 #include "gevr_ctf.h"
 #include "gevr_snd.h"
+#include "explosion.h"
 
 extern bool netIsActive(void);
 extern bool netIsHost(void);
@@ -72,6 +73,7 @@ extern MPSCENARIOS get_scenario(void);
 extern bool bondinvIsAliveWithFlag(void);
 extern s32 stanTestLineUnobstructed(StandTile **pTile, f32 p_x, f32 p_z, f32 dest_x, f32 dest_z, s32 cdtypes,
                                     f32 unkHeight, f32 unkA, f32 unkB, f32 unkC);
+extern f32 stanGetPositionYValue(StandTile *tile, f32 p_x, f32 p_z);
 extern void chraiGetCollisionBounds(PropRecord *prop, struct rect4f **polygon, s32 *edges, f32 *arg3, f32 *arg4);
 
 /*
@@ -177,6 +179,13 @@ typedef struct GevrBot {
     s32 spawn60;            /* frame60 when it last came into the round (0 at a stage's start) */
     s32 unstickticks;       /* sidestepping out of it */
     s32 unstickdir;
+    s32 leafsteps;          /* steps off an open door's leaf in a row at one place */
+    PropRecord *skipprop[4];   /* pickups it failed to reach, each passed over a minute */
+    s32 skip60[4];
+    coord3d leafpos;        /* where the first of them was */
+    s32 creepticks;         /* walking ticks since it last got 40 units from creeppos */
+    const void *blastlogged;   /* the blast it last logged keeping off */
+    coord3d creeppos;
     /* Perfect Dark's aibot fields (bot.c), by the same names */
     s32 frame60;            /* the bot's own clock, 60 Hz ticks */
     s32 queryslot;          /* the player the next sight check is for */
@@ -201,6 +210,9 @@ typedef struct GevrBot {
     s32 lastseenanytarget60;    /* PD's: the last tick a foe was in sight */
     s32 reloadwait60;       /* since its last B for a reload */
     PropRecord *glass;      /* the pane it last shot at (gevrBotBreakGlass), for the log */
+    s32 armsticks, dryticks, shots, wildshots;   /* gevrBotArmsLog's stretch */
+    s32 armslog60;
+    s32 fetchwait60;        /* gevrBotFetchesFirst: to its next look for a pickup it can walk to */
 } GevrBot;
 
 static GevrBot s_bots[MAX_PLAYER_COUNT];
@@ -232,8 +244,13 @@ static GevrBotHold s_hold[MAX_PLAYER_COUNT];
 static PropRecord *s_blockdoor[MAX_PLAYER_COUNT];   /* below: the door each player's moves last ran into */
 static u32 s_blockdoorframe[MAX_PLAYER_COUNT];
 
+/* gevr_cheat.txt "botsstill" / "botsgo" (bondview2.c): the live bots stand where they are, facing
+ * as they were, so a play test's camera in front of one finds it there (test_bot_face_play.py) */
+s32 g_gevrBotsStill;
+
 void gevrBotStageLoaded(void)
 {
+    g_gevrBotsStill = FALSE;
     memset(s_bots, 0, sizeof(s_bots));
     memset(s_killedby, -1, sizeof(s_killedby));
     memset(s_hold, 0, sizeof(s_hold));
@@ -420,6 +437,151 @@ static s32 gevrBotOpenLeafSide(s32 slot, struct player *pl, GevrBot *bot)
 }
 
 /*
+ * Pickups a bot set out for and did not reach (its time ran out, or an open
+ * door's leaf held it at one place): each passed over for a minute. Surface
+ * II's gun up on the hill above the antenna drew unarmed bots again and
+ * again, never reached (test_ctf_bot_arms.py, 2026-12-16).
+ */
+/* and every bot passes one over for two minutes once any has failed it:
+ * each found the same unreachable gun for itself, a minute unarmed apiece */
+static PropRecord *s_unreached[8];
+static u32 s_unreachedframe[8];
+#define BOT_UNREACHED_FRAMES (60 * 120)
+
+static void gevrBotSkipPickup(GevrBot *bot, PropRecord *prop)
+{
+    s32 i;
+    s32 oldest = 0;
+
+    if (prop == NULL)
+    {
+        return;
+    }
+    for (i = 0; i < 8; i++)
+    {
+        if (s_unreached[i] == prop || (u32)g_GlobalTimer - s_unreachedframe[i] >= BOT_UNREACHED_FRAMES)
+        {
+            oldest = i;
+            break;
+        }
+        if (s_unreachedframe[i] < s_unreachedframe[oldest])
+        {
+            oldest = i;
+        }
+    }
+    s_unreached[oldest] = prop;
+    s_unreachedframe[oldest] = (u32)g_GlobalTimer;
+    oldest = 0;
+    for (i = 0; i < 4; i++)
+    {
+        if (bot->skipprop[i] == prop || bot->skip60[i] <= 0)
+        {
+            oldest = i;
+            break;
+        }
+        if (bot->skip60[i] < bot->skip60[oldest])
+        {
+            oldest = i;
+        }
+    }
+    bot->skipprop[oldest] = prop;
+    bot->skip60[oldest] = 60 * 60;
+}
+
+static s32 gevrBotSkipsPickup(const GevrBot *bot, const PropRecord *prop)
+{
+    s32 i;
+
+    for (i = 0; i < 8; i++)
+    {
+        if (s_unreached[i] == prop && (u32)g_GlobalTimer - s_unreachedframe[i] < BOT_UNREACHED_FRAMES)
+        {
+            return TRUE;
+        }
+    }
+    for (i = 0; i < 4; i++)
+    {
+        if (bot->skipprop[i] == prop && bot->skip60[i] > 0)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/*
+ * Round an open door's leaf: a point past its free end (the corner of its
+ * collision polygon farthest from the door's position), put first on the
+ * route. Surface II's swinging door by start pad 0 stands open across the
+ * way from the pad's side, and a bot stepping off the leaf walked straight
+ * back into it for a minute (test_ctf_bot_arms.py, 2026-12-15); a player
+ * walks round the end. FALSE when there is no leaf or no room on the route.
+ */
+static s32 gevrBotRoundLeaf(s32 slot, struct player *pl, GevrBot *bot)
+{
+    PropRecord *doorprop = s_blockdoor[slot];
+    struct rect4f *polygon = NULL;
+    s32 edges = 0;
+    f32 unused1;
+    f32 unused2;
+    f32 cx = 0.0f;
+    f32 cz = 0.0f;
+    f32 best = -1.0f;
+    f32 ex = 0.0f;
+    f32 ez = 0.0f;
+    f32 dx;
+    f32 dz;
+    f32 len;
+    s32 i;
+
+    if (doorprop == NULL || doorprop->type != PROP_TYPE_DOOR || bot->route.count <= 0 ||
+        bot->route.count >= GEVR_BOT_ROUTE_POINTS || bot->route.next < 0 || bot->route.next >= bot->route.count)
+    {
+        return FALSE;
+    }
+    chraiGetCollisionBounds(doorprop, &polygon, &edges, &unused1, &unused2);
+    if (polygon == NULL || edges <= 0)
+    {
+        return FALSE;
+    }
+    for (i = 0; i < edges; i++)
+    {
+        f32 px = polygon->points[i].f[0];
+        f32 pz = polygon->points[i].f[1];
+        f32 d = (px - doorprop->pos.x) * (px - doorprop->pos.x) + (pz - doorprop->pos.z) * (pz - doorprop->pos.z);
+
+        cx += px;
+        cz += pz;
+        if (d > best)
+        {
+            best = d;
+            ex = px;
+            ez = pz;
+        }
+    }
+    cx /= edges;
+    cz /= edges;
+    dx = ex - cx;
+    dz = ez - cz;
+    len = sqrtf(dx * dx + dz * dz);
+    if (len < 1.0f)
+    {
+        return FALSE;
+    }
+    for (i = bot->route.count; i > bot->route.next; i--)
+    {
+        bot->route.points[i] = bot->route.points[i - 1];
+    }
+    bot->route.points[bot->route.next].x = ex + dx / len * 60.0f;
+    bot->route.points[bot->route.next].y = pl->prop->pos.y;
+    bot->route.points[bot->route.next].z = ez + dz / len * 60.0f;
+    bot->route.count++;
+    sysLogPrintf(1, "bots: slot %d goes round the open door's leaf by %.0f,%.0f", slot,
+                 bot->route.points[bot->route.next].x, bot->route.points[bot->route.next].z);
+    return TRUE;
+}
+
+/*
  * Not getting anywhere while walking: something B opens (one press: a
  * second toggles a door shut again), else a sidestep and a new route. The
  * doors on its route a bot opens itself (gevrBotOpenDoors).
@@ -439,6 +601,7 @@ static void gevrBotUnstick(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
     f32 dz = pl->prop->pos.z - bot->lastpos.z;
     s32 moving = pad->stick_y != 0 || (pad->button & (L_CBUTTONS | R_CBUTTONS));
 
+
     if (bot->unstickticks > 0)
     {
         bot->unstickticks -= g_ClockTimer;
@@ -448,6 +611,46 @@ static void gevrBotUnstick(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
     }
     /* the first three seconds in the round don't count: a bot stands still a
      * moment as the round starts, and every bot was logged stuck at its pad */
+    if (!moving || lvlGetControlsLockedFlag() || bot->frame60 - bot->spawn60 < 60 * 3)
+    {
+        bot->creepticks = 0;
+        bot->creeppos = pl->prop->pos;
+    }
+    else
+    {
+        /* Creeping is stuck too: under 40 units in three seconds of walking.
+         * A bot creeping along a wall a unit at a time (Surface II, by start
+         * pad 0's door, toward a point 1.7 m below it for 15 s, 2026-12-16)
+         * moved 2 a tick about once a second and never counted stuck. Not in
+         * the stuck count below: 40 units in its third of a second also
+         * caught a bot waiting on a double door's swing, which stepped off
+         * one leaf and then the other for minutes (Bunker II, CTF, 2026-12-16) */
+        const f32 cx = pl->prop->pos.x - bot->creeppos.x;
+        const f32 cy = pl->prop->pos.y - bot->creeppos.y;
+        const f32 cz = pl->prop->pos.z - bot->creeppos.z;
+
+        if (cx * cx + cy * cy + cz * cz > 40.0f * 40.0f)
+        {
+            bot->creepticks = 0;
+            bot->creeppos = pl->prop->pos;
+        }
+        else
+        {
+            bot->creepticks += g_ClockTimer < 4 ? g_ClockTimer : 4;
+        }
+        if (bot->creepticks >= 60 * 3)
+        {
+            sysLogPrintf(1, "bots: slot %d creeps at %.0f,%.0f,%.0f; sidestepping, new route",
+                         slot, pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z);
+            bot->creepticks = 0;
+            bot->creeppos = pl->prop->pos;
+            bot->stillticks = 0;
+            bot->unstickticks = 30;
+            bot->unstickdir = gevrBotRandom() & 1;
+            bot->route.count = 0;
+            return;
+        }
+    }
     if (!moving || lvlGetControlsLockedFlag() || bot->frame60 - bot->spawn60 < 60 * 3
         || dx * dx + dy * dy + dz * dz > 2.0f * 2.0f * (g_ClockTimer > 0 ? g_ClockTimer : 1))
     {
@@ -468,12 +671,42 @@ static void gevrBotUnstick(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
         }
         if (side >= 0)
         {
-            sysLogPrintf(1, "bots: slot %d steps off an open door's leaf at %.0f,%.0f,%.0f",
-                         slot, pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z);
+            /* The same leaf again and again: the route led straight back into
+             * it (Surface II, 2026-12-15: one bot stepped off one leaf for a
+             * minute after its respawn, never reaching a gun). The second
+             * time at one place it goes round the leaf's end; the fourth, it
+             * takes a new route as a stuck bot does, to another pickup. */
+            const f32 lx = pl->prop->pos.x - bot->leafpos.x;
+            const f32 lz = pl->prop->pos.z - bot->leafpos.z;
+
+            /* 250: a double door's two leaves are one place (Bunker II's, 185 apart) */
+            if (bot->leafsteps > 0 && lx * lx + lz * lz < 250.0f * 250.0f)
+            {
+                bot->leafsteps++;
+            }
+            else
+            {
+                bot->leafsteps = 1;
+                bot->leafpos = pl->prop->pos;
+            }
+            sysLogPrintf(1, "bots: slot %d steps off an open door's leaf at %.0f,%.0f,%.0f%s",
+                         slot, pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z,
+                         bot->leafsteps >= 4 ? "; the fourth time here, new route" : "");
             bot->stillticks = 0;
             bot->unstickticks = 30;
             bot->unstickdir = side;
+            if (bot->leafsteps == 2)
+            {
+                gevrBotRoundLeaf(slot, pl, bot);   /* the second time: round its end */
+            }
             s_blockdoor[slot] = NULL;
+            if (bot->leafsteps >= 4)
+            {
+                /* the route there runs through this leaf: another pickup */
+                bot->leafsteps = 0;
+                bot->route.count = 0;
+                gevrBotSkipPickup(bot, bot->gotoprop);
+            }
             return;
         }
     }
@@ -780,6 +1013,101 @@ static void gevrBotChooseWeapon(s32 slot, struct player *pl, GevrBot *bot)
 }
 
 /*
+ * Whether a gun's shot at a foe this far off is worth its round (#432). Bots
+ * fired at anything in sight: across Surface II's open ground, Snipers' rifles
+ * emptied into foes 50 m and more off, then their pistols, and they ran the
+ * rest of the match with fists. Past the far edge of the distance modes
+ * (gevrBotDistMode: 4500, where a bot stops fighting and walks to its foe)
+ * only the sniper rifle shoots (its scope is for that). A launcher's blast
+ * reaches its own feet: not within BOT_BLAST_CLEAR, the rocket's damage
+ * range (its blast is explosion.c g_ExplosionTypes[13], 480) with room for
+ * the body's width and a round bursting short of its foe (at 450, three quarters of the distance
+ * config's closest, a round that killed its foe still hurt the bot,
+ * test_ctf_bot_arms.py, 2026-12-16).
+ */
+#define BOT_REACH_FAR 4500.0f
+#define BOT_BLAST_CLEAR 900.0f   /* a launcher's round, kept this far from the bot */
+static s32 gevrBotInReach(s32 item, f32 dist)
+{
+    const s32 cfg = gevrBotWeaponPref(item)->distconfig;
+
+    if (cfg == BOT_DISTCFG_SHOOTEXPLOSIVE && dist < BOT_BLAST_CLEAR)
+    {
+        return FALSE;
+    }
+    return item == ITEM_SNIPERRIFLE || dist <= BOT_REACH_FAR;
+}
+
+/*
+ * Whether a launcher's round clears the ground and walls for its blast's
+ * reach. Sight walks the floor (gevrBotCanSee), so a foe over the crest of a
+ * rise is in sight while the rise stands in the round's path: on Surface II a
+ * bot fired up a slope at a foe 42 m off and the round burst a few metres out,
+ * killing it (test_ctf_bot_arms.py, 2026-12-15). Along the line from the
+ * muzzle to the foe's chest, the floor a step at a time must stay under it.
+ */
+#define BOT_BLAST_STEP 50.0f
+static s32 gevrBotLaunchClear(struct player *pl, struct player *op)
+{
+    StandTile *tile = pl->prop->stan;
+    const f32 dx = op->prop->pos.x - pl->prop->pos.x;
+    const f32 dz = op->prop->pos.z - pl->prop->pos.z;
+    const f32 flat = sqrtf(dx * dx + dz * dz);
+    const f32 from = pl->prop->pos.y - 60.0f;   /* the gun, low in the hand: the position is the eye; at
+                                                 * 20 below it rounds aimed down a slope still clipped it */
+    const f32 to = op->prop->pos.y - 30.0f;     /* its chest, where the bot aims (gevrBotPitchAt) */
+    const f32 reach = flat < BOT_BLAST_CLEAR ? flat : BOT_BLAST_CLEAR;
+    f32 x = pl->prop->pos.x;
+    f32 z = pl->prop->pos.z;
+    f32 s;
+    PropRecord *prop;
+
+    if (tile == NULL || flat < 1.0f)
+    {
+        return FALSE;
+    }
+    /* nor anyone else, alive or fallen, by the line within it: a round burst
+     * on the body of the foe the bot had just killed beside it (2026-12-16;
+     * a player's body is a character of its own where it fell) */
+    for (prop = chrpropGetActiveTail(); prop != NULL; prop = prop->prev)
+    {
+        f32 ox;
+        f32 oz;
+        f32 along;
+
+        if ((prop->type != PROP_TYPE_CHR && prop->type != PROP_TYPE_VIEWER) || prop == pl->prop || prop == op->prop)
+        {
+            continue;
+        }
+        ox = prop->pos.x - pl->prop->pos.x;
+        oz = prop->pos.z - pl->prop->pos.z;
+        along = (ox * dx + oz * dz) / flat;
+        if (along > -50.0f && along < reach && ox * ox + oz * oz - along * along < 80.0f * 80.0f)
+        {
+            return FALSE;
+        }
+    }
+    for (s = BOT_BLAST_STEP; s <= reach; s += BOT_BLAST_STEP)
+    {
+        const f32 nx = pl->prop->pos.x + dx * s / flat;
+        const f32 nz = pl->prop->pos.z + dz * s / flat;
+
+        if (!stanTestLineUnobstructed(&tile, x, z, nx, nz, CDTYPE_OBJS | CDTYPE_DOORS | CDTYPE_PATHBLOCKER | CDTYPE_AIOPAQUE,
+                                      pl->eyeheight, pl->eyeheight, 0.0f, 1.0f) || tile == NULL)
+        {
+            return FALSE;   /* a wall, a door or an object (a round burst on one at once, 2026-12-16) */
+        }
+        if (stanGetPositionYValue(tile, nx, nz) + 40.0f > from + (to - from) * s / flat)
+        {
+            return FALSE;   /* the ground rises into the round's path */
+        }
+        x = nx;
+        z = nz;
+    }
+    return TRUE;
+}
+
+/*
  * Whether pulling the trigger now does anything (PD's sims fire only a gun
  * with loadedammo, and fists and knives within reach, bot.c
  * botTickUnpaused). An empty gun left with the trigger up is the game's to
@@ -819,6 +1147,36 @@ static s32 gevrBotCanFire(struct player *pl, GevrBot *bot)
     {
         return bot->target >= 0 && bot->distance[bot->target] < 150.0f;
     }
+    if (gevrBotWeaponPref(item)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE)
+    {
+        /* A launcher fires only at a live foe, measured now (bot->distance
+         * is one player a tick, round the slots). The foe it just killed
+         * cleared its target, and the old test let a target-less bot fire:
+         * the round burst on the body falling beside it and killed the bot
+         * (test_ctf_bot_arms.py, 2026-12-15). */
+        struct player *op;
+        f32 dx, dy, dz;
+
+        if (bot->target < 0 || (op = g_playerPointers[bot->target]) == NULL || op->prop == NULL || op->bonddead)
+        {
+            return FALSE;
+        }
+        dx = op->prop->pos.x - pl->prop->pos.x;
+        dy = op->prop->pos.y - pl->prop->pos.y;
+        dz = op->prop->pos.z - pl->prop->pos.z;
+        if (!gevrBotInReach(item, sqrtf(dx * dx + dy * dy + dz * dz)))
+        {
+            return FALSE;
+        }
+        if (!gevrBotLaunchClear(pl, op))
+        {
+            return FALSE;
+        }
+    }
+    else if (bot->target >= 0 && !gevrBotInReach(item, bot->distance[bot->target]))
+    {
+        return FALSE;
+    }
     return hand->weapon_ammo_in_magazine > 0;
 }
 
@@ -856,6 +1214,21 @@ static void gevrBotReload(s32 slot, struct player *pl, GevrBot *bot, OSContPad *
                  slot, item, hand->weapon_ammo_in_magazine, stats->MagSize, get_ammo_count_for_weapon(item));
 }
 
+/* Whether the bot carries a gun that takes ammo (its loadout's, empty or not) */
+static s32 gevrBotCarriesGun(void)
+{
+    s32 item;
+
+    for (item = ITEM_FIST + 1; item <= ITEM_REMOTEMINE; item++)
+    {
+        if (s_weapons[item].score > 0 && s_weapons[item].distconfig != BOT_DISTCFG_CLOSE && bondinvHasInvItem(item))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /*
  * PD's botFindPickup: the nearest gun lying on the floor that scores above
  * what the bot has, or, when it is short of ammo (PD's criticalammopri) or
@@ -864,10 +1237,13 @@ static void gevrBotReload(s32 slot, struct player *pl, GevrBot *bot, OSContPad *
 static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, s32 any)
 {
     const GevrBotWeapon *have = gevrBotWeaponPref(bot->weapon);
-    s32 short_of_ammo = have->critical > 0 && gevrBotAmmo(pl, bot->weapon) <= have->critical;
+    /* fists alone (a loadout's guns run dry, #432): any gun, or ammo when it
+     * carries a gun to load it in, and no 30 m limit; the nearest is still the pick */
+    const s32 dry = bot->weapon <= ITEM_FIST;
+    s32 short_of_ammo = dry ? gevrBotCarriesGun() : have->critical > 0 && gevrBotAmmo(pl, bot->weapon) <= have->critical;
     s32 hurt = pl->bondhealth < 0.5f && pl->bondarmour <= 0.0f;
     PropRecord *best = NULL;
-    f32 bestdist = 3000.0f * 3000.0f;
+    f32 bestdist = dry ? 1e30f : 3000.0f * 3000.0f;
     PropRecord *prop;
 
     for (prop = chrpropGetActiveTail(); prop != NULL; prop = prop->prev)
@@ -877,7 +1253,8 @@ static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, 
         f32 dz;
         f32 d;
 
-        if (prop->timetoregen > 0 || prop->parent != NULL || prop->stan == NULL || !(prop->flags & PROPFLAG_ENABLED))
+        if (prop->timetoregen > 0 || prop->parent != NULL || prop->stan == NULL || !(prop->flags & PROPFLAG_ENABLED) ||
+            gevrBotSkipsPickup(bot, prop))
         {
             continue;
         }
@@ -885,13 +1262,20 @@ static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, 
         {
             s32 item = prop->weapon->weaponnum;
 
-            wanted = gevrBotWeaponScore(slot, item) > gevrBotWeaponScore(slot, bot->weapon) || any ||
-                     (short_of_ammo && item == bot->weapon);
+            /* a gun it fires: not Capture the flag's flag lying at its base (a
+             * weapon of item 0, #432: an unarmed bot stood on its own flag all
+             * match "fetching" it), nor a gadget a bot never picks */
+            wanted = item > ITEM_FIST && item <= ITEM_REMOTEMINE && s_weapons[item].score > 0 &&
+                     (gevrBotWeaponScore(slot, item) > gevrBotWeaponScore(slot, bot->weapon) || any ||
+                      (short_of_ammo && item == bot->weapon));
         }
         else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL)
         {
-            wanted = (prop->obj->type == PROPDEF_AMMO && (short_of_ammo || any)) ||
-                     (prop->obj->type == PROPDEF_ARMOUR && (hurt || any));
+            /* fists alone, ANY is a gun: a crate it has no gun for, or armour
+             * it does not need, sent unarmed bots across Surface II and back
+             * for a minute (test_ctf_bot_arms.py, 2026-12-15) */
+            wanted = (prop->obj->type == PROPDEF_AMMO && (short_of_ammo || (any && !dry))) ||
+                     (prop->obj->type == PROPDEF_ARMOUR && (hurt || (any && !dry)));
         }
         if (!wanted)
         {
@@ -900,6 +1284,15 @@ static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, 
         dx = prop->pos.x - pl->prop->pos.x;
         dz = prop->pos.z - pl->prop->pos.z;
         d = dx * dx + dz * dz;
+        if (dry)
+        {
+            /* a climb counts three times over: Surface II's guns up on the
+             * hills and roofs took an unarmed bot a minute and more to reach
+             * while one on its own level lay nearer by the path (2026-12-15) */
+            const f32 dy = (prop->pos.y - pl->prop->pos.y) * 3.0f;
+
+            d += dy * dy;
+        }
         if (d < bestdist)
         {
             bestdist = d;
@@ -1327,6 +1720,17 @@ static void gevrBotAvoidPlayers(s32 slot, struct player *pl, GevrBot *bot, OSCon
     }
 }
 
+/* The pitch at a foe's chest (degrees; the game's atan2f runs 0..2 pi, math_atan2f.c, so wrapped) */
+static f32 gevrBotPitchAt(struct player *pl, struct player *op)
+{
+    f32 dx = op->prop->pos.x - pl->prop->pos.x;
+    f32 dz = op->prop->pos.z - pl->prop->pos.z;
+    f32 dy = (op->prop->pos.y - 30.0f) - pl->prop->pos.y;
+    f32 flat = sqrtf(dx * dx + dz * dz);
+
+    return gevrBotWrap(atan2f(dy, flat > 1.0f ? flat : 1.0f) * (180.0f / M_PI_F));
+}
+
 /* The bot's controller and view for this tick */
 /* Along its route; a foe in sight, it shoots back while it walks (fetching
  * under fire, or Capture the flag's runs) */
@@ -1338,6 +1742,10 @@ static void gevrBotWalkFighting(s32 slot, struct player *pl, GevrBot *bot, OSCon
         f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
         f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
 
+        /* pitched at its chest, as the fight's own aim (#432: the walk's level
+         * view sent Capture the flag's runs' rounds over or under a foe up or
+         * down a slope) */
+        bot->verta = gevrBotPitchAt(pl, op);
         if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
             gevrBotCanFire(pl, bot))
         {
@@ -1481,6 +1889,142 @@ static void gevrBotPersonalityLog(s32 slot, struct player *pl, GevrBot *bot)
     h->chased = 0;
 }
 
+/*
+ * A scenario's objective (Capture the flag, Search and destroy) waits while the
+ * bot has only its fists and is on its way to a gun or ammo (the pickup
+ * walk below takes it there). With none it can walk to, the objective, and
+ * another look in three seconds: #432's unarmed bots of both sides fell
+ * through to the deathmatch's fight, closed to punching range and met in the
+ * middle of Surface II; and a pickup with no route there (the floor search's
+ * budget across Surface II) left two bots unarmed and idle a whole match.
+ */
+/* A pickup the bot sets out for (test_ctf_bot_arms.py reads where bots go for guns) */
+static void gevrBotFetchLog(s32 slot, struct player *pl, PropRecord *prop)
+{
+    const f32 dx = prop->pos.x - pl->prop->pos.x;
+    const f32 dz = prop->pos.z - pl->prop->pos.z;
+
+    sysLogPrintf(1, "bots: slot %d fetches %s %d at %.0f,%.0f,%.0f (floor %.0f), %.0f away", slot,
+                 prop->type == PROP_TYPE_WEAPON ? "item" : "object",
+                 prop->type == PROP_TYPE_WEAPON && prop->weapon != NULL ? prop->weapon->weaponnum
+                 : prop->obj != NULL ? prop->obj->type : -1,
+                 prop->pos.x, prop->pos.y, prop->pos.z,
+                 prop->stan != NULL ? stanGetPositionYValue(prop->stan, prop->pos.x, prop->pos.z) : -1.0f,
+                 sqrtf(dx * dx + dz * dz));
+}
+
+static s32 gevrBotFetchesFirst(s32 slot, struct player *pl, GevrBot *bot)
+{
+    PropRecord *pickup;
+
+    if (bot->weapon > ITEM_FIST)
+    {
+        return FALSE;
+    }
+    if (bot->gotoprop != NULL)
+    {
+        return TRUE;
+    }
+    if (bot->fetchwait60 > 0)
+    {
+        bot->fetchwait60 -= g_ClockTimer;
+        return FALSE;
+    }
+    pickup = gevrBotFindPickup(slot, pl, bot, TRUE);
+    if (pickup != NULL && gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, pickup->stan, &pickup->pos))
+    {
+        bot->gotoprop = pickup;
+        bot->gotottl60 = 60 * 15;
+        bot->routeticks = 0;
+        bot->distmode = BOT_DIST_NONE;
+        gevrBotFetchLog(slot, pl, pickup);
+        return TRUE;
+    }
+    bot->fetchwait60 = 60 * 3;
+    return FALSE;
+}
+
+/*
+ * Every ten seconds a line per bot of its arms (#432, the play test reads it):
+ * its ticks alive, those with only fists, the trigger presses at a foe and
+ * how many were pitched more than 10 degrees off it.
+ */
+static void gevrBotArmsLog(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
+{
+    bot->armsticks++;
+    if (bot->weapon <= ITEM_FIST) bot->dryticks++;
+    if ((pad->button & Z_TRIG) && bot->target >= 0 && bot->targetinsight && g_playerPointers[bot->target] != NULL &&
+        g_playerPointers[bot->target]->prop != NULL)
+    {
+        f32 off = gevrBotWrap(gevrBotPitchAt(pl, g_playerPointers[bot->target]) - bot->verta);
+
+        bot->shots++;
+        if (off > 10.0f || off < -10.0f) bot->wildshots++;
+    }
+    bot->armslog60 -= g_ClockTimer;
+    if (bot->armslog60 > 0) return;
+    bot->armslog60 = 60 * 10;
+    sysLogPrintf(1, "bots: slot %d arms: %d ticks, %d with fists alone; %d shots, %d pitched over 10 degrees off",
+                 slot, bot->armsticks, bot->dryticks, bot->shots, bot->wildshots);
+    bot->armsticks = bot->dryticks = bot->shots = bot->wildshots = 0;
+}
+
+/*
+ * Not into a live blast: a blast burns for up to three seconds and reaches
+ * its type's damage range (explosion.c g_ExplosionTypes). A bot charging its
+ * foe down a slope fired three rockets and ran into its own, killing itself
+ * two seconds after its last (test_ctf_bot_arms.py, 2026-12-16). In one's
+ * reach, it walks straight away from it, whoever set it off.
+ */
+extern s_explosiontype g_ExplosionTypes[];
+static void gevrBotKeepOffBlasts(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
+{
+    const f32 rad = bot->theta * (M_PI_F / 180.0f);
+    const f32 fx = -sinf(rad);   /* gevrBotHeading's forward */
+    const f32 fz = cosf(rad);
+    s32 i;
+
+    if (g_ExplosionBuffer == NULL)
+    {
+        return;
+    }
+    for (i = 0; i < EXPLOSION_BUFFER_LEN; i++)
+    {
+        struct Explosion *e = &g_ExplosionBuffer[i];
+        const s_explosiontype *type;
+        f32 dx;
+        f32 dz;
+        f32 reach;
+
+        if (e->prop == NULL || e->harmless || e->explosion_type < 0)
+        {
+            continue;
+        }
+        type = &g_ExplosionTypes[(s32)e->explosion_type];
+        if (type->damage <= 0.0f)
+        {
+            continue;
+        }
+        dx = e->prop->pos.x - pl->prop->pos.x;
+        dz = e->prop->pos.z - pl->prop->pos.z;
+        reach = type->dmg_range + 300.0f;   /* its edge still hurt a bot at +150 */
+        if (dx * dx + dz * dz < reach * reach)
+        {
+            /* straight away from it, ahead or back, no sidestep across it */
+            pad->stick_y = dx * fx + dz * fz > 0.0f ? -BOT_STICK_FULL / 2 : BOT_STICK_FULL / 2;
+            pad->button &= ~(L_CBUTTONS | R_CBUTTONS);
+            if (bot->blastlogged != e)
+            {
+                bot->blastlogged = e;
+                sysLogPrintf(1, "bots: slot %d keeps off a blast at %.0f,%.0f,%.0f from %.0f,%.0f,%.0f (%.0f away, age %d)",
+                             slot, e->prop->pos.x, e->prop->pos.y, e->prop->pos.z,
+                             pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z, sqrtf(dx * dx + dz * dz), (s32)e->age);
+            }
+            return;
+        }
+    }
+}
+
 static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     s32 diff = gevrNetBotDifficulty();
@@ -1490,7 +2034,12 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     s32 prizeitem = scenario == SCENARIO_TLD ? ITEM_TOKEN : scenario == SCENARIO_MWTGG ? ITEM_GOLDENGUN : ITEM_UNARMED;
     PropRecord *prize = NULL;
     s32 holder = -1;
+    s32 k;
 
+    for (k = 0; k < 4; k++)
+    {
+        if (bot->skip60[k] > 0) bot->skip60[k] -= g_ClockTimer;   /* pickups it failed to reach */
+    }
     bot->frame60 += g_ClockTimer;
     bot->routeticks += g_ClockTimer;
     gevrBotChooseTarget(slot, pl, bot, diff);
@@ -1520,10 +2069,11 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         }
         bot->gotoprop = NULL;
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+        gevrBotKeepOffBlasts(slot, pl, bot, pad);   /* every path: off live blasts */
         gevrBotUnstick(slot, pl, bot, pad);
         return;
     }
-    if (netSndPlaying() && bot->weapon > ITEM_FIST)
+    if (netSndPlaying() && !gevrBotFetchesFirst(slot, pl, bot))
     {
         /*
          * Search and destroy (gevr_snd.c gevrSndBotGoal, GE32's bots): to the
@@ -1540,6 +2090,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             bot->gotoprop = NULL;
             bot->distmode = BOT_DIST_NONE;
             gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             return;
         }
         if (go == 1)
@@ -1563,11 +2114,12 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
                 gevrBotWalkFighting(slot, pl, bot, pad, diff);
             }
             gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
     }
-    if (netCtfPlaying() && (bot->weapon > ITEM_FIST || gevrCtfCarries(slot)))
+    if (netCtfPlaying() && (gevrBotFetchesFirst(slot, pl, bot) == 0 || gevrCtfCarries(slot)))
     {
         /*
          * Capture the flag (gevr_ctf.c gevrCtfBotGoal, PD's Capture the Case
@@ -1606,6 +2158,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
                 gevrBotWalkFighting(slot, pl, bot, pad, diff);
             }
             gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
@@ -1624,6 +2177,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             }
             bot->gotoprop = NULL;
             gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+            gevrBotKeepOffBlasts(slot, pl, bot, pad);   /* every path: off live blasts */
             gevrBotUnstick(slot, pl, bot, pad);
             return;
         }
@@ -1652,6 +2206,17 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         (bot->gotoprop->timetoregen > 0 || bot->gotoprop->parent != NULL || bot->gotottl60 <= 0 ||
          !(bot->gotoprop->flags & PROPFLAG_ENABLED)))
     {
+        if (bot->gotottl60 <= 0)
+        {
+            gevrBotSkipPickup(bot, bot->gotoprop);   /* not reached in its time: another pickup */
+        }
+        if (bot->weapon <= ITEM_FIST && bot->gotottl60 <= 0)
+        {
+            sysLogPrintf(1, "bots: slot %d gives up its fetch at %.0f,%.0f,%.0f, still %.0f off", slot,
+                         pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z,
+                         sqrtf((bot->gotoprop->pos.x - pl->prop->pos.x) * (bot->gotoprop->pos.x - pl->prop->pos.x) +
+                               (bot->gotoprop->pos.z - pl->prop->pos.z) * (bot->gotoprop->pos.z - pl->prop->pos.z)));
+        }
         bot->gotoprop = NULL;
         bot->route.count = 0;
     }
@@ -1667,6 +2232,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             bot->gotottl60 = 60 * 15;
             bot->routeticks = 0;
             bot->distmode = BOT_DIST_NONE;
+            if (bot->weapon <= ITEM_FIST) gevrBotFetchLog(slot, pl, pickup);
         }
     }
     if (bot->gotoprop != NULL)
@@ -1686,6 +2252,13 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotWalkFighting(slot, pl, bot, pad, diff);
         if (bot->route.count == 0)
         {
+            if (bot->weapon <= ITEM_FIST)
+            {
+                sysLogPrintf(1, "bots: slot %d route ends at %.0f,%.0f,%.0f, its fetch %.0f off", slot,
+                             pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z,
+                             sqrtf((bot->gotoprop->pos.x - pl->prop->pos.x) * (bot->gotoprop->pos.x - pl->prop->pos.x) +
+                                   (bot->gotoprop->pos.z - pl->prop->pos.z) * (bot->gotoprop->pos.z - pl->prop->pos.z)));
+            }
             bot->gotoprop = NULL;
         }
     }
@@ -1763,6 +2336,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
     }
     gevrBotAvoidPlayers(slot, pl, bot, pad);
+    gevrBotKeepOffBlasts(slot, pl, bot, pad);
     gevrBotUnstick(slot, pl, bot, pad);
     gevrBotPersonalityLog(slot, pl, bot);
     /* PD's speedtheta: the turn, radians a tick, scaled as bot.c scales it */
@@ -1802,6 +2376,7 @@ s32 gevrBotTickBegin(s32 slot)
     if (!bot->started)
     {
         memset(bot, 0, sizeof(*bot));
+        memset(s_unreached, 0, sizeof(s_unreached));   /* a new match's props: none failed yet */
         bot->started = TRUE;
         bot->target = -1;
         bot->distmode = BOT_DIST_NONE;
@@ -1837,7 +2412,11 @@ s32 gevrBotTickBegin(s32 slot)
             bot->spawn60 = bot->frame60;
         }
         bot->deadticks = 0;
-        gevrBotThink(slot, pl, bot, &pad);
+        if (!g_gevrBotsStill)
+        {
+            gevrBotThink(slot, pl, bot, &pad);
+            gevrBotArmsLog(slot, pl, bot, &pad);
+        }
     }
     bot->pressed = pad.button & ~bot->pad.button;
     bot->pad = pad;

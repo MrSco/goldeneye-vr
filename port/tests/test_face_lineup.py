@@ -37,10 +37,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from test_boot_straight import run
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FRONT, SIDE = 570, 631                             # FACE's Front photo and Side photo rows
+FRONT, SIDE = 570 - LIFT, 631 - LIFT               # FACE's Front photo and Side photo rows (nine rows: lifted)
 # the line-up's rows: Mark points, Size, Turn, (the side's Mirror,) Photo, Done
 MARK, SIZE, TURN, MIRROR = 388, 448, 509, 570
 CHOOSE, DONE = 570, 631

@@ -274,6 +274,26 @@ static f32 gevrAllyDistanceSq(const PropRecord *a, const PropRecord *b)
     return x*x + y*y + z*z;
 }
 
+/*
+ * A story character, never an enemy: the armed allies and the civilians a mission's lists move
+ * and wait on (Natalya, Boris, Valentin, 006, the scientists). Mishkin shares a body with ordinary
+ * guards; his named head tells him apart. Janus Trevelyan is one only outside the Cradle.
+ */
+s32 gevrStoryCharacter(const ChrRecord *chr)
+{
+    switch (chr->bodynum) {
+    case BODY_Natalya_Skirt: case BODY_Natalya_Jungle_Fatigues:
+    case BODY_Boris: case BODY_Valentin_: case BODY_Trevelyan_006:
+    case BODY_Scientist_1_Male: case BODY_Scientist_2_Female:
+    case BODY_Civilian_1_Female: case BODY_Civilian_2: case BODY_Civilian_3: case BODY_Civilian_4:
+        return TRUE;
+    case BODY_Trevelyan_Janus:
+        return g_StageNum != LEVELID_CRADLE;
+    default:
+        return chr->headnum == HEAD_Male_Mishkin;
+    }
+}
+
 static s32 gevrAllyEnemy(ChrRecord *chr)
 {
     if (!chr || chr == s_ally || !chr->model || !chr->prop || !chr->prop->stan
@@ -282,19 +302,8 @@ static s32 gevrAllyEnemy(ChrRecord *chr)
         || (chr->hidden & CHRHIDDEN_REMOVE)
         || (chr->chrflags & (CHRFLAG_HIDDEN | CHRFLAG_COUNT_DEATH_AS_CIVILIAN | CHRFLAG_CAN_SHOOT_CHRS))
         || (!chr->weapons_held[0] && !chr->weapons_held[1])) return FALSE;
-    /* Armed story allies must not be treated as enemies. Mishkin shares a
-     * body with ordinary guards; his named head disambiguates them. */
-    switch (chr->bodynum) {
-    case BODY_Natalya_Skirt: case BODY_Natalya_Jungle_Fatigues:
-    case BODY_Boris: case BODY_Valentin_: case BODY_Trevelyan_006:
-    case BODY_Scientist_1_Male: case BODY_Scientist_2_Female:
-    case BODY_Civilian_1_Female: case BODY_Civilian_2: case BODY_Civilian_3: case BODY_Civilian_4:
-        return FALSE;
-    case BODY_Trevelyan_Janus:
-        return g_StageNum == LEVELID_CRADLE;
-    default:
-        return chr->headnum != HEAD_Male_Mishkin;
-    }
+    /* armed story allies are no enemies */
+    return !gevrStoryCharacter(chr);
 }
 
 s32 gevrAllyThink(ChrRecord *chr)

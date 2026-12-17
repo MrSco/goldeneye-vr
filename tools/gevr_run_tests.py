@@ -202,7 +202,12 @@ def test_env(build, problems):
     # built now or before (--no-build: as they are), the tests find them here
     env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
     env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
-    env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
+    web = ROOT / "build-web"
+    if not build and not (web / "index.html").is_file():
+        release = ROOT / "build" / "web-release"
+        if (release / "index.html").is_file():
+            web = release
+    env.setdefault("GEVR_WEB_BUILD_DIR", str(web))
     # the flat game the pack runtime tests start (test_packmesh/packoptic/modblood_runtime);
     # unset, they printed SKIP in every runner pass
     env.setdefault("GEVR_PACKMESH_EXE", str(Path(env["GEVR_PC_EXE_DIR"]) /

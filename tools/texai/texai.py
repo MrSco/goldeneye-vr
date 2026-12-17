@@ -186,17 +186,25 @@ def fix_seams(hd, wrap, band):
     return hd
 
 
-def bleed(rgb, alpha):
-    """copy opaque colours outward into transparent texels, so filtering has no dark fringe"""
+def bleed(rgb, alpha, wrap=(True, True)):
+    """copy opaque colours outward into transparent texels, so filtering has no dark fringe;
+    across the picture's edge only on a wrapped axis (wrap: s, t)"""
     rgb = rgb.copy()
     known = alpha > 0
+    # a neighbour across a clamped edge is not one: it is the picture's far side
+    edge = np.ones(known.shape + (4,), bool)
+    for n, (dy, dx) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))):
+        if dy and not wrap[1]:
+            edge[0 if dy > 0 else -1, :, n] = False
+        if dx and not wrap[0]:
+            edge[:, 0 if dx > 0 else -1, n] = False
     for _ in range(64):
         if known.all():
             break
         acc = np.zeros_like(rgb)
         cnt = np.zeros(known.shape)
-        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            k = np.roll(known, (dy, dx), (0, 1))
+        for n, (dy, dx) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))):
+            k = np.roll(known, (dy, dx), (0, 1)) & edge[:, :, n]
             acc += np.roll(rgb, (dy, dx), (0, 1)) * k[..., None]
             cnt += k
         grow = (~known) & (cnt > 0)
@@ -255,11 +263,11 @@ def post_one(orig_dir, src, tex, m, dst_base):
     if not opaque.all() and opaque.any():
         # the colours of the transparent texels alone (the opaque ones filled from
         # them), upscaled: what the finished texture keeps outside its cut-out
-        background = np.clip(up(bleed(rgb0, 255.0 - a0), SCALE, wrap), 0, 255)
+        background = np.clip(up(bleed(rgb0, 255.0 - a0, wrap), SCALE, wrap), 0, 255)
         # transparent texels' colours (black, mostly) must not reach the 4x4
         # averages the colour lock and the drift score use: they darkened every
         # cut-out's edge (the RAREWARE letters). Their neighbours' colours instead.
-        rgb0 = bleed(rgb0, a0)
+        rgb0 = bleed(rgb0, a0, wrap)
     op4 = down(opaque[:, :, None].astype(np.float64), 4)[:, :, 0] > 0.5
     stats = dict(drift=psnr(down(raw, SCALE), rgb0, opaque),
                  drift4=psnr(down(raw, SCALE * 4), down(rgb0, 4), op4) if op4.any() else float('nan'),
@@ -289,7 +297,7 @@ def post_one(orig_dir, src, tex, m, dst_base):
         # blends the key colour into the edge); their colour comes from inside
         near_edge = inside & ~morph(inside, 6, False)
         spill = near_edge & (raw[:, :, 0] > raw[:, :, 1] + 30) & (raw[:, :, 2] > raw[:, :, 1] + 30) & m.get('keyed', True)
-        base = bleed(base, np.where(p & inside & ~spill, 255.0, 0.0))
+        base = bleed(base, np.where(p & inside & ~spill, 255.0, 0.0), wrap)
     else:
         ahd = np.full((H, W), 255.0)
     for mode, block in (('strict', 1), ('soft', 4)):

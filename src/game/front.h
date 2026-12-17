@@ -507,6 +507,9 @@ enum {
     GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
     GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
 };
+/* whose cheats GoldenEye's Cheat Options page shows (front.c gevrCheatRowsBuild) */
+enum { GEVR_CHEATS_SOLO, GEVR_CHEATS_HOST, GEVR_CHEATS_PRACTICE };
+void gevrCheatsOpenFor(s32 whose);
 void gevrMpFolderOpen(void);
 void gevrMpFolderOpenCoop(void);
 /* hosting online co-op: its page (the code, the players, voice, stop), before the missions */

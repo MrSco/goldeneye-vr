@@ -96,6 +96,21 @@ int main()
     }
     g_root = made;
 
+    // achievements merge by value (gevr_sync_keys.h iniMergeRule, PR #424 review): the
+    // file's larger progress and earlier unlock stay and go up; the cloud's larger comes in.
+    // The decision alone: the simulator's key-value store keeps nothing without an account.
+    {
+        check(isDeviceKey(kIni, "AchScanned"), "achievements: AchScanned is each device's own");
+        const std::map<std::string, std::string> local = { { "AchP.kills", "90" }, { "Ach.m.dam", "1700" }, { "AchP.matches", "3" } };
+        const std::map<std::string, std::string> remote = { { "AchP.kills", "40" }, { "Ach.m.dam", "1800" }, { "AchP.matches", "9" },
+                                                            { "LookSpeed", "7" } };
+        std::map<std::string, std::string> take, pushFrom;
+        iniMergeDecide(kIni, true, local, local, remote, &take, &pushFrom);
+        check(!take.count("AchP.kills") && !take.count("Ach.m.dam"), "achievements: the file's progress and unlock stay");
+        check(take.count("AchP.matches") && take["AchP.matches"] == "9", "achievements: the cloud's larger count comes in");
+        check(take.count("LookSpeed") && take["LookSpeed"] == "7", "an ordinary key unchanged here takes the cloud's");
+        check(!pushFrom.count("AchP.kills") && !pushFrom.count("Ach.m.dam"), "achievements: the file's go up (counted as changed)");
+    }
     // the archive: a pack folder in, fed back in odd pieces
     {
         put(g_root + "/src/a.txt", "alpha");

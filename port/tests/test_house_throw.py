@@ -115,7 +115,12 @@ def main():
     log = throw(build, rom, temp / 'mine-floor', ITEM_PROXIMITYMINE, MIDDLE, (1.0, 0.0), look_down=True)
     got = rests(log, ITEM_PROXIMITYMINE)
     first = got[0] if got else None
-    check('floor: the mine sticks to the house', first is not None and first[0] == 'stuck to the house', str(got[:3]))
+    # a mine that settled says what the house's throw test last saw (gevr_house_setup.c): the
+    # evidence if this ever fails again (once on Linux under the full suite, 2026-12-14; not
+    # reproduced in 11 runs under load, at 25 fps, or with 12-tick frames over the throw)
+    why = re.findall(r'house: thrown item 28 settled; .*', log)
+    check('floor: the mine sticks to the house', first is not None and first[0] == 'stuck to the house',
+          str(got[:3]) + (f' {why[0]}' if why else ''))
     check('floor: on the floor, facing up', first is not None and abs(first[2]) < 0.02 and first[5] > 0.95, str(first))
 
     # a grenade at the wall: it bounces back and lies on the living room's floor

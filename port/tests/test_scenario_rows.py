@@ -27,11 +27,10 @@ import tempfile
 from pathlib import Path
 
 from test_boot_straight import run
-from test_online_folder import ROW, TO_FOLDER, TO_PRACTICE, script
+from test_online_folder import LROWS, ROW, TO_FOLDER, TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
-ROWS = [387 + 61 * k for k in range(8)]   # a sub-page's rows by the pointer (test_folder_lists.py)
 INI = ('[VR]\nFrameRate=60\nPracticeMode=0\nPracticeCheats=0\nMpMode=0\nMpScenario={scenario}\nMpStage=34\nMpWeaponSet=4\n'
        'MpLength=2\nMpMaxPlayers=4\nMpBotMode=0\nMpBotCount=5\nMpBotDifficulty=2\nMpLobby=0\nMpWarmup=0\n')
 CTF, GUN_GAME = 13, 10
@@ -104,10 +103,10 @@ def main():
             out.append(f'{name}: {length} "{rows[length][0]}"{" dimmed" if rows[length][1] else ""}')
         return out
 
-    # a. Practice, from Gun Game: the Scenario row (the second), right through every position
+    # a. Practice (nine rows: lifted), from Gun Game: the Scenario row (the second), right through every position
     # (17: both Watches) back to Gun Game; then A on Weapons (the sixth row)
     folder = root / 'practice'
-    lines = (TO_PRACTICE + point(21000, ROWS[1]) + presses(22000, 'dpright', 17) + point(31000, ROWS[5])
+    lines = (TO_PRACTICE + point(21000, LROWS[1]) + presses(22000, 'dpright', 17) + point(31000, LROWS[5])
              + ['31800 pad a 100', '33500 quit'])
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': INI.format(scenario=GUN_GAME)})
     text = text_of(folder, log)

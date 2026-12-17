@@ -17,6 +17,18 @@
  * edges as in its middle, and fogged by depth its haze moved as the head
  * turned) */
 #define GEVR_ROOM_RADIAL 32
+/* A view's Bean state, put at its start (gevrBeanWorldViewMark, bg.c): w1 a
+ * struct gevrBeanViewState in the frame's dyn buffer. The display list plays
+ * after every view of the frame is built, so state read live then was the
+ * last view's: split-screen Dam fogged every screen by one player's place,
+ * and one screen's camera outside the level culled the others' backs. */
+#define G_GEVR_BEAN_VIEW 0x67
+struct gevrBeanViewState {
+    float line[2];          /* gevrBeanRoomFog()'s line, if fog */
+    uint8_t rgb[3];
+    uint8_t fog;            /* gevrBeanRoomFog() said there is fog */
+    uint8_t cullOutside;    /* gevrBeanWorldCullsBackFaces() */
+};
 /* A fading chr's Bean draws (chrRenderProp's PropType 8 env alpha, which the
  * game's render mode carries for its own lists): w1 the alpha, 255 ends it. */
 #define G_GEVR_BEAN_FADE 0x6D

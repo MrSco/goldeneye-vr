@@ -1209,6 +1209,9 @@ static void gevrAimWatchTick(s32 inlevel)
     }
 }
 
+/* gevr_cheat.txt "hitch<ms>x<frames>": slow frames still to come, and how much slower */
+s32 g_gevrHitchMs, g_gevrHitchFrames;
+
 static void gevrCheatProbe(s32 inlevel)
 {
     static const struct { const char *name; s32 id; } names[] = {
@@ -1227,6 +1230,11 @@ static void gevrCheatProbe(s32 inlevel)
     s32 i, id;
 
     gevrAimWatchTick(inlevel);
+    if (g_gevrHitchFrames > 0)
+    {
+        g_gevrHitchFrames--;
+        sysSleep((s64) g_gevrHitchMs * 10000);
+    }
     if (!inlevel || g_CurrentPlayer == NULL || (++tick % 30) != 0)
     {
         return;
@@ -1243,6 +1251,28 @@ static void gevrCheatProbe(s32 inlevel)
         {
             sysLogPrintf(LOG_NOTE, "cheathook: stalling the game thread for 7 s");
             sysSleep(70000000);
+            continue;
+        }
+        /* "botsstill" / "botsgo": the bots stand still, or think again (gevr_bot.c) */
+        if (strcasecmp(word, "botsstill") == 0 || strcasecmp(word, "botsgo") == 0)
+        {
+            extern s32 g_gevrBotsStill;
+
+            g_gevrBotsStill = strcasecmp(word, "botsstill") == 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
+            continue;
+        }
+        /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
+         * computer's slow frames: big steps a frame), so a play test can put them over a throw
+         * or a walk (test_house_throw.py); x<frames> left out: one */
+        if (strncasecmp(word, "hitch", 5) == 0 && word[5] >= '0' && word[5] <= '9')
+        {
+            extern s32 g_gevrHitchMs, g_gevrHitchFrames;
+            const char *x = strchr(word, 'x');
+
+            g_gevrHitchMs = atoi(word + 5) < 1000 ? atoi(word + 5) : 1000;
+            g_gevrHitchFrames = x != NULL && atoi(x + 1) > 0 ? atoi(x + 1) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: %d frames of %d ms more", g_gevrHitchFrames, g_gevrHitchMs);
             continue;
         }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */
@@ -1742,12 +1772,109 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogList((s32) strtol(word + 4, NULL, 0));
             continue;
         }
+        /* "chrs": every character, its number, body, list, place, state and the players it could see; "chrlist<chrnum>x<list>"
+         * (list in hex): that character starts the list, as a level's AI_SetChrAiList starts it
+         * (#428's play test: Control's Boris to the armory, Natalya's first sight of Bond) */
+        if (strcasecmp(word, "chrs") == 0)
+        {
+            s32 i, n = 0;
+
+            for (i = 0; i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                const s32 prev = get_cur_playernum();
+                char sees[24] = "";
+                s32 k, list = -1;
+
+                if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR)
+                {
+                    continue;
+                }
+                /* the players it could see now (AI_IFICouldSeeBond's test, each player in turn) */
+                for (k = 0; k < getPlayerCount() && k < 8 && !chrIsDead(chr); k++)
+                {
+                    extern int netSlotOccupied(int slot);
+
+                    if (g_playerPointers[k] == NULL || g_playerPointers[k]->prop == NULL || (netIsActive() && !netSlotOccupied(k)))
+                    {
+                        continue;   /* an empty seat sees nothing and is seen by no one */
+                    }
+                    set_cur_player(k);
+                    if (chrCanSeeBond(chr))
+                    {
+                        sprintf(sees + strlen(sees), "%s%d", sees[0] ? "," : "", k);
+                    }
+                }
+                set_cur_player(prev);
+                for (k = 0; chr->ailist != NULL && g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[k].ailist != NULL; k++)
+                {
+                    if ((void *) g_CurrentSetup.ailists[k].ailist == (void *) chr->ailist)
+                    {
+                        list = g_CurrentSetup.ailists[k].ID;
+                        break;
+                    }
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: chrs: chr %d body %d list 0x%04x +%d at %.0f %.0f %.0f room %d, %s, "
+                             "alpha %d, sees players [%s]%s",
+                             chr->chrnum, chr->bodynum, list, chr->aioffset, (double) chr->prop->pos.x,
+                             (double) chr->prop->pos.y, (double) chr->prop->pos.z,
+                             chr->prop->stan != NULL ? (s32) chr->prop->stan->room : -1,
+                             chrIsDead(chr) ? "dead" : "alive", (s32) chr->fadealpha, sees,
+                             (chr->hidden & CHRHIDDEN_REMOVE) ? ", removed" : "");
+                n++;
+            }
+            {
+                extern s32 chrGetNumFree(void);
+                sysLogPrintf(LOG_NOTE, "cheathook: chrs: %d (%d slots free)", n, chrGetNumFree());
+            }
+            continue;
+        }
+        if (strncasecmp(word, "chrlist", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const s32 list = (s32) strtol(strchr(word, 'x') + 1, NULL, 16);
+
+            if (chr != NULL && ailistFindById(list) != NULL)
+            {
+                chr->ailist = ailistFindById(list);
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d runs list 0x%04x: %s", atoi(word + 7), list,
+                         chr == NULL ? "no such chr" : ailistFindById(list) == NULL ? "no such list" : "started");
+            continue;
+        }
         if (strcasecmp(word, "objdone") == 0)
         {
             extern s32 g_gevrObjectivesDone;
 
             g_gevrObjectivesDone = TRUE;
             sysLogPrintf(LOG_NOTE, "cheathook: objectives count as complete");
+            continue;
+        }
+        /* "camtag<N>": this machine's camera switches to tagged camera position N as the level's
+         * lists switch it (chrai.c gevrCheatCameraTag); "camback": back to Bond (#83's test) */
+        if ((strncasecmp(word, "camtag", 6) == 0 && word[6] >= '0' && word[6] <= '9') || strcasecmp(word, "camback") == 0)
+        {
+            extern s32 gevrCheatCameraTag(s32 tag);
+            const s32 prev = get_cur_playernum();
+            s32 pad = -1;
+
+            set_cur_player(netIsActive() ? netGetLocalSlot() : prev);
+            if (word[3] == 't' || word[3] == 'T')
+            {
+                pad = gevrCheatCameraTag(atoi(word + 6));
+                sysLogPrintf(LOG_NOTE, "cheathook: camera to tag %d: %s, pad %d, %s", atoi(word + 6),
+                             pad >= 0 ? "on" : "no camera position", pad,
+                             pad < 0 ? "-" : (isNotBoundPad(pad) ? g_CurrentSetup.pads[pad].stan
+                                              : g_CurrentSetup.boundpads[getBoundPadNum(pad)].stan) ? "a floor tile" : "no floor tile");
+            }
+            else
+            {
+                bondviewSetCameraMode(CAMERAMODE_FP_NOINPUT);
+                sysLogPrintf(LOG_NOTE, "cheathook: camera back to Bond");
+            }
+            set_cur_player(prev);
             continue;
         }
         /* "tag<N>": where tagged object N is, and its state */
@@ -2123,7 +2250,8 @@ void gevrLogGuardsCarried(void)
     sysLogPrintf(LOG_NOTE, "cheathook: carried: %d things", n);
 }
 
-/* gevr_cheat.txt lists: the level's list commands that drop, give, or end a mission on a press (co-op #379) */
+/* gevr_cheat.txt lists: the level's list commands that drop, give, end a mission on a press (co-op #379) or move
+ * the camera */
 void gevrLogListDrops(void)
 {
     extern s32 chraiitemsize(u8 *list, s32 offset);
@@ -2144,7 +2272,9 @@ void gevrLogListDrops(void)
             }
             else if (cmd == AI_ChrEquipObject || cmd == AI_DropObject || cmd == AI_ChrDropAllConcealedItems ||
                      cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
-                     cmd == AI_Surrender || cmd == AI_DoorOpen)
+                     cmd == AI_Surrender || cmd == AI_DoorOpen ||
+                     /* the cutscene cameras and their pads (co-op #83's camera switch) */
+                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
                              g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
@@ -2658,7 +2788,7 @@ static void gevrWarpProbe(s32 inlevel)
         g_CurrentPlayer->vv_theta = gevrWrapDegrees(facing * (180.0f / M_PI_F));
         bondviewUpdatePlayerRoom(g_CurrentPlayer);
         gevrNotifyTeleport();
-        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f", padnum, pos.x, pos.y, pos.z);
+        sysLogPrintf(LOG_NOTE, "warphook: pad %d -> %.0f %.0f %.0f (tick %d)", padnum, pos.x, pos.y, pos.z, g_GlobalTimer);
     }
     else
     {
@@ -2723,6 +2853,10 @@ void gevrStereoFrame(s32 inlevel)
     s32 opening;
 
     gevrTexpackMessage(inlevel);
+    {
+        extern void gevrAchGameToastFrame(s32 inlevel);   /* gevr_achievements_game.c: an unlock's message */
+        gevrAchGameToastFrame(inlevel);
+    }
     gevrCheatProbe(inlevel);
     gevrWarpProbe(inlevel);
     opening = gevrWatchOpeningByGesture(inlevel);
@@ -4026,16 +4160,18 @@ static f32 gevrOffWristBackCm(void)
 }
 
 /*
- * ... and the off palm the saved holds are measured from: the bat's rifle end (BatOff,
- * gevrBatOffPalm) and the Gun fit grab's free hand (gevrStereoTwoHandFollow). Those fits were
- * set against the wrist 6 cm behind the grip plus GunOffZ, so it stays, and every hold the
- * owner set stays where it was (owner, 2026-12-09: "I just hope this doesn't screw up any
- * other gun fit positions I set"). A held arm is drawn onto its hold point (gevrWatchArmDraw
- * `hold`, gevrBatOffHandPin), not from this.
+ * ... and how far that moved the arm back (cm along the grip's back): from the old wrist, 6 cm
+ * behind the grip plus GunOffZ, to the palm on the grip. What the empty arm holds moves with
+ * it, as a hand's contents do: the magazine in it (gevrBeanHeldPalm, Gun fit's held ammo, set
+ * from the raw grip against the old arm), and so the places it takes a magazine or racks the
+ * gun from (gevrReloadOffHandAt). The bat's off palm and the Gun fit grab's free hand are the
+ * arm's own palm (gevrOffWristBackCm). Until 2026-12-14 they all kept the old base, so the
+ * owner's fit (GunOffZ -12.35) left the magazines and grip points 14 cm ahead of the hand
+ * (owner: "all the magazines... are back where the hand used to be... and also the grip points").
  */
-static f32 gevrOffFitWristBackCm(void)
+static f32 gevrOffHandMovedCm(void)
 {
-    return GEVR_WRIST_BEHIND_CM + VrGunOffZ;
+    return gevrOffWristBackCm() - (GEVR_WRIST_BEHIND_CM + VrGunOffZ);
 }
 
 /* the hand: the first display list right under the wrist, not under a switch */
@@ -5302,7 +5438,7 @@ static s32 gevrBatOffPalm(s32 gun, f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = pos[i] + gevrOffFitWristBackCm() * b[i] * cm
+        out[i] = pos[i] + gevrOffWristBackCm() * b[i] * cm
                + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm
                + (side * fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
     }
@@ -6057,8 +6193,11 @@ void gevrHandChopTick(s32 ctrl)
         }
         {
             extern s32 g_gevrChopBleeds;   /* chrprop.c: the Blood patch's melee blood */
+            extern s32 g_gevrAchHandBlow;   /* gevr_achievements_game.c: a guard this kills is a melee kill */
             g_gevrChopBleeds = knife || club || !bare;   /* a blade or a gun butt, not a fist */
+            g_gevrAchHandBlow = 1;
             got = gevrChopHit(at, end, GEVR_CHOP_TOUCH_CM * cm, dir, damage, vel, need, s_cool[ctrl] <= 0, &into);
+            g_gevrAchHandBlow = 0;
             g_gevrChopBleeds = 0;
         }
         if (got == 2 && s_cool[ctrl] <= 0)
@@ -7041,7 +7180,7 @@ s32 gevrStereoTwoHandFollow(f32 out[6])
         }
         for (i = 0; i < 3; i++)
         {
-            palm[i] = spos[i] + gevrOffFitWristBackCm() * sb[i] * cm
+            palm[i] = spos[i] + gevrOffWristBackCm() * sb[i] * cm
                     + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm;
         }
     }
@@ -10202,9 +10341,16 @@ int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb,
     {
         return 0;
     }
-    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second */
-    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active) && g_GlobalTimer % 60 == 0)
+    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second (on the
+       tick that starts each second: a busy frame takes several ticks and steps over "% 60 == 0") */
+    static s32 lastSecond = -1, lastBand = -1;
+    /* and as the fade turns dark (above 0.9) or lit (below 0.1), however short (test_coop_outro) */
+    const s32 band = pl->colourscreenfrac > 0.9f ? 2 : pl->colourscreenfrac < 0.1f ? 0 : 1;
+    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active)
+        && (g_GlobalTimer / 60 != lastSecond || band != lastBand))
     {
+        lastSecond = g_GlobalTimer / 60;
+        lastBand = band;
         sysLogPrintf(LOG_NOTE, "coop: host view: camera mode %d, fade %.2f (rgb %d %d %d), timer %s, stop_time_flag %d, pad %d",
                      (s32)g_CameraMode, pl->colourscreenfrac, (s32)pl->colourscreenred, (s32)pl->colourscreengreen,
                      (s32)pl->colourscreenblue, is_timer_active ? "on" : "off", stop_time_flag,
@@ -10278,8 +10424,11 @@ void gevrCoopCinemaTick(void)
         return;
     }
     flags = netCoopCinemaState(pos, pos2, &pad, rgb, &frac);
-    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer % 60 == 0))
+    /* once a second, on the tick that starts it (see gevrCoopCinemaCollect), and on each change */
+    static s32 nextSecond[MAX_PLAYER_COUNT];   /* the second logged, plus one (0: none yet) */
+    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer / 60 + 1 != nextSecond[cur]))
     {
+        nextSecond[cur] = g_GlobalTimer / 60 + 1;
         /* #379 (a black, unskippable outro): what this seat shows while it follows the host */
         StandTile *gevrTile = g_CurrentPlayer->cameratile;
         sysLogPrintf(LOG_NOTE, "coop: seat %d cutscene %s: flags %d, camera mode %d, fade %.2f (host's %.2f), "
@@ -10338,9 +10487,15 @@ void gevrCoopCinemaTick(void)
     }
 }
 
-/* The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad */
+/*
+ * The cutscene camera on a teammate's headset: the host's eye and target, placed by the host's pad.
+ * The other players' slots on it too (#83): every slot ticks on every headset, and theirs took this
+ * copy's own cutscene state, which the host's list never set (pad 0, at 0 0 0, often no floor tile).
+ */
 int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
 {
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    const s32 cur = get_cur_playernum();
     f32 eye[3];
     f32 target[3];
     f32 frac;
@@ -10348,7 +10503,8 @@ int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
     u8 rgb[3];
     s32 i;
 
-    if (!gevrCinemaFollowing() || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
+    if (!(gevrCinemaFollowing() || (gevrCoopPuppets() && !gevrNetSlotIsLocalHuman(cur)))
+        || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
     {
         return FALSE;
     }
@@ -22483,7 +22639,17 @@ static void gevrHandReloadFire(s32 hand, const char *how)
     {
         return;   /* nothing to load: no click, no animation */
     }
-    attempt_reload_item_in_hand(hand);
+    {
+        /* achievements (gevr_achievements_game.c): only a reload the game took (it
+         * starts none while the gun is busy with another animation) */
+        extern void gevrAchGameHandReload(void);
+        const s32 idle = g_CurrentPlayer->hands[hand].weapon_current_animation == 0;
+        attempt_reload_item_in_hand(hand);
+        if (idle && g_CurrentPlayer->hands[hand].weapon_current_animation != 0)
+        {
+            gevrAchGameHandReload();
+        }
+    }
     sysLogPrintf(LOG_NOTE, "stereo: hand reload, %s (%s gun)", how, hand == GUNRIGHT ? "right" : "left");
     if (vr_haptics_ready())
     {
@@ -23087,7 +23253,11 @@ static void gevrGexMagIn(s32 hand, const char *how, s32 rounds)
     }
     else
     {
+        extern void gevrAchGameHandReload(void);
+        const s32 before = g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
         sub_GAME_7F0649D8(hand);
+        /* achievements (gevr_achievements_game.c): a fresh magazine loaded by hand */
+        if (g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine > before) gevrAchGameHandReload();
     }
     /* (a Bean launcher's fresh rocket: that ammo move makes GoldenEye's rocket prop too) */
     s_gevrGexMag[hand] = GEVR_GEXMAG_IN;
@@ -23748,6 +23918,10 @@ s32 gevrBeanHeldPalm(f32 out[3])
     /* the primary hand reloading a gun in the other holds it its own way (gun.c) */
     const f32 *fit = gevrBeanMagFit(getCurrentPlayerWeaponId(gunHand), gunHand == GUNLEFT ? 2 : 0);
     f32 cm = GEVR_UNITS_PER_METRE * D_800364CC / 100.0f;
+    /* the off controller's hand is the watch arm: the magazine goes where it moved
+     * (gevrOffHandMovedCm, drawn at the gun's size as the arm is); the primary hand's fist
+     * keeps the gun's fit and did not move */
+    const f32 moved = gunHand == GUNRIGHT ? gevrOffHandMovedCm() * gevrGunSizeFactor() : 0.0f;
     f32 off[3], r[3], u[3], b[3];
     s32 i;
 
@@ -23757,7 +23931,7 @@ s32 gevrBeanHeldPalm(f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = off[i] + (fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
+        out[i] = off[i] + (fit[0] * r[i] + fit[1] * u[i] + (fit[2] + moved) * b[i]) * cm;
     }
     return TRUE;
 }
@@ -24040,6 +24214,7 @@ static void gevrGexRoundTick(s32 gunHand, f32 cm, const f32 grip0[3], s32 grip, 
                  * gunUpdateAttachedRocket), made by its reload's ammo move; this
                  * insertion bypasses that move, so make it here too. */
                 if (roundItem == ITEM_ROCKETLAUNCH) currentPlayerCreateRocket(gunHand);
+                { extern void gevrAchGameHandReload(void); gevrAchGameHandReload(); }   /* achievements: rounds pushed in by hand */
                 s_gevrGexHeldRounds=-1; gevrGexMagazineReady(gunHand); gevrGexBuzz(0.6f);
             } else gevrGexHeldDropped();
             *state=GEVR_GEXMAG_IN; s_gevrGexGripSpent=TRUE;
@@ -26339,6 +26514,21 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                             if(1);
 
                             g_playerPlayerData[playerid].kill_counts[sp2C]++;
+#ifdef GEVR
+                            {
+                                /* achievements (gevr_achievements_game.c): a kill of a player holding no gun.
+                                 * Bare hands are ITEM_FIST in the right hand (bondview_r.c), nothing in
+                                 * the left. Online, a copy's hands are already emptied by the owner's
+                                 * death (bondviewKillCurrentPlayer): what it held while alive counts. */
+                                extern void gevrAchGameMpKill(s32 killer, s32 victim, s32 victimUnarmed);
+                                extern s32 g_gevrNetOwnerDeath;
+                                extern int netCopyWasArmed(int slot);   /* net_player_sync.c */
+                                s32 unarmed = g_CurrentPlayer->hands[GUNRIGHT].weaponnum <= ITEM_FIST
+                                              && g_CurrentPlayer->hands[GUNLEFT].weaponnum <= ITEM_FIST;
+                                if (g_gevrNetOwnerDeath) unarmed = !netCopyWasArmed(sp2C);
+                                gevrAchGameMpKill(playerid, sp2C, unarmed);
+                            }
+#endif
 #ifdef GEVR
                             if (netIsActive())
                             {

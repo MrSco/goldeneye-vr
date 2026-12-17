@@ -14,6 +14,7 @@ gunfire = (ROOT / "src/game/gunfire.c").read_text(encoding="utf-8")
 bondview = (ROOT / "src/game/bondview2.c").read_text(encoding="utf-8")
 player = (ROOT / "src/game/player.c").read_text(encoding="utf-8")
 gun = (ROOT / "src/game/gun.c").read_text(encoding="utf-8")
+ally = (ROOT / "src/game/gevr_ally.c").read_text(encoding="utf-8")
 
 tick = block(action, "void chrlvAllChrTick(void)")
 assert "gevrCoopNearestPlayer(" in tick
@@ -127,6 +128,7 @@ parts = {
     "PARTY": "\n\n".join((
         ai[ai.index("#define GEVR_PARTY_TEST"):ai.index("#endif", ai.index("#define GEVR_PARTY_TEST"))],
         coop[coop.index("static int s_party_prev"):coop.index("int gevrCoopPartyTestBegin(")],
+        block(ally, "s32 gevrStoryCharacter("),
         block(coop, "int gevrCoopPartyTestBegin("),
         block(coop, "int gevrCoopPartyTestTry("),
         block(coop, "int gevrCoopPartyTestSettled("),
@@ -153,6 +155,7 @@ parts = {
         block(coop, "static void coopApplyOutroSkip("),
     )),
     "ACTIVATED_CASE": block(ai, "case AI_IFObjectWasActivated:\n                {"),
+    "SIGHT_CASE": block(ai, "case AI_IFICouldSeeBond:\n                {"),
     "IN_ROOM_CASE": block(ai, "case AI_IFBondInRoomWithPad:\n                {"),
     "FAR_CASE": block(ai, "case AI_IFBondDistanceToPadGreaterThanDecimeter:\n                {"),
     "GRANT_CASE": block(coop, "case NET_COOP_EVENT_GRANT:"),

@@ -913,8 +913,15 @@ void chrlvActorFadeAway(ChrRecord *self)
     if (self->actiontype != ACT_DEAD)
     {
         chrStopFiring(self);
-        self->actiontype = ACT_DEAD;
+#ifdef GEVR
+        /* AI_RemoveMe also dismisses living actors (Control's Boris). Both
+         * negative values start the original fade clock next tick, but
+         * only a completed death animation is eligible for Bodies stay. */
+        self->act_dead.allowfade = self->actiontype == ACT_DIE ? -1 : -2;
+#else
         self->act_dead.allowfade = -1;
+#endif
+        self->actiontype = ACT_DEAD;
         self->sleep = 0;
     }
 }
@@ -2259,6 +2266,15 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
             {
                 inc_cur_civilian_casualties();
             }
+#ifdef GEVR
+            else
+            {
+                /* achievements (gevr_achievements_game.c): a guard (not a civilian) killed
+                 * by a knife thrown with the arm, or a hand's blow */
+                extern void gevrAchGameGuardKilled(ChrRecord *chr, s32 item);
+                gevrAchGameGuardKilled(self, item);
+            }
+#endif
         }
         else
         {
@@ -2542,6 +2558,12 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     if (self->prop->type == PROP_TYPE_VIEWER &&
         !netDamageAllowed(get_cur_playernum(), getPlayerPointerIndex(self->prop))) return FALSE;
     gevrRagdollNoteHit(self, -1, weaponid == ITEM_FIST ? HIT_CHEST : hitpart, vector->f, weaponid);
+    if (self->prop->type == PROP_TYPE_CHR && isPlayer)
+    {
+        /* achievements (gevr_achievements_game.c): a hand's blow, remembered for a death after his hit animation */
+        extern void gevrAchGameGuardHit(ChrRecord *chr);
+        gevrAchGameGuardHit(self);
+    }
     /* Co-op (#94): a guard is hurt on the host, which runs it (net_coop.c) */
     if (self->prop->type == PROP_TYPE_CHR && isPlayer)
     {
@@ -5665,9 +5687,9 @@ static s32 gevrBodyKeepTick(ChrRecord *self)
             return TRUE;
         }
     }
-    if (self->act_init.padding[0] >= 0 || chrGetNumFree() < GEVR_BODY_SLOT_RESERVE)
+    if (self->act_dead.allowfade != -1 || chrGetNumFree() < GEVR_BODY_SLOT_RESERVE)
     {
-        return FALSE;   /* already fading */
+        return FALSE;   /* scripted exit, already fading, or short on slots */
     }
     if (s_gevrBodyCount >= limit)
     {
@@ -9929,11 +9951,13 @@ s32 g_gevrChrTrace = -1;
 static void gevrChrTracePatrol(ChrRecord *self, PadRecord *pad, s32 started)
 {
     PropRecord *prop = self->prop;
+    static s32 lastHalf = -1;   /* each half second's first tick: a busy frame steps over "% 30 == 0" */
 
-    if (self->chrnum != g_gevrChrTrace || (g_GlobalTimer % 30) != 0 || prop == NULL || pad == NULL)
+    if (self->chrnum != g_gevrChrTrace || g_GlobalTimer / 30 == lastHalf || prop == NULL || pad == NULL)
     {
         return;
     }
+    lastHalf = g_GlobalTimer / 30;
     sysLogPrintf(LOG_NOTE, "chrtrace %d t=%d step %d/%d pad (%.0f %.0f %.0f) pos (%.0f %.0f %.0f) room %d "
                  "wmode %d seg %.0f/%.0f onscreen %d lastvis %d related %d magicstart %d action %d",
                  self->chrnum, g_GlobalTimer, self->act_patrol.nextstep, self->act_patrol.forward,

@@ -67,7 +67,7 @@ enum {
     GEVR_LSEC_COMFORT = GEVR_LSEC_COMFORT_DISPLAY,
     GEVR_LSEC_RULES,           /* Game > Game rules */
     GEVR_LSEC_ALLY,            /* Game > AI ally */
-    GEVR_LSEC_CHEATS,          /* Game > Cheats */
+    GEVR_LSEC_CHEATS,          /* none: was Game > Cheats (the game's Cheat Options page now); kept for the numbers */
     GEVR_LSEC_MODS,
     GEVR_LSEC_MP_FUN,          /* Online > Host > Fun: the host's, live online */
     GEVR_LSEC_MP_AUDIO,        /* Online > Audio */

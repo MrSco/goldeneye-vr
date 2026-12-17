@@ -175,6 +175,24 @@ u8 cheat_available[CHEAT_MAX];
 //CODE.bss:800696A0
 u8 g_CheatActivated[CHEAT_MAX];
 
+#ifdef GEVR
+/* whose cheats the Cheat Options page shows (gevrCheatRowsBuild) */
+static s32 gevrCheatsFor;
+/* the mode select's Achievements row taken this frame (interface_menu06_modesel) */
+static s32 gevrAchPageWanted;
+#include "gevr_achievements.h"   /* its count, and the page (init_menu_achievements) */
+#endif
+
+/* the mode select's rows: GEVR has four (Achievements the fourth), 0x1C apart
+ * where GoldenEye's three were 0x20, so the fourth fits the page; a row is
+ * picked from 9 above its text (243 and 275 in GoldenEye's) */
+#ifdef GEVR
+#define MODE_ROW_Y(n) (0xD8 + (n) * 0x1C)
+#else
+#define MODE_ROW_Y(n) (0xDC + (n) * 0x20)
+#endif
+#define MODE_ROW_AT(n) ((f32) (MODESEL_ROW(n) - 9))
+
 #ifdef VERSION_EU
 
 /**
@@ -1452,6 +1470,13 @@ char *frontGetPlayersFavoriteWeaponInHand(int player,int hand) {
 
 
 
+#ifdef GEVR
+/* the laser pointer (or a flat game's mouse) owns the cursor until the stick moves it,
+ * or a page puts it on its first row (frontPointerRelease): then until it moves again */
+static s32 s_frontPointing = FALSE;
+void frontPointerRelease(void) { s_frontPointing = FALSE; }
+#endif
+
 void frontUpdateControlStickPosition(void) {
     s8 stickx = joyGetStickX(PLAYER_1);
     s8 sticky = -joyGetStickY(PLAYER_1);
@@ -1529,7 +1554,7 @@ void frontUpdateControlStickPosition(void) {
          */
         extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
         extern void gevrVrScreenPointerOwnCursor(void);
-        static s32 pointing = FALSE;
+        s32 pointing = s_frontPointing;
         f32 u, v;
         s32 hit = gevrVrScreenPointer(&u, &v);
 
@@ -1554,6 +1579,7 @@ void frontUpdateControlStickPosition(void) {
             /* Screen shape 16:9: the folders are a 4:3 canvas centred on the wide screen */
             frontPointerToFrame(u, v, &cursor_h_pos, &cursor_v_pos);
         }
+        s_frontPointing = pointing;
     }
 #endif
 
@@ -1601,6 +1627,29 @@ Gfx *frontDrawCursor(Gfx *DL)
 }
 
 
+#ifdef GEVR
+extern int gevrBeanFolderUp(void);   /* gevr_bean_foldermesh.inc.h */
+extern const void *gevrBeanButtonTile(const char *button);
+
+/* one of the release's button pictures, w by h canvas pixels */
+static Gfx *frontBeanButton(Gfx *DL, const char *button, s32 x, s32 y, s32 w, s32 h)
+{
+    const void *tile = gevrBeanButtonTile(button);
+    if (!tile || w <= 0 || h <= 0)
+        return DL;
+    gDPPipeSync(DL++);
+    gDPSetCycleType(DL++, G_CYC_1CYCLE);
+    gDPSetRenderMode(DL++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineMode(DL++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+    gDPSetTexturePersp(DL++, G_TP_NONE);
+    gDPSetTextureFilter(DL++, G_TF_BILERP);
+    gDPSetTextureLUT(DL++, G_TT_NONE);
+    gDPLoadTextureBlock(DL++, tile, G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, 0, G_TX_CLAMP, G_TX_CLAMP, 4, 4, G_TX_NOLOD, G_TX_NOLOD);
+    gSPTextureRectangle(DL++, x << 2, y << 2, (x + w) << 2, (y + h) << 2, G_TX_RENDERTILE, 0, 0, (16 << 10) / w, (16 << 10) / h);
+    return microcode_constructor(DL);
+}
+#endif
+
 //********************************************************************************************************
 // TABS
 //********************************************************************************************************
@@ -1640,6 +1689,29 @@ static Gfx *frontTabWord(Gfx *DL, char *word, s32 top, s32 bottom, s32 lit, s32 
     setTextOrientation(ROT_90CW);
 
     v = top + (bottom - top) / 2 - (textHeight / 2);
+#ifdef GEVR
+    /* Bean's folder: the release's tab words, smaller, START and PREVIOUS
+     * under their buttons at the band's top (measured on the release's
+     * briefing in Xenia, 2026-12-16) */
+    if (gevrBeanFolderUp())
+    {
+        extern f32 text_bean_size;
+        const char *button = top == STARTTAB_TEXT_TOP ? "start" : top == PREVTAB_TEXT_TOP ? "b" : NULL;
+        h += 4;
+        if (button)
+        {
+            DL = frontBeanButton(DL, button, 392, top - 2, 15, 15);
+            v = top + 17;
+            setTextOrientation(ROT_90CW);
+        }
+        text_bean_size = 0.74f;
+        DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
+        text_bean_size = 1.0f;
+        setTextOrientation(ROT_NORMAL);
+        setTextSpacingInverted(FALSE);
+        return DL;
+    }
+#endif
     DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
@@ -1715,6 +1787,19 @@ Gfx* frontAddNextTabText(Gfx* DL)
     setTextOrientation(ROT_90CW);
 
     v = NEXTTAB_TEXT_HALF - (textHeight / 2);
+#ifdef GEVR
+    if (gevrBeanFolderUp())
+    {
+        extern f32 text_bean_size;
+        const f32 shrink = 0.74f;
+        v = NEXTTAB_TEXT_HALF - (s32)(textHeight * shrink / 2);
+        h += 4;
+        text_bean_size = shrink;
+        DL = textRender(DL, &v, &h, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
+        text_bean_size = 1.0f;
+    }
+    else
+#endif
     DL = textRender(DL, &v, &h, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
@@ -2972,8 +3057,19 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
         if (walletinst[j] == NULL || walletinst[j]->render_pos == NULL)
             continue;
 #endif
+#ifdef GEVR
+        {
+            /* the release has no screen of folders: GoldenEye's own here, repainted (Bean) */
+            extern void gevrBeanFolderPlain(int on);
+
+            gevrBeanFolderPlain(1);
+            subdraw(&renderdata, walletinst[j]);
+            gevrBeanFolderPlain(0);
+        }
+#else
         // Render the folder wall model.
         subdraw(&renderdata, walletinst[j]);
+#endif
 
         DL = renderdata.gdl;
 
@@ -3243,6 +3339,34 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
 //********************************************************************************************************
 //MODE SELECT
 //********************************************************************************************************
+#ifdef GEVR
+/*
+ * Bean's folder: the release lays its main menu out higher and to the right
+ * of GoldenEye's, its rows closer (measured on the release's own main menu in
+ * Xenia, 2026-12-16): the first row's text at (200, 125) of the 440x330
+ * canvas, 27 apart. Under Bond's photograph a hint with the release's A
+ * button says what the highlighted row does (owner: our rows, the release's
+ * layout and hint).
+ */
+#define MODESEL_X(x)   ((x) + (gevrBeanFolderUp() ? 50 : 0))
+#define MODESEL_ROW(r) (gevrBeanFolderUp() ? 125 + (r) * 27 : MODE_ROW_Y(r))
+
+static Gfx *frontModeselHint(Gfx *DL)
+{
+    static const char *const hints[] = { "Play a mission\non your own\n", "Play with\nfriends\n", "Turn cheats\non and off\n", "See what\nyou have earned\n" };
+    const s32 row = mission_difficulty_highlighted == DIFFICULTY_AGENT ? 0 : mission_difficulty_highlighted == DIFFICULTY_SECRET ? 1
+                  : mission_difficulty_highlighted == DIFFICULTY_00 ? 2 : mission_difficulty_highlighted == DIFFICULTY_007 ? 3 : -1;
+    s32 x = 70, y = 219;
+    if (!gevrBeanFolderUp() || row < 0)
+        return DL;
+    DL = frontBeanButton(DL, "a", 51, 218, 15, 15);
+    return frontPrintText(DL, &x, &y, (s8 *)hints[row], ptrFontZurichBoldChars, ptrFontZurichBold, 0x80, viGetX(), viGetY(), 0, 0);
+}
+#else
+#define MODESEL_X(x)   (x)
+#define MODESEL_ROW(r) (0xdc + (r) * 0x20)
+#endif
+
 void init_menu06_modeselect(void)
 {
 #ifdef GEVR_FLAT
@@ -3256,6 +3380,12 @@ void init_menu06_modeselect(void)
 #ifdef GEVR
     gevrOnlineEntering = FALSE;
     gevrOnlineFolderClose();
+#endif
+#ifdef GEVR_PC
+    /* the Cheat Options page's Unlock all, read live (test_cheats_page_play.py) */
+    sysLogPrintf(LOG_NOTE, "cheats: Facility=%d 007=%d",
+                 fileIsStageUnlockedAtDifficulty(selected_folder_num, SP_LEVEL_FACILITY, DIFFICULTY_AGENT),
+                 fileIs007ModeUnlocked(selected_folder_num) || get_debug_007_unlock_flag());
 #endif
     gamemode = GAMEMODE_INTRO;
     tab_next_selected = FALSE;
@@ -3288,6 +3418,11 @@ void interface_menu06_modesel(void)
             cheat_available[i] = FALSE;
         }
     }
+#ifdef GEVR
+    /* the one cheat page (gevrCheatRowsBuild): its Unlock all and Gun size rows are
+     * there before the file has earned a cheat */
+    if (!netIsActive()) is_cheat_menu_available = TRUE;
+#endif
     viSetFovY(FOV_Y_F);
     viSetAspect(ASPECT_RATIO_SD);
     viSetZRange(100.0f, 10000.0f);
@@ -3311,7 +3446,18 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, 0);
         }
     }
-    else if ((is_cheat_menu_available) && (275.0f <= cursor_v_pos))
+#ifdef GEVR
+    else if (MODE_ROW_AT(3) <= cursor_v_pos)
+    {
+        mission_difficulty_highlighted = DIFFICULTY_007;   /* the fourth row's highlight */
+        if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
+        {
+            gevrAchPageWanted = TRUE;
+            sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, 0);
+        }
+    }
+#endif
+    else if ((is_cheat_menu_available) && (MODE_ROW_AT(2) <= cursor_v_pos))
     {
         mission_difficulty_highlighted = DIFFICULTY_00;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3320,7 +3466,7 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, 0);
         }
     }
-    else if ((243.0f <= cursor_v_pos) && GEVR_MP_SELECTABLE())
+    else if ((MODE_ROW_AT(1) <= cursor_v_pos) && GEVR_MP_SELECTABLE())
     {
         mission_difficulty_highlighted = DIFFICULTY_SECRET;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3364,9 +3510,20 @@ void interface_menu06_modesel(void)
     }
     if (gamemode == GAMEMODE_CHEATS)
     {
+#ifdef GEVR
+        gevrCheatsFor = GEVR_CHEATS_SOLO;
+#endif
         frontChangeMenu(MENU_CHEAT, FALSE);
         return;
     }
+#ifdef GEVR
+    if (gevrAchPageWanted)
+    {
+        gevrAchPageWanted = FALSE;
+        frontChangeMenu(MENU_ACHIEVEMENTS, FALSE);
+        return;
+    }
+#endif
     if (tab_prev_selected)
     {
         frontChangeMenu(MENU_FILE_SELECT, FALSE);
@@ -3485,8 +3642,8 @@ Gfx *frontSetupMenuBackground(Gfx *DL)
 
 void setCursorPOSforMode(int mode)
 {
-    cursor_h_pos = 126.0f;
-    cursor_v_pos = mode * 0x20 + 0xe2;
+    cursor_h_pos = (f32)MODESEL_X(126);
+    cursor_v_pos = (f32)(MODESEL_ROW(mode) + 6);
 }
 
 
@@ -3510,25 +3667,25 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
     DL = frontSetupMenuBackground(DL);
     DL = microcode_constructor(DL);
 
-    x = 0x96;
-    y = 0xdc;
+    x = MODESEL_X(0x96);
+    y = MODESEL_ROW(0);
     DL = frontPrintText(DL, &x, &y, "1.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
     textstring = langGet((g_AppendCheatSinglePlayer != 0) ? getStringID(LTITLE, TITLE_STR_117_CHEATSELECTMISSION) : getStringID(LTITLE, TITLE_STR_29_SELECTMISSION));
 
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-    x = 0xAA;
-    y = 0xdc;
+    x = MODESEL_X(0xAA);
+    y = MODESEL_ROW(0);
     if (mission_difficulty_highlighted == 0)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xDA, y2 + 0xAF, 0xEA, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(0) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(0) + 14, 0x32);
     }
 
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
-    x = 0x96;
-    y = 0xFC;
+    x = MODESEL_X(0x96);
+    y = MODESEL_ROW(1);
     if (GEVR_MP_SELECTABLE())
     {
         text_color = 0xFF;
@@ -3543,37 +3700,329 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
 
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-    x = 0xAA;
-    y = 0xFC;
+    x = MODESEL_X(0xAA);
+    y = MODESEL_ROW(1);
     if (mission_difficulty_highlighted == 1)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xFA, y2 + 0xAF, 0x10A, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(1) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(1) + 14, 0x32);
     }
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, text_color, viGetX(), viGetY(), 0, 0);
 
     if (is_cheat_menu_available != 0)
     {
-        x = 0x96;
-        y = 0x11C;
+        x = MODESEL_X(0x96);
+        y = MODESEL_ROW(2);
         DL = frontPrintText(DL, &x, &y, "3.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
         textstring = langGet(getStringID(LTITLE, TITLE_STR_31_CHEATOPTIONS));
 
         textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-        x = 0xAA;
-        y = 0x11C;
+        x = MODESEL_X(0xAA);
+        y = MODESEL_ROW(2);
         if (mission_difficulty_highlighted == 2)
         {
-            DL = microcode_constructor_related_to_menus(DL, 0x94, 0x11A, y2 + 0xAF, 0x12A, 0x32);
+            DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(2) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(2) + 14, 0x32);
         }
         DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     }
 
+#ifdef GEVR
+    {
+        /* 4. Achievements, with the count (the page: init_menu_achievements) */
+        char label[40];
+
+        x = MODESEL_X(0x96);
+        y = MODESEL_ROW(3);
+        DL = frontPrintText(DL, &x, &y, is_cheat_menu_available ? "4.\n" : "3.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+        snprintf(label, sizeof(label), "ACHIEVEMENTS %d/%d\n", gevrAchUnlockedCount(), gevrAchCount());
+        textMeasure(&x2, &y2, label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = MODESEL_X(0xAA);
+        y = MODESEL_ROW(3);
+        if (mission_difficulty_highlighted == DIFFICULTY_007)
+        {
+            DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(3) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(3) + 14, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &y, label, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    DL = frontModeselHint(DL);
+#endif
     DL = frontAddPreviousTabText(DL);
     DL = frontDrawCursor(DL);
     return DL;
 }
 
+
+#ifdef GEVR
+/*
+ * The Achievements page (docs/achievements.md), the mode select's fourth row:
+ * the game's own view of the list the in-game panel also shows
+ * (port/vr/gevr_achievements_ui.h). The rules and what is unlocked are
+ * gevr_achievements.c's, read here each frame; this page keeps only which
+ * page it is on. Fifteen to a page in the rules' order, turned as the
+ * briefing's are (owner, 2026-12-15: pages, not a scrolling list): NEXT and
+ * PREVIOUS, or left and right (the d-pad, L and R, the C buttons); PREVIOUS
+ * or B on the first page goes back. A row: the name ("???" for a secret one
+ * still locked, "[VR]" for a headset's), and on the right the day it was
+ * unlocked (red), a counted one's progress, or Locked. The highlighted one's
+ * description sits under the list.
+ */
+#include <time.h>
+
+#define GEVR_ACHP_ROWS  15      /* four pages of the sixty (owner: the page's foot was empty) */
+#define GEVR_ACHP_TOP   0x36
+#define GEVR_ACHP_PITCH 0x0F
+#define GEVR_ACHP_LEFT  0x37
+#define GEVR_ACHP_RIGHT 0x17A
+
+static s32 gevrAchPage;         /* the page shown, from 0 */
+static s32 gevrAchPageHi;       /* the highlighted one, of the whole list */
+
+static s32 gevrAchPageCount(void)
+{
+    return (gevrAchCount() + GEVR_ACHP_ROWS - 1) / GEVR_ACHP_ROWS;
+}
+
+/* this page's first one and how many it holds */
+static s32 gevrAchPageFirst(void) { return gevrAchPage * GEVR_ACHP_ROWS; }
+static s32 gevrAchPageRows(void)
+{
+    const s32 left = gevrAchCount() - gevrAchPageFirst();
+    return left < GEVR_ACHP_ROWS ? left : GEVR_ACHP_ROWS;
+}
+
+static void gevrAchPageName(s32 i, char *out, s32 size)
+{
+    const GevrAchDef *d = gevrAchDef(i);
+    const s32 secret = !gevrAchUnlockedAt(i) && (d->flags & GEVR_ACH_HIDDEN);
+
+    snprintf(out, size, "%s%s\n", secret ? "???" : d->name, (d->flags & GEVR_ACH_VRONLY) ? " [VR]" : "");
+}
+
+static void gevrAchPageStatus(s32 i, char *out, s32 size)
+{
+    const long long at = gevrAchUnlockedAt(i);
+    s32 got = 0, need = 0;
+
+    if (at)
+    {
+        time_t t = (time_t)at;
+        struct tm *tm = localtime(&t);
+
+        if (!tm || !strftime(out, size, "%Y-%m-%d\n", tm)) snprintf(out, size, "Unlocked\n");
+        return;
+    }
+    gevrAchProgress(i, &got, &need);
+    if (need > 0) snprintf(out, size, "%d/%d\n", (int)got, (int)need);
+    else snprintf(out, size, "Locked\n");
+}
+
+/* to another page, its first row highlighted (the cursor left where it is) */
+static void gevrAchPageTurn(s32 page)
+{
+    if (page < 0 || page >= gevrAchPageCount() || page == gevrAchPage) return;
+    gevrAchPage = page;
+    gevrAchPageHi = gevrAchPageFirst();
+    sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+}
+
+/* text in the page's width, broken at spaces, from y down */
+static Gfx *gevrAchPageWrap(Gfx *DL, const char *text, s32 *y)
+{
+    char line[200];
+    const char *p = text;
+
+    while (*p && *y < 0x13A)
+    {
+        const char *end = NULL, *q = p;
+        s32 h = 0, w = 0, x = GEVR_ACHP_LEFT, n;
+
+        while (*q)
+        {
+            const char *e = q;
+
+            while (*e == ' ') e++;
+            while (*e && *e != ' ') e++;
+            n = (s32)(e - p) < (s32)sizeof(line) - 2 ? (s32)(e - p) : (s32)sizeof(line) - 2;
+            memcpy(line, p, n);
+            line[n] = '\n';
+            line[n + 1] = 0;
+            textMeasure(&h, &w, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            if (end != NULL && w > GEVR_ACHP_RIGHT - GEVR_ACHP_LEFT) break;
+            end = e;
+            q = e;
+        }
+        n = (s32)(end - p) < (s32)sizeof(line) - 2 ? (s32)(end - p) : (s32)sizeof(line) - 2;
+        memcpy(line, p, n);
+        line[n] = '\n';
+        line[n + 1] = 0;
+        {
+            s32 yy = *y;
+            DL = frontPrintText(DL, &x, &yy, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0x404040FF,
+                                viGetX(), viGetY(), 0, 0);
+        }
+        textMeasure(&h, &w, (u8 *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        *y += h + 2;
+        p = end;
+        while (*p == ' ') p++;
+    }
+    return DL;
+}
+
+void init_menu_achievements(void)
+{
+    tab_start_selected = FALSE;
+    tab_next_selected = FALSE;
+    tab_prev_selected = FALSE;
+    tab_prev_highlight = FALSE;
+    tab_next_highlight = FALSE;
+    tab_start_highlight = FALSE;
+    gevrAchPage = 0;
+    gevrAchPageHi = 0;
+    /* the cursor on the first row, as Cheat Options opens */
+    cursor_h_pos = GEVR_ACHP_LEFT + 0x20;
+    cursor_v_pos = GEVR_ACHP_TOP + 7;
+    frontPointerRelease();
+    load_walletbond();
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "achievements page: open, %d of %d unlocked, %d pages", gevrAchUnlockedCount(),
+                 gevrAchCount(), gevrAchPageCount());
+#endif
+}
+
+void interface_menu_achievements(void)
+{
+    const s32 last = gevrAchPageCount() - 1;
+    s32 back = FALSE;
+#ifdef GEVR_PC
+    const s32 wasPage = gevrAchPage, wasHi = gevrAchPageHi;
+#endif
+
+    viSetFovY(FOV_Y_F);
+    viSetAspect(ASPECT_RATIO_SD);
+    viSetZRange(100.0f, 10000.0f);
+    viSetUseZBuf(0);
+
+    tab_prev_highlight = FALSE;
+    tab_next_highlight = FALSE;
+    if (frontCheckCursorOnPreviousTab())
+    {
+        tab_prev_highlight = TRUE;
+    }
+    else if (frontCheckCursorOnNextTab())
+    {
+        tab_next_highlight = gevrAchPage < last;
+    }
+    else if ((s32)cursor_v_pos >= GEVR_ACHP_TOP && (s32)cursor_v_pos < GEVR_ACHP_TOP + gevrAchPageRows() * GEVR_ACHP_PITCH)
+    {
+        gevrAchPageHi = gevrAchPageFirst() + ((s32)cursor_v_pos - GEVR_ACHP_TOP) / GEVR_ACHP_PITCH;
+    }
+
+    if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON|Z_TRIG|START_BUTTON))
+    {
+        if (tab_next_highlight) gevrAchPageTurn(gevrAchPage + 1);
+        else if (tab_prev_highlight) { if (gevrAchPage > 0) gevrAchPageTurn(gevrAchPage - 1); else back = TRUE; }
+    }
+    else if (joyGetButtonsPressedThisFrame(PLAYER_1, R_JPAD|R_TRIG|R_CBUTTONS))
+    {
+        gevrAchPageTurn(gevrAchPage + 1);
+    }
+    else if (joyGetButtonsPressedThisFrame(PLAYER_1, L_JPAD|L_TRIG|L_CBUTTONS))
+    {
+        gevrAchPageTurn(gevrAchPage - 1);
+    }
+    else if (joyGetButtonsPressedThisFrame(PLAYER_1, B_BUTTON))
+    {
+        if (gevrAchPage > 0) gevrAchPageTurn(gevrAchPage - 1); else back = TRUE;
+    }
+    if (back)
+    {
+        tab_prev_selected = TRUE;
+        sndPlaySfx((struct ALBankAlt_s *)g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+    }
+
+    disable_all_switches(walletinst[0]);
+    set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
+    set_item_visibility_in_objinstance(walletinst[0], SW_BLANK, 1);
+    set_item_visibility_in_objinstance(walletinst[0], SW_CLASSIFIED, 1);
+    frontUpdateControlStickPosition();
+
+#ifdef GEVR_PC
+    if (gevrAchPage != wasPage || gevrAchPageHi != wasHi)
+    {
+        sysLogPrintf(LOG_NOTE, "achievements page: page %d of %d (rows %d-%d), highlighted %d (%s)", gevrAchPage + 1,
+                     last + 1, gevrAchPageFirst() + 1, gevrAchPageFirst() + gevrAchPageRows(), gevrAchPageHi,
+                     gevrAchDef(gevrAchPageHi)->key);
+    }
+#endif
+    if (tab_prev_selected)
+    {
+        frontChangeMenu(MENU_MODE_SELECT, 0);
+        setCursorPOSforMode(3);   /* back on the Achievements row */
+    }
+}
+
+Gfx *constructor_menu_achievements(Gfx *DL)
+{
+    const s32 count = gevrAchCount(), first = gevrAchPageFirst(), rows = gevrAchPageRows();
+    char text[96];
+    s32 k, x, y, h, w;
+
+    DL = viSetFillColor(DL, 0, 0, 0);
+    DL = viFillScreen(DL);
+    DL = frontSetupMenuBackground(DL);
+    DL = microcode_constructor(DL);
+
+    /* the heading: how many, and which page */
+    x = GEVR_ACHP_LEFT;
+    y = GEVR_ACHP_TOP - 0x14;
+    snprintf(text, sizeof(text), "ACHIEVEMENTS  %d OF %d\n", gevrAchUnlockedCount(), count);
+    DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    snprintf(text, sizeof(text), "PAGE %d/%d\n", gevrAchPage + 1, gevrAchPageCount());
+    textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    x = GEVR_ACHP_RIGHT - w;
+    y = GEVR_ACHP_TOP - 0x14;
+    DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
+
+    for (k = 0; k < rows; k++)
+    {
+        const s32 i = first + k, at = gevrAchUnlockedAt(i) != 0;
+        const s32 ry = GEVR_ACHP_TOP + k * GEVR_ACHP_PITCH;
+
+        gevrAchPageName(i, text, sizeof(text));
+        textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = GEVR_ACHP_LEFT;
+        y = ry;
+        if (i == gevrAchPageHi && !tab_prev_highlight && !tab_next_highlight)
+        {
+            DL = microcode_constructor_related_to_menus(DL, x - 2, ry - 1, x + w + 5, ry + 0xE, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, at ? 0xA00000FF : 0xFF,
+                            viGetX(), viGetY(), 0, 0);
+        gevrAchPageStatus(i, text, sizeof(text));
+        textMeasure(&h, &w, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = GEVR_ACHP_RIGHT - w;
+        y = ry;
+        DL = frontPrintText(DL, &x, &y, (u8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, at ? 0xA00000FF : 0x70,
+                            viGetX(), viGetY(), 0, 0);
+    }
+
+    /* what earns the highlighted one */
+    if (gevrAchPageHi >= first && gevrAchPageHi < first + rows)
+    {
+        const GevrAchDef *d = gevrAchDef(gevrAchPageHi);
+        const s32 secret = !gevrAchUnlockedAt(gevrAchPageHi) && (d->flags & GEVR_ACH_HIDDEN);
+
+        y = GEVR_ACHP_TOP + GEVR_ACHP_ROWS * GEVR_ACHP_PITCH + 5;
+        DL = gevrAchPageWrap(DL, secret ? "A secret achievement." : d->desc, &y);
+    }
+    if (gevrAchPage < gevrAchPageCount() - 1)
+    {
+        DL = frontAddNextTabText(DL);
+    }
+    DL = frontAddPreviousTabText(DL);
+    return frontDrawCursor(DL);
+}
+#endif
 
 s32 pull_and_display_text_for_folder_a0(s32 arg0)
 {
@@ -3817,6 +4266,14 @@ void interface_menu07_missionsel(void)
                 temp_s1->Vertices[i].a = 0xff;
             }
         }
+#ifdef GEVR
+        {
+            /* the release's own folder (Bean) draws slides of its own, lit the same way */
+            extern void gevrBeanFolderColourSlides(void *node, const void *vertices, int numvertices);
+
+            gevrBeanFolderColourSlides(mnode, temp_s1->Vertices, temp_s4->numVertices);
+        }
+#endif
     }
 
     if (joyGetButtonsPressedThisFrame(0, A_BUTTON | START_BUTTON | Z_TRIG) != 0)
@@ -5855,6 +6312,16 @@ static s32 frontCharSelTile(s32 slot, s32 tile)
 
 #ifdef GEVR
 /*
+ * Bean's own folder on a 16:9 screen: the front end stretched across it, as the
+ * release draws its 4:3 menu on a wide television (owner, 2026-12-16). The 4:3
+ * shape, and a window wider than 16:9 (Fit window), keep the pillarbox.
+ */
+static int gevrBeanFolderStretched(void)
+{
+    const f32 aspect = portNativeAspect();
+    return gevrBeanFolderUp() && aspect > 1.3334f && aspect < 1.7790f;
+}
+/*
  * A pointer at the screen (the headset's laser on the virtual screen, a flat
  * window's free mouse: gevrVrScreenPointer) as a point of the viGetX x viGetY
  * frame. The front end is drawn 4:3, centred on a wider screen (menu_jump_
@@ -5869,7 +6336,7 @@ static void frontPointerToFrame(f32 u, f32 v, f32 *x, f32 *y)
 
     /* pillarboxed only on the title stage (the front end's 4:3); in a match the
      * screens draw with the HUD, stretched over the whole width */
-    if (wide > 1.3334f && canvas > 0.0f && gevrLocalViewCount() < 2 && bossGetStageNum() == LEVELID_TITLE)
+    if (wide > 1.3334f && canvas > 0.0f && gevrLocalViewCount() < 2 && bossGetStageNum() == LEVELID_TITLE && !gevrBeanFolderStretched())
     {
         u = 0.5f + (u - 0.5f) * wide / canvas;
         u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;   /* on a bar: the canvas's edge */
@@ -7652,7 +8119,7 @@ s32 frontStageSelectPhoto(s32 level)
  * The grid for a view vw wide with gridh for its rows: four photos across as
  * the screen has them, at least two rows tall, at most twice the screen's
  * size; a view with width to spare (a wide half of a split screen) takes
- * more columns. The rows past those shown scroll.
+ * more columns. The rows past those shown are further pages.
  */
 void frontStageSelectLayout(s32 vw, s32 gridh, s32 count, f32 *scale, s32 *cols, s32 *rows)
 {
@@ -7723,6 +8190,7 @@ static s32 s_stageSelCursor[MAX_PLAYER_COUNT];
 static s32 s_stageSelOnFolder;   /* the next draw is the front end's folder's: menu 12's place and paper */
 static s32 s_stageSelScroll[MAX_PLAYER_COUNT];
 static s32 s_stageSelCols[MAX_PLAYER_COUNT];
+static s32 s_stageSelRows[MAX_PLAYER_COUNT];   /* the rows of photos the grid last showed: a page */
 static s32 s_stageSelStick[MAX_PLAYER_COUNT];
 static s32 s_stageSelHeld[MAX_PLAYER_COUNT];
 
@@ -7806,7 +8274,12 @@ s32 frontStageSelectTick(s32 slot, const FrontStageTile *tiles, s32 count)
             if (id == FRONT_HIT_BACK) return -1;
             if (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN)
             {
-                next = frontStageSelectStep(tiles, count, s_stageSelCols[slot], cur, 0, id == FRONT_HIT_UP ? -1 : 1);
+                /* a page arrow: a page of rows up or down, as far as the grid goes */
+                s32 k;
+
+                next = cur;
+                for (k = 0; k < (s_stageSelRows[slot] > 0 ? s_stageSelRows[slot] : 1); k++)
+                    next = frontStageSelectStep(tiles, count, s_stageSelCols[slot], next, 0, id == FRONT_HIT_UP ? -1 : 1);
                 if (next != cur)
                 {
                     s_stageSelCursor[slot] = next;
@@ -7936,8 +8409,10 @@ static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 sta
  * A list's scroll arrow (owner, 2026-12-10: the folder's "^" and "v" were "tiny", they
  * "need to be much bigger and more noticeable"): a solid triangle of the paper's colour
  * in a dark box, FRONT_SCROLL_W x FRONT_SCROLL_H with its top middle at (cx, y), noted
- * for the pointer as FRONT_HIT_UP or FRONT_HIT_DOWN (a click scrolls). Every list that
- * scrolls draws these: the folder's pages, the in-match folder, the Select Level grid.
+ * for the pointer as FRONT_HIT_UP or FRONT_HIT_DOWN (a click turns a page: owner,
+ * 2026-12-15, pages, not scrolling). Every list longer than its view draws these, with
+ * its page between them (frontPageLabel): the folder's pages, the in-match folder, the
+ * Select Level grid.
  */
 #define FRONT_SCROLL_W 22
 #define FRONT_SCROLL_H 14
@@ -7958,6 +8433,22 @@ static Gfx *frontScrollArrow(Gfx *DL, s32 cx, s32 y, s32 down)
     frontPanelHit(down ? FRONT_HIT_DOWN : FRONT_HIT_UP, cx - FRONT_SCROLL_W / 2 - 3, y - 3, cx + FRONT_SCROLL_W / 2 + 3,
                   y + FRONT_SCROLL_H + 3);
     return DL;
+}
+
+/* the page a list longer than its view is on, "2/3" in the small font centred at cx,
+ * between its page arrows (the arrows turn its pages: frontPanelScrollBy) */
+static Gfx *frontPageLabel(Gfx *DL, s32 cx, s32 y, s32 page, s32 pages)
+{
+    char text[16];
+    s32 th;
+    s32 tw;
+    s32 x;
+
+    if (pages < 2) return DL;
+    snprintf(text, sizeof(text), "%d/%d\n", page + 1, pages);
+    textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    x = cx - tw / 2;
+    return textRender(DL, &x, &y, text, ptrFontBankGothicChars, ptrFontBankGothic, 0x202020FF, viGetX(), viGetY(), 0, 0);
 }
 
 /* the mouse wheel over the menus this frame, as rows: -1 up, 1 down, 0 none (input.c
@@ -8032,12 +8523,10 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     else frontStageSelectLayout(vw, vh - 2 * headh - 6 - 2 * STAGESEL_DOTS_ROOM, count, &s, &cols, &rows);
     s_stageSelCols[slot] = cols;
     total = (count + cols - 1) / cols;
-    scroll = s_stageSelScroll[slot];
-    if (scroll > cur / cols) scroll = cur / cols;
-    if (scroll < cur / cols - rows + 1) scroll = cur / cols - rows + 1;
-    if (scroll > total - rows) scroll = total - rows;
-    if (scroll < 0) scroll = 0;
+    /* the cursor's page of rows (owner, 2026-12-15: pages, not scrolling) */
+    scroll = rows > 0 ? (cur / cols) / rows * rows : 0;
     s_stageSelScroll[slot] = scroll;
+    s_stageSelRows[slot] = rows;
 
     pitchx = (s32)(STAGESEL_PITCH_X * s);
     pitchy = (s32)(STAGESEL_PITCH_Y * s);
@@ -8305,6 +8794,19 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
         if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
         DL = frontScrollArrow(DL, x + 4, y + th - FRONT_SCROLL_H + 2, 1);
+    }
+    if (total > rows && rows > 0)
+    {
+        /* the page: on the folder midway along its foot, else midway down past the band */
+        x = bandr + 1;
+        y = gy + gridh / 2 - STAGESEL_LINE(ptrFontBankGothicChars) / 2;
+        if (folder)
+        {
+            x = vx + (cursor_xpos_table_mission_select[0] + cursor_xpos_table_mission_select[STAGESEL_FOLDER_COLS - 1]) / 2;
+            y = vy + STAGESEL_FOLDER_FOOT;
+        }
+        if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
+        DL = frontPageLabel(DL, x + 4, y, scroll / rows, (total + rows - 1) / rows);
     }
     /* GoldenEye's Select Mission page has no foot line: the lit photo is the choice
      * (owner, 2026-12-07: the foot ran over the last strip on the headset) */
@@ -8957,15 +9459,17 @@ void frontMpOptionsLayout(s32 vw, s32 vh, s32 count, s32 zline, s32 bline, Front
     out->line = line;
 }
 
-/* the first row shown, keeping the cursor (a row, or count: the START tab) in view */
+/* the first row shown: the cursor's page (a row, or count: the START tab, on the last
+ * row's). A list longer than its view turns in pages of shown rows, the last one short
+ * (owner, 2026-12-15: pages, not scrolling, as the Achievements page); scroll, the row
+ * shown first before, no longer matters. */
 s32 frontMpOptionsScroll(s32 scroll, s32 cursor, s32 count, s32 shown)
 {
+    (void)scroll;
+    if (shown < 1) shown = 1;
     if (cursor >= count) cursor = count - 1;
-    if (scroll > cursor) scroll = cursor;
-    if (scroll < cursor - shown + 1) scroll = cursor - shown + 1;
-    if (scroll > count - shown) scroll = count - shown;
-    if (scroll < 0) scroll = 0;
-    return scroll;
+    if (cursor < 0) cursor = 0;
+    return (cursor / shown) * shown;
 }
 
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
@@ -9126,6 +9630,9 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     if (scroll + lay.shown < count)
         DL = frontScrollArrow(DL, right - FRONT_SCROLL_W / 2 - 3,
                               vy + lay.top + (lay.shown - 1) * lay.pitch + (lay.pitch - FRONT_SCROLL_H) / 2, 1);
+    if (count > lay.shown)
+        DL = frontPageLabel(DL, right - FRONT_SCROLL_W / 2 - 3, vy + lay.top + (lay.shown - 1) * lay.pitch / 2 + (lay.pitch - bline) / 2,
+                            scroll / lay.shown, (count + lay.shown - 1) / lay.shown);
 
     /* the tabs: START above PREVIOUS (a list: PREVIOUS alone), PREVIOUS as BACK where it is cut */
     DL = microcode_constructor_related_to_menus(DL, right, vy, right + 1, vy + vh, 0x00000060);
@@ -9196,6 +9703,10 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 #define FOLDER_ROWS_Y 0x79      /* menu0E's first row */
 #define FOLDER_PITCH 0x14       /* menu0E's row pitch */
 #define FOLDER_FOOT_Y 0x128     /* the info line */
+/* a list longer than the page at menu0E's place moves up into the room under the folder's
+ * OHMSS (owner, 2026-12-15): its rows by FOLDER_LIFT (ten fit), its title a little less */
+#define FOLDER_LIFT 0x1B
+#define FOLDER_TITLE_LIFT 0x13
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
@@ -9224,30 +9735,35 @@ void frontFolderUnnumbered(void)
 }
 
 /*
- * Slot's list scrolled by rows (the wheel, a scroll arrow's click) as its last draw showed
- * it (frontMpOptionsDraw; the folder's pages are slot 0's, frontFolderOptionsDraw). The
- * cursor (a row, or count: the START tab) comes back on a row in view, so the draw keeps
- * the scroll. The draw keeps the START tab's scroll as the last row's (frontMpOptionsScroll),
- * so a scroll that moves takes the cursor off the tab, to the row in view nearest it: on the
- * tab the wheel up did nothing, the draw scrolling straight back (2026-12-10).
+ * Slot's list turned a page (rows: its sign, from the wheel or a page arrow's click) as its
+ * last draw showed it (frontMpOptionsDraw; the folder's pages are slot 0's,
+ * frontFolderOptionsDraw). The cursor keeps its place on the page (the last row of a short
+ * last page), so the draw shows the page turned to. From the START tab (count) a turn
+ * takes the cursor to the new page's last row: the draw keeps the tab on the last row's
+ * page, so the tab staying would turn straight back (2026-12-10).
  */
 s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count)
 {
     s32 shown;
-    s32 scroll;
+    s32 pages;
+    s32 page;
     s32 was;
+    s32 last;
 
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return cursor;
     shown = s_mpOptShown[slot] > 0 ? s_mpOptShown[slot] : 1;
-    if (count <= shown) return cursor;   /* all in view: nothing to scroll */
-    was = s_mpOptScroll[slot];
-    scroll = was + rows;
-    if (scroll > count - shown) scroll = count - shown;
-    if (scroll < 0) scroll = 0;
-    s_mpOptScroll[slot] = scroll;
-    if (cursor >= count) return scroll != was ? scroll + shown - 1 : cursor;
-    if (cursor < scroll) cursor = scroll;
-    if (cursor > scroll + shown - 1) cursor = scroll + shown - 1;
+    if (count <= shown) return cursor;   /* all in view: one page */
+    pages = (count + shown - 1) / shown;
+    was = s_mpOptScroll[slot] / shown;
+    page = was + (rows < 0 ? -1 : rows > 0 ? 1 : 0);
+    if (page > pages - 1) page = pages - 1;
+    if (page < 0) page = 0;
+    s_mpOptScroll[slot] = page * shown;
+    last = (page * shown + shown < count ? page * shown + shown : count) - 1;
+    if (cursor >= count) return page != was ? last : cursor;
+    if (page != was) cursor = page * shown + (cursor - was * shown);
+    if (cursor < page * shown) cursor = page * shown;
+    if (cursor > last) cursor = last;
     return cursor;
 }
 
@@ -9262,7 +9778,10 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     char text[96];
     char value[64];
     char num[8];
-    const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
+    const s32 at = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;   /* menu0E's first row */
+    const s32 lifted = count > (FOLDER_FOOT_Y - 2 - at) / FOLDER_PITCH;
+    const s32 top = at - (lifted ? FOLDER_LIFT : 0);
+    const s32 titley = FOLDER_TITLE_Y - (lifted ? FOLDER_TITLE_LIFT : 0);
     const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
     const s32 arrowsx = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - FRONT_SCROLL_W / 2 - 2;
     /* a list longer than the page: its rows stop short of the scroll arrows */
@@ -9288,7 +9807,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     if (title != NULL)
     {
         x = FOLDER_LEFT;
-        y = FOLDER_TITLE_Y;
+        y = titley;
         DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     }
 
@@ -9358,12 +9877,17 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     /* rows out of view above or below: the arrows beside the first and the last row shown */
     if (scroll > 0) DL = frontScrollArrow(DL, arrowsx, top - 2, 0);
     if (scroll + shown < count) DL = frontScrollArrow(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH - 2, 1);
+    if (count > shown) DL = frontPageLabel(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH / 2 + 3, scroll / shown, (count + shown - 1) / shown);
     {
         /* what the page shows of its list, once a change (test_folder_scroll.py) */
         static s32 s_scrollLogged = -1;
-        const s32 now = count > shown ? scroll * 100 + count : -1;
+        const s32 now = count > shown ? scroll * 100 + count : -1 - count;
 
-        if (now != s_scrollLogged && now >= 0) sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d", scroll + 1, scroll + shown, count);
+        if (now != s_scrollLogged && now >= 0)
+            sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d, page %d of %d", scroll + 1,
+                         scroll + shown < count ? scroll + shown : count, count, scroll / shown + 1, (count + shown - 1) / shown);
+        else if (now != s_scrollLogged)
+            sysLogPrintf(LOG_NOTE, "folder: all %d rows on one page", count);
         s_scrollLogged = now;
     }
 
@@ -10006,7 +10530,7 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
 {
     const s32 key = body | (c_item_entries[body].hasHead ? 0xFF : head & 0xFF) << 8;
     const f32 aspect = (f32)(r - l) / (f32)(b - t);
-    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY);
+    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched();
     ModelRenderData renderdata = cast_renderdata_default;
     ModelHitEntry *entry;
     struct coord3d stand;
@@ -11146,7 +11670,8 @@ Gfx *constructor_menu0A_briefing(Gfx *DL)
 //********************************************************************************************************
 #ifdef GEVR
 /*
- * Launcher cheats (goldeneye-vr.ini Cheats, a CHEAT_IDS bitmask): merged into
+ * The saved cheats (goldeneye-vr.ini Cheats, a CHEAT_IDS bitmask, ticked on the Cheat
+ * Options page, gevrCheatRowsBuild): merged into
  * g_CheatActivated as the game's own cheat menu fills it, so lv.c switches
  * them on as the level starts. Cheats this code set before and the player
  * has since unticked are cleared again. g_AppendCheatSinglePlayer (lv.c only
@@ -11797,6 +12322,12 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
         /* in the room under the kills (gevr_speedrun.c) */
         DL = gevrSpeedrunStampDraw(DL, 0xF4, y2, gevrCoopTallyCount() > 0);
     }
+    /* the mission's achievements (gevr_achievements_game.c), below the stamp's room */
+    {
+        extern Gfx *gevrAchGameDebriefDraw(Gfx *gdl, s32 rowy, s32 rowh, s32 coop);
+
+        DL = gevrAchGameDebriefDraw(DL, 0xF4, y2, gevrCoopTallyCount() > 0);
+    }
 #endif
 
     DL = frontAddNextTabText(DL);
@@ -11810,6 +12341,235 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
 //CHEAT SCREEN
 //********************************************************************************************************
 
+#ifdef GEVR
+/*
+ * The one cheat page (owner, 2026-12-15): GoldenEye's own Cheat Options, the only
+ * place cheats are chosen. The launcher's Cheats tab and Multiplayer's own cheat
+ * sheets are gone; their choices are this page's rows, by whose page it is:
+ *   GEVR_CHEATS_SOLO      the mode select's Cheat Options. Unlock all and Gun size,
+ *                         then the file's cheats. In GoldenEye's campaign they are the
+ *                         saved settings (Cheats, a CHEAT_IDS bitmask; UnlockAll;
+ *                         GunSizeCheat), switched on as each mission starts
+ *                         (gevrApplyLauncherCheats), and the file select's "Starts
+ *                         with" counts the same three. A hack campaign keeps the
+ *                         game's own per-session ticks (its items differ).
+ *   GEVR_CHEATS_HOST      Host Options' Cheats: the match's rules (MpFunFlags).
+ *   GEVR_CHEATS_PRACTICE  Practice's Cheats (PracticeCheats).
+ * gevr_online.c owns the two Multiplayer lists (gevrOnlineCheat*).
+ */
+enum { GEVR_CROW_CHEAT, GEVR_CROW_SESSION, GEVR_CROW_UNLOCK, GEVR_CROW_GUNSIZE, GEVR_CROW_RULE };
+typedef struct { u8 kind; u8 id; } GevrCheatRow;
+static GevrCheatRow gevrCheatRows[CHEAT_INVALID + 4];
+
+extern unsigned long long VrCheatMask;
+extern int VrUnlockAll, VrGunSizeCheat;
+extern s32 gevrOnlineCheatCount(s32 practice);
+extern const char *gevrOnlineCheatLabel(s32 practice, s32 i);
+extern s32 gevrOnlineCheatOn(s32 practice, s32 i);
+extern void gevrOnlineCheatToggle(s32 practice, s32 i);
+#ifndef GEVR_HEADLESS
+extern void vrSettingsSave(void);
+#endif
+
+/* cheat.c has these but GoldenEye's Cheat Options never listed them (no unlock, #95):
+ * with Unlock all, or once ticked, they are rows too */
+static s32 gevrCheatIsHidden(s32 cheat)
+{
+    switch (cheat)
+    {
+        case CHEAT_LINEMODE: case CHEAT_2X_HEALTH: case CHEAT_10X_HEALTH:
+        case CHEAT_2X_ARMOR: case CHEAT_MAXAMMO: case CHEAT_EXTRA_WEAPONS:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static s32 gevrCheatSaved(s32 cheat)
+{
+    return cheat < 64 && ((VrCheatMask >> cheat) & 1ULL);
+}
+
+/* Multiplayer opens its Cheats here (gevr_online.c, Host Options' and Practice's rows) */
+void gevrCheatsOpenFor(s32 whose)
+{
+    gevrCheatsFor = whose;
+    sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
+    frontChangeMenu(MENU_CHEAT, FALSE);
+}
+
+static void gevrCheatRowsBuild(void)
+{
+    s32 i, n = 0;
+
+    if (gevrCheatsFor != GEVR_CHEATS_SOLO)
+    {
+        const s32 practice = gevrCheatsFor == GEVR_CHEATS_PRACTICE;
+
+        for (i = 0; i < gevrOnlineCheatCount(practice); i++)
+        {
+            gevrCheatRows[n].kind = GEVR_CROW_RULE;
+            gevrCheatRows[n++].id = (u8)i;
+        }
+        totalunlockedcheats = n;
+        return;
+    }
+    gevrCheatRows[n++].kind = GEVR_CROW_UNLOCK;
+    gevrCheatRows[n++].kind = GEVR_CROW_GUNSIZE;
+    for (i = 1; i < CHEAT_INVALID; i++)
+    {
+        if (gevrRomIsVariant())
+        {
+            /* the hack's own list, as the game had it */
+            if (!frontCheckIfCheatIsUnlocked(i)) continue;
+            gevrCheatRows[n].kind = GEVR_CROW_SESSION;
+        }
+        else
+        {
+            /* what the file has earned (or Unlock all lists), and anything already on; the
+             * setting's mask has 64 bits */
+            if (i >= 64) continue;
+            if (!frontCheckIfCheatIsUnlocked(i) && !gevrCheatSaved(i) && !(VrUnlockAll && gevrCheatIsHidden(i))) continue;
+            gevrCheatRows[n].kind = GEVR_CROW_CHEAT;
+        }
+        gevrCheatRows[n++].id = (u8)i;
+    }
+    totalunlockedcheats = n;
+}
+
+/* the page's rows to a column: the game's twelve (Mario's fourteen), more for a longer list */
+static s32 gevrCheatPageRows(void)
+{
+    const s32 base = gevrFootstepsCheatRows();
+    const s32 half = ((s32)totalunlockedcheats + 1) / 2;
+
+    return half > base ? half : base;
+}
+
+/* closer set when there are more rows: the last stays above the folder's foot (y 314) */
+static s32 gevrCheatPagePitch(void)
+{
+    const s32 rows = gevrCheatPageRows();
+    const s32 fit = (314 - gevrFootstepsCheatTop()) / rows;
+
+    return fit < 0x14 ? fit : 0x14;
+}
+
+static char *gevrCheatRowName(const GevrCheatRow *r)
+{
+    switch (r->kind)
+    {
+        case GEVR_CROW_UNLOCK: return "Unlock All\n";
+        case GEVR_CROW_GUNSIZE: return "Gun Size\n";
+        case GEVR_CROW_RULE:
+        {
+            static char label[40];
+
+            snprintf(label, sizeof(label), "%s\n", gevrOnlineCheatLabel(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r->id));
+            return label;
+        }
+        default:
+            switch (r->id)
+            {
+                /* the hidden ones have no name in the ROM's text */
+                case CHEAT_2X_HEALTH: return "2x Health\n";
+                case CHEAT_10X_HEALTH: return "10x Health\n";
+                case CHEAT_2X_ARMOR: return "2x Armor\n";
+                case CHEAT_MAXAMMO: return "Max Ammo\n";
+                case CHEAT_EXTRA_WEAPONS: return "Extra Weapons\n";
+                default: return (char *)cheatGetMenuTextPointer(r->id);
+            }
+    }
+}
+
+static s32 gevrCheatRowOn(const GevrCheatRow *r)
+{
+    switch (r->kind)
+    {
+        case GEVR_CROW_UNLOCK: return VrUnlockAll != 0;
+        case GEVR_CROW_GUNSIZE: return VrGunSizeCheat != 0;
+        case GEVR_CROW_RULE: return gevrOnlineCheatOn(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r->id);
+        case GEVR_CROW_SESSION: return g_CheatActivated[r->id];
+        default: return gevrCheatSaved(r->id);
+    }
+}
+
+static char *gevrCheatRowValue(const GevrCheatRow *r)
+{
+    if (r->kind == GEVR_CROW_GUNSIZE && VrGunSizeCheat)
+    {
+        return VrGunSizeCheat == 1 ? "Tiny\n" : "Big\n";
+    }
+    return (char *)langGet(gevrCheatRowOn(r) ? getStringID(LTITLE, TITLE_STR_115_ON) : getStringID(LTITLE, TITLE_STR_116_OFF));
+}
+
+static void gevrCheatRowToggle(s32 row)
+{
+    const GevrCheatRow r = gevrCheatRows[row];
+
+    switch (r.kind)
+    {
+        case GEVR_CROW_UNLOCK:
+            /* the mission and 007 gates read it live (debugmenu_handler.c), the list too */
+            VrUnlockAll = !VrUnlockAll;
+            break;
+        case GEVR_CROW_GUNSIZE:
+            VrGunSizeCheat = (VrGunSizeCheat + 1) % 3;
+            break;
+        case GEVR_CROW_RULE:
+            gevrOnlineCheatToggle(gevrCheatsFor == GEVR_CHEATS_PRACTICE, r.id);
+            break;
+        case GEVR_CROW_SESSION:
+            g_CheatActivated[r.id] = 1 - g_CheatActivated[r.id];
+            break;
+        default:
+            VrCheatMask ^= 1ULL << r.id;
+            /* 2x and 10x Health both set the health ceiling; cheat.c applies only the first */
+            if (gevrCheatSaved(r.id) && r.id == CHEAT_2X_HEALTH) VrCheatMask &= ~(1ULL << CHEAT_10X_HEALTH);
+            if (gevrCheatSaved(r.id) && r.id == CHEAT_10X_HEALTH) VrCheatMask &= ~(1ULL << CHEAT_2X_HEALTH);
+            break;
+    }
+    gevrCheatRowsBuild();
+#ifndef GEVR_HEADLESS
+    vrSettingsSave();
+#endif
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "cheats: page %d row %d %s, %d rows, Cheats=%llx UnlockAll=%d GunSizeCheat=%d",
+                 (int)gevrCheatsFor, (int)row, gevrCheatRowOn(&r) ? "on" : "off", (int)totalunlockedcheats,
+                 (unsigned long long)VrCheatMask, VrUnlockAll, VrGunSizeCheat);
+#endif
+}
+
+/* the page as the game draws it (constructor_menu15_cheat), from the rows above */
+static Gfx *gevrCheatPageDraw(Gfx *DL)
+{
+    const s32 rows = gevrCheatPageRows(), top = gevrFootstepsCheatTop(), pitch = gevrCheatPagePitch();
+    s32 k;
+
+    for (k = 0; k < (s32)totalunlockedcheats; k++)
+    {
+        const GevrCheatRow *r = &gevrCheatRows[k];
+        const s32 col = k >= rows;
+        const s32 y = ((k - (col ? rows : 0)) * pitch) + top;
+        s32 x = col ? 0xDC : 0x37, yy = y, w, h;
+        u8 *text = (u8 *)gevrCheatRowName(r);
+
+        textMeasure(&h, &w, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        if (k == cheathighlighted && frontCheckCursorOnPreviousTab() == 0)
+        {
+            DL = microcode_constructor_related_to_menus(DL, x - 2, y - 1, x + w + 5, y + 0xE, 0x32);
+        }
+        DL = frontPrintText(DL, &x, &yy, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+        x = col ? 0x158 : 0xB3;
+        yy = y;
+        DL = frontPrintText(DL, &x, &yy, (u8 *)gevrCheatRowValue(r), ptrFontZurichBoldChars, ptrFontZurichBold,
+                            gevrCheatRowOn(r) ? 0xA00000FF : 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    DL = frontAddPreviousTabText(DL);
+    return frontDrawCursor(DL);
+}
+#endif
+
 void init_menu15_cheat(void)
 {
     int i;
@@ -11822,6 +12582,17 @@ void init_menu15_cheat(void)
     tab_start_highlight = FALSE;
     totalunlockedcheats = 0x0;
 
+#ifdef GEVR
+    gevrCheatRowsBuild();
+#ifdef GEVR_PC
+    sysLogPrintf(LOG_NOTE, "cheats: page %d open, %d rows", (int)gevrCheatsFor, (int)totalunlockedcheats);
+#endif
+    /* the cursor on the first row, as Multiplayer's pages open (a pad's A takes it) */
+    cursor_h_pos = 0x37 + 0x20;
+    cursor_v_pos = gevrFootstepsCheatTop() + 7;
+    frontPointerRelease();
+    if (0)
+#endif
     for (i = 1; i != CHEAT_INVALID; i++) {
         if (cheat_available[i]) {
           arrayUnlockedCheats[totalunlockedcheats] = i;
@@ -11881,10 +12652,11 @@ void interface_menu15_cheat(void)
         else
         {
 #ifdef GEVR
-            /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c) */
-            const s32 rows = gevrFootstepsCheatRows(), top = gevrFootstepsCheatTop();
+            /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c);
+             * a longer list takes more rows, closer set */
+            const s32 rows = gevrCheatPageRows(), top = gevrFootstepsCheatTop(), pitch = gevrCheatPagePitch();
 #else
-            const s32 rows = 0xC, top = 0x35;
+            const s32 rows = 0xC, top = 0x35, pitch = 0x14;
 #endif
 
             if (totalunlockedcheats >= rows + 1)
@@ -11894,7 +12666,7 @@ void interface_menu15_cheat(void)
                 {
                     for (; i >= 0; i--)
                     {
-                        if ((s32) cursor_v_pos >= (i * 0x14) + top)
+                        if ((s32) cursor_v_pos >= (i * pitch) + top)
                         {
                             cheathighlighted = i + rows;
                             break;
@@ -11911,7 +12683,7 @@ void interface_menu15_cheat(void)
 
                 for (; i >= 0; i--)
                 {
-                    if ((s32) cursor_v_pos >= (i * 0x14) + top)
+                    if ((s32) cursor_v_pos >= (i * pitch) + top)
                     {
                         cheathighlighted = i;
                         break;
@@ -11948,6 +12720,14 @@ void interface_menu15_cheat(void)
 
     if (tab_prev_selected)
     {
+#ifdef GEVR
+        if (gevrCheatsFor != GEVR_CHEATS_SOLO)
+        {
+            /* back to Multiplayer's folder, on the page the Cheats row is on */
+            frontChangeMenu(MENU_MP_OPTIONS, 0);
+            return;
+        }
+#endif
         frontChangeMenu(MENU_MODE_SELECT, 0);
         setCursorPOSforMode(gamemode);
         return;
@@ -11955,6 +12735,10 @@ void interface_menu15_cheat(void)
 
     if (MP_menu_selected_option)
     {
+#ifdef GEVR
+        if (cheathighlighted < totalunlockedcheats) gevrCheatRowToggle(cheathighlighted);
+        return;
+#endif
     i = arrayUnlockedCheats[cheathighlighted];
         g_CheatActivated[i] = 1 - g_CheatActivated[i];
     }
@@ -11986,6 +12770,9 @@ Gfx * constructor_menu15_cheat(Gfx *DL)
     DL = frontSetupMenuBackground(DL);
     DL = microcode_constructor(DL);
 
+#ifdef GEVR
+    return gevrCheatPageDraw(DL);
+#endif
 #ifdef GEVR
     /* Mario Characters' list is fourteen to a column from higher up (gevr_footsteps.c) */
     const s32 rows = gevrFootstepsCheatRows(), top = gevrFootstepsCheatTop();
@@ -13010,6 +13797,7 @@ void menu_init(void)
             s_resumeDone = 1;
             if (gevrResumeIs(GEVR_RESUME_OPTIONS) && current_menu != MENU_FILE_SELECT)
             {
+                fileValidateSaves();
                 menu_update = MENU_FILE_SELECT;
                 gevrNativePauseOpenPanel();
             }
@@ -13110,6 +13898,7 @@ void menu_init(void)
             case MENU_SPECTRUM_EMU:           init_menu19_spectrum();               break;
 #ifdef GEVR
             case MENU_MP_LOBBY:               init_menu_mplobby();                  break;
+            case MENU_ACHIEVEMENTS:           init_menu_achievements();             break;
 #endif
         }
     }
@@ -13142,6 +13931,7 @@ void menu_init(void)
         case MENU_SPECTRUM_EMU:           interface_menu19_spectrum();              break;
 #ifdef GEVR
         case MENU_MP_LOBBY:               interface_menu_mplobby();                 break;
+        case MENU_ACHIEVEMENTS:           interface_menu_achievements();            break;
 #endif
         case MENU_RUN_STAGE:
             if (interface_menu0B_runstage())
@@ -13178,7 +13968,7 @@ Gfx * menu_jump_constructor_handler(Gfx *DL)
      * With several local players too (a co-op party's menus are one screen,
      * not split): only the pre-match lobby's split screen is laid out per
      * view, over the whole screen. */
-    if (portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY))
+    if (portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched())
     {
         gSPHudAspectEXT(DL++, GE_HUD_ASPECT_CENTER);
     }
@@ -13265,6 +14055,9 @@ Gfx * menu_jump_constructor_handler(Gfx *DL)
             break;
         case MENU_MP_LOBBY:
             DL = constructor_menu_mplobby(DL);
+            break;
+        case MENU_ACHIEVEMENTS:
+            DL = constructor_menu_achievements(DL);
 #endif
     }
 

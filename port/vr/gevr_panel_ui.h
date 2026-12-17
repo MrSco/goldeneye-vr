@@ -31,10 +31,15 @@ struct GevrPanelView {
     // report, a newer save, a failed campaign, a run that won't count): drawn in place of
     // the settings; it returns 0 once answered
     int (*drawNotice)(void) = nullptr;
+    // the Achievements page (vr_achievements.cpp, docs/achievements.md), in place of the
+    // settings while its button is on; null: no button (a test's panel)
+    void (*drawAchievements)(void) = nullptr;
+    char achievementsLabel[48] = "Achievements";   // the button: "Achievements 12/60"
 };
 struct GevrPanelUi {
     bool focusLeave = true;      // hold Menu then A still leaves (the mission, the match)
     int openSection = -1;        // >= 0: bring that tab up on the next frame (the layout test's)
+    bool achievements = false;   // the Achievements page is up (its button)
 };
 // HD textures is the Mods/Fun tab's row now, and Reset sound (#229's crunchy sound) is gone
 // with the bug (owner, 2026-11-23)
@@ -55,6 +60,8 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     ImGui::BeginChild("##panel-settings", ImVec2(1244, 700));
     if (v.drawNotice) {
         if (!v.drawNotice()) action = GEVR_PANEL_RESUME;
+    } else if (ui.achievements && v.drawAchievements) {
+        v.drawAchievements();
     } else if (v.drawOptions) {
         v.drawOptions(0.0f);   // "Options" in the header: its tabs take the whole height
     } else {
@@ -79,6 +86,13 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     ImGui::Separator();
     ImGui::SetCursorPos(ImVec2(18, 886));
     if (ImGui::Button("Resume", ImVec2(244, 52))) action = GEVR_PANEL_RESUME;
+    if (v.drawAchievements && !v.drawNotice) {   // a toggle: the page, then the settings again
+        ImGui::SetCursorPos(ImVec2(290, 886));
+        if (ui.achievements) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        const bool pressed = ImGui::Button(ui.achievements ? "Back to settings" : v.achievementsLabel, ImVec2(340, 52));
+        if (ui.achievements) ImGui::PopStyleColor();
+        if (pressed) ui.achievements = !ui.achievements;
+    }
     if (v.menus) {   // at the title there is nothing to go back to: no leave button
         ImGui::End();
         return action;

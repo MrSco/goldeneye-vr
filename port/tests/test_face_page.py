@@ -41,10 +41,10 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import run
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-HEAD, OUTFIT = 448, 509   # FACE's second and third rows (thousandths); FACE is Online's seventh (TO_FACE)
+HEAD, OUTFIT = 448 - LIFT, 509 - LIFT   # FACE's second and third rows (thousandths; its nine lifted); FACE is Online's seventh (TO_FACE)
 STEPS = TO_FACE + [
     '20200 shot face0', '21000 shot face',
     f'21500 mouse 300 {HEAD}', f'21800 mouse 301 {HEAD + 1}', '22500 pad a 100', '24000 shot heads',
@@ -175,7 +175,9 @@ def main():
           f'{previews}')
     ini = (folder / 'goldeneye-vr.ini').read_text(errors='replace')
     saved = dict(re.findall(r'^(MpHead|MpOutfit)=(\d+)', ini, re.M))
-    check('d. both saved', saved == {'MpHead': '11', 'MpOutfit': '2'}, f'{saved}')
+    # the pointer left on Outfit (lifted) is over the grid's second tile when it opens: two right
+    # from there is Trevelyan, the third
+    check('d. both saved', saved == {'MpHead': '11', 'MpOutfit': '3'}, f'{saved}')
     for name, shot, box in (('the grid\'s name', 'outfits', LABEL), ('"More 1/2"', 'outfits', MORE),
                             ('the PREVIOUS tab', 'outfits', PREVIOUS_TAB), ('FACE\'s info line', 'face3', INFO)):
         share = dark(shots[shot], box)

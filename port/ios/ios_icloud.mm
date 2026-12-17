@@ -384,6 +384,32 @@ void iniPush(const IniFile &f, const std::map<std::string, std::string> &before,
     if (mineChanged) kvSetDict(familyKey(f), mine);
 }
 
+/* The launch's decision, pure (port/tests/icloud_native.mm): the cloud's values
+ * the file takes, and what counts as changed here for the push after (joined:
+ * the copy last synced; joining: the cloud). Achievements merge by value
+ * (gevr_sync_keys.h iniMergeRule): the earlier unlock, the larger progress,
+ * whichever side has it; the file's own goes up. */
+void iniMergeDecide(const IniFile &f, bool joined, const std::map<std::string, std::string> &local,
+                    const std::map<std::string, std::string> &last, const std::map<std::string, std::string> &remote,
+                    std::map<std::string, std::string> *take, std::map<std::string, std::string> *pushFrom)
+{
+    *pushFrom = joined ? last : remote;
+    for (const auto &kv : remote) {
+        if (isDeviceKey(f, kv.first)) continue;   // an old build's copy of a device's own
+        auto l = local.find(kv.first);
+        if (l != local.end() && l->second == kv.second) continue;
+        const int rule = !f.sections && l != local.end() ? gevrsync::iniMergeRule(kv.first, l->second, kv.second) : 0;
+        if (rule > 0) { pushFrom->erase(kv.first); continue; }
+        if (rule < 0) { (*take)[kv.first] = kv.second; continue; }
+        if (joined && l != local.end()) {
+            auto b = last.find(kv.first);
+            const bool changedHere = b == last.end() || b->second != l->second;
+            if (changedHere) continue;   // changed here since the last sync: it goes up below
+        }
+        (*take)[kv.first] = kv.second;
+    }
+}
+
 /* At launch. Joined: the three-way merge of the file, the copy last synced
  * and the cloud. Joining: the cloud's values win, and only what it lacks goes up. */
 void iniLaunchMerge(const IniFile &f, bool joined)
@@ -397,18 +423,8 @@ void iniLaunchMerge(const IniFile &f, bool joined)
     std::map<std::string, std::string> remote = kvDict(sharedKey(f));
     for (const auto &kv : kvDict(familyKey(f))) remote[kv.first] = kv.second;
 
-    std::map<std::string, std::string> take;   // the cloud's values the file gets
-    for (const auto &kv : remote) {
-        if (isDeviceKey(f, kv.first)) continue;   // an old build's copy of a device's own
-        auto l = local.find(kv.first);
-        if (l != local.end() && l->second == kv.second) continue;
-        if (joined && l != local.end()) {
-            auto b = last.find(kv.first);
-            const bool changedHere = b == last.end() || b->second != l->second;
-            if (changedHere) continue;   // changed here since the last sync: it goes up below
-        }
-        take[kv.first] = kv.second;
-    }
+    std::map<std::string, std::string> take, pushFrom;   // the cloud's values the file gets; the push's "before"
+    iniMergeDecide(f, joined, local, last, remote, &take, &pushFrom);
     std::string merged = text;
     if (!take.empty()) {
         merged = iniApply(f, text, take);
@@ -419,7 +435,7 @@ void iniLaunchMerge(const IniFile &f, bool joined)
         cloudLog("%s: %zu value%s from iCloud", f.name, take.size(), take.size() == 1 ? "" : "s");
     }
     // joined: what changed here since the last sync; joining: what the cloud lacks
-    iniPush(f, joined ? last : remote, iniMap(f, merged));
+    iniPush(f, pushFrom, iniMap(f, merged));
     if (haveLocal || !take.empty()) writeFileAtomic(lastPath, merged);
 }
 

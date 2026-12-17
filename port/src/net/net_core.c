@@ -2383,11 +2383,30 @@ int netBotFaceUsable(int face) { return netBotFaceValid(face); }
 
 /* The editor's rows: the bots a hosted match has, else the count the match
  * would play (practice: the Practice page's, else the host's config) */
+/* The bots a config seats: Fill takes every seat but the host's (who else joins is not known
+ * yet), a fixed count as many as there is room for, Off none */
+static int netBotSeatsOf(const NetMatchConfig *c) {
+    const int room = netConfigMaxPlayers(c) - 1;
+    const int n = c->bot_mode == NET_BOT_FILL ? room : c->bot_mode == NET_BOT_FIXED ? c->bot_count : 0;
+    return n > room ? room : n;
+}
+static NetMatchConfig netHostOptionsConfig(void);
+/* The bot editor's rows (gevr_online.c's BOTS): the match's bots once they are in; before that
+ * the bots the match it opens from would seat: Practice's, the hosted lobby's, or Host Options'
+ * (the saved choices; the lobby's own config is not set up before hosting, #431) */
 int netBotEditorCount(int practice) {
     int n = 0;
-    if (netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME))
+    const bool hosting = netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME);
+    if (hosting)
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) n += netSlotIsBot(i) ? 1 : 0;
-    if (n == 0) n = practice ? netPracticeValue(CFG_BOT_COUNT) : gevrNetConfigGet(CFG_BOT_COUNT);
+    if (n == 0) {
+        if (practice) n = netPracticeValue(CFG_BOT_COUNT);
+        else if (hosting) n = netBotSeatsOf(&s_lobby_state.config);
+        else {
+            const NetMatchConfig c = netHostOptionsConfig();
+            n = netBotSeatsOf(&c);
+        }
+    }
     return n < 1 ? 1 : n > 7 ? 7 : n;
 }
 static int netBotSlotOfNumber(int number) {

@@ -49,12 +49,11 @@ options = function('static void gevrOptionsPage(')
 icloud_guard = '#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)\n            if (gevrCloudAvailable()) {'
 options = replace(options, icloud_guard, '#if 1\n            if (s_testICloud) {')
 update = function('static void gevrUpdateLine(')
-cheats = function('static void gevrCheatsPage(')
 # Controls > Spectating, the headset's table of gestures (GEVR_FLAT is not defined here)
 spectate = function('static void gevrSpectateRow(') + '\n' + function('static void gevrSpectateControlsPage(const ImVec4 &gold)\n{')
 fixture = (root / 'port/tests/options_fit_native.cpp').read_text(encoding='utf-8')
 fixture = replace(fixture, '/* SPECTATE */', spectate)
-fixture = replace(fixture, '/* CHEATS */', cheats + '\n' + options)
+fixture = replace(fixture, '/* CHEATS */', options)
 fixture = replace(fixture, '/* OPTIONS_DRAW */', update + '\n' + draw)
 with tempfile.TemporaryDirectory(prefix='gevr-options-fit-') as temp:
     temp = Path(temp)

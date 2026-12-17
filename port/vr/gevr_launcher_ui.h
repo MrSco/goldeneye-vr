@@ -78,7 +78,7 @@ enum {
     GEVR_LSUB_SPECTATE   // watching a match (docs/spectator.md): every device's controls
 };
 // Game's sub-tabs
-enum { GEVR_LSUB_GAME_RULES, GEVR_LSUB_ALLY, GEVR_LSUB_CHEATS };
+enum { GEVR_LSUB_GAME_RULES, GEVR_LSUB_ALLY };   // cheats: the game's own Cheat Options (front.c)
 // Comfort & display's sub-tabs: graphics and VR mixed-reality rows on their own pages (none scrolls)
 enum { GEVR_LSUB_COMFORT, GEVR_LSUB_GRAPHICS, GEVR_LSUB_MR };
 
@@ -164,7 +164,6 @@ inline const GevrSubSpec *gevrLauncherSubTable(int &count) {
         // Game
         { GEVR_LTAB_GAME,     GEVR_LSUB_GAME_RULES,  "Game rules",       GEVR_CTX_ALL_LAUNCHER },
         { GEVR_LTAB_GAME,     GEVR_LSUB_ALLY,        "AI ally",          GEVR_CTX_ALL_LAUNCHER },
-        { GEVR_LTAB_GAME,     GEVR_LSUB_CHEATS,      "Cheats",           GEVR_CTX_ALL_LAUNCHER },
     };
     count = (int)(sizeof(kSubs) / sizeof(kSubs[0]));
     return kSubs;

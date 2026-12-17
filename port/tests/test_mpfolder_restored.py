@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from test_boot_straight import run
-from test_online_folder import TO_FACE, TO_FOLDER, kill_copies, script
+from test_online_folder import LIFT, LROWS, ROW, TO_FACE, TO_FOLDER, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -217,7 +217,7 @@ def watch_rules(build, rom, folder, lobby):
 def guest_character(build, rom, folder):
     """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
     # FACE's rows (window thousandths): Player the first, Character the seventh (no photos: no Remove)
-    player, character = 383, 747
+    player, character = 383 - LIFT, 747 - LIFT   # nine rows: lifted
     lines = TO_FACE + [f'21000 mouse 290 {player}', f'21300 mouse 291 {player + 1}', '22000 pad dpright 100',
                               f'23000 mouse 290 {character}', f'23300 mouse 291 {character + 1}', '24000 pad dpright 100',
                               '25500 quit']
@@ -232,7 +232,7 @@ def guest_character(build, rom, folder):
 
 def favorites(build, rom, folder):
     """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
-    host, seventh = 448, 747   # the main sheet's Host a Game; a page's seventh row
+    host, seventh = ROW['host'], LROWS[6]   # Online's Host a Game; Favorites' seventh row (17 rows: lifted)
     # Host Options (docs/in-game-launcher.md step 9): the pointer that chose Host leaves the cursor on
     # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites
     lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100',

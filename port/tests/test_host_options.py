@@ -124,7 +124,11 @@ def main():
     for name in ('host_options', 'host_custom_row', 'host_weapons', 'host_cheats', 'host_bots', 'host_options_set',
                  'host_match'):
         check(f'a. shot {name}', (shots / f'{name}.bmp').exists())
-    check('a. Bot Looks opens the bot editor (gevrOnlineOpenBotEditor)', 'bots: editor open' in log)
+    editor = re.search(r'bots: editor open, (\d+) bots', log)
+    check('a. Bot Looks opens the bot editor (gevrOnlineOpenBotEditor)', editor is not None)
+    # #431: before hosting it listed the unhosted lobby's bots (Bot 1 alone), not the page's
+    check('a. the bot editor has a row for each of the page\'s 2 bots', editor is not None and editor.group(1) == '2',
+          f'{editor.group(1)} bots' if editor else 'not opened')
     hosted = re.search(r'online: hosting (.*)', log)
     check('b. hosting logs the match', hosted is not None, f'log in {root}')
     want = ['Normal on ', 'Custom (', 'players 5', 'bots Fixed count 2 Hard', 'music 1', 'rules 0x01', 'faces off']

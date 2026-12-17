@@ -60,6 +60,7 @@ PropRecord *chrSpawnAtChr(ChrRecord *self, s32 body, s32 head, s32 id, AIRecord 
     return chr->prop;
 }
 
+void chrStopFiring(ChrRecord *chr) { (void)chr; }
 /* INSERT_BODIES */
 /* INSERT_LOOKUPS */
 
@@ -103,8 +104,8 @@ static ChrRecord *reset(int bodies, int fast)
 
 static void die(ChrRecord *chr)
 {
-    chr->actiontype = ACT_DEAD;
-    chr->act_init.padding[0] = -1;
+    chr->actiontype = ACT_DIE;
+    chrlvActorFadeAway(chr);
     chrlvTickDead(chr);
 }
 
@@ -265,6 +266,19 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "timing")) { timing(); return 0; }
     if (argc > 1 && !strcmp(argv[1], "tracking")) { tracking(); return 0; }
+    /* Control's Boris exits alive via AI_RemoveMe, even with Bodies stay (#428). */
+    for (int online = 0; online <= 1; online++) {
+        ChrRecord *actor = reset(24, 0);
+        network = online;
+        actor->actiontype = ACT_STAND;
+        chrlvActorFadeAway(actor);
+        tick(actor, 0);
+        assert(!gevrBodyKept(actor));
+        tick(actor, CHRLV_TICK_DEAD_CHECK - 1);
+        assert(actor->fadealpha < 255 && !(actor->hidden & CHRHIDDEN_REMOVE));
+        tick(actor, 1);
+        assert(actor->hidden & CHRHIDDEN_REMOVE);
+    }
     timing(); tracking(); retention_changes(); physics_handoff(); fast_mode(); coop_mode();
 #ifndef GEVR_BASELINE
     door_release();

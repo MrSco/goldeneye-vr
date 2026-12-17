@@ -11,6 +11,9 @@ end = source.index('\nextern "C" void gfx_opengl_mesh_settle', start)
 production = source[start:end]
 fog = source[source.index('static inline bool gevr_fog_on(void)'):]
 fog = fog[:fog.index('\n')]   # gfx_pc.cpp: Graphics -> Fog, and the spectator's Diorama turns it off
+# the CPU path's corners (gfx_sp_vertex): Bean's line unclamped in both eyes too (#433 review)
+corner = next(line for line in source.splitlines() if 'd->fog = !gevr_fog_on()' in line)
+assert 'gevr_screen_pass' not in corner and 's_beanRoomFogLinear ? fog_z' in corner, corner
 fixture = r'''
 #include <cassert>
 #include <cstring>
@@ -95,11 +98,19 @@ int main(){
     assert(!gevr_mesh_draw_run(&mesh,&run,&skin));assert(!draws && !probes);
     reset();gevrCullMirror=true;rsp.geometry_mode=G_CULL_BACK;
     assert(!gevr_mesh_draw_run(&mesh,&run,nullptr));assert(!draws && !probes);
+    // Bean's fog line goes to the fragment unclamped in both eyes, as on the flat
+    // screen: clamped at the corners in stereo, big faces fogged in patches (#433 review).
+    for(int screen=0;screen<2;screen++){
+        reset();gevr_screen_pass=screen;s_beanRoomFogLinear=true;rsp.geometry_mode=G_FOG;
+        assert(gevr_mesh_draw_run(&mesh,&run,&skin));
+        assert(draws==1 && captured.fog_linear && captured.fog_radial[2]==1.0f);
+    }
+    s_beanRoomFogLinear=false;gevr_screen_pass=false;
     // A fading body (G_GEVR_BEAN_FADE) draws on the CPU, which scales its alpha.
     reset();s_beanFadeAlpha=128;
     assert(!gevr_mesh_draw_run(&mesh,&run,&skin));assert(!draws && !probes);
     assert(!gevr_mesh_draw_run(&mesh,&run,nullptr));assert(!draws && !probes);
-    puts("PASS: hidden runs bypass CPU posing and draw setup; mirrored skin winding matches CPU semantics; special fallbacks and fading bodies preserved");
+    puts("PASS: hidden runs bypass CPU posing and draw setup; mirrored skin winding matches CPU semantics; special fallbacks and fading bodies preserved; Bean fog unclamped in both eyes");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='gevr-mesh-dispatch-') as directory:

@@ -30,7 +30,7 @@ REVIEWED = {
     ("src/game/bondview2.c", "watch_transition_time"): 4,   # the game's 10% a pause; the gesture boost and its undoing
     ("src/game/bondview_r.c", "watch_transition_time"): 1,  # each level's start
     ("src/game/frametiming.c", "speedgraphframes"): 2,
-    ("src/game/front.c", "g_AppendCheatSinglePlayer"): 3,
+    ("src/game/front.c", "g_AppendCheatSinglePlayer"): 4,   # its start, file select, the mission's saved cheats, update_menu15_cheat (the game's own, hidden from this count until 2026-12-15)
     ("src/game/gevr_footsteps.c", "mTrack2Vol"): 2,         # a hack's own start, as on the N64
     ("src/game/lv.c", "g_ClockTimer"): 5,
     ("src/game/lv.c", "g_GlobalTimer"): 4,

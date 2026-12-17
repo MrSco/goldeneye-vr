@@ -14,6 +14,7 @@
 #ifndef GEVR_SYNC_KEYS_H
 #define GEVR_SYNC_KEYS_H
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -38,6 +39,7 @@ inline KeyScope iniKeyScope(const std::string &k)
     static const char *const device[] = {
         "ICloudSync", "ICloudPacks",   // each device chooses
         "FriendsRestoreNoted",         // each device is its own friends player, with its own restore code
+        "AchScanned",                  // achievements: this device's saves were credited (its saves are its own)
     };
     for (const char *d : device) {
         if (k == d) return KEY_DEVICE;
@@ -64,6 +66,28 @@ inline KeyScope iniKeyScope(const std::string &k)
         if (k == d) return KEY_KIND;
     }
     return KEY_SHARED;
+}
+
+/*
+ * Keys merged by value instead of by time (port/src/gevr_achievements.c): an
+ * achievement's unlock stamp ("Ach.m.dam=1734100000") keeps the earliest, its
+ * progress ("AchP.kills=57", "AchP.map.3=1") the largest, so a device that is
+ * behind never takes an unlock's date or progress back. 1: a wins, -1: b
+ * wins, 0: no such rule for this key, or neither wins (the newest does).
+ */
+inline int iniMergeRule(const std::string &k, const std::string &a, const std::string &b)
+{
+    const bool stamp = keyHasPrefix(k, "Ach."), progress = keyHasPrefix(k, "AchP.");
+    if (!stamp && !progress) return 0;
+    char *ea = nullptr, *eb = nullptr;
+    const long long va = strtoll(a.c_str(), &ea, 10), vb = strtoll(b.c_str(), &eb, 10);
+    const bool oka = !a.empty() && *ea == '\0', okb = !b.empty() && *eb == '\0';
+    if (!oka || !okb) return oka ? 1 : okb ? -1 : 0;   // a number beats a broken value
+    if (stamp) {
+        if (va <= 0 || vb <= 0) return va > 0 ? 1 : vb > 0 ? -1 : 0;
+        return va < vb ? 1 : va > vb ? -1 : 0;
+    }
+    return va > vb ? 1 : va < vb ? -1 : 0;
 }
 
 /* goldeneye.ini ("Section.key") */

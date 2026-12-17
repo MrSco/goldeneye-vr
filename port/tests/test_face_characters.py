@@ -20,10 +20,10 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import run
-from test_online_folder import TO_FACE, script
+from test_online_folder import LIFT, TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-CHARACTER = 747   # FACE's seventh row (window thousandths; no photos, no Remove row)
+CHARACTER = 747 - LIFT   # FACE's seventh row (window thousandths; no photos, no Remove row; nine rows: lifted)
 STEPS = TO_FACE + [
     # the pointer puts the band on Character, then leaves (over the portraits it would move their cursor)
     f'21000 mouse 300 {CHARACTER}', f'21300 mouse 301 {CHARACTER + 1}', '21600 mouse 30 960', '22000 pad a 100',
