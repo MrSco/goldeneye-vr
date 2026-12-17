@@ -4256,6 +4256,7 @@ void gevrBeanReset(void)
 	s_nscreenInfo = 0;
 	s_screenModel = NULL;
 	s_registrationOwner = NULL;
+	s_folderOwner = NULL;   /* the folder's lists went with the rest */
 	for (int i = 0; i < s_ncache; i++) {
 		gevrBeanMeshFree(s_cache[i].mesh);
 		s_cache[i].mesh = NULL;

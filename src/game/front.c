@@ -5873,6 +5873,9 @@ static s32 frontCharSelTile(s32 slot, s32 tile)
 #endif
 
 #ifdef GEVR
+/* Bean's own folder on a 16:9 screen: the front end stretched across it, as the
+ * release draws its 4:3 menu on a wide television (gevr_bean_foldermesh.inc.h) */
+extern int gevrBeanFolderStretched(void);
 /*
  * A pointer at the screen (the headset's laser on the virtual screen, a flat
  * window's free mouse: gevrVrScreenPointer) as a point of the viGetX x viGetY
@@ -5888,7 +5891,7 @@ static void frontPointerToFrame(f32 u, f32 v, f32 *x, f32 *y)
 
     /* pillarboxed only on the title stage (the front end's 4:3); in a match the
      * screens draw with the HUD, stretched over the whole width */
-    if (wide > 1.3334f && canvas > 0.0f && gevrLocalViewCount() < 2 && bossGetStageNum() == LEVELID_TITLE)
+    if (wide > 1.3334f && canvas > 0.0f && gevrLocalViewCount() < 2 && bossGetStageNum() == LEVELID_TITLE && !gevrBeanFolderStretched())
     {
         u = 0.5f + (u - 0.5f) * wide / canvas;
         u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;   /* on a bar: the canvas's edge */
@@ -10025,7 +10028,7 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
 {
     const s32 key = body | (c_item_entries[body].hasHead ? 0xFF : head & 0xFF) << 8;
     const f32 aspect = (f32)(r - l) / (f32)(b - t);
-    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY);
+    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched();
     ModelRenderData renderdata = cast_renderdata_default;
     ModelHitEntry *entry;
     struct coord3d stand;
@@ -13204,7 +13207,7 @@ Gfx * menu_jump_constructor_handler(Gfx *DL)
      * With several local players too (a co-op party's menus are one screen,
      * not split): only the pre-match lobby's split screen is laid out per
      * view, over the whole screen. */
-    if (portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY))
+    if (portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched())
     {
         gSPHudAspectEXT(DL++, GE_HUD_ASPECT_CENTER);
     }

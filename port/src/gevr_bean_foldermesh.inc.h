@@ -87,6 +87,20 @@ void gevrBeanFolderPlain(int on)
 	s_folderPlain = on != 0;
 }
 
+/*
+ * The release draws its 4:3 menu stretched across a wide television. On the
+ * 16:9 screen shape the front end does the same while this folder is up
+ * (front.c leaves its pillarbox off); the 4:3 shape, and a window wider than
+ * 16:9 (Fit window), keep the pillarbox (owner, 2026-12-16).
+ */
+extern float portNativeAspect(void);
+
+int gevrBeanFolderStretched(void)
+{
+	const float aspect = portNativeAspect();
+	return s_folderOwner != NULL && aspect > 1.3334f && aspect < 1.7790f;
+}
+
 static int beanFolderPlain(const ModelFileHeader *owner)
 {
 	return s_folderPlain && owner && owner == s_folderOwner;
@@ -433,64 +447,6 @@ static int beanFolderKind(int tex)
 	return BEANFOLDER_PICTURE;
 }
 
-/*
- * The crest, moved left on the release's page (DAB, F3 20260927-194612: the
- * unicorn's right side was under the first tab, in the release as well). The
- * ink is carried BEANFOLDER_CRESTSHIFT of the picture's width to the left, the
- * square it leaves bare is filled with the page's own paper from under the
- * crest, and both are feathered in over a few texels. Measured on the file:
- * ink in u 0.756..0.955, v 0.041..0.201 (v down).
- */
-#define BEANFOLDER_PAGE         2
-#define BEANFOLDER_CRESTSHIFT   0.05f
-#define BEANFOLDER_CRESTU0      0.745f
-#define BEANFOLDER_CRESTU1      0.965f
-#define BEANFOLDER_CRESTV0      0.030f
-#define BEANFOLDER_CRESTV1      0.212f
-#define BEANFOLDER_CRESTFEATHER 6
-
-static float beanFolderRamp(int at, int lo, int hi, int feather)
-{
-	/* 1 inside [lo, hi), falling to 0 over `feather` texels outside it */
-	const int out = at < lo ? lo - at : at >= hi ? at - hi + 1 : 0;
-	return out >= feather ? 0.0f : 1.0f - (float)out / feather;
-}
-
-static void beanFolderMoveCrest(u8 *rgba, int w, int h)
-{
-	const int f = BEANFOLDER_CRESTFEATHER;
-	const int d = (int)(w * BEANFOLDER_CRESTSHIFT + 0.5f);
-	const int x0 = (int)(w * BEANFOLDER_CRESTU0), x1 = (int)(w * BEANFOLDER_CRESTU1);
-	/* the rows are the game's, bottom up, and the release's v runs down */
-	const int y0 = (int)(h * (1.0f - BEANFOLDER_CRESTV1)), y1 = (int)(h * (1.0f - BEANFOLDER_CRESTV0));
-	/* the paper under the crest, a crest's height and a feather further down */
-	const int dy = (y1 - y0) + 2 * f;
-	u8 *copy;
-	if (d <= 0 || x0 - d - f < 0 || x1 + f > w || y0 - f - dy < 0 || y1 + f > h)
-		return;
-	copy = malloc((size_t)w * h * 4);
-	if (!copy)
-		return;
-	memcpy(copy, rgba, (size_t)w * h * 4);
-	for (int y = y0 - f; y < y1 + f; y++)
-		for (int x = x0 - d - f; x < x1 + f; x++) {
-			/* the bare square (old place and new) takes paper, the new place
-			 * the crest, each faded in at its edge */
-			const float wbare = beanFolderRamp(x, x0 - d, x1, f) * beanFolderRamp(y, y0, y1, f);
-			const float wink = beanFolderRamp(x, x0 - d, x1 - d, f) * beanFolderRamp(y, y0, y1, f);
-			u8 *out = rgba + ((size_t)y * w + x) * 4;
-			const u8 *old = copy + ((size_t)y * w + x) * 4;
-			const u8 *paper = copy + ((size_t)(y - dy) * w + x) * 4;
-			const u8 *ink = copy + ((size_t)y * w + x + d) * 4;
-			for (int k = 0; k < 4; k++) {
-				float v = old[k] + (paper[k] - old[k]) * wbare;
-				v += (ink[k] - v) * wink;
-				out[k] = (u8)(v < 0.0f ? 0.0f : v > 255.0f ? 255.0f : v + 0.5f);
-			}
-		}
-	free(copy);
-}
-
 /* a picture's stand-in by the model's index, bound once until the next reset:
  * a mask as white with its brightness for alpha */
 static const void *beanFolderTile(int tex)
@@ -502,8 +458,6 @@ static const void *beanFolderTile(int tex)
 		return NULL;
 	snprintf(key, sizeof(key), "gefolder/bean/%d", tex);
 	rgba = gevrBeanTexDecodeRgba(beanFolder.caff, beanFolder.texfile[tex], &w, &h);
-	if (rgba && tex == BEANFOLDER_PAGE)
-		beanFolderMoveCrest(rgba, w, h);
 	if (rgba && beanFolderKind(tex) == BEANFOLDER_MASK)
 		for (int i = 0; i < w * h; i++) {
 			u8 *px = rgba + (size_t)i * 4;
