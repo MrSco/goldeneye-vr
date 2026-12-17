@@ -175,7 +175,7 @@ def native_input(orig_dir, tex, m):
     else:
         import texai
         px = np.asarray(im).astype(np.float64)
-        filled = texai.bleed(px[:, :, :3], px[:, :, 3]) if px[:, :, 3].max() > 0 else px[:, :, :3]
+        filled = texai.bleed(px[:, :, :3], px[:, :, 3], m['wrap']) if px[:, :, 3].max() > 0 else px[:, :, :3]
         a = np.clip(filled, 0, 255).round().astype(np.uint8)
     a = np.pad(a, ((PAD, PAD), (0, 0), (0, 0)), mode='wrap' if m['wrap'][1] else 'edge')
     a = np.pad(a, ((0, 0), (PAD, PAD), (0, 0)), mode='wrap' if m['wrap'][0] else 'edge')

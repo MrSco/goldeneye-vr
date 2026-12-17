@@ -1931,6 +1931,11 @@ static int s_tpWarmOutside;
 
 extern "C" int g_StageNum;   // src/boss.c
 static std::unordered_set<std::string> s_tdSeen;
+/* the axes the texture being imported is drawn within one wrap period of, as a
+ * texture rectangle (gevr_rect_one_copy): its wrap is never seen, so the dump
+ * gives them clamped and tools/texai upscales them without wrapping round (the
+ * HD + AI pack's Copy and Erase icons had their opposite edges blended in) */
+static bool s_tdOneCopy[2];
 
 /* the texture-dump name for a texture the pack lacks; the upload that follows writes it */
 static void gevr_packdump_note(uint32_t tex, uint32_t pal, bool ci, uint8_t fmt, uint8_t siz, int w, int h,
@@ -2051,7 +2056,8 @@ static int gevr_texpack_lookup(int tile, const LoadedTexture &lt, uint32_t *hw, 
     }
 
     if (s_tdOn && id < 0) {
-        gevr_packdump_note(tex, pal, ci, t.orig_fmt, (uint8_t)size, w, h, t.orig_cms, t.orig_cmt, t.masks, t.maskt);
+        gevr_packdump_note(tex, pal, ci, t.orig_fmt, (uint8_t)size, w, h, t.orig_cms | (s_tdOneCopy[0] ? G_TX_CLAMP : 0),
+                           t.orig_cmt | (s_tdOneCopy[1] ? G_TX_CLAMP : 0), t.masks, t.maskt);
     }
     if (s_tpProbe != 0 && tex == s_tpProbe) {
         static unsigned lines;
@@ -3894,6 +3900,33 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
 }
 #endif
 
+#ifdef GEVR
+/*
+ * Which axes a texture rectangle samples within one copy of its picture, 0..size
+ * texels from the tile's origin: the RDP's samples never leave it, so its wrap
+ * is never seen on the cartridge. gfx_sp_tri1 samples those axes clamped, and
+ * the texture dump gives them clamped (s_tdOneCopy).
+ */
+static void gevr_rect_one_copy(const struct LoadedVertex* const* v, uint32_t tile, const float size[2], bool out[2]) {
+    const auto& rt = rdp.texture_tile[tile];
+    const int shift[2] = { rt.shifts, rt.shiftt };
+    for (int a = 0; a < 2; a++) {
+        float k = 1.0f / 32.0f;
+        if (shift[a] != 0) {
+            k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
+        }
+        const float origin = (a == 0 ? rt.uls : rt.ult) / 4.0f;
+        float lo = 1e30f, hi = -1e30f;
+        for (int j = 0; j < 3; j++) {
+            const float c = (a == 0 ? v[j]->u : v[j]->v) * k - origin;
+            lo = std::min(lo, c);
+            hi = std::max(hi, c);
+        }
+        out[a] = lo >= -1e-3f && hi <= size[a] + 1e-3f;
+    }
+}
+#endif
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
 #ifdef GEVR
     if (s_gevrCapture) {   // the watch's capture: recorded, never drawn
@@ -4162,6 +4195,16 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         const uint32_t tile = rdp.first_tile_index + gfx_lod_tile_offset(i);
         if (comb->used_textures[i]) {
             if (rdp.textures_changed[i]) {
+#ifdef GEVR
+                if (s_tdOn) {
+                    /* for the dump: the axes drawn within one wrap period (2^mask) */
+                    const auto& rt = rdp.texture_tile[tile];
+                    const float period[2] = { rt.masks ? (float)(1 << rt.masks) : 1e30f,
+                                              rt.maskt ? (float)(1 << rt.maskt) : 1e30f };
+                    s_tdOneCopy[0] = s_tdOneCopy[1] = false;
+                    if (is_rect) gevr_rect_one_copy(v_arr, tile, period, s_tdOneCopy);
+                }
+#endif
                 /* the flush, if the texture really changes, is in gfx_texture_cache_lookup */
                 import_texture(i, tile, is_rect);
                 rdp.textures_changed[i] = false;
@@ -4218,35 +4261,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
 #ifdef GEVR
             /*
-             * A texture rectangle that stays inside one copy of its picture: the
-             * RDP's samples never leave it, so its wrap is never seen on the
-             * cartridge. This quad's are taken between them, and bilinear's at
-             * its edge half a texel further out: wrapped, that blended in the
+             * A texture rectangle that stays inside one copy of its picture
+             * (gevr_rect_one_copy): its wrap is never seen on the cartridge. This
+             * quad's samples are taken between the RDP's, and bilinear's at its
+             * edge half a texel further out: wrapped, that blended in the
              * picture's opposite edge (a line down the sides of the front end's
              * Copy and Erase icons, under its crosshair). Clamped, the edge
              * texel carries out, as the RDP's own last sample has it.
              */
             if (is_rect) {
-                const auto& rt = rdp.texture_tile[tile];
-                const int shift[2] = { rt.shifts, rt.shiftt };
                 const float size[2] = { (float)tex_width[i], (float)tex_height[i] };
-                uint8_t* cm[2] = { &cms, &cmt };
-                for (int a = 0; a < 2; a++) {
-                    float k = 1.0f / 32.0f;
-                    if (shift[a] != 0) {
-                        k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
-                    }
-                    const float origin = (a == 0 ? rt.uls : rt.ult) / 4.0f;
-                    float lo = 1e30f, hi = -1e30f;
-                    for (int j = 0; j < 3; j++) {
-                        const float c = (a == 0 ? v_arr[j]->u : v_arr[j]->v) * k - origin;
-                        lo = std::min(lo, c);
-                        hi = std::max(hi, c);
-                    }
-                    if (lo >= -1e-3f && hi <= size[a] + 1e-3f) {
-                        *cm[a] = G_TX_CLAMP;
-                    }
-                }
+                bool one[2];
+                gevr_rect_one_copy(v_arr, tile, size, one);
+                if (one[0]) cms = G_TX_CLAMP;
+                if (one[1]) cmt = G_TX_CLAMP;
             }
 #endif
             if (rendering_state.textures[i]) {
