@@ -16,9 +16,10 @@ select twice, Bean on and Bean off, and its shots and log are checked:
   d. Bean on: mission select's open mission (Dam) is lit and the locked ones dark: the
      release's slides take GoldenEye's colours (front.c, gevrBeanFolderColourSlides)
   e. Bean on: back on mode select and down to a page on the blank sheet (cheats or
-     achievements), the paper and its edge by the tabs are the main menu's: the release's
-     blank sheet is tinted yellow and has a white band between it and the tabs (owner,
-     2026-12-17: every page's background the same)
+     achievements), the paper and its edge by the tabs are the main menu's to a few levels
+     a channel: the release's blank sheet is another picture, lighter and tinted yellow,
+     with a white band between it and the tabs (owner, 2026-12-17: every page's background
+     the same)
 
 Needs a PC build (GEVR_PC_BUILD, tools/build_pc.py's default, or build/pc-*), the retail ROM
 (GEVR_GE_ROM) and the extracted XBLA files (GEVR_BEAN_FILES); gevr_run_tests.py gives them.
@@ -49,8 +50,9 @@ SPINE = (0.0225, 0.5)         # mode select, Bean on: left of the page, the rele
 CLOTH = (0.152, 0.5)          # mode select, Bean off: left of the page, GoldenEye's cloth
 GAP = (0.5, 0.139)            # file select: between the two top folders (GoldenEye's, pillarboxed)
 DAM, LOCKED = (0.1667, 0.1875), (0.3227, 0.1875)   # mission select, Bean on: the first two slides
-SHADOW = (0.8852, 0.625)      # Bean on: the page's edge, between it and the tabs
-PAPER = (0.8, 0.9)            # Bean on: bare paper low on the right, under no row or stamp
+# Bean on: the page's edge between it and the tabs, then bare paper under no row, stamp or crest
+SHEET = [(0.8852, 0.4), (0.8852, 0.625), (0.8852, 0.85), (0.87, 0.75), (0.8, 0.9), (0.5, 0.95), (0.2, 0.95)]
+SHEET_LEVELS = 8              # a channel; the blank sheet's own picture was 11-15 lighter
 
 
 def patch(shot, at, r=3):
@@ -113,9 +115,11 @@ def main():
               f'{gap} (the grey background between the folders, no olive desk)')
         dam, locked = patch(on['missions'], DAM), patch(on['missions'], LOCKED)
         check('d. slides', sum(dam) > sum(locked) + 60, f'Dam {dam}, locked {locked}')
-        edge = [(patch(on['blank'], at, 2), patch(on['mode'], at, 2)) for at in (SHADOW, PAPER)]
-        check('e. blank sheet', all(abs(sum(b) - sum(m)) < 40 for b, m in edge),
-              f'blank sheet vs main menu: edge {edge[0]}, paper {edge[1]} (the same paper, no band)')
+        sheet = [(at, patch(on['blank'], at, 2), patch(on['mode'], at, 2)) for at in SHEET]
+        off = [(at, b, m) for at, b, m in sheet if max(abs(x - y) for x, y in zip(b, m)) > SHEET_LEVELS]
+        check('e. blank sheet', not off,
+              f'blank sheet vs main menu at {len(SHEET)} points: ' +
+              (f'off at {off}' if off else f'within {SHEET_LEVELS} levels (the same paper, no band)'))
     else:
         check('shots', False, f"missing: Bean on {[k for k, v in on.items() if not v]}, Bean off mode {bool(off['mode'])}")
     if fails:

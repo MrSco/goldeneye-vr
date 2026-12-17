@@ -209,56 +209,46 @@ static int beanFolderGrow(int more)
 
 /*
  * The blank sheet (ROM node 3: cheats, achievements, the multiplayer set-up
- * pages) is the paper of every other page (node 2) without its crest: picture
- * 1 is picture 2's paper less the crest. But the release tints it yellow
- * (cdc497, darker than the paper's white) and maps its right edge onto the
- * shadow's last columns, a flat band between it and the tabs. Its triangles
- * that stand where the paper's do take the paper's (the edge), the rest the
- * paper's colour.
+ * pages) is the paper of every other page (node 2) without its crest. The release
+ * draws it as a page of its own: picture 1 (picture 2's paper with no crest, but a
+ * shade lighter) tinted yellow (cdc497), its edge on the shadow's last columns
+ * where the paper's runs on in picture 2. Beside the paper it shows as another
+ * folder. So it is drawn as the paper is, triangle for triangle, in picture 1
+ * brought to picture 2's shade (BEANFOLDER_BLANKTINT: picture 2 over picture 1,
+ * fitted over the whole of both, a few levels off at most): the crest's quad
+ * alone cannot be swapped, as the crest runs on past it.
  */
-static int beanFolderSameTri(const struct beanfoldertri *a, const struct beanfoldertri *b, int *match)
-{
-	for (int i = 0; i < 3; i++) {
-		match[i] = -1;
-		for (int j = 0; j < 3; j++)
-			if (fabsf(a->v[i].pos[0] - b->v[j].pos[0]) <= 0.2f && fabsf(a->v[i].pos[1] - b->v[j].pos[1]) <= 0.2f &&
-			    fabsf(a->v[i].pos[2] - b->v[j].pos[2]) <= 0.2f)
-				match[i] = j;
-		if (match[i] < 0)
-			return 0;
-	}
-	return 1;
-}
+#define BEANFOLDER_BLANKTINT 0x00e6e4deu
 
 static void beanFolderBlankPaper(void)
 {
-	const struct beanfoldertri *paper = NULL;
-	for (int i = 0; i < beanFolder.numtris && !paper; i++)
-		if (beanFolder.tris[i].rom == 2 && beanFolder.tris[i].tex == 2)
-			paper = &beanFolder.tris[i];
-	if (!paper)
-		return;
+	int npaper = 0, kept = 0, end;
+	s16 blanktex = -1, blanknode = -1;
 	for (int i = 0; i < beanFolder.numtris; i++) {
-		struct beanfoldertri *t = &beanFolder.tris[i];
-		int match[3], k;
-		if (t->rom != 3)
+		const struct beanfoldertri *t = &beanFolder.tris[i];
+		if (t->rom == 2 && t->tex == 2)
+			npaper++;
+		else if (t->rom == 3 && t->tex >= 0 && t->tex != BEANFOLDER_SHADOW && blanktex < 0) {
+			blanktex = t->tex;
+			blanknode = t->node;
+		}
+	}
+	if (npaper == 0 || blanktex < 0 || !beanFolderGrow(npaper))
+		return;
+	for (int i = 0; i < beanFolder.numtris; i++)
+		if (beanFolder.tris[i].rom != 3)
+			beanFolder.tris[kept++] = beanFolder.tris[i];
+	beanFolder.numtris = end = kept;
+	for (int i = 0; i < end; i++) {
+		struct beanfoldertri t = beanFolder.tris[i];
+		if (t.rom != 2 || t.tex != 2)
 			continue;
-		for (k = 0; k < beanFolder.numtris; k++) {
-			const struct beanfoldertri *f = &beanFolder.tris[k];
-			if (f->rom == 2 && f->tex == 2 && beanFolderSameTri(t, f, match))
-				break;
-		}
-		if (k < beanFolder.numtris) {
-			const struct beanfoldertri *f = &beanFolder.tris[k];
-			t->tex = f->tex;
-			for (int j = 0; j < 3; j++) {
-				memcpy(t->v[j].uv, f->v[match[j]].uv, sizeof(t->v[j].uv));
-				t->v[j].argb = f->v[match[j]].argb;
-			}
-		} else {
-			for (int j = 0; j < 3; j++)
-				t->v[j].argb = paper->v[0].argb;
-		}
+		t.rom = 3;
+		t.node = blanknode;
+		t.tex = blanktex;
+		for (int j = 0; j < 3; j++)
+			t.v[j].argb = (t.v[j].argb & 0xff000000u) | BEANFOLDER_BLANKTINT;
+		beanFolder.tris[beanFolder.numtris++] = t;
 		beanFolder.fixed += 3;
 	}
 }
