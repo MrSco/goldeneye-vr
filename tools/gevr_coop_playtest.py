@@ -404,6 +404,7 @@ def main():
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
                     help="a ROM hack campaign both copies play (its cartridge: --hack-rom, else the "
                          "campaign's GEVR_*_ROM); default GoldenEye's")
+    ap.add_argument('--rom-pack', type=Path, help='installed ROM hack pack directory for both copies')
     ap.add_argument('--hack-rom', default='', help="--campaign's cartridge (the player's own)")
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
     ap.add_argument('--xbla', default=os.environ.get('GEVR_XBLA_ROM', ''),
@@ -443,6 +444,13 @@ def main():
         (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty)
                                             + ''.join(line + '\n' for line in args.ini)
                                             + (f'Campaign={campaign}\n' if hack_file else ''))
+        if args.rom_pack:
+            if hack_file:
+                sys.exit('Choose a built-in campaign or a ROM pack')
+            pack = args.rom_pack
+            shutil.copytree(pack, d / 'texture-packs/mods' / pack.name)
+            with (d / 'goldeneye-vr.ini').open('a') as config:
+                config.write(f'Campaign=0\nCampaignMod={pack.name}\n')
         if hack_file:
             shutil.copy2(hack_rom, d / hack_file)   # the first place the game looks
         # an axis at rest: the script's virtual pad is there from the start, as a player's
@@ -1546,6 +1554,11 @@ def main():
                 c.proc.kill()
                 c.proc.wait()
             c.poll()
+    if args.rom_pack:
+        for c in copies:
+            check(f'{c.name} built the selected ROM pack',
+                  bool(c.find(r'mods: built ' + re.escape(args.rom_pack.name) + r"'s cartridge"))
+                  and not c.find(r'did not start|did not bind'))
     check('the scenario ran to the end', not stopped, stopped or '')
 
     # a. both reached Dam, the host saw the client join and each has the other on its screen

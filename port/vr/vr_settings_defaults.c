@@ -17,6 +17,7 @@
 #include <PR/ultratypes.h>
 #include "gevr_watch_status.h"
 #include "vr_settings.h"
+#include "gevr_modpack.h"
 
 /* --- Comfort and control options ---------------------------------------- */
 
@@ -91,6 +92,9 @@ int VrMpBotLook[7] = { 0 }, VrMpBotPers[7] = { 0 };   /* each bot as All looks a
 int VrDetailedGuns = 1;     /* guards and other players hold the first-person gun models (gevr_heldgun.c) */
 int VrGexGuns = 0;          /* GoldenEye X's first-person models: guns, items, hands and the watch arm, on the
                                screen and in the headset (gevr_gexmodel.c, gun.c); off, as the original */
+char VrCampaignMod[GEVR_MOD_ID_MAX + 1] = "";   /* a mod campaign (docs/mod-system.md): its id; empty: none */
+char VrCampaignModNext[GEVR_MOD_ID_MAX + 1] = "";   /* one chosen while the game runs (VrCampaignModNextSet) */
+int VrCampaignModNextSet = 0;
 int VrCampaign = 0;         /* 0 GoldenEye, 1 Goldfinger 64 (data/goldfinger64.z64), 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters (data/mario.z64) */
 int VrCampaignNext = -1;    /* chosen in a running game (Options > Mods): the ini's Campaign, the running one stays (its ROM is loaded) */
 int VrMpScenario = 0, VrMpLength = 2, VrMpHealth = 5, VrMpDual = 0, VrMpLoadouts = 0, VrMpNextRound = 0;

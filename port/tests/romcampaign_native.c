@@ -24,6 +24,11 @@
 #include "gevr_romlayout.h"
 #include "gevr_romcheck.h"
 #include "gevr_romswap.h"
+#ifdef GEVR_TEST_ROMPACK
+#include "gevr_modpack.h"
+int VrCampaign;
+char VrCampaignMod[GEVR_MOD_ID_MAX + 1];
+#endif
 #include <assets/animationtable_data.h>
 #include "anim_tables.h"
 #include <stdarg.h>
@@ -299,16 +304,50 @@ int main(int argc, char **argv)
 
 	gevrRomNormaliseOrder(rom, (unsigned int)size);
 	gevrRomCampaignSet(atoi(argv[2]));
+#ifdef GEVR_TEST_ROMPACK
+	if (argc > 3) {
+		/* a "rom" mod pack's rom/layout.json (gevr_modpack.c), standing in for GoldenEye's row */
+		static struct gevrRomLayout packLayout;
+		static gevrModRomFacts facts;
+		char why[256] = "";
+		long n;
+		char *json;
+		FILE *jf = fopen(argv[3], "rb");
+
+		if (!jf) {
+			return 2;
+		}
+		fseek(jf, 0, SEEK_END);
+		n = ftell(jf);
+		fseek(jf, 0, SEEK_SET);
+		json = (char *)malloc((size_t)n + 1);
+		if (!json || fread(json, 1, (size_t)n, jf) != (size_t)n) {
+			return 2;
+		}
+		fclose(jf);
+		printf("pack %d %s\n", gevrModParseRomLayout(json, (size_t)n, &packLayout, &facts, why, sizeof(why)),
+				why[0] ? why : "ok");
+		gevrRomUsePackLayout(&packLayout);
+		printf("match %s\n", gevrRomLayoutHeaderOk(&packLayout, rom, (uint32_t)size) ? "yes" : "no");
+	} else
+#endif
 	printf("match %s\n", gevrRomLayoutMatchHeader(rom, (uint32_t)size) == gevrRomActiveLayout() ? "yes" : "no");
 	g_RomFile = rom;
 	g_RomFileSize = (u32)size;
 	printf("apply %d\n", gevrRomApplyVariant(rom, (uint32_t)size));
 	/* obInit's rebind (ob.c) must keep the hack's rows */
 	printf("rebind %d\n", gevrRomRebindVariantFiles());
+	printf("watch %d\n", gevrRomWatchReversed());
 	animCheck(rom, (uint32_t)size);
 	printf("rarelogo %u\n", gevrRomActiveLayout() ? gevrRomActiveLayout()->rarelogo : 0);
 
 	printf("images %d\n", gevrTextureCount());
+	for (i = 0; i < gevrTextureCount(); i++) {
+		if (g_Textures[i].flag3 || g_Textures[i].flag4 || g_Textures[i].flag5 || g_Textures[i].flag6) {
+			printf("detail %d %x%x%x%x\n", i, g_Textures[i].flag3, g_Textures[i].flag4, g_Textures[i].flag5,
+				g_Textures[i].flag6);
+		}
+	}
 	for (i = 0; c_item_entries[i].header; i++) {
 		header("chr", i, c_item_entries[i].header);
 		printf("chrname %d %s\n", i, c_item_entries[i].filename);

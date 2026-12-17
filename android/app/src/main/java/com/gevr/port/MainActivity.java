@@ -7,6 +7,7 @@ import android.view.View;
 import android.util.Log;
 import java.io.File;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import androidx.core.content.FileProvider;
 
 public class MainActivity extends SDLActivity {
@@ -219,6 +220,7 @@ public class MainActivity extends SDLActivity {
     private static final int REQUEST_PICK_ROM = 0x6e;
     private static final int REQUEST_PICK_XBLA = 0x71;
     private static final int REQUEST_PICK_CE = 0x72;
+    private static final int REQUEST_PICK_MOD = 0x74;
 
     /** What happened to the last pick, for the launcher to show; it reads and clears it. */
     public static volatile String pickResult = null;
@@ -289,6 +291,16 @@ public class MainActivity extends SDLActivity {
     public void openCePicker() {
         openDocument(REQUEST_PICK_CE);
     }
+
+    /**
+     * Import a patch, hacked ROM or converted zip through the document descriptor.
+     */
+    public void openModPicker() {
+        openDocument(REQUEST_PICK_MOD);
+    }
+
+    /** vr_menus.cpp: the picked document's descriptor, which the install reads and closes. */
+    private static native boolean nativeModPicked(int fd, String label);
 
     // --- a picture for the FACE page's photos (src/game/gevr_online.c, port/src/gevr_photo.c) ---
     private static final int REQUEST_PICK_PHOTO = 0x73;
@@ -391,6 +403,22 @@ public class MainActivity extends SDLActivity {
         if (requestCode == REQUEST_PICK_CE) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null && mods != null) {
                 mods.applyCe(data.getData());
+            }
+            comeBackToVr();
+            return;
+        }
+        if (requestCode == REQUEST_PICK_MOD) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(data.getData(), "r")) {
+                    if (pfd == null) throw new java.io.IOException("no descriptor");
+                    String label = pickName(data.getData(), 0).substring(2);
+                    if (!nativeModPicked(pfd.detachFd(), label)) pickResult = "Could not read that file.";
+                } catch (Exception e) {
+                    Log.e(TAG, "mod pick", e);
+                    pickResult = "Could not read that file.";
+                }
+            } else {
+                pickResult = "No file chosen.";
             }
             comeBackToVr();
             return;

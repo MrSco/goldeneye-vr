@@ -1,7 +1,9 @@
 """A campaign chosen in a running game (Options > Mods, a hack ROM added) waits for
 the next start (port/vr/vr_menus.cpp gevrCampaignChoose): the running game keeps
 the campaign it booted, whose ROM and tables are loaded, and Restart Game applies
-the choice. It switched the ROM layout and VrCampaign at once before (found in
+the choice. A mod campaign (docs/rom-hack-converter.md) is a cartridge and a mod's id,
+and its choice waits the same way (VrCampaignModNext): its patched ROM loads with
+the game. It switched the ROM layout and VrCampaign at once before (found in
 review), under the loaded ROM and the online engine.
 
 The production functions are compiled with g++ against stubs and played: a choice
@@ -37,13 +39,23 @@ def block(start, end_marker):
 FIXTURE = r'''
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <string>
 static int VrCampaign = 0, VrCampaignNext = -1, VrBeanCommunityEdition = 0;
+static char VrCampaignMod[33] = "", VrCampaignModNext[33] = "";
+static int VrCampaignModNextSet = 0;
 static char g_ActiveExtTexPack[64] = "";
 static int s_layout = 0, s_saved = -1, s_saves = 0;
+static std::string s_savedMod;
 static void gevrRomCampaignSet(int c) { s_layout = c; }
-/* the ini's Campaign line, as vr_settings.cpp writes it (checked below) */
-static void vrSettingsSave(void) { s_saved = VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign; s_saves++; }
+/* the ini's Campaign and CampaignMod lines, as vr_settings.cpp writes them (checked below) */
+static void vrSettingsSave(void)
+{
+    s_saved = VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign;
+    s_savedMod = VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod;
+    s_saves++;
+}
+static void gevrCampaignChoose(int campaign, const char *mod = "");
 %s
 %s
 int main()
@@ -62,6 +74,12 @@ int main()
     gevrCampaignChoose(2);
     assert(VrCampaignNext == -1 && s_saved == 2 && VrCampaign == 2 && s_layout == 2);
     assert(!(gevrBootChoiceNow() != s_bootChoice));
+    // a mod campaign on the running cartridge: the mod waits too, and Restart Game is offered
+    gevrCampaignChoose(2, "tactical");
+    assert(VrCampaign == 2 && !VrCampaignMod[0] && s_savedMod == "tactical" && !strcmp(gevrCampaignModChosen(), "tactical"));
+    assert(gevrBootChoiceNow() != s_bootChoice);
+    gevrCampaignChoose(2);
+    assert(!VrCampaignModNextSet && s_savedMod.empty() && !(gevrBootChoiceNow() != s_bootChoice));
     std::puts("ok");
     return 0;
 }
@@ -92,17 +110,86 @@ static GevrCampaigns s_campaigns;
 static void gevrCampaignsTick(Uint32) {}
 static bool netIsActive() { return false; }
 static int gevrCampaignChosen() { return 0; }
-static int gevrCampaignCombo(int *campaign, const bool *, bool, float) { *campaign = 3; return GEVR_START_ROW_CAMPAIGN; }
+#define GEVR_MOD_ID_MAX 32
+static const char *gevrCampaignModChosen() { return ""; }
+static void gevrLauncherModsTick() {}
+static std::string gevrLauncherModFooter() { return std::string(); }
+static int gevrCampaignCombo(int *campaign, const bool *, bool, float, char *mod)
+{
+    *campaign = 3;
+    std::snprintf(mod, GEVR_MOD_ID_MAX + 1, "tactical");
+    return GEVR_START_ROW_CAMPAIGN;
+}
 static int s_action = -1, s_campaign = -1;
-static void gevrCampaignAction(int action, int campaign) { s_action = action; s_campaign = campaign; }
+static std::string s_mod;
+static void gevrCampaignAction(int action, int campaign, const char *mod) { s_action = action; s_campaign = campaign; s_mod = mod; }
 %s
 int main()
 {
     gevrCampaignRow(1, ImVec4(), ImVec4());
     std::printf("action %%d campaign %%d\n", s_action, s_campaign);
-    assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3);
+    assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3 && s_mod == "tactical");
     std::puts("ok");
     return 0;
+}
+'''
+
+
+PICKER_FIXTURE = r'''
+#include "gevr_modpack.h"
+#include "gevr_romhack.h"
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+enum { GEVR_CAMPAIGN_COUNT = 5 };
+bool s_campaignInstalled[5] = {true};
+const char *gevrCampaignTitle(int) { return "GoldenEye"; }
+int gevrCampaignChosen() { return 0; }
+const char *gevrCampaignModChosen() { return ""; }
+void gevrCampaignChoose(int) { assert(false); }
+bool gevrOpenPicker(const char *) { return false; }
+std::string gevrTakePickResult() { return {}; }
+void gevrModStartup() {}
+unsigned gevrModSessionPlayMode() { return GEVR_MOD_PLAY_FLAT; }
+const gevrModInfo *gevrModActive() { return nullptr; }
+int gevrModRemove(const char *, char *, size_t) { return -1; }
+static bool installed;
+int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int) {
+    strcpy(ids[0], "overlay");
+    strcpy(ids[1], "hack");
+    return installed ? 2 : 1;
+}
+int gevrModLoad(const char *id, gevrModInfo *info, char *, size_t) {
+    *info = {};
+    strcpy(info->m.id, id);
+    info->m.kind = !strcmp(id, "hack") ? GEVR_MOD_ROM : GEVR_MOD_OVERLAY;
+    info->m.playModes = GEVR_MOD_PLAY_ALL;
+    return 0;
+}
+#define GEVR_CAMPAIGN_GE 0
+const char *gevrCampaignRomFile(int) { return "ge.z64"; }
+int gevrRomHackImport(FILE *f, const char *label, const char *, char *why, size_t len) {
+    assert(!strcmp(label, "test.bps") && fgetc(f) == 'B');
+    installed = true;
+    snprintf(why, len, "Imported");
+    return 0;
+}
+/* picker */
+int main() {
+    gevrLauncherModsTick();
+    assert(s_modsView.mods.empty());
+    FILE *f = tmpfile();
+    assert(f);
+    fputc('B', f);
+    rewind(f);
+    gevrLauncherModPicked(f, nullptr, "test.bps");
+    do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+    assert(s_modsView.mods.size() == 1 && gevrLauncherModCampaign("hack"));
+    assert(!s_modsView.bad && s_modsView.message == "Imported");
 }
 '''
 
@@ -133,6 +220,8 @@ def main():
               ran.returncode == 0 and 'ok' in ran.stdout, (ran.stderr or ran.stdout)[-400:])
     check('the ini saves the next start\'s campaign',
           'iniPrintf(f, "Campaign=%d\\n", VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign);' in settings)
+    check('the ini saves the next start\'s mod campaign',
+          'iniPrintf(f, "CampaignMod=%s\\n", VrCampaignModNextSet ? VrCampaignModNext : VrCampaignMod);' in settings)
     front = (root / 'src/game/front.c').read_text(encoding='utf-8')
     restart = front.split('if (gevrResumeIs(GEVR_RESUME_OPTIONS)', 1)[1].split('}', 1)[0]
     check('Restart Game reads the campaign saves before skipping to file select (#420)',
@@ -155,6 +244,15 @@ def main():
         check(f'Options > Mods saves the campaign the combo chose ({opt})',
               ran is not None and ran.returncode == 0 and 'ok' in ran.stdout,
               built.stderr[-600:] if ran is None else (ran.stdout + ran.stderr)[-300:])
+    # Run the picker handoff and rescan against a fake importer and two pack kinds.
+    picker = launcher[launcher.index('struct LauncherModCampaign {'):launcher.index('} s_modsView;') + len('} s_modsView;')]
+    picker += block('static std::mutex s_modPickLock;', 'static void gevrLauncherModsTick()')
+    src.write_text(PICKER_FIXTURE.replace('/* picker */', picker), encoding='utf-8')
+    built = subprocess.run([gxx, '-std=c++17', '-I', str(root / 'port/include'), str(src), '-o', str(exe)],
+                           capture_output=True, text=True)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10) if not built.returncode else None
+    check('the picked file and label reach the importer and only ROM packs appear',
+          ran is not None and ran.returncode == 0, built.stderr[-800:] if ran is None else ran.stderr)
     shutil.rmtree(tmp, ignore_errors=True)
     print('FAIL' if failed else 'PASS: a campaign chosen in the game waits for Restart Game')
     return 1 if failed else 0

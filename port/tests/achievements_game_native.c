@@ -65,6 +65,7 @@ NetPhase netGetPhase(void) { return (NetPhase) s_phase; }
 s32 gevrCheatsBlockProgress(void) { return s_menuCheat; }
 s32 gevrMpRules(void) { return getPlayerCount() >= 2 && !s_pve; }
 int gevrRomCampaign(void) { return s_campaign; }
+const struct gevrRomLayout *gevrRomPackLayout(void) { return NULL; }
 LEVELID bossGetStageNum(void) { return s_stage; }
 MPSCENARIOS get_scenario(void) { return SCENARIO_NORMAL; }
 s32 getMPWeaponSet(void) { return 3; }

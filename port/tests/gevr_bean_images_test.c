@@ -23,6 +23,7 @@ int gevrBeanIsAvailable(void) { return 1; }
 int gevrBeanIsEnabled(void) { return 1; }
 int gevrRomIsVariant(void) { return 0; }
 int gevrRomCampaign(void) { return 0; }   /* GoldenEye */
+const struct gevrRomLayout *gevrRomPackLayout(void) { return 0; }   /* no "rom" mod pack */
 
 void sysLogPrintf(s32 level, const char *fmt, ...)
 {

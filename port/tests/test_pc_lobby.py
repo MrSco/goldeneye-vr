@@ -95,6 +95,43 @@ def main():
         return 1
     tmp = Path(tempfile.mkdtemp(prefix='gevr-pclobby-'))
     try:
+        # Exercise the launcher's pre-boot gate without linking the renderer.
+        menus = (ROOT / 'port/vr/vr_menus.cpp').read_text(encoding='utf-8')
+        begin = menus.index('static bool gevrLauncherCampaignOnline()')
+        gate = menus[begin:menus.index('\n}', begin) + 2]
+        source = tmp / 'online_gate.cpp'
+        source.write_text("""
+#include <cstring>
+#include "gevr_modpack.h"
+static char VrCampaignMod[GEVR_MOD_ID_MAX + 1];
+static int VrCampaign;
+static gevrModInfo pack;
+static bool installed;
+const gevrModInfo *gevrModPlay() { return installed ? &pack : nullptr; }
+static int gevrCampaignCoopOk(int campaign) { return campaign == 0; }
+""" + gate + """
+int main() {
+    if (!gevrLauncherCampaignOnline()) return 1;
+    VrCampaign = 1;
+    if (gevrLauncherCampaignOnline()) return 2;
+    VrCampaign = 0;
+    strcpy(VrCampaignMod, "test");
+    if (gevrLauncherCampaignOnline()) return 3;
+    installed = true;
+    pack.m.kind = GEVR_MOD_ROM;
+    strcpy(pack.m.id, "test");
+    if (gevrLauncherCampaignOnline()) return 4;
+    pack.m.coop = 1;
+    if (!gevrLauncherCampaignOnline()) return 5;
+    strcpy(VrCampaignMod, "missing");
+    if (gevrLauncherCampaignOnline()) return 6;
+    return 0;
+}
+""", encoding='utf-8')
+        gate_exe = tmp / 'online_gate.exe'
+        subprocess.run([gxx, '-std=c++20', '-I', str(ROOT / 'port/include'), str(source), '-o', str(gate_exe)], check=True)
+        subprocess.run([str(gate_exe)], check=True)
+        print('PASS: launcher checks the selected ROM pack and co-op support')
         exe = tmp / 'pc_lobby_test.exe'
         built = subprocess.run([gxx, '-std=c++20', '-O1', '-I', str(ROOT / 'port/pc'),
                                 str(ROOT / 'port/tests/pc_lobby_native.cpp'), str(ROOT / 'port/pc/pc_http.cpp'),

@@ -33,6 +33,7 @@
 #include "system.h"
 #include "gevr_house_level.h"   /* "Your House": a scan to play in */
 #include "gevr_house_pack.h"    /* ...and the host's, packed for its peers */
+#include "gevr_modpack.h"
 #include "gevr_romlayout.h"   /* the campaign: the content check and co-op in a hack (gevrCampaignCoop) */
 #include "gevr_photo.h"       /* players' photos (step 6c): packed to send, set as they arrive */
 #include "gevr_photohead.h"   /* gevrPhotoShared: what of a seat's photos goes */
@@ -2757,7 +2758,15 @@ const char *netGetSlotAppVersion(int slot) {
 }
 
 /* The content check (net_protocol.h NET_CONTENT_*): this machine's parts. */
-static uint64_t netContentPart(uint32_t part) {
+extern char VrCampaignMod[GEVR_MOD_ID_MAX + 1];
+
+static uint64_t netContentPart(uint32_t part, const gevrModInfo *pack) {
+    if (pack && part >= NET_CONTENT_MOD && part < NET_CONTENT_MOD + NET_CONTENT_MOD_WORDS) {
+        uint64_t word = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            word |= (uint64_t)pack->content[8 * (part - NET_CONTENT_MOD) + i] << (8 * i);
+        return word;
+    }
     extern u64 gevrRomContentHash(void);   /* gevr_romload.c */
     if (part == NET_CONTENT_CAMPAIGN) return (uint64_t)gevrRomPlayCampaign() + 1u;
     return part == NET_CONTENT_ROM ? gevrRomContentHash() : 0;
@@ -2775,17 +2784,26 @@ static const char *netCampaignName(int campaign) {
 static const char *netContentPartName(uint32_t part) {
     static char rom[48];
     if (part == NET_CONTENT_CAMPAIGN) return "campaign";
+    if (part == NET_CONTENT_MOD) return "ROM pack (select the same pack and version)";
     if (part != NET_CONTENT_ROM) return "game content";
     snprintf(rom, sizeof(rom), "%s ROM", netCampaignName(gevrRomPlayCampaign()));
     return rom;
 }
 
+/* A selected pack that cannot be loaded must never advertise a built-in game. */
+static unsigned netContentCount(const gevrModInfo *pack) {
+    if (!pack) return VrCampaignMod[0] ? 0 : 2;
+    if (pack->m.kind != GEVR_MOD_ROM || !pack->m.coop || strcmp(pack->m.id, VrCampaignMod)) return 0;
+    return 2 + NET_CONTENT_MOD_WORDS;
+}
+
 static void netContentWrite(struct netbuf *buf) {
-    static const uint32_t parts[] = { NET_CONTENT_ROM, NET_CONTENT_CAMPAIGN };
-    netbufWriteU8(buf, (uint8_t)(sizeof(parts) / sizeof(parts[0])));
-    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-        const uint64_t v = netContentPart(parts[i]);
-        netbufWriteU8(buf, (uint8_t)parts[i]);
+    const gevrModInfo *pack = gevrModPlay();
+    const unsigned count = netContentCount(pack);
+    netbufWriteU8(buf, (uint8_t)count);
+    for (unsigned part = 1; part <= count; ++part) {
+        const uint64_t v = netContentPart(part, pack);
+        netbufWriteU8(buf, (uint8_t)part);
         netbufWriteU32(buf, (uint32_t)v);
         netbufWriteU32(buf, (uint32_t)(v >> 32));
     }
@@ -2855,26 +2873,26 @@ static const char *netInputClassName(uint8_t c) {
          : c == NET_INPUT_TOUCH ? "touch" : "unknown";
 }
 
-/* A joiner's parts against this host's: the campaign if it differs (its
- * refusal names the host's), else the first part that differs, or 0. A part
- * either side does not know (0: an older build, nothing loaded) is not held
- * against it; an older joiner's ROM part still differs from a hack's. */
+/* Validate the entire block before assigning any seats, including on migration.
+ * A zero digest word is data. Only the built-in ROM hash may be unknown. */
 static uint32_t netContentDiffers(struct netbuf *buf) {
-    if (netbufReadLeft(buf) < 1) return 0;
-    int n = netbufReadU8(buf);
-    uint32_t first = 0;
-    for (int i = 0; i < n && netbufReadLeft(buf) >= 9; i++) {
-        const uint32_t part = netbufReadU8(buf);
+    const gevrModInfo *pack = gevrModPlay();
+    const unsigned count = netContentCount(pack);
+    if (!count || netbufReadLeft(buf) < 1 || netbufReadU8(buf) != count || netbufReadLeft(buf) < 9 * count)
+        return NET_CONTENT_MOD;
+    uint32_t differs = 0;
+    for (unsigned part = 1; part <= count; ++part) {
+        if (netbufReadU8(buf) != part) return NET_CONTENT_MOD;
         uint64_t theirs = netbufReadU32(buf);
         theirs |= (uint64_t)netbufReadU32(buf) << 32;
-        if (i >= NET_CONTENT_MAX_PARTS) continue;
-        const uint64_t ours = netContentPart(part);
-        if (!buf->error && part && theirs && ours && theirs != ours) {
-            if (part == NET_CONTENT_CAMPAIGN) return part;
-            if (!first) first = part;
+        const uint64_t ours = netContentPart(part, pack);
+        if (part >= NET_CONTENT_MOD) {
+            if (theirs != ours) return NET_CONTENT_MOD;
+        } else if (!differs && theirs != ours && (pack || part != NET_CONTENT_ROM || (theirs && ours))) {
+            differs = part;
         }
     }
-    return first;
+    return buf->error ? NET_CONTENT_MOD : differs;
 }
 
 /* A join this host refused for its content: the launcher shows why. */
