@@ -293,7 +293,7 @@ void gevrGhostsEvent(const std::vector<std::string> &f) {
 
 void gevrGhostsPage(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad) {
     if (!s_started) start();
-    s_view.note = VrCampaign != GEVR_CAMPAIGN_GE
+    s_view.note = VrCampaign != GEVR_CAMPAIGN_GE || VrCampaignMod[0]
         ? "The ghost boards are GoldenEye's: choose GoldenEye beside START. A hack's missions still race your own best run."
         : nullptr;
     if (s_view.note) {

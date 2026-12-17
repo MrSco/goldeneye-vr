@@ -61,9 +61,25 @@ def main(play=False):
         assert json.loads((folder / "mod.json").read_text())["kind"] == "rom"
         assert (root / "ge.z64").read_bytes() == base
         if not play:
-            for var in ("GEVR_GF64_ROM", "GEVR_TND64_ROM", "GEVR_MIRROR_ROM", "GEVR_MARIO_ROM"):
-                if os.getenv(var):
-                    run(os.environ[var])
+            def check_builtin(var, staged):
+                if not os.getenv(var):
+                    return
+                rom, _ = rh.normalise_rom_order(Path(os.environ[var]).read_bytes())
+                (root / "legacy.z64").write_bytes(rom)
+                run("legacy.z64")
+                assert (root / staged).read_bytes() == rom
+                (root / staged).unlink()
+                download = os.getenv(var.replace("_ROM", "_PATCH"))
+                if download:
+                    payload, filename = rh.read_patch(download, base)
+                    (root / "legacy.patch").write_bytes(payload)
+                    run("legacy.patch")
+                    assert (root / staged).read_bytes() == rom, filename
+                    (root / staged).unlink()
+            check_builtin("GEVR_GF64_ROM", "picked-goldfinger.z64")
+            check_builtin("GEVR_TND64_ROM", "picked-tnd.z64")
+            check_builtin("GEVR_MARIO_ROM", "picked-mario.z64")
+            check_builtin("GEVR_MIRROR_ROM", "picked-mirror.z64")
             if os.getenv("GEVR_MIRRORMULTI_PATCH"):
                 payload, filename = rh.read_patch(os.environ["GEVR_MIRRORMULTI_PATCH"], base)
                 (root / "multi.xdelta").write_bytes(payload)

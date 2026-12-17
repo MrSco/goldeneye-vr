@@ -72,7 +72,7 @@ static int fail(char *why, size_t cap, const char *msg)
     return -1;
 }
 
-static int install(const char *label, const uint8_t *base, size_t bn, uint8_t *rom, size_t n, char *why, size_t cap)
+static int install(const char *dir, const char *label, const uint8_t *base, size_t bn, uint8_t *rom, size_t n, char *why, size_t cap)
 {
     char src[65], dst[65], title[21], crc[17], manifest[512], list[512];
     char *layout = NULL;
@@ -99,6 +99,32 @@ static int install(const char *label, const uint8_t *base, size_t bn, uint8_t *r
     }
     digest(base, bn, src);
     digest(rom, n, dst);
+    /* Only byte-identical releases share legacy saves and network identity.
+     * Derivatives can retain the same N64 header. Publish a complete file
+     * atomically for the existing campaign picker to adopt on its next tick. */
+    static const struct { const char *hash, *file, *name; } legacy[] = {
+        {"3a666d521a90cc3bc45b8163fa1397d1ab62f6f03fe604417fd3ac02b21cd9ca", "picked-goldfinger.z64", "Goldfinger 64"},
+        {"3fd37aa4c5020c31d49a998c8300e06cc104ae134e9074f907f2caab849fce93", "picked-tnd.z64", "Tomorrow Never Dies"},
+        {"158bd0785c5acec2461bf8bbd438b4f1256bb5322d9eff9ffccd51de89080af4", "picked-mario.z64", "Mario Characters"},
+        {"d31f9ebef549d114eda40d9b7aa207716cbbc07ec809f2928034fe8d5948351c", "picked-mirror.z64", "Mirror Mode"},
+    };
+    for (size_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); ++i) {
+        if (strcmp(dst, legacy[i].hash)) continue;
+        char path[4096], tmp[4100];
+        int count = snprintf(path, sizeof(path), "%s/%s", dir, legacy[i].file);
+        if (count < 0 || (size_t)count >= sizeof(path))
+            return fail(why, cap, "Campaign folder path too long.");
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        FILE *out = fopen(tmp, "wb");
+        if (!out) return fail(why, cap, "Cannot write to the campaign folder.");
+        int complete = fwrite(rom, 1, n, out) == n;
+        if (fclose(out) || !complete || rename(tmp, path)) {
+            remove(tmp);
+            return fail(why, cap, "Could not stage this campaign. Try again.");
+        }
+        snprintf(why, cap, "Recognized %s. Check Campaign for installation status.", legacy[i].name);
+        return 0;
+    }
     for (int i = 0; i < 8; i++) snprintf(crc + 2*i, 3, "%02x", rom[16+i]);
     snprintf(manifest, sizeof(manifest),
         "{\"format\":1,\"id\":\"rom-%.28s\",\"title\":\"%s [%.8s]\",\"by\":\"Local import\","
@@ -148,7 +174,7 @@ done:
     free(layout);
     return rc;
 }
-static int convert(const char *path, const char *label, uint8_t *input, size_t size, char *why, size_t cap)
+static int convert(const char *dir, const char *path, const char *label, uint8_t *input, size_t size, char *why, size_t cap)
 {
     const uint32_t len = 12u << 20;
     FILE *f = path && *path ? fopen(path, "rb") : NULL;
@@ -164,13 +190,13 @@ static int convert(const char *path, const char *label, uint8_t *input, size_t s
     size_t n = size;
     if (gevrPatchKind(input, size))
         target = gevrPatchApply(base, len, input, size, GEVR_MOD_ROM_MAX_BYTES, &n, why, cap);
-    int rc = target ? install(label, base, len, target, n, why, cap) : -1;
+    int rc = target ? install(dir, label, base, len, target, n, why, cap) : -1;
     if (target != input) free(target);
     free(base);
     return rc;
 }
 
-static int archive(const char *path, const char *label, uint8_t *data, size_t len, char *why, size_t cap)
+static int archive(const char *dir, const char *path, const char *label, uint8_t *data, size_t len, char *why, size_t cap)
 {
     mz_zip_archive z = {0};
     if (!mz_zip_reader_init_mem(&z, data, len, 0))
@@ -204,12 +230,12 @@ static int archive(const char *path, const char *label, uint8_t *data, size_t le
         return rc;
     }
     if (!file) return fail(why, cap, "Extract and select one patch or hacked ROM up to 64 MB.");
-    int rc = convert(path, label, file, bytes, why, cap);
+    int rc = convert(dir, path, label, file, bytes, why, cap);
     mz_free(file);
     return rc;
 }
 
-int gevrRomHackImport(FILE *src, const char *label, const char *path, char *why, size_t cap)
+int gevrRomHackImport(FILE *src, const char *label, const char *path, const char *dir, char *why, size_t cap)
 {
     const size_t limit = GEVR_MOD_ROM_MAX_BYTES + (1u << 20);
     size_t n = 0, alloc = 65536;
@@ -225,8 +251,8 @@ int gevrRomHackImport(FILE *src, const char *label, const char *path, char *why,
     } while (1);
     int rc;
     if (ferror(src) || n == limit || n < 4) rc = fail(why, cap, "Unreadable, empty or oversized file.");
-    else if (!memcmp(data, "PK\003\004", 4)) rc = archive(path, label, data, n, why, cap);
-    else rc = convert(path, label, data, n, why, cap);
+    else if (!memcmp(data, "PK\003\004", 4)) rc = archive(dir, path, label, data, n, why, cap);
+    else rc = convert(dir, path, label, data, n, why, cap);
     free(data);
     return rc;
 }

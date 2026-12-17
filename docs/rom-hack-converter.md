@@ -23,6 +23,12 @@ first audit across all four built-in hacks plus **Enemy Xenias**.
 3. Select the installed name under **Campaign**. Use **Restart Game** if the
    game is already running. Each imported campaign has its own saves and ghosts.
 
+You can also choose **Install ROM hack or patch** directly in the Campaign list.
+Exact matches for the supported Goldfinger 64, Tomorrow Never Dies, Mario
+Characters and Mirror Mode releases use their existing campaign entries, saves
+and co-op identity. The original Add ROM choices remain available. Modified
+versions and Multiplayer Mirror Mode use separate community packs.
+
 For online campaign co-op, everyone needs the same game version and pack. Import
 the same patch or equivalent cartridge in-game on both copies, or install the
 same prebuilt pack ZIP on both. Different filenames are fine. Protocol 35 checks

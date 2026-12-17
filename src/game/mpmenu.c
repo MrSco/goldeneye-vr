@@ -56,6 +56,7 @@ extern void gevrNativePauseOpenPanel(void);
 extern int netSlotReady(int slot);
 extern int VrAlly;
 extern int VrCampaign;
+extern char VrCampaignMod[];
 extern int gevrNativePauseOpen(void);
 extern int netHordeActive(void);
 extern int netInMatchLobby(void);
@@ -686,7 +687,7 @@ static void rowHordeStartStep(s32 dir) { (void)dir; netHordeHostStart(); }
 /* Co-op and Horde: the host's AI ally (gevr_settings.c's VrAlly, GoldenEye's
  * campaign only); a local setting the next mission or retry takes */
 static s32 lobbyPve(void) { return gevrNetConfigPve(); }
-static s32 lobbyAlly(void) { return gevrNetConfigPve() && VrCampaign == 0; }
+static s32 lobbyAlly(void) { return gevrNetConfigPve() && VrCampaign == 0 && !VrCampaignMod[0]; }
 static void rowAllyValue(char *b, s32 n) { snprintf(b, n, "%s", VrAlly ? "ON" : "OFF"); }
 static void rowAllyStep(s32 dir) { (void)dir; VrAlly = !VrAlly; vrSettingsSave(); }
 /* friendly fire: a team round's rule, and always co-op's and Horde's */

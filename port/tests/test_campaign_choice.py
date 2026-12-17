@@ -144,6 +144,7 @@ PICKER_FIXTURE = r'''
 #include <mutex>
 #include <string>
 #include <thread>
+#include <algorithm>
 #include <vector>
 enum { GEVR_CAMPAIGN_COUNT = 5 };
 bool s_campaignInstalled[5] = {true};
@@ -161,18 +162,22 @@ static bool installed;
 int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int) {
     strcpy(ids[0], "overlay");
     strcpy(ids[1], "hack");
-    return installed ? 2 : 1;
+    strcpy(ids[2], "other");
+    strcpy(ids[3], "alpha");
+    return installed ? 4 : 1;
 }
 int gevrModLoad(const char *id, gevrModInfo *info, char *, size_t) {
     *info = {};
     strcpy(info->m.id, id);
-    info->m.kind = !strcmp(id, "hack") ? GEVR_MOD_ROM : GEVR_MOD_OVERLAY;
+    info->m.kind = strcmp(id, "overlay") ? GEVR_MOD_ROM : GEVR_MOD_OVERLAY;
+    strcpy(info->m.title, !strcmp(id, "alpha") ? "Alpha" : "Same");
     info->m.playModes = GEVR_MOD_PLAY_ALL;
     return 0;
 }
 #define GEVR_CAMPAIGN_GE 0
 const char *gevrCampaignRomFile(int) { return "ge.z64"; }
-int gevrRomHackImport(FILE *f, const char *label, const char *, char *why, size_t len) {
+std::string dataDir() { return "."; }
+int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, char *why, size_t len) {
     assert(!strcmp(label, "test.bps") && fgetc(f) == 'B');
     installed = true;
     snprintf(why, len, "Imported");
@@ -188,7 +193,10 @@ int main() {
     rewind(f);
     gevrLauncherModPicked(f, nullptr, "test.bps");
     do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
-    assert(s_modsView.mods.size() == 1 && gevrLauncherModCampaign("hack"));
+    assert(s_modsView.mods.size() == 3 && gevrLauncherModCampaign("hack"));
+    assert(gevrLauncherModCampaign("hack")->title != gevrLauncherModCampaign("other")->title);
+    assert(s_modCampaigns.front().title == "Alpha");
+    for (auto &row : s_modsView.mods) assert(row.title == gevrLauncherModCampaign(row.id.c_str())->title);
     assert(!s_modsView.bad && s_modsView.message == "Imported");
 }
 '''

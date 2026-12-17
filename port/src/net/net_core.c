@@ -2888,7 +2888,7 @@ static uint32_t netContentDiffers(struct netbuf *buf) {
         const uint64_t ours = netContentPart(part, pack);
         if (part >= NET_CONTENT_MOD) {
             if (theirs != ours) return NET_CONTENT_MOD;
-        } else if (!differs && theirs != ours && (pack || part != NET_CONTENT_ROM || (theirs && ours))) {
+        } else if ((!differs || part == NET_CONTENT_CAMPAIGN) && theirs != ours && (pack || part != NET_CONTENT_ROM || (theirs && ours))) {
             differs = part;
         }
     }

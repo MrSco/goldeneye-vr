@@ -1394,7 +1394,11 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     ImGui::SetNextItemWidth(width);
     // online the party plays one campaign (net_core.c's join check): not changed mid-session
     ImGui::BeginDisabled(online);
-    if (ImGui::BeginCombo("##campaign", preview)) {
+    if (ImGui::BeginCombo("##campaign", preview, ImGuiComboFlags_HeightLarge)) {
+        ImGui::BeginDisabled(s_modsView.busy);
+        if (ImGui::Selectable("Install ROM hack or patch...")) s_modsView.wantPick = true;
+        ImGui::EndDisabled();
+        ImGui::Separator();
         for (int c = 0; c < GEVR_CAMPAIGN_COUNT; c++) {
             char label[64];
 
@@ -1441,7 +1445,7 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     ImGui::EndDisabled();
     if (online && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("Leave the online game to change campaign.");
     if (ImGui::IsItemHovered())
-        gevrTooltip("Choose GoldenEye, Goldfinger 64, Tomorrow Never Dies, Wreck's Mirror Mode or Mario Characters. Add a patched ROM with this menu.\nROM hacks installed below are listed here too.");
+        gevrTooltip("Choose an installed campaign or install a patch or hacked ROM.\nRestart Game to switch campaigns during play.");
     return action;
 }
 
@@ -2162,6 +2166,19 @@ static void gevrLauncherModsRescan()
         s_modsView.mods.push_back(row);
         s_modRowBase.push_back(base);
     }
+    // Different downloads can share a filename. Use the same identifying
+    // label when selecting a campaign and when removing it.
+    for (LauncherModCampaign &c : s_modCampaigns) {
+        int matches = 0;
+        for (const auto &row : s_modsView.mods)
+            if (row.title == c.title) ++matches;
+        if (matches > 1) c.title = "[" + c.id + "] " + c.title;
+    }
+    for (auto &row : s_modsView.mods)
+        if (const auto *c = gevrLauncherModCampaign(row.id.c_str())) row.title = c->title;
+    std::sort(s_modCampaigns.begin(), s_modCampaigns.end(), [](const auto &a, const auto &b) {
+        return a.title < b.title;
+    });
 }
 
 // Each frame on Options > Mods: the row's asks, a pick that
@@ -2241,8 +2258,9 @@ static void gevrLauncherModsTick()
             s_modsView.message.clear();
             // Resolve the shared file-system path buffer on the UI thread.
             const std::string basePath = gevrCampaignRomFile(GEVR_CAMPAIGN_GE);
-            std::thread([f, label, basePath]() {
-                s_modInstall.rc = gevrRomHackImport(f, label.c_str(), basePath.c_str(), s_modInstall.why, sizeof(s_modInstall.why));
+            const std::string folder = dataDir();
+            std::thread([f, label, basePath, folder]() {
+                s_modInstall.rc = gevrRomHackImport(f, label.c_str(), basePath.c_str(), folder.c_str(), s_modInstall.why, sizeof(s_modInstall.why));
                 fclose(f);
                 s_modInstall.done = true;
             }).detach();
