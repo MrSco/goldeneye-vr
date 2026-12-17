@@ -341,13 +341,36 @@ def hosting(build, rom, folder, lobby):
     return 'co-op hosted: the Hosting page, the code copied, the missions and back, Stop Hosting'
 
 
+def invincible_each_round(folder, stop):
+    """gevr_cheat.txt's invincible, written as each round comes into play: a bot's kill
+    closes the pause window (mpmenu.c, GoldenEye's own: a dead player's menu goes off), and
+    on a busy computer (the full suite, 2026-12-17) one landed between Leave match... and the
+    question's Leave, whose click then went to the game as a shot"""
+    rounds = 0
+    while not stop.wait(0.5):
+        path = folder / 'gevr.log'
+        n = path.read_text(errors='replace').count('round: loaded, into play') if path.exists() else 0
+        if n > rounds:
+            rounds = n
+            (folder / 'gevr_cheat.txt').write_text('invincible\n')
+
+
 def practice(build, rom, folder, lobby):
     """t. Practice: the page, Bots stepped, Cheats on, START: against four bots, straight into play"""
     SlowLobby.seen.clear()
     # the Host page's own choices, which Practice must leave alone
     ini = '[VR]\nFrameRate=60\nMpMaxPlayers=6\nMpBotMode=1\nMpBotCount=3\nMpLobby=1\n'
+    stop = threading.Event()
+    guard = threading.Thread(target=invincible_each_round, args=(folder, stop), daemon=True)
     try:
-        code, log = run(build, rom, folder, script(PRACTICE), {'goldeneye-vr.ini': ini}, env_extra=lobby)
+        guard.start()
+        try:
+            code, log = run(build, rom, folder, script(PRACTICE), {'goldeneye-vr.ini': ini}, env_extra=lobby)
+        finally:
+            stop.set()
+            guard.join()
+        # bondview2.c deletes the file once it has turned the cheat on
+        assert not (folder / 'gevr_cheat.txt').exists(), 'the invincible cheat was never read'
         vr = (folder / 'vr_debug.txt').read_text(errors='replace') if (folder / 'vr_debug.txt').exists() else ''
         assert 'practice: start' in vr, f'Practice START not reached (exit {code})'
         assert re.search(r'practice: [^,]+, [^,]+, 4 bot\(s\)', log), 'not four bots: ' + ' | '.join(
