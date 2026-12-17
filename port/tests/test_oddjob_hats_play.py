@@ -33,7 +33,7 @@ from pathlib import Path
 
 from gevr_testcc import link_dir, unlink_dir
 from test_boot_straight import run
-from test_online_folder import TO_PRACTICE, script
+from test_online_folder import TO_PRACTICE, bean_steps, script
 from test_split_playtest import find_build, find_rom
 
 ITEM_THROWKNIFE = 3
@@ -90,7 +90,9 @@ def main():
     results, links = {}, []
 
     def play(name):
-        results[name] = run(build, rom, root / name, script(PLAY), {'goldeneye-vr.ini': INI + CASES[name]['ini']})
+        # Bean's folder has the mode select's rows where the release puts them (bean_steps)
+        steps = bean_steps(PLAY) if CASES[name]['bean'] else PLAY
+        results[name] = run(build, rom, root / name, script(steps), {'goldeneye-vr.ini': INI + CASES[name]['ini']})
 
     try:
         for name, case in CASES.items():
