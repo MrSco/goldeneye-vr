@@ -40,6 +40,9 @@
  * board (its triangles name the clip's picture with every uv at 0) */
 #define BEANFOLDER_NOTEX    -2
 
+/* the soft square every drop shadow is drawn with, a mask in its vertex colour */
+#define BEANFOLDER_SHADOW   64
+
 /* ROM node 0 is the frame the folder stands in, 1 the tabs, 2 the paper, 3 the
  * blank page, 4 and 5 the slides and their film strip, 6-10 the stamps, 11-16
  * the photograph of Bond, its clip and its shadow, 17-38 the briefing
@@ -61,7 +64,6 @@ struct beanfoldertri {
 	s16 rom;
 	s16 tex;
 	s16 node;   /* the release's node number, -1 for none */
-	int seq;    /* its place in the release's order (beanFolderByDepth) */
 	struct gevrBeanWalkVtx v[3];
 };
 
@@ -121,15 +123,17 @@ static int beanFolderRomFor(const struct gevrBeanWalkDraw *d)
  * and has faults the GoldenEye XBLA Community Edition corrects in its copy of the
  * file ("Tweaked menu briefing model for widescreen"); drawn at its own shape on
  * a wide screen they show (DAB, the tester's F3s of 2026-09-26):
- * - the inner cover's strip between the spine and the page has two vertices
- *   black (0x111111) where every other vertex of the cover is its olive;
  * - the drop shadows (picture 64, a soft square drawn as a mask in its vertex
  *   colour) of the page and the two photographs are white: they are black;
  * - where those shadows meet their picture's last row, v stops a sixty-fourth
  *   short of it, so the clamped edge does not bleed.
- * The desk itself gets wings (beanFolderDeskWings). Each fix is keyed on the
- * release's own vertex, so a copy that has had it (the Community Edition's)
- * matches nothing and is drawn as it is.
+ * Every other shadow the release leaves white is black too (the owner, 2026-12-17:
+ * the Community Edition's dark shadows over the release's light ones). DAB also
+ * turns the inner cover's strip olive (two vertices black, 0x111111); the release's
+ * dark strip is kept, as the owner compared it in Xenia. The desk itself gets
+ * wings (beanFolderDeskWings). Each fix is keyed on the release's own vertex, so a
+ * copy that has had it (the Community Edition's) matches nothing and is drawn as
+ * it is.
  */
 struct beanfolderfix {
 	s16 tex;
@@ -141,9 +145,6 @@ struct beanfolderfix {
 };
 
 static const struct beanfolderfix beanFolderFixes[] = {
-	/* the inner cover's strip: olive, not black */
-	{  0, { -430.0f,  500.0f, -30.0f }, { 510,   43 }, 0xfc111111,   43, 0xfc97cdcd },
-	{  0, { -430.0f, -500.0f, -30.0f }, { 510, 1011 }, 0xfc111111, 1011, 0xfc97cdcd },
 	/* the page's shadow */
 	{ 64, {  316.4f, -483.4f, -20.0f }, { 1167, 1023 }, 0xfcffffff, 1007, 0xfc000000 },
 	{ 64, {  290.0f,  460.0f, -20.0f }, { -8563, 1023 }, 0xfcffffff, 1007, 0xfc000000 },
@@ -187,28 +188,10 @@ static void beanFolderFix(const struct gevrBeanWalkDraw *d, struct gevrBeanWalkV
 		beanFolder.fixed++;
 		return;
 	}
-}
-
-/*
- * The release draws its folder with the depth buffer on: the back cover (z -30)
- * comes after the desk's frame (z -20) in its order but stays behind it where
- * they overlap, as do the spine's strips. Our lists draw without depth (as
- * GoldenEye's folder does), so each node's triangles go back to front, the
- * release's own order kept among those at one depth: else the back cover's
- * pale notched edge shows down the frame's right side, over the desk.
- */
-static float beanFolderDepth(const struct beanfoldertri *t)
-{
-	return (t->v[0].pos[2] + t->v[1].pos[2] + t->v[2].pos[2]) * (1.0f / 3.0f);
-}
-
-static int beanFolderByDepth(const void *a, const void *b)
-{
-	const struct beanfoldertri *x = a, *y = b;
-	const float dx = beanFolderDepth(x), dy = beanFolderDepth(y);
-	if (dx != dy)
-		return dx < dy ? -1 : 1;
-	return (x->seq > y->seq) - (x->seq < y->seq);
+	if (d->tex == BEANFOLDER_SHADOW && (v->argb & 0x00ffffffu) == 0x00ffffffu) {
+		v->argb &= 0xff000000u;
+		beanFolder.fixed++;
+	}
 }
 
 static int beanFolderGrow(int more)
@@ -224,6 +207,61 @@ static int beanFolderGrow(int more)
 	return 1;
 }
 
+/*
+ * The blank sheet (ROM node 3: cheats, achievements, the multiplayer set-up
+ * pages) is the paper of every other page (node 2) without its crest: picture
+ * 1 is picture 2's paper less the crest. But the release tints it yellow
+ * (cdc497, darker than the paper's white) and maps its right edge onto the
+ * shadow's last columns, a flat band between it and the tabs. Its triangles
+ * that stand where the paper's do take the paper's (the edge), the rest the
+ * paper's colour.
+ */
+static int beanFolderSameTri(const struct beanfoldertri *a, const struct beanfoldertri *b, int *match)
+{
+	for (int i = 0; i < 3; i++) {
+		match[i] = -1;
+		for (int j = 0; j < 3; j++)
+			if (fabsf(a->v[i].pos[0] - b->v[j].pos[0]) <= 0.2f && fabsf(a->v[i].pos[1] - b->v[j].pos[1]) <= 0.2f &&
+			    fabsf(a->v[i].pos[2] - b->v[j].pos[2]) <= 0.2f)
+				match[i] = j;
+		if (match[i] < 0)
+			return 0;
+	}
+	return 1;
+}
+
+static void beanFolderBlankPaper(void)
+{
+	const struct beanfoldertri *paper = NULL;
+	for (int i = 0; i < beanFolder.numtris && !paper; i++)
+		if (beanFolder.tris[i].rom == 2 && beanFolder.tris[i].tex == 2)
+			paper = &beanFolder.tris[i];
+	if (!paper)
+		return;
+	for (int i = 0; i < beanFolder.numtris; i++) {
+		struct beanfoldertri *t = &beanFolder.tris[i];
+		int match[3], k;
+		if (t->rom != 3)
+			continue;
+		for (k = 0; k < beanFolder.numtris; k++) {
+			const struct beanfoldertri *f = &beanFolder.tris[k];
+			if (f->rom == 2 && f->tex == 2 && beanFolderSameTri(t, f, match))
+				break;
+		}
+		if (k < beanFolder.numtris) {
+			const struct beanfoldertri *f = &beanFolder.tris[k];
+			t->tex = f->tex;
+			for (int j = 0; j < 3; j++) {
+				memcpy(t->v[j].uv, f->v[match[j]].uv, sizeof(t->v[j].uv));
+				t->v[j].argb = f->v[match[j]].argb;
+			}
+		} else {
+			for (int j = 0; j < 3; j++)
+				t->v[j].argb = paper->v[0].argb;
+		}
+		beanFolder.fixed += 3;
+	}
+}
 /*
  * The desk's wings: from each outer edge of the frame the release's node 0
  * draws in picture 0, a quad as tall as that edge out to BEANFOLDER_DESKREACH
@@ -570,9 +608,13 @@ static Gfx *beanFolderBuildList(int rom, const float *shift)
 				v->v.ob[2] = posClamp((bv->pos[2] - shift[2]) / BEANFOLDER_SCALE);
 				v->v.flag = 0;
 				/* s10.5 of the stand-in's nominal square; the release's v runs
-				 * down its picture and the picture is held bottom row first */
-				v->v.tc[0] = tcClamp(bv->uv[0] * BEANFOLDER_TEXELS * 32.0f);
-				v->v.tc[1] = tcClamp((1.0f - bv->uv[1]) * BEANFOLDER_TEXELS * 32.0f);
+				 * down its picture and the picture is held bottom row first. Less
+				 * the half texel a filtered draw adds (fast3d uvCentre), which is
+				 * the nominal square's: a sixty-fourth of the whole picture, that
+				 * put the back cover's right edge on picture 0's white surround
+				 * (a pale strip right of the tabs) */
+				v->v.tc[0] = tcClamp((bv->uv[0] * BEANFOLDER_TEXELS - 0.5f) * 32.0f);
+				v->v.tc[1] = tcClamp(((1.0f - bv->uv[1]) * BEANFOLDER_TEXELS - 0.5f) * 32.0f);
 				v->v.cn[0] = (bv->argb >> 16) & 0xff;
 				v->v.cn[1] = (bv->argb >> 8) & 0xff;
 				v->v.cn[2] = bv->argb & 0xff;
@@ -627,9 +669,7 @@ static int beanFolderBuild(ModelFileHeader *header, const struct gevrCaff *caff)
 	if (walked == 0 || beanFolder.numtris == 0)
 		goto done;
 	beanFolderDeskWings();
-	for (int i = 0; i < beanFolder.numtris; i++)
-		beanFolder.tris[i].seq = i;
-	qsort(beanFolder.tris, (size_t)beanFolder.numtris, sizeof(*beanFolder.tris), beanFolderByDepth);
+	beanFolderBlankPaper();
 	/* the shift, off the paper with the crest (node 2, picture 2): the middle
 	 * of the release's rectangle less a fifth of the middle of GoldenEye's */
 	if (!beanFolderRomExtent(beanFolder.nodes[2], romlo, romhi) || !beanFolderBeanExtent(2, 2, beanlo, beanhi)) {
