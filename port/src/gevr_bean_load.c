@@ -3110,6 +3110,8 @@ static void applyCeFixes(const char *path, uint8_t *file, uint32_t size)
 		GEVR_BEAN_LOG("gevr bean: %s: %d of the Community Edition's vertex colours\n", path, applied);
 }
 
+#include "gevr_bean_folderwalk.inc.h"
+
 int gevrBeanLoad(const char *source, int keepparts, struct gevrBeanMesh **out)
 {
 	FILE *fp;

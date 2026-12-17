@@ -319,6 +319,7 @@ static void swapAdd(void *node, void *original, void *ours, int origType)
 }
 
 static int beanLiveScreen(void *node);
+static int beanFolderPlain(const ModelFileHeader *owner);   /* gevr_bean_foldermesh.inc.h */
 
 /* GE-X supplies the complete first-person arm. Its watch path needs the
  * native watch pieces and switches, which the Bean arm combines into one list.
@@ -328,6 +329,7 @@ static struct beanSwap *activeSwap(void *node)
 {
     /* Mods: Oddjob's hat keeps the throwing knife's models native (gevr_oddjobhat.c) */
     struct beanSwap *s = gevrBeanIsEnabled() && !gevrHatOwnsNode(node) ? swapOf(node) : NULL;
+    if (s && beanFolderPlain(s->owner)) return NULL;
     return s && !(s->watchArm && VrGexGuns) && !beanLiveScreen(node) ? s : NULL;
 }
 
@@ -3929,6 +3931,8 @@ void gevrBeanForgetModelStorage(const void *base, u32 size)
 	beanScreenInfoForget(NULL, start, size);
 }
 
+#include "gevr_bean_foldermesh.inc.h"
+
 /* The briefing folder keeps GoldenEye's model; its textures take the release's pictures. */
 static void folderRepaint(struct ModelFileHeader *header)
 {
@@ -3959,6 +3963,7 @@ static void folderRepaint(struct ModelFileHeader *header)
 	memset(&caff, 0, sizeof(caff));
 	if (file && gevrCaffOpen(&caff, file, (uint32_t)size)) {
 		gevrBeanFolderRepaint(header, &caff);
+		beanFolderBuild(header, &caff);   /* and the release's own folder over it */
 		gevrCaffClose(&caff);
 	}
 	free(file);
