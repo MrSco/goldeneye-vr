@@ -95,6 +95,12 @@ void gevrBeanFolderPlain(int on)
  */
 extern float portNativeAspect(void);
 
+/* the release's own folder is up: front.c lays its menus out as the release does */
+int gevrBeanFolderUp(void)
+{
+	return s_folderOwner != NULL;
+}
+
 int gevrBeanFolderStretched(void)
 {
 	const float aspect = portNativeAspect();

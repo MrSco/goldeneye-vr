@@ -201,6 +201,9 @@ Gfx * microcode_constructor_related_to_menus(Gfx *gdl, s32 ulx, s32 uly, s32 lrx
  * The pen keeps its fraction of a pixel along a line in text_bean_frac.
  */
 static f32 text_bean_frac = 0.0f;
+/* Bean glyphs drawn this much smaller than the page's text (front.c: the
+ * release's tab words) */
+f32 text_bean_size = 1.0f;
 
 static s32 textFloor(f32 v)
 {
@@ -210,17 +213,17 @@ static s32 textFloor(f32 v)
 
 static s32 textBeanGlyph(struct font *font, struct fontchar *curchar, s32 *ch, struct gevrBeanGlyph *g)
 {
-    if (j_text_trigger || text_orientation || !font || curchar < font->chars || curchar >= font->chars + 94 || curchar->index >= 0x80)
+    if (j_text_trigger || !font || curchar < font->chars || curchar >= font->chars + 94 || curchar->index >= 0x80)
         return 0;
     *ch = (s32)(curchar - font->chars) + 0x21;
-    return gevrBeanFontGlyph(font == ptrFontBankGothic, *ch, (f32)font->chars['H' - 0x21].height, g);
+    return gevrBeanFontGlyph(font == ptrFontBankGothic, *ch, (f32)font->chars['H' - 0x21].height * text_bean_size, g);
 }
 
 static f32 textBeanSpace(struct font *font)
 {
-    if (j_text_trigger || text_orientation || !font)
+    if (j_text_trigger || !font)
         return 0.0f;
-    return gevrBeanFontSpace(font == ptrFontBankGothic, (f32)font->chars['H' - 0x21].height);
+    return gevrBeanFontSpace(font == ptrFontBankGothic, (f32)font->chars['H' - 0x21].height * text_bean_size);
 }
 
 /* a space at the release's advance: 1 if Bean's font took it */
@@ -278,10 +281,42 @@ static Gfx *textRenderBeanGlyph(Gfx *gdl, s32 *x, s32 *y, struct fontchar *curch
         s32 outlined, u32 textColour, u32 outlineColour)
 {
     const struct fontchar *capital = &font->chars['H' - 0x21];
-    f32 pen = *x + text_bean_frac - text_spacing;
+    f32 pen = *x + text_bean_frac;   /* the release spaces its own (no text_spacing) */
     const f32 base = *y + yOffset + capital->baseline + capital->height;
     const f32 xl = pen + g->left, yl = base - g->top;
 
+    if (text_orientation) {
+        /* down a tab, turned a quarter clockwise as textRenderGlyph's flipped
+         * rectangle turns it: the pen runs down the screen, the line's baseline
+         * at drawY less the capital's depth, the glyph's top to its right. The
+         * turned glyph is a picture of its own (gevrBeanFontTurnedTile) */
+        const f32 depth = capital->baseline + capital->height;
+        const f32 drawY = *y + yOffset;
+        /* across the tab the release's words stand a third taller than its
+         * glyphs' own shape (measured on its briefing in Xenia, 2026-12-16) */
+        const f32 top = g->top * (4.0f / 3.0f), height = g->height * (4.0f / 3.0f);
+        const f32 left = drawY - (depth - top + height), right = drawY - (depth - top);
+        const f32 down = pen + g->left;
+        const void *tile = gevrBeanFontTurnedTile(font == ptrFontBankGothic, ch);
+        if (tile && right > left && g->width > 0.0f) {
+            gDPSetTextureLUT(gdl++, G_TT_NONE);
+            gDPLoadTextureBlock(gdl++, tile, G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, 0, G_TX_CLAMP, G_TX_CLAMP, 4, 4, G_TX_NOLOD, G_TX_NOLOD);
+            gSPTextureRectangle(gdl++,
+                /* xl */ (s32)(left * 4) + text_y,
+                /* yl */ (s32)(down * 4) + text_x,
+                /* xh */ (s32)(right * 4) + text_y,
+                /* yh */ (s32)((down + g->width) * 4) + text_x,
+                /* tile */ G_TX_RENDERTILE,
+                /* s */ 0,
+                /* t */ 0,
+                /* dsdx */ (s32)(16.0f / (right - left) * 0x400),
+                /* dsdy */ (s32)(16.0f / g->width * 0x400));
+        }
+        pen += g->advance;
+        *x = textFloor(pen);
+        text_bean_frac = pen - *x;
+        return gdl;
+    }
     if (curchar->width > 0 && curchar->height > 0 && xl > 0 && xl <= viGetX() && yl <= viGetY()
             && pen >= clipX - 1 && xl + g->width <= clipX + clipWidth + 1
             && yl + g->height >= clipY && yl <= clipY + clipHeight) {
@@ -326,7 +361,7 @@ static s32 textBeanMeasure(s32 *textheight, s32 *textwidth, char *text, struct f
         } else {
             struct fontchar *c = &font->chars[((u8)*text < '!' || (u8)*text > '~' ? '?' : *text) - 0x21];
             if (textBeanGlyph(font, c, &ch, &g))
-                width += g.advance - text_spacing;
+                width += g.advance;
             else
                 width += c->width - text_spacing;
         }

@@ -43,6 +43,7 @@ void gevrBeanFontReset(void);
 struct gevrBeanGlyph { float advance, left, top, width, height; };
 int gevrBeanFontGlyph(int gothic, int character, float cap, struct gevrBeanGlyph *out);
 float gevrBeanFontSpace(int gothic, float cap);   /* a space's advance, or 0 */
+const void *gevrBeanFontTurnedTile(int gothic, int character);   /* turned a quarter clockwise */
 
 #ifdef __cplusplus
 extern "C" {

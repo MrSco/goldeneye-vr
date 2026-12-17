@@ -161,3 +161,34 @@ float gevrBeanFontSpace(int gothic, float cap) {
     struct beanFont *f=spacedFont(gothic);
     return f && cap > 0.0f && f->space > 0 ? f->space*cap*BEAN_FONT_INK/(float)f->cap : 0.0f;
 }
+
+/* The release's glyph turned a quarter clockwise, for the words down the
+ * folder's tabs, as its own picture: textrelated.c draws it with a plain
+ * rectangle (a flipped one, stepping back up the glyph, lost its lower rows). */
+const void *gevrBeanFontTurnedTile(int gothic, int character) {
+    struct beanFont *f=spacedFont(gothic);
+    char key[48];
+    const void *tile;
+    if (!f || character < 0x21 || character > 0x7e) return NULL;
+    snprintf(key, sizeof(key), "gefont/turned/%d/%02x", !!gothic, character);
+    if ((tile=gevrBeanTexFind(key)) != NULL) return tile;
+    for (int i=0; i<f->count; i++) {
+        const unsigned char *g=f->records+i*20;
+        if (be16(g+18) != (unsigned)character) continue;
+        int x=(int)((int16_t)be16(g+4)/32768.0f*f->w);
+        int y=(int)((int16_t)be16(g+6)/32768.0f*f->h);
+        int w=g[2], h=g[3];
+        if (!w || !h || x < 0 || y < 0 || x+w > f->w || y+h > f->h) return NULL;
+        /* turned: h wide, w tall; the glyph's top row runs down the right edge */
+        unsigned char *rgba=malloc((size_t)w*h*4);
+        if (!rgba) return NULL;
+        for (int ny=0; ny<w; ny++) for (int nx=0; nx<h; nx++) {
+            const int row=h-1-nx, col=ny;
+            const unsigned char *src=f->atlas+((f->h-1-y-row)*f->w+x+col)*4;
+            unsigned char *dst=rgba+((size_t)ny*h+nx)*4;
+            dst[0]=dst[1]=dst[2]=255; dst[3]=src[3];
+        }
+        return gevrBeanTexBindRgba(key, rgba, h, w);
+    }
+    return NULL;
+}

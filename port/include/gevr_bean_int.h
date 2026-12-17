@@ -134,6 +134,7 @@ const void *gevrBeanTexDecode(const struct gevrCaff *c, int fileIndex, const cha
 int gevrBeanTexture(const void *addr, const uint8_t **rgba, int *w, int *h);
 /* a picture of the port's own, RGBA8 bottom row first, taken over (gevr_bean_tex.c) */
 const void *gevrBeanTexBindRgba(const char *key, uint8_t *rgba, int w, int h);
+const void *gevrBeanTexFind(const char *key);
 int gevrBeanTexIsPlaceholder(const void *addr);
 /* a registered picture with patches turned over along u (gevr_bean_tex.c) */
 const void *gevrBeanTexTurnPatches(const void *from, const char *key, const float (*patch)[4], int npatch);

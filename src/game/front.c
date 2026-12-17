@@ -1601,6 +1601,29 @@ Gfx *frontDrawCursor(Gfx *DL)
 }
 
 
+#ifdef GEVR
+extern int gevrBeanFolderUp(void);
+extern const void *gevrBeanButtonTile(const char *button);
+
+/* one of the release's button pictures, w by h canvas pixels */
+static Gfx *frontBeanButton(Gfx *DL, const char *button, s32 x, s32 y, s32 w, s32 h)
+{
+    const void *tile = gevrBeanButtonTile(button);
+    if (!tile || w <= 0 || h <= 0)
+        return DL;
+    gDPPipeSync(DL++);
+    gDPSetCycleType(DL++, G_CYC_1CYCLE);
+    gDPSetRenderMode(DL++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineMode(DL++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+    gDPSetTexturePersp(DL++, G_TP_NONE);
+    gDPSetTextureFilter(DL++, G_TF_BILERP);
+    gDPSetTextureLUT(DL++, G_TT_NONE);
+    gDPLoadTextureBlock(DL++, tile, G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, 0, G_TX_CLAMP, G_TX_CLAMP, 4, 4, G_TX_NOLOD, G_TX_NOLOD);
+    gSPTextureRectangle(DL++, x << 2, y << 2, (x + w) << 2, (y + h) << 2, G_TX_RENDERTILE, 0, 0, (16 << 10) / w, (16 << 10) / h);
+    return microcode_constructor(DL);
+}
+#endif
+
 //********************************************************************************************************
 // TABS
 //********************************************************************************************************
@@ -1640,6 +1663,29 @@ static Gfx *frontTabWord(Gfx *DL, char *word, s32 top, s32 bottom, s32 lit, s32 
     setTextOrientation(ROT_90CW);
 
     v = top + (bottom - top) / 2 - (textHeight / 2);
+#ifdef GEVR
+    /* Bean's folder: the release's tab words, smaller, START and PREVIOUS
+     * under their buttons at the band's top (measured on the release's
+     * briefing in Xenia, 2026-12-16) */
+    if (gevrBeanFolderUp())
+    {
+        extern f32 text_bean_size;
+        const char *button = top == STARTTAB_TEXT_TOP ? "start" : top == PREVTAB_TEXT_TOP ? "b" : NULL;
+        h += 4;
+        if (button)
+        {
+            DL = frontBeanButton(DL, button, 392, top - 2, 15, 15);
+            v = top + 17;
+            setTextOrientation(ROT_90CW);
+        }
+        text_bean_size = 0.74f;
+        DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
+        text_bean_size = 1.0f;
+        setTextOrientation(ROT_NORMAL);
+        setTextSpacingInverted(FALSE);
+        return DL;
+    }
+#endif
     DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
@@ -1715,6 +1761,19 @@ Gfx* frontAddNextTabText(Gfx* DL)
     setTextOrientation(ROT_90CW);
 
     v = NEXTTAB_TEXT_HALF - (textHeight / 2);
+#ifdef GEVR
+    if (gevrBeanFolderUp())
+    {
+        extern f32 text_bean_size;
+        const f32 shrink = 0.74f;
+        v = NEXTTAB_TEXT_HALF - (s32)(textHeight * shrink / 2);
+        h += 4;
+        text_bean_size = shrink;
+        DL = textRender(DL, &v, &h, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
+        text_bean_size = 1.0f;
+    }
+    else
+#endif
     DL = textRender(DL, &v, &h, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
@@ -3254,6 +3313,34 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
 //********************************************************************************************************
 //MODE SELECT
 //********************************************************************************************************
+#ifdef GEVR
+/*
+ * Bean's folder: the release lays its main menu out higher and to the right
+ * of GoldenEye's, its rows closer (measured on the release's own main menu in
+ * Xenia, 2026-12-16): the first row's text at (200, 125) of the 440x330
+ * canvas, 27 apart. Under Bond's photograph a hint with the release's A
+ * button says what the highlighted row does (owner: our rows, the release's
+ * layout and hint).
+ */
+#define MODESEL_X(x)   ((x) + (gevrBeanFolderUp() ? 50 : 0))
+#define MODESEL_ROW(r) (gevrBeanFolderUp() ? 125 + (r) * 27 : 0xdc + (r) * 0x20)
+
+static Gfx *frontModeselHint(Gfx *DL)
+{
+    static const char *const hints[] = { "Play a mission\non your own\n", "Play with\nfriends\n", "Turn cheats\non and off\n" };
+    const s32 row = mission_difficulty_highlighted == DIFFICULTY_AGENT ? 0 : mission_difficulty_highlighted == DIFFICULTY_SECRET ? 1
+                  : mission_difficulty_highlighted == DIFFICULTY_00 ? 2 : -1;
+    s32 x = 70, y = 219;
+    if (!gevrBeanFolderUp() || row < 0)
+        return DL;
+    DL = frontBeanButton(DL, "a", 51, 218, 15, 15);
+    return frontPrintText(DL, &x, &y, (s8 *)hints[row], ptrFontZurichBoldChars, ptrFontZurichBold, 0x80, viGetX(), viGetY(), 0, 0);
+}
+#else
+#define MODESEL_X(x)   (x)
+#define MODESEL_ROW(r) (0xdc + (r) * 0x20)
+#endif
+
 void init_menu06_modeselect(void)
 {
 #ifdef GEVR_FLAT
@@ -3322,7 +3409,7 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, 0);
         }
     }
-    else if ((is_cheat_menu_available) && (275.0f <= cursor_v_pos))
+    else if ((is_cheat_menu_available) && ((f32)(MODESEL_ROW(2) - 9) <= cursor_v_pos))
     {
         mission_difficulty_highlighted = DIFFICULTY_00;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3331,7 +3418,7 @@ void interface_menu06_modesel(void)
             sndPlaySfx(g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, 0);
         }
     }
-    else if ((243.0f <= cursor_v_pos) && GEVR_MP_SELECTABLE())
+    else if (((f32)(MODESEL_ROW(1) - 9) <= cursor_v_pos) && GEVR_MP_SELECTABLE())
     {
         mission_difficulty_highlighted = DIFFICULTY_SECRET;
         if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -3496,8 +3583,8 @@ Gfx *frontSetupMenuBackground(Gfx *DL)
 
 void setCursorPOSforMode(int mode)
 {
-    cursor_h_pos = 126.0f;
-    cursor_v_pos = mode * 0x20 + 0xe2;
+    cursor_h_pos = (f32)MODESEL_X(126);
+    cursor_v_pos = (f32)(MODESEL_ROW(mode) + 6);
 }
 
 
@@ -3521,25 +3608,25 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
     DL = frontSetupMenuBackground(DL);
     DL = microcode_constructor(DL);
 
-    x = 0x96;
-    y = 0xdc;
+    x = MODESEL_X(0x96);
+    y = MODESEL_ROW(0);
     DL = frontPrintText(DL, &x, &y, "1.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
     textstring = langGet((g_AppendCheatSinglePlayer != 0) ? getStringID(LTITLE, TITLE_STR_117_CHEATSELECTMISSION) : getStringID(LTITLE, TITLE_STR_29_SELECTMISSION));
 
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-    x = 0xAA;
-    y = 0xdc;
+    x = MODESEL_X(0xAA);
+    y = MODESEL_ROW(0);
     if (mission_difficulty_highlighted == 0)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xDA, y2 + 0xAF, 0xEA, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(0) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(0) + 14, 0x32);
     }
 
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
-    x = 0x96;
-    y = 0xFC;
+    x = MODESEL_X(0x96);
+    y = MODESEL_ROW(1);
     if (GEVR_MP_SELECTABLE())
     {
         text_color = 0xFF;
@@ -3554,32 +3641,35 @@ Gfx* constructor_menu06_modesel(Gfx* DL)
 
     textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-    x = 0xAA;
-    y = 0xFC;
+    x = MODESEL_X(0xAA);
+    y = MODESEL_ROW(1);
     if (mission_difficulty_highlighted == 1)
     {
-        DL = microcode_constructor_related_to_menus(DL, 0x94, 0xFA, y2 + 0xAF, 0x10A, 0x32);
+        DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(1) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(1) + 14, 0x32);
     }
     DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, text_color, viGetX(), viGetY(), 0, 0);
 
     if (is_cheat_menu_available != 0)
     {
-        x = 0x96;
-        y = 0x11C;
+        x = MODESEL_X(0x96);
+        y = MODESEL_ROW(2);
         DL = frontPrintText(DL, &x, &y, "3.\n", ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
         textstring = langGet(getStringID(LTITLE, TITLE_STR_31_CHEATOPTIONS));
 
         textMeasure(&x2, &y2, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
 
-        x = 0xAA;
-        y = 0x11C;
+        x = MODESEL_X(0xAA);
+        y = MODESEL_ROW(2);
         if (mission_difficulty_highlighted == 2)
         {
-            DL = microcode_constructor_related_to_menus(DL, 0x94, 0x11A, y2 + 0xAF, 0x12A, 0x32);
+            DL = microcode_constructor_related_to_menus(DL, MODESEL_X(0x94), MODESEL_ROW(2) - 2, MODESEL_X(y2 + 0xAF), MODESEL_ROW(2) + 14, 0x32);
         }
         DL = frontPrintText(DL, &x, &y, textstring, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
     }
 
+#ifdef GEVR
+    DL = frontModeselHint(DL);
+#endif
     DL = frontAddPreviousTabText(DL);
     DL = frontDrawCursor(DL);
     return DL;

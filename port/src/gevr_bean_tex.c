@@ -861,6 +861,15 @@ const void *gevrBeanTexTurnPatches(const void *from, const char *key, const floa
  * row order, bottom row first, and the registry's from now on. The briefing
  * folder's (gevr_bean_foldermesh.inc.h). A key already registered is that one.
  */
+/* a key's stand-in if gevrBeanTexBindRgba has it, else NULL */
+const void *gevrBeanTexFind(const char *key)
+{
+	for (int i = 0; key && i < s_ntex; i++)
+		if (!strcmp(s_tex[i].key, key))
+			return s_tex[i].standin;
+	return NULL;
+}
+
 const void *gevrBeanTexBindRgba(const char *key, uint8_t *rgba, int w, int h)
 {
 	for (int i = 0; key && i < s_ntex; i++)
