@@ -75,6 +75,16 @@ from test_split_playtest import find_build, find_rom
 # page (Coop Campaign, Online Multiplayer, Local Multiplayer)
 TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
+# Bean's folder puts the mode select's rows where the release does (front.c MODESEL_ROW: 125, 27
+# apart, of 330), so Multiplayer is higher up: its row's middle, 158, is 479 thousandths. The last
+# row (Achievements) takes every point below its own, GoldenEye's 780 among them.
+BEAN_MULTIPLAYER = ('16000 mouse 490 780', '16000 mouse 490 479'), ('16300 mouse 491 781', '16300 mouse 491 480')
+
+
+def bean_steps(steps):
+    """steps through the mode select made for Bean's folder (BEAN_MULTIPLAYER)"""
+    swap = dict(BEAN_MULTIPLAYER)
+    return [swap.get(s, s) for s in steps]
 # the first page's three big rows (front.c frontFolderFirstPageDraw, the mode select's places:
 # 0xCC, 0x1C apart, of 330), under the Bond photo; window thousandths
 FIRST_X = 452
