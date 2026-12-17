@@ -4216,6 +4216,39 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 tm |= 1 << (2 * i + 1);
             }
 
+#ifdef GEVR
+            /*
+             * A texture rectangle that stays inside one copy of its picture: the
+             * RDP's samples never leave it, so its wrap is never seen on the
+             * cartridge. This quad's are taken between them, and bilinear's at
+             * its edge half a texel further out: wrapped, that blended in the
+             * picture's opposite edge (a line down the sides of the front end's
+             * Copy and Erase icons, under its crosshair). Clamped, the edge
+             * texel carries out, as the RDP's own last sample has it.
+             */
+            if (is_rect) {
+                const auto& rt = rdp.texture_tile[tile];
+                const int shift[2] = { rt.shifts, rt.shiftt };
+                const float size[2] = { (float)tex_width[i], (float)tex_height[i] };
+                uint8_t* cm[2] = { &cms, &cmt };
+                for (int a = 0; a < 2; a++) {
+                    float k = 1.0f / 32.0f;
+                    if (shift[a] != 0) {
+                        k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
+                    }
+                    const float origin = (a == 0 ? rt.uls : rt.ult) / 4.0f;
+                    float lo = 1e30f, hi = -1e30f;
+                    for (int j = 0; j < 3; j++) {
+                        const float c = (a == 0 ? v_arr[j]->u : v_arr[j]->v) * k - origin;
+                        lo = std::min(lo, c);
+                        hi = std::max(hi, c);
+                    }
+                    if (lo >= -1e-3f && hi <= size[a] + 1e-3f) {
+                        *cm[a] = G_TX_CLAMP;
+                    }
+                }
+            }
+#endif
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
@@ -5306,27 +5339,53 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
 
     const int16_t width = flip ? lry - uly : lrx - ulx;
     const int16_t height = flip ? lrx - ulx : lry - uly;
-    const float lrs = ((uls << 7) + dsdx * width) >> 7;
-    const float lrt = ((ult << 7) + dtdy * height) >> 7;
+    float lrs = ((uls << 7) + dsdx * width) >> 7;
+    float lrt = ((ult << 7) + dtdy * height) >> 7;
+#ifdef GEVR
+    /*
+     * A picture drawn turned over (a negative step: draw_textured_rectangle's
+     * flipX/flipY, the front end's crosshair, its Copy/Erase icons, the HUD
+     * sight) starts at the far side of its first texel. The RDP samples each
+     * pixel at its corner, texel n at whole n, so its first pixel shows texel
+     * uls whichever way the step goes. This quad is sampled at pixel centres
+     * over texel areas, texel n covering n..n+1: a positive step enters texel
+     * uls at uls, a negative one at uls + 1. Left at uls, the turned-over
+     * picture sat a whole texel over, and its last row read texel -1: under a
+     * wrap the picture's opposite edge (the red sliver under the crosshair),
+     * under a clamp its edge row again.
+     */
+    float sOfs = 0.0f, tOfs = 0.0f;
+    {
+        const auto texel = [](uint8_t shift) {   // one texel in S10.5, past the tile's shift
+            return shift == 0 ? 32.0f : shift <= 10 ? (float)(32 << shift) : 32.0f / (float)(1 << (16 - shift));
+        };
+        if (dsdx < 0) sOfs = texel(rdp.texture_tile[tile].shifts);
+        if (dtdy < 0) tOfs = texel(rdp.texture_tile[tile].shiftt);
+        lrs += sOfs;
+        lrt += tOfs;
+    }
+#else
+    const float sOfs = 0.0f, tOfs = 0.0f;
+#endif
 
     struct LoadedVertex* ul = &rsp.loaded_vertices[MAX_VERTICES + 0];
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
     ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
-    ul->u = uls;
-    ul->v = ult;
+    ul->u = uls + sOfs;
+    ul->v = ult + tOfs;
     lr->u = lrs;
     lr->v = lrt;
     if (!flip) {
-        ll->u = uls;
+        ll->u = uls + sOfs;
         ll->v = lrt;
         ur->u = lrs;
-        ur->v = ult;
+        ur->v = ult + tOfs;
     } else {
         ll->u = lrs;
-        ll->v = ult;
-        ur->u = uls;
+        ll->v = ult + tOfs;
+        ur->u = uls + sOfs;
         ur->v = lrt;
     }
 
