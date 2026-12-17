@@ -10,13 +10,9 @@
  * display lists already name (gevrBeanRepaintBind), and the renderer uploads it
  * in place of the ROM's texels while Bean is on (gfx_pc.cpp import_texture).
  *
- * The release's own folder mesh over GoldenEye's (DAB geFolderBeanBuild) is
- * gevr_bean_foldermesh.inc.h: while it draws, these repaints still serve the
- * pictures the menus draw by number and the file select's four folders. The
- * menu pictures are gevr_bean_images.c, the fonts gevr_bean_font.c. Left out:
- * DAB's picture dump switch, and his backdrop (geFolderBackdrop), which fills
- * where his front end folds GoldenEye's frame away; here the release's desk
- * and its wings fill the whole 4:3 canvas.
+ * Left out: DAB's build of the release's own folder mesh over GoldenEye's
+ * (geFolderBeanBuild), its picture dump switch, and its menu pictures, fonts
+ * and backdrop, which are files this port does not package yet.
  *
  * A picture is not always the whole of a texture: GoldenEye splits the
  * photograph of Bond into four 65x65 quarters and each stamp into halves, and
