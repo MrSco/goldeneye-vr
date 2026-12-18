@@ -24,7 +24,19 @@ void sysFatalError(const char *fmt, ...)
     va_end(args);
     longjmp(failure, 1);
 }
-void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
+s32 stageMusicID;   /* mp_music.c: the stage a fallback line names */
+static int hackLines;
+static char logged[256];
+void sysLogPrintf(s32 level, const char *fmt, ...)
+{
+    va_list args;
+    (void)level;
+    if (strncmp(fmt, "hack data: ", 11) != 0) return;
+    hackLines++;
+    va_start(args, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, args);
+    va_end(args);
+}
 void sysSleep(s64 hns) { (void)hns; }
 void gevrAudioFrame(void) {}
 void gevrCSPForceStop(ALCSPlayer *seqp) { (void)seqp; }
@@ -154,31 +166,43 @@ int main(int argc, char **argv)
     assert(parsed == count * 3 && played == parsed);
     puts("music buffers: all sizes and all three play paths passed");
 
-    /* Compressed bytes that expand past the advertised length are rejected
-     * before parser/play and cannot damage either neighbour or the filter. */
+    /* Compressed bytes that expand past the advertised length (a hack's bank)
+     * are rejected before parser/play and cannot damage either neighbour or
+     * the filter; the player stays silent, named in one "hack data:" line. */
+    hackLines = 0;
     for (int player = 0; player < 3; player++) {
         reset();
         RareALSeqData saved = table->seqArray[count - 1];
         table->seqArray[count - 1].uncompressed_len = 32;
         memset(buffers[player], 0xa5, s_musicSeqCapacity);
-        if (!setjmp(failure)) { play(player, count - 1); assert(!"accepted oversized output"); }
-        assert(!parsed && !played && strstr(diagnostic, "cannot decompress"));
+        if (!setjmp(failure)) play(player, count - 1);
+        else assert(!"oversized output is fatal");
+        assert(!parsed && !played && hackLines == 1 && strstr(logged, "does not decompress"));
         for (u32 k = 32; k < s_musicSeqCapacity; k++) assert(buffers[player][k] == 0xa5);
         check_guard();
         table->seqArray[count - 1] = saved;
     }
+    /* A hack's bad sequence row or track number is no fatal: a track the bank
+     * does not hold falls back to the short death sting (track 1), as on the
+     * cartridge, and a row that does not decompress stays silent. Track 1 is
+     * the one spoiled here, so cases 0-3 play nothing; 4-5 play the sting.
+     * One line per track and kind: 0 (track 1 outside the bank), 2 (track 1
+     * does not decompress; 3 is the same track), 4 (-1), 5 (past the table). */
+    static const int lines[6] = { 1, 0, 1, 0, 1, 1 };
     for (int bad = 0; bad < 6; bad++) {
         reset();
+        hackLines = 0;
         RareALSeqData saved = table->seqArray[1];
         if (bad == 0) table->seqArray[1].address = _musicsampletblSegmentRomEnd;
         if (bad == 1) table->seqArray[1].address = (u8 *)((uintptr_t)_musicsampletblSegmentRomStart - 1);
         if (bad == 2) table->seqArray[1].len = 2;
         if (bad == 3) table->seqArray[1].uncompressed_len++;
-        if (!setjmp(failure)) {
-            play(0, bad == 4 ? -1 : bad == 5 ? NUM_MUSIC_TRACKS : 1);
-            assert(!"accepted invalid sequence");
-        }
-        assert(!parsed && !played);
+        if (!setjmp(failure)) play(0, bad == 4 ? -1 : bad == 5 ? NUM_MUSIC_TRACKS : 1);
+        else assert(!"a bad sequence is fatal");
+        if (bad < 4) assert(!parsed && !played);
+        else assert(parsed == 1 && played == 1);
+        if (hackLines != lines[bad]) fprintf(stderr, "case %d: %d lines, last \"%s\"\n", bad, hackLines, logged);
+        assert(hackLines == lines[bad]);
         check_guard();
         table->seqArray[1] = saved;
     }

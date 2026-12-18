@@ -684,13 +684,18 @@ static u32 s_musicSeqCapacity;
  * them. Give each player its own buffer sized from the active music bank. */
 static void gevrMusicAllocSequenceBuffers(void)
 {
-    u32 i;
+    u32 i, count = g_musicDataTable->seqCount;
 
-    if (g_musicDataTable->seqCount < NUM_MUSIC_TRACKS) {
-        sysFatalError("music: bank has only %u sequences", g_musicDataTable->seqCount);
+    /* a hack's bank with fewer sequences than GoldenEye's tracks: the rest
+     * play as a sequence the bank lacks does (gevrMusicPlayableTrack) */
+    if (count < NUM_MUSIC_TRACKS) {
+        sysLogHackData("music bank has %u sequences, GoldenEye's tracks need %d; the rest play the short death sting",
+                       count, NUM_MUSIC_TRACKS);
+    } else {
+        count = NUM_MUSIC_TRACKS;
     }
-    s_musicSeqCapacity = 0;
-    for (i = 0; i < NUM_MUSIC_TRACKS; i++) {
+    s_musicSeqCapacity = 16;   /* a buffer for each player even when the bank has nothing to play */
+    for (i = 0; i < count; i++) {
         u32 size = ALIGN16_a(g_musicDataTable->seqArray[i].uncompressed_len);
         if (size > s_musicSeqCapacity) {
             s_musicSeqCapacity = size;
@@ -705,7 +710,8 @@ static void gevrMusicAllocSequenceBuffers(void)
     }
 }
 
-static void gevrMusicLoadSequence(s32 track, u8 *dst)
+/* track's sequence decoded into dst: FALSE (and a line, each track once) when its bytes do not inflate */
+static s32 gevrMusicLoadSequence(s32 track, u8 *dst)
 {
     RareALSeqData *entry;
     uintptr_t start = (uintptr_t)_musicsampletblSegmentRomStart;
@@ -731,9 +737,69 @@ static void gevrMusicLoadSequence(s32 track, u8 *dst)
     result = gevrInflate1172(entry->address, entry->len, dst,
                             ALIGN16_a(entry->uncompressed_len), &written);
     if (result != 0 || written < entry->uncompressed_len) {
-        sysFatalError("music: cannot decompress sequence %d (%u packed, %u expected, %u written, error %d)",
-                      track, entry->len, entry->uncompressed_len, written, result);
+        /* the cartridge would play what its decoder left; the player stays silent instead */
+        static u8 said[NUM_MUSIC_TRACKS];
+
+        if (!said[track]) {
+            said[track] = 1;
+            sysLogHackData("music sequence %d does not decompress (%u packed, %u expected, %u written, error %d); "
+                           "it stays silent", track, entry->len, entry->uncompressed_len, written, result);
+        }
+        return FALSE;
     }
+    return TRUE;
+}
+#endif
+
+#ifdef GEVR
+/*
+ * The sequence a player really plays. One the bank lacks (a level's music row
+ * with no X track, 0xFFFF read as -1, or no row for the stage at all: report
+ * a82c5c5d, a hack's Dam as its mission ended) is GoldenEye's short death
+ * sting, as on the cartridge: its players check the sequence's ROM address and
+ * play M_SHORT_SOLO_DEATH for one below the music bank. The port's check is
+ * the bank's own bounds, so the track a player keeps is always one the bank
+ * holds (the volume code indexes g_musicDefaultTrackVolume by it). Each track
+ * so replaced is logged once; -1 when even the sting cannot play.
+ */
+static s32 gevrMusicSequencePlayable(s32 track)
+{
+    const RareALSeqData *entry;
+    uintptr_t start = (uintptr_t)_musicsampletblSegmentRomStart;
+    uintptr_t end = (uintptr_t)_musicsampletblSegmentRomEnd;
+    uintptr_t address;
+
+    if (!g_musicDataTable || track < 0 || track >= NUM_MUSIC_TRACKS || track >= g_musicDataTable->seqCount) {
+        return FALSE;
+    }
+    entry = &g_musicDataTable->seqArray[track];
+    address = (uintptr_t)entry->address;
+    return address >= start && address <= end && entry->len <= end - address &&
+           entry->uncompressed_len <= s_musicSeqCapacity;
+}
+
+static s32 gevrMusicPlayableTrack(s32 player, s32 track)
+{
+    static s32 said[16];
+    static s32 saidCount;
+    s32 i;
+
+    if (gevrMusicSequencePlayable(track)) {
+        return track;
+    }
+    for (i = 0; i < saidCount && said[i] != track; i++) {
+    }
+    if (i == saidCount && saidCount < 16) {
+        extern s32 stageMusicID;
+
+        said[saidCount++] = track;
+        sysLogHackData("music track %d for stage %d (player %d), which the bank does not hold; "
+                       "the short death sting plays, as on the cartridge", track, stageMusicID, player);
+    }
+    if (gevrMusicSequencePlayable(M_SHORT_SOLO_DEATH)) {
+        return M_SHORT_SOLO_DEATH;
+    }
+    return -1;   /* nor the sting (the bank's line said so) */
 }
 #endif
 
@@ -749,10 +815,9 @@ u32 gevrMusicSequenceCapacity(void)
 
 s32 gevrMusicDecodeSequence(s32 track, u8 *dst)
 {
-    if (!g_musicDataTable || track < 0 || track >= g_musicDataTable->seqCount)
+    if (!gevrMusicSequencePlayable(track))
         return 0;
-    gevrMusicLoadSequence(track, dst);
-    return 1;
+    return gevrMusicLoadSequence(track, dst);
 }
 
 u32 gevrMusicSequenceHash(s32 track)
@@ -940,6 +1005,13 @@ void musicSeqPlayerInit(void)
     // see auSeqPlayerSetFile in n64devkit\ultra\usr\src\pr\demos_old\nnsample1\audio.c
     for (ui = 0; ui < NUM_MUSIC_TRACKS; ui++)
     {
+#ifdef GEVR
+        if (ui >= g_musicDataTable->seqCount)   /* a hack's shorter bank (gevrMusicAllocSequenceBuffers) */
+        {
+            g_musicTrackLength[ui] = g_musicTrackCompressedLength[ui] = 0;
+            continue;
+        }
+#endif
         g_musicTrackLength[ui] = g_musicDataTable->seqArray[ui].uncompressed_len;
         g_musicTrackCompressedLength[ui] = g_musicDataTable->seqArray[ui].len;
 
@@ -1051,10 +1123,21 @@ void musicTrack1Play(s32 track)
         return;
     }
 
+#ifdef GEVR
+    track = gevrMusicPlayableTrack(1, track);
+#endif
+
     if (g_musicXTrack1CurrentTrackNum)
     {
         musicTrack1Stop();
     }
+
+#ifdef GEVR
+    if (track < 0)
+    {
+        return;   /* nothing to play; never kept as the track (gevrMusicPlayableTrack) */
+    }
+#endif
 
     g_musicXTrack1CurrentTrackNum = track;
 
@@ -1067,7 +1150,11 @@ void musicTrack1Play(s32 track)
 
 #ifdef GEVR
     sysLogPrintf(LOG_NOTE, "music: track 1 plays %d", track);
-    gevrMusicLoadSequence(track, g_musicXTrack1SeqData);
+    if (!gevrMusicLoadSequence(track, g_musicXTrack1SeqData))
+    {
+        g_musicXTrack1CurrentTrackNum = 0;
+        return;
+    }
 #else
     romAddress = g_musicDataTable->seqArray[g_musicXTrack1CurrentTrackNum].address;
 
@@ -1255,10 +1342,21 @@ void musicTrack2Play(s32 track)
         return;
     }
 
+#ifdef GEVR
+    track = gevrMusicPlayableTrack(2, track);
+#endif
+
     if (g_musicXTrack2CurrentTrackNum)
     {
         musicTrack2Stop();
     }
+
+#ifdef GEVR
+    if (track < 0)
+    {
+        return;   /* nothing to play; never kept as the track (gevrMusicPlayableTrack) */
+    }
+#endif
 
     g_musicXTrack2CurrentTrackNum = track;
 
@@ -1270,7 +1368,11 @@ void musicTrack2Play(s32 track)
 #endif
 
 #ifdef GEVR
-    gevrMusicLoadSequence(track, g_musicXTrack2SeqData);
+    if (!gevrMusicLoadSequence(track, g_musicXTrack2SeqData))
+    {
+        g_musicXTrack2CurrentTrackNum = 0;
+        return;
+    }
 #else
     romAddress = g_musicDataTable->seqArray[g_musicXTrack2CurrentTrackNum].address;
 
@@ -1458,10 +1560,21 @@ void musicTrack3Play(s32 track)
         return;
     }
 
+#ifdef GEVR
+    track = gevrMusicPlayableTrack(3, track);
+#endif
+
     if (g_musicXTrack3CurrentTrackNum)
     {
         musicTrack3Stop();
     }
+
+#ifdef GEVR
+    if (track < 0)
+    {
+        return;   /* nothing to play; never kept as the track (gevrMusicPlayableTrack) */
+    }
+#endif
 
     g_musicXTrack3CurrentTrackNum = track;
 
@@ -1473,7 +1586,11 @@ void musicTrack3Play(s32 track)
 #endif
 
 #ifdef GEVR
-    gevrMusicLoadSequence(track, g_musicXTrack3SeqData);
+    if (!gevrMusicLoadSequence(track, g_musicXTrack3SeqData))
+    {
+        g_musicXTrack3CurrentTrackNum = 0;
+        return;
+    }
 #else
     romAddress = g_musicDataTable->seqArray[g_musicXTrack3CurrentTrackNum].address;
 

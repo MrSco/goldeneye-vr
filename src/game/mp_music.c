@@ -494,8 +494,35 @@ void reset_all_music_slots(void)
 
 
 
+#ifdef GEVR
+#include "system.h"
+/* a level script's music slot outside 0-3 (AI_MusicPlaySlot/StopSlot): the
+ * cartridge wrote past its four slots; ignored here, each slot said once */
+static s32 gevrMusicSlotBad(s32 slot)
+{
+    static u8 said[256];
+
+    if (slot >= 0 && slot < 4)
+    {
+        return FALSE;
+    }
+    if (!said[slot & 0xff])
+    {
+        said[slot & 0xff] = 1;
+        sysLogHackData("music slot %d asked for by a level script; there are 4 (0-3), so it is ignored", slot);
+    }
+    return TRUE;
+}
+#endif
+
 void musicPlaySlot(s32 slot, s32 min, s32 sec)
 {
+#ifdef GEVR
+    if (gevrMusicSlotBad(slot))
+    {
+        return;
+    }
+#endif
     if ((music_slot_active_0)[slot] == FALSE)
     {
         (music_slot_active_0)[slot] = TRUE;
@@ -510,6 +537,12 @@ void musicStopSlot(s32 slot)
 
     if (-1 < slot)
     {
+#ifdef GEVR
+        if (gevrMusicSlotBad(slot))
+        {
+            return;
+        }
+#endif
         (music_slot_active_0)[slot] = 0;
         return;
     }

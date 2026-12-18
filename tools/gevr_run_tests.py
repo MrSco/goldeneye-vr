@@ -152,6 +152,10 @@ ASSETS = {
     # in a zip, 210 guard animations; its stage 33 cutscene crashed 0.6.4 (reports #87/#88,
     # #439; test_anim_table_play)
     "GEVR_TOWER_PATCH": "GoldenEye Tower.zip",
+    # Store by jan84 (n64vault.com/ge-levels:store): an xdelta in a zip, one level in Dam's slot on the
+    # Footsteps patch, its music row with no X track; its ending stopped 0.6.4 with "FATAL: music:
+    # invalid sequence -1" (report a82c5c5d, #90; test_music_hack_play)
+    "GEVR_STORE_PATCH": "GoldenEye Store.zip",
 }
 
 

@@ -44,21 +44,29 @@ ANIM_RX = re.compile(r'animtrace: chr -?\d+ plays (\d+) \((held|not held)\)')
 SKIP_RX = re.compile(r'anim: chr (-?\d+) asked for animation (-?\d+), which the table does not hold; skipped')
 
 
-def import_pack(work):
-    """the Tower zip through the game's picker: the pack folder it installs"""
+def import_pack(work, env="GEVR_TOWER_PATCH", choice=None):
+    """a hack's zip as its players download it (the Tower zip by default) through the game's
+    picker, choice the patch picked when it holds several: (the picker's run, the pack folder)"""
     exe = test_romcampaign.build("port/tests/romimport_pack_native.c",
                                  extra=("port/src/gevr_modpack.c", "port/src/gevr_sha256.c", "port/src/gevr_patch.c",
                                         "port/vr/miniz/miniz.c", "port/tests/rompack_stubs.c",
                                         "port/src/gevr_romhack.c", "port/src/gevr_rommeasure.c"),
                                  defines=("GEVR_TEST_ROMPACK=1",))
+    work.mkdir(parents=True, exist_ok=True)
     try:
         base, _ = rh.normalise_rom_order(Path(os.environ["GEVR_GE_ROM"]).read_bytes())
         (work / "ge.z64").write_bytes(base)
-        shutil.copyfile(os.environ["GEVR_TOWER_PATCH"], work / "GoldenEye Tower.zip")
-        r = subprocess.run([str(exe), "GoldenEye Tower.zip"], cwd=work, capture_output=True, text=True)
+        name = Path(os.environ[env]).name
+        shutil.copyfile(os.environ[env], work / name)
+        r = subprocess.run([str(exe), name] + ([str(choice)] if choice is not None else []),
+                           cwd=work, capture_output=True, text=True)
     finally:
         shutil.rmtree(exe.parent, ignore_errors=True)
-    return r, work / "$S/texture-packs/mods" / TOWER_PACK   # rompack_stubs.c's data folder
+    mods = work / "$S/texture-packs/mods"   # rompack_stubs.c's data folder
+    if env == "GEVR_TOWER_PATCH":
+        return r, mods / TOWER_PACK
+    packs = sorted(mods.glob("rom-*")) if mods.is_dir() else []
+    return r, packs[0] if len(packs) == 1 else mods / "(no single pack)"
 
 
 def drive(build, rom, folder, secs, step, pack=None, stage="33"):

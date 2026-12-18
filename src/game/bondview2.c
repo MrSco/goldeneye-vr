@@ -2050,6 +2050,14 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: animtrace %d", g_gevrAnimTrace);
             continue;
         }
+        /* "tune<slot>": a level script's AI_MusicPlaySlot(slot, 30, 60) (mp_music.c): the stage's X track
+         * plays from its music row as the next frame's slots are counted (test_music_hack_play.py) */
+        if (strncasecmp(word, "tune", 4) == 0 && word[4] >= '0' && word[4] <= '9')
+        {
+            musicPlaySlot(atoi(word + 4), 30, 60);
+            sysLogPrintf(LOG_NOTE, "cheathook: tune %d", atoi(word + 4));
+            continue;
+        }
         /* "jumptrace": every AI list switch and return a list makes, in the log (chrai.c); "jumptrace0" off */
         if (strncasecmp(word, "jumptrace", 9) == 0)
         {
@@ -2375,7 +2383,9 @@ void gevrLogListDrops(void)
                      cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
                      cmd == AI_Surrender || cmd == AI_DoorOpen ||
                      /* the cutscene cameras and their pads (co-op #83's camera switch) */
-                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch)
+                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch ||
+                     /* a level's music slots (#90: a hack's ending plays its X track) */
+                     cmd == AI_MusicPlaySlot)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
                              g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
