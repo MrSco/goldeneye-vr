@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-bean-") as directory:
         "-I" + str(ROOT / "port/include"),
         str(ROOT / "port/tests/gevr_bean_assets_test.c"),
         *[str(ROOT / "port/src" / (name + ".c")) for name in
-          ("gevr_bean_load", "gevr_bean_logic", "gevr_bean_tex")],
+          ("gevr_bean_load", "gevr_bean_logic", "gevr_bean_tex", "gevr_fsreplace")],
         "-lm", "-o", str(exe),
     ], check=True)
     subprocess.run([str(exe)], check=True)
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-bean-") as directory:
     subprocess.run([
         shutil.which("gcc") or "cc", "-std=c11", "-O2", "-include", "stdarg.h", *sanitizers, "-I" + str(ROOT / "port/include"),
         str(ROOT / "port/tests/gevr_bean_loader_test.c"),
-        str(ROOT / "port/src/gevr_bean_logic.c"),
+        str(ROOT / "port/src/gevr_bean_logic.c"), str(ROOT / "port/src/gevr_fsreplace.c"),
         "-lm", "-o", str(loader),
     ], check=True)
     subprocess.run([str(loader)], check=True)
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-bean-") as directory:
                     *["-I" + str(ROOT / path) for path in (".", "include", "src", "src/game", "port/include")],
                     str(ROOT / "port/tests/gevr_bean_room_mapping_test.c"),
                     str(ROOT / "port/src/gevr_romcheck.c"), str(ROOT / "port/src/gevr_rom_manifest.c"),
-            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic")], "-lz", "-lm", "-o", str(mapping)], check=True)
+            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic", "gevr_fsreplace")], "-lz", "-lm", "-o", str(mapping)], check=True)
     subprocess.run([str(mapping)], check=True)
     if len(sys.argv) > 1:
         assets = Path(sys.argv[1]).resolve() / "new"

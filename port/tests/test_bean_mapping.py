@@ -179,7 +179,7 @@ def main():
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             *[str(ROOT / "port/tests" / p) for p in ("gevr_bean_mapping_test.c", "gevr_bean_native_model.c")],
             *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic",
-                                                              "gevr_bean_folder")],
+                                                              "gevr_bean_folder", "gevr_fsreplace")],
             "-lm", "-o", str(exe),
         ], check=True)
         for name, kind, source in mappings:
@@ -211,7 +211,7 @@ def main():
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             str(ROOT / "port/tests/gevr_bean_room_mapping_test.c"),
             str(ROOT / "port/src/gevr_romcheck.c"), str(ROOT / "port/src/gevr_rom_manifest.c"),
-            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic")],
+            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic", "gevr_fsreplace")],
             "-lz", "-lm", "-o", str(room_exe),
         ], check=True)
         stage_ids = re.findall(r'\{\s*(LEVELID_\w+),', (ROOT / "port/src/gevr_bean_world.c").read_text())
