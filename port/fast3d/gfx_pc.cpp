@@ -2253,6 +2253,15 @@ extern "C" void gevrTexpackStartEarly(void) {
     gevrtp::start(normal.c_str());
 }
 
+/* Issue #440: the pack serves the watch bezel's picture (its HD look, not one of Bean's
+ * pictures, and one that decodes): the ring then takes the mapping it was painted for. */
+extern "C" void gevrBezelShowPack(int packPicture);   // port/src/gevr_bezel.c
+static int gevr_texpack_serves_bezel(void) {
+    if (!s_tpActive) return 0;
+    const int id = tp_find(0x5CF42670u, 4, 1);   // gevr_bezel.h GEVR_BEZEL_PACK_KEY, IA 8-bit
+    return id >= 0 && id == gevrtp::find(0x5CF42670u, 4, 1, false) && !gevrtp::failed(id);
+}
+
 /* Once a frame: start the pack, and swap in images as they finish decoding. */
 static void gevr_texpack_frame(void) {
     GevrProfileSection profile(GEVR_TIME_TEX_READY);
@@ -2290,6 +2299,8 @@ static void gevr_texpack_frame(void) {
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
         }
     }
+    // issue #440: the watch bezel takes the flat mapping the pack's picture was painted for (gevr_bezel.h)
+    gevrBezelShowPack(gevr_texpack_serves_bezel());
     if (!s_tpActive) return;
     int ids[32];
     int n;

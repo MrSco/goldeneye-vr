@@ -13,6 +13,7 @@
 #include "system.h"
 #include "gevr_model.h"
 #include "gevr_handpatch.h"
+#include "gevr_bezel.h"
 
 struct ModelFileHeader *gevrModelPendingHeader = NULL;
 struct ModelFileHeader *gevrModelWatchGripHeader = NULL;
@@ -1265,6 +1266,41 @@ u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numT
 
 	memcpy(data, out, outSize);
 	free(out);
+
+	/* issue #440: the watch bezel, for a pack's picture (gevr_bezel.h); in place, where it stays */
+	for (i = 0; i < c.numBlocks; i++) {
+		const struct block *b = &c.blocks[i];
+		const void *rec = data + b->dst;
+		uintptr_t primary = 0, secondary = 0, vertices = 0;
+		s32 count = 0;
+
+		if (b->kind != BK_RODATA) {
+			continue;
+		}
+		if (b->opcode == MODELNODE_OPCODE_DL) {
+			const ModelRoData_DisplayListRecord *d = rec;
+			primary = (uintptr_t)d->Primary; secondary = (uintptr_t)d->Secondary;
+			vertices = (uintptr_t)d->Vertices; count = d->numVertices;
+		} else if (b->opcode == MODELNODE_OPCODE_DLCOLLISION) {
+			const ModelRoData_DisplayList_CollisionRecord *d = rec;
+			primary = (uintptr_t)d->Primary; secondary = (uintptr_t)d->Secondary;
+			vertices = (uintptr_t)d->Vertices; count = d->numVertices;
+		} else if (b->opcode == MODELNODE_OPCODE_DLPRIMARY) {
+			const ModelRoData_DisplayListPrimaryRecord *d = rec;
+			primary = (uintptr_t)d->Primary;
+			vertices = (uintptr_t)d->Vertices; count = d->numVertices;
+		} else {
+			continue;
+		}
+		/* still segment-5 offsets into the file */
+		if (SEG(vertices) != SEG_MODEL || OFS(vertices) + (u32)count * CART_VERTEX_SIZE > outSize) {
+			continue;
+		}
+		gevrBezelNoteNode(data,
+				SEG(primary) == SEG_MODEL && OFS(primary) < outSize ? (Gfx *)(data + OFS(primary)) : NULL,
+				SEG(secondary) == SEG_MODEL && OFS(secondary) < outSize ? (Gfx *)(data + OFS(secondary)) : NULL,
+				(Vertex *)(data + OFS(vertices)), count, c.name);
+	}
 	free(c.blocks);
 
 	sysLogPrintf(c.warnings ? LOG_WARNING : LOG_NOTE,
