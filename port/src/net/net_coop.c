@@ -88,6 +88,16 @@ extern void chrpropDelist(PropRecord *prop);
 extern void chrpropReparent(PropRecord *child, PropRecord *host);
 extern void projectileFree(struct Projectile *projectile);
 
+extern void gevrPlayerDropReset(void);
+extern void gevrPlayerDropTick(void);
+extern void gevrPlayerDropSendRoster(s32 to);
+extern void gevrPlayerDropOnNetReq(s32 slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 vel[3]);
+extern void gevrPlayerDropOnNetSpawn(u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 vel[3]);
+extern void gevrPlayerDropOnNetRest(u16 drop_id, const f32 pos[3], const f32 rot[9]);
+extern void gevrPlayerDropOnNetLies(u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 rot[9]);
+extern void gevrPlayerDropOnNetTakeReq(s32 slot, u16 drop_id);
+extern void gevrPlayerDropOnNetTaken(u16 drop_id, u8 taker_slot);
+
 static void coopHostMission(u64 now);
 static void coopMissionReset(void);
 static void coopHostClock(u64 now);
@@ -368,6 +378,7 @@ void netCoopHostTick(void)
     if (!netCoopActive() || !netIsHost()) return;
     coopHostGuardShots();
     coopGunHostTick();
+    gevrPlayerDropTick();
     netAllyHostTick();
     coopHostMission(now);
     coopHostClock(now);
@@ -895,6 +906,7 @@ void netCoopStageLoaded(void)
     coopGadgetReset();
     coopPressReset();
     coopGunReset();
+    gevrPlayerDropReset();
     coopEquipReset();
     gevrHordeStageLoaded();
     s_last_send_us = 0;
@@ -3461,6 +3473,7 @@ void netCoopClientTick(void)
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
 
     coopGunClientTick();
+    gevrPlayerDropTick();
 
 
     if (!gevrCoopPuppets() || now - s_held_check_us < COOP_MISSION_CHECK_US * 2) return;
@@ -4003,6 +4016,7 @@ static void coopSendRoster(int slot)
     int removes = 0, spawns = 0;
 
     coopGunSendRoster(slot);
+    gevrPlayerDropSendRoster(slot);
     coopSendScriptSnapshot(slot);
     coopSendPokes(slot, 1);
 
@@ -4306,6 +4320,153 @@ static void coopReceiveText(struct netbuf *b)
     coopShowText(top, textid);
 }
 
+/*
+ * Co-op & Horde player-dropped weapons (#409, next protocol): wire format for
+ * NET_MSG_PLAYER_DROP, routed to src/game/gevr_weapondrop.c.
+ */
+void gevrCoopSendPlayerDropReq(s32 slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 vel[3])
+{
+    u8 raw[64];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive()) return;
+    coopHeaderSlot(&b, NET_MSG_PLAYER_DROP, slot);
+    netbufWriteU8(&b, NET_PLAYER_DROP_REQ);
+    netbufWriteU8(&b, item);
+    netbufWriteS16(&b, prop_id);
+    netbufWriteU16(&b, ammo);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, pos[i]);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, vel[i]);
+    if (!b.error) netCoopBroadcast(b.data, b.wp, true);
+}
+
+void gevrCoopSendPlayerDropSpawn(u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 vel[3])
+{
+    u8 raw[64];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive() || !netIsHost()) return;
+    coopHeader(&b, NET_MSG_PLAYER_DROP);
+    netbufWriteU8(&b, NET_PLAYER_DROP_SPAWN);
+    netbufWriteU16(&b, drop_id);
+    netbufWriteU8(&b, dropper_slot);
+    netbufWriteU8(&b, item);
+    netbufWriteS16(&b, prop_id);
+    netbufWriteU16(&b, ammo);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, pos[i]);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, vel[i]);
+    if (!b.error) netCoopBroadcast(b.data, b.wp, true);
+}
+
+void gevrCoopSendPlayerDropRest(u16 drop_id, const f32 pos[3], const f32 rot[9])
+{
+    u8 raw[96];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive() || !netIsHost()) return;
+    coopHeader(&b, NET_MSG_PLAYER_DROP);
+    netbufWriteU8(&b, NET_PLAYER_DROP_REST);
+    netbufWriteU16(&b, drop_id);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, pos[i]);
+    for (int i = 0; i < 9; i++) netbufWriteF32(&b, rot[i]);
+    if (!b.error) netCoopBroadcast(b.data, b.wp, true);
+}
+
+void gevrCoopSendPlayerDropTakeReq(s32 slot, u16 drop_id)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive()) return;
+    coopHeaderSlot(&b, NET_MSG_PLAYER_DROP, slot);
+    netbufWriteU8(&b, NET_PLAYER_DROP_TAKE_REQ);
+    netbufWriteU16(&b, drop_id);
+    if (!b.error) netCoopBroadcast(b.data, b.wp, true);
+}
+
+void gevrCoopSendPlayerDropTaken(u16 drop_id, u8 taker_slot)
+{
+    u8 raw[32];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive() || !netIsHost()) return;
+    coopHeader(&b, NET_MSG_PLAYER_DROP);
+    netbufWriteU8(&b, NET_PLAYER_DROP_TAKEN);
+    netbufWriteU16(&b, drop_id);
+    netbufWriteU8(&b, taker_slot);
+    if (!b.error) netCoopBroadcast(b.data, b.wp, true);
+}
+
+void gevrCoopSendPlayerDropLies(s32 to, u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 rot[9])
+{
+    u8 raw[96];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive() || !netIsHost() || to < 0) return;
+    coopHeader(&b, NET_MSG_PLAYER_DROP);
+    netbufWriteU8(&b, NET_PLAYER_DROP_LIES);
+    netbufWriteU16(&b, drop_id);
+    netbufWriteU8(&b, dropper_slot);
+    netbufWriteU8(&b, item);
+    netbufWriteS16(&b, prop_id);
+    netbufWriteU16(&b, ammo);
+    for (int i = 0; i < 3; i++) netbufWriteF32(&b, pos[i]);
+    for (int i = 0; i < 9; i++) netbufWriteF32(&b, rot[i]);
+    if (!b.error) netCoopSendTo(to, b.data, b.wp);
+}
+
+static void coopReceivePlayerDrop(int slot, int from_host, struct netbuf *b)
+{
+    u8 op = netbufReadU8(b);
+    if (b->error) return;
+    if (op == NET_PLAYER_DROP_REQ) {
+        u8 item = netbufReadU8(b);
+        s16 prop_id = netbufReadS16(b);
+        u16 ammo = netbufReadU16(b);
+        f32 pos[3], vel[3];
+        for (int i = 0; i < 3; i++) pos[i] = netbufReadF32(b);
+        for (int i = 0; i < 3; i++) vel[i] = netbufReadF32(b);
+        if (b->error || netbufReadLeft(b) || from_host || !netIsHost()) return;
+        if (!coopGunFinite(pos, 3) || !coopGunFinite(vel, 3)) return;
+        gevrPlayerDropOnNetReq(slot, item, prop_id, ammo, pos, vel);
+    } else if (op == NET_PLAYER_DROP_SPAWN) {
+        u16 drop_id = netbufReadU16(b);
+        u8 dropper_slot = netbufReadU8(b);
+        u8 item = netbufReadU8(b);
+        s16 prop_id = netbufReadS16(b);
+        u16 ammo = netbufReadU16(b);
+        f32 pos[3], vel[3];
+        for (int i = 0; i < 3; i++) pos[i] = netbufReadF32(b);
+        for (int i = 0; i < 3; i++) vel[i] = netbufReadF32(b);
+        if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
+        if (!coopGunFinite(pos, 3) || !coopGunFinite(vel, 3)) return;
+        gevrPlayerDropOnNetSpawn(drop_id, dropper_slot, item, prop_id, ammo, pos, vel);
+    } else if (op == NET_PLAYER_DROP_REST) {
+        u16 drop_id = netbufReadU16(b);
+        f32 pos[3], rot[9];
+        for (int i = 0; i < 3; i++) pos[i] = netbufReadF32(b);
+        for (int i = 0; i < 9; i++) rot[i] = netbufReadF32(b);
+        if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
+        if (!coopGunFinite(pos, 3) || !coopGunFinite(rot, 9)) return;
+        gevrPlayerDropOnNetRest(drop_id, pos, rot);
+    } else if (op == NET_PLAYER_DROP_TAKE_REQ) {
+        u16 drop_id = netbufReadU16(b);
+        if (b->error || netbufReadLeft(b) || from_host || !netIsHost()) return;
+        gevrPlayerDropOnNetTakeReq(slot, drop_id);
+    } else if (op == NET_PLAYER_DROP_TAKEN) {
+        u16 drop_id = netbufReadU16(b);
+        u8 taker_slot = netbufReadU8(b);
+        if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
+        gevrPlayerDropOnNetTaken(drop_id, taker_slot);
+    } else if (op == NET_PLAYER_DROP_LIES) {
+        u16 drop_id = netbufReadU16(b);
+        u8 dropper_slot = netbufReadU8(b);
+        u8 item = netbufReadU8(b);
+        s16 prop_id = netbufReadS16(b);
+        u16 ammo = netbufReadU16(b);
+        f32 pos[3], rot[9];
+        for (int i = 0; i < 3; i++) pos[i] = netbufReadF32(b);
+        for (int i = 0; i < 9; i++) rot[i] = netbufReadF32(b);
+        if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
+        if (!coopGunFinite(pos, 3) || !coopGunFinite(rot, 9)) return;
+        gevrPlayerDropOnNetLies(drop_id, dropper_slot, item, prop_id, ammo, pos, rot);
+    }
+}
+
 /* net_core.c netHandlePacket: the co-op messages */
 void netCoopReceive(int type, int slot, int from_host, struct netbuf *b)
 {
@@ -4335,6 +4496,9 @@ void netCoopReceive(int type, int slot, int from_host, struct netbuf *b)
             if (b->rp < b->size && b->data[b->rp] == (NET_COOP_GUN_EQUIP | NET_COOP_GUN_ITEM)) {
                 if (from_host && !netIsHost()) coopReceiveEquip(b);
             } else coopReceiveGun(slot, from_host, b);
+            break;
+        case NET_MSG_PLAYER_DROP:
+            coopReceivePlayerDrop(slot, from_host, b);
             break;
         default: break;
     }

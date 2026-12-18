@@ -78,6 +78,8 @@ void gevrStageGunsReset(void)
         gevrReloadInventoryReset();
         extern void gevrPullReset(void);   /* gevr_forcepull.c: nothing in flight into a new stage */
         gevrPullReset();
+        extern void gevrPlayerDropReset(void);   /* gevr_weapondrop.c: clear player-dropped weapons on stage load */
+        gevrPlayerDropReset();
     }
 }
 

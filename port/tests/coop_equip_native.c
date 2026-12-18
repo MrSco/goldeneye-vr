@@ -180,6 +180,7 @@ void propobjSetDropped(PropRecord *prop, DROPTYPE droptype) { (void)prop; (void)
 bool netIsActive(void) { return coop_active; }
 static int netActingSlot(void) { return local_slot; }
 int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
+s32 gevrPlayerDropOnTakenLocal(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
 static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8_t value)
 {
     (void)slot; (void)obj; (void)value;

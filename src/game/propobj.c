@@ -1232,7 +1232,9 @@ void objFree(ObjectRecord* obj, s32 freeprop, s32 canregen)
     if (canregen == 0)
     {
         extern void gevrCoopObjectFreed(ObjectRecord *obj);
+        extern void gevrPlayerDropObjectFreed(ObjectRecord *obj);
         gevrCoopObjectFreed(obj);
+        gevrPlayerDropObjectFreed(obj);
     }
 #endif
 
@@ -11525,6 +11527,19 @@ s32 ammo_collected_from_weapon(WeaponObjRecord *weapon)
     s32 ammotype;
     s32 qty;
 
+#ifdef GEVR
+    {
+        /* Co-op & Horde player-dropped weapon (#409): grant exact transferred rounds
+         * without default full-clip ammo or solo multiplier (zero duping). */
+        extern s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out);
+        s32 dropQty = 0;
+        if (gevrPlayerDropGetAmmo(weapon, &dropQty))
+        {
+            return dropQty;
+        }
+    }
+#endif
+
     ammotype = get_ammo_type_for_weapon(weapon->weaponnum);
     qty = 1;
 
@@ -12125,6 +12140,30 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         weaponObj = (WeaponObjRecord*)prop->obj;
 
+#ifdef GEVR
+        {
+            /* Co-op & Horde player-dropped weapon (#409): 1.5s self-pickup cooldown
+             * for dropper_slot; teammates pick up immediately. Also refuse eating a
+             * 0-ammo dropped gun if the player already owns it (and won't dual-wield). */
+            extern s32 gevrPlayerDropBlockedForPlayer(PropRecord *p, s32 playernum);
+            extern s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out);
+            extern s32 g_gevrStereo;
+            extern s32 gevrWeaponUsesCopies(s32 item);
+            s32 dropAmmo = 0;
+            if (gevrPlayerDropBlockedForPlayer(prop, get_cur_playernum()))
+            {
+                OBJTICK_REFUSE("dropper cooldown");
+            }
+            if (gevrPlayerDropGetAmmo(weaponObj, &dropAmmo) && dropAmmo == 0 &&
+                bondinvHasInvItem(weaponObj->weaponnum) != 0 &&
+                !(g_gevrStereo && gevrWeaponUsesCopies(weaponObj->weaponnum) &&
+                  !bondinvHasDualWeapon(weaponObj->weaponnum, weaponObj->weaponnum)))
+            {
+                OBJTICK_REFUSE("empty dropped gun already owned");
+            }
+        }
+#endif
+
         if (((weaponObj->weaponnum == ITEM_GRENADE) || (weaponObj->weaponnum == ITEM_GRENADEROUND))
             && ((weaponObj->timer >= 0) || (obj->runtime_bitflags & 4)))
         {
@@ -12314,6 +12353,11 @@ TICKOP objTickPlayer(struct PropRecord* prop)
      * line of sight or looking-down rule */
     if (prop == g_gevrHandGrabProp)
     {
+        extern s32 gevrPlayerDropHandleClientPickup(PropRecord *p, s32 playernum);
+        if (gevrPlayerDropHandleClientPickup(prop, get_cur_playernum()))
+        {
+            return TICKOP_NONE;
+        }
         return propPickupByPlayer(prop, TRUE);
     }
 #endif
@@ -12378,6 +12422,13 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (pickup != 0)
         {
+#ifdef GEVR
+            extern s32 gevrPlayerDropHandleClientPickup(PropRecord *p, s32 playernum);
+            if (gevrPlayerDropHandleClientPickup(prop, get_cur_playernum()))
+            {
+                return TICKOP_NONE;
+            }
+#endif
             return propPickupByPlayer(prop, TRUE);
         }
 
@@ -12606,6 +12657,7 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
 #ifdef GEVR
     /* co-op (#377): a gun the party shares, freed only when nothing else is (net_coop.c) */
     extern s32 gevrCoopKeepsWeapon(ObjectRecord *obj);
+    extern s32 gevrPlayerDropIsTracked(ObjectRecord *obj);
     extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
     s32 gevrSharedOff = -1;
     s32 gevrSharedAny = -1;
@@ -12632,6 +12684,17 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
                 {
 #ifdef GEVR
                     if (gevrCoopKeepsWeapon((ObjectRecord *)slot))
+                    {
+                        if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
+                        {
+                            gevrSharedOff = i;
+                        }
+                        if (gevrSharedAny < 0)
+                        {
+                            gevrSharedAny = i;
+                        }
+                    }
+                    else if (gevrPlayerDropIsTracked((ObjectRecord *)slot))
                     {
                         if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
                         {

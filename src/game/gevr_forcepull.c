@@ -82,6 +82,15 @@ extern int netCoopGuardHostSlot(ChrRecord *chr);
 extern ChrRecord *netCoopGuardOfHostSlot(int hostslot);
 extern int gevrNetRemoteHandWorld(int slot, int hand, float out[3]);
 extern void netSendObjectPickup(ObjectRecord *obj, s32 tickop);
+/* a teammate's dropped weapon (#409, gevr_weapondrop.c) on a client: only the host may take
+ * it from the floor (an atomic claim), so it is never absorbed away on this screen alone */
+static s32 gevrPullClientDrop(ObjectRecord *obj)
+{
+    extern s32 gevrPlayerDropIsTracked(ObjectRecord *obj);
+    extern int netIsActive(void);
+    extern int netIsHost(void);
+    return netIsActive() && !netIsHost() && gevrPlayerDropIsTracked(obj);
+}
 extern void gevrCoopGuardForget(ObjectRecord *obj);   /* net_coop.c: a guard's grenade, caught: a player's now */
 
 #define GEVR_UNITS_PER_METRE 100.0f
@@ -1124,7 +1133,7 @@ static void gevrPullArrive(s32 ctrl)
         /* after the pickup's own message (gevrHandPickup): a dropped gun's copies go too */
         gevrPullSend(GEVR_PULL_NET_DONE, ctrl, pl->obj, objtype, item, 0, -1, at, NULL, 0.0f, -1);
     }
-    else if (gun && gevrWeaponOwned(item))
+    else if (gun && gevrWeaponOwned(item) && !gevrPullClientDrop(pl->obj))
     {
         /* full ammo or the pair carried: absorbed, the hand takes the copy carried */
         if (pl->obj->state & PROPSTATE_RESPAWN)

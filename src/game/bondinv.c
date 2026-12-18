@@ -648,6 +648,80 @@ int bondinvAddWeaponByProp(PropRecord *prop)
 }
 
 #ifdef GEVR
+/* Downgrade a dual pair (item, item) -> single item, clearing any copy-pair record. */
+s32 bondinvDowngradeDualWeapon(ITEM_IDS item)
+{
+    InvItem *pair = bondinvGetDualWeapon(item, item);
+    u8 *row = gevrCopyPairRow();
+    s32 p = get_cur_playernum();
+
+    if (pair != NULL)
+    {
+        bondinvRemoveItem(pair);
+    }
+    if (row != NULL && item > 0 && item < ITEM_IDS_MAX)
+    {
+        row[item] = GEVR_COPYPAIR_NONE;
+    }
+    if (p >= 0 && p < MAX_PLAYER_COUNT && s_gevrCopyPairHand[p] == item)
+    {
+        s_gevrCopyPairHand[p] = 0;
+    }
+    if (!bondinvHasInvItem(item))
+    {
+        bondinvAddInvItem(item);
+    }
+    return pair != NULL ? 1 : 0;
+}
+
+/* Remove item and any dual/copy-pair entries referencing item (preserving any other
+ * weapon in a mixed dual pair as a single weapon). Safe with equipallguns active. */
+void bondinvRemoveWeaponAndPairs(ITEM_IDS item)
+{
+    u8 *row = gevrCopyPairRow();
+    s32 p = get_cur_playernum();
+
+    bondinvRemoveItemByID(item);
+    if (g_CurrentPlayer && g_CurrentPlayer->ptr_inventory_first_in_cycle)
+    {
+        InvItem *cur = g_CurrentPlayer->ptr_inventory_first_in_cycle->next;
+        s32 guard = 0;
+        while (cur && guard++ < 256)
+        {
+            InvItem *next = cur->next;
+            s32 at_head = (cur == g_CurrentPlayer->ptr_inventory_first_in_cycle);
+            if (cur->type == INV_ITEM_DUAL &&
+                (cur->type_inv_item.type_dual.weapon_right == item ||
+                 cur->type_inv_item.type_dual.weapon_left == item))
+            {
+                ITEM_IDS other = cur->type_inv_item.type_dual.weapon_right == item
+                    ? cur->type_inv_item.type_dual.weapon_left
+                    : cur->type_inv_item.type_dual.weapon_right;
+                bondinvRemoveItem(cur);
+                if (other != item && other > ITEM_UNARMED && other < ITEM_IDS_MAX && !bondinvHasInvItem(other))
+                {
+                    bondinvAddInvItem(other);
+                }
+            }
+            if (at_head || !g_CurrentPlayer->ptr_inventory_first_in_cycle)
+            {
+                break;
+            }
+            cur = next;
+        }
+    }
+    if (row != NULL && item > 0 && item < ITEM_IDS_MAX)
+    {
+        row[item] = GEVR_COPYPAIR_NONE;
+    }
+    if (p >= 0 && p < MAX_PLAYER_COUNT && s_gevrCopyPairHand[p] == item)
+    {
+        s_gevrCopyPairHand[p] = 0;
+    }
+}
+#endif
+
+#ifdef GEVR
 /*
  * A tester's headset locked up in bondinvCycleForward (watchdog stack,
  * 2026-09-30: advance_through_inventory from bondviewProcessInput). The
