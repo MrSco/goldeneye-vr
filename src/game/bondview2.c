@@ -19288,7 +19288,8 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
  * Russian soldiers the jungle sleeve, Baron Samedi the snow one. The blue suit
  * is Bond's Formal Wear, as solo pairs them (gevrSoloBondBodyHead).
  */
-static s32 gevrBodyCuff(s32 body)
+/* also gevr_remote_arms.c: a remote VR player's floating hands wear it (#423) */
+s32 gevrBodyCuff(s32 body)
 {
     switch (body)
     {

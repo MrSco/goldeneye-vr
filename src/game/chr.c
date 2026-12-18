@@ -2804,6 +2804,10 @@ after_position_update:
         subcalcmatrices(&renderdata, model);
 #ifdef GEVR
         gevrAvatarApply(chr, &renderdata);
+        {
+            extern void gevrRemoteArmsPrepare(ChrRecord *chr);
+            gevrRemoteArmsPrepare(chr);
+        }
         gevrRagdollCapture(chr);
 #endif
 
@@ -3399,8 +3403,10 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
             {
                 /* other players' first-person gun models (gevr_heldgun.c) */
                 extern Gfx *gevrHeldGunDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
+                extern Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
 
                 mrData.gdl = gevrHeldGunDraw(chr, &mrData, mrData.gdl, withalpha);
+                mrData.gdl = gevrRemoteArmsDraw(chr, &mrData, mrData.gdl, withalpha);
             }
             /* mines stuck to him */
             mrData.gdl = gevrChrEmbeddedRender(chr, &mrData, chrfadealpha, withalpha);

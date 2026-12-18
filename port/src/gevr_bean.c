@@ -70,6 +70,18 @@ void gevrBeanSetCuts(const GevrBeanCuts *cuts)
     else memset(&s_cuts, 0, sizeof(s_cuts));
 }
 
+static struct {
+    int (*hides)(const struct Model *model);
+    int (*collect)(const struct Model *model, u8 *isArm, int maxMatrices);
+} s_armHider;
+
+void gevrBeanSetArmHider(int (*hides)(const struct Model *model),
+                         int (*collectArms)(const struct Model *model, u8 *isArm, int maxMatrices))
+{
+    s_armHider.hides = hides;
+    s_armHider.collect = collectArms;
+}
+
 struct beanSkinVert {
 	float p[4][3], n[4][3];
 	uint8_t weight[4];
@@ -87,8 +99,9 @@ struct beanSkin {
 	int nverts, ncommands, anchor;
 	int head;   /* a Bean head's (emitHead): wounds on the head box land on it */
 	GevrStaticMesh *mesh;
+	GevrStaticMesh *armlessMesh;
 	int16_t bones[GEVR_SKIN_BONES];
-	int nbones, meshTried;
+	int nbones, meshTried, armlessTried;
 	int *weld; /* gevr_bean_caps.inc.h: vertices that are the same vertex */
 	/* A guard's own neck stub under a head file (beanOwnNeck): its corners are
 	 * emitted collapsed, nothing drawn, and kept here as they are, for a cut

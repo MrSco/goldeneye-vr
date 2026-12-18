@@ -566,6 +566,7 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 		neck = neck->Parent;
 	int backIndex = neck ? nodeMatrix(neck->Parent) : -1;
 	const int cut = s_cuts.active && s_cuts.active(model);
+	const int hideArms = !cut && !skin->head && s_armHider.hides && s_armHider.hides(model);
 	/* a cut body's inverse, and its CPU pose's offsets, from the anchor as drawn */
 	float drawn[4][4];
 	if (cut)
@@ -578,7 +579,7 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 	if (!beanInverse3(linear, inverse))
 		return current;
 	Gfx *gpu = cut ? beanCutGpuDraw(skin, model, s_cuts.active(model), anchorIndex, backIndex, neck, inverse)
-	              : beanSkinGpuDraw(skin, model, anchorIndex, backIndex, neck, inverse);
+	              : beanSkinGpuDraw(skin, model, anchorIndex, backIndex, neck, inverse, hideArms);
 	if (gpu)
 		return cut ? gpu : beanPhotoOver(skin, model, anchorIndex, backIndex, neck, inverse, anchor[3], gpu);
 	Vtx *vertices = beanFrameAllocate((size_t)skin->nverts * sizeof(Vtx));
@@ -675,6 +676,31 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 	}
 	if (tripiece)
 		beanSkinCaps(model, skin, anchorIndex, vertices, tripiece, triother);
+	if (hideArms && s_armHider.collect) {
+		u8 isArmMtx[128];
+		int mcount = count > (int)sizeof(isArmMtx) ? (int)sizeof(isArmMtx) : count;
+		if (s_armHider.collect(model, isArmMtx, mcount) > 0) {
+			for (int t = 0; t + 2 < skin->nverts; t += 3) {
+				int drop = 0;
+				for (int c = 0; c < 3; c++) {
+					const struct beanSkinVert *sv = &skin->verts[t + c];
+					int armW = 0, bodyW = 0;
+					for (int w = 0; w < 4; w++) {
+						int mtx = sv->matrix[w];
+						if (!sv->weight[w]) continue;
+						if (mtx >= 0 && mtx < mcount && isArmMtx[mtx]) armW += sv->weight[w];
+						else bodyW += sv->weight[w];
+					}
+					if (armW > 0 && armW >= bodyW) { drop = 1; break; }
+				}
+				if (drop) {
+					vertices[t + 1].v.ob[0] = vertices[t + 2].v.ob[0] = vertices[t].v.ob[0];
+					vertices[t + 1].v.ob[1] = vertices[t + 2].v.ob[1] = vertices[t].v.ob[1];
+					vertices[t + 1].v.ob[2] = vertices[t + 2].v.ob[2] = vertices[t].v.ob[2];
+				}
+			}
+		}
+	}
 	gSPMatrix(commands, (void *)(uintptr_t)(0x03000000u + anchorIndex * sizeof(Mtx)),
 	          G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 	memcpy(commands + 1, skin->gdl, skin->ncommands * sizeof(Gfx));

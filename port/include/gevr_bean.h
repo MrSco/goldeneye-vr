@@ -28,6 +28,10 @@ typedef struct GevrBeanCuts {
     int (*from)(const struct Model *model, int piece, int *own);
 } GevrBeanCuts;
 void gevrBeanSetCuts(const GevrBeanCuts *cuts);
+/* Optional remote-arm hiding provider (#423): returns 1 when a living remote
+ * VR player's skinned body should hide its arm triangles (joints 4..9). */
+void gevrBeanSetArmHider(int (*hides)(const struct Model *model),
+                         int (*collectArms)(const struct Model *model, u8 *isArm, int maxMatrices));
 /* A cut body's anchor matrix (render_pos, floats) as the GPU gets it: the
  * game's fixed point, the level's scale taken out again. A cut skin's rims
  * are in this matrix's space (gevr_bean_gpu.inc.h); the ragdoll puts a cap's

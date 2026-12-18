@@ -13545,8 +13545,17 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
 
                 int physicalLeft = hand == GUNLEFT;
 #ifdef GEVR
-                ModelNode *trackedHand = gevrAvatarWeaponHand(chr, hand, &physicalLeft);
-                if (trackedHand) renderData.basemtx = modelFindNodeMtx(chrModel, trackedHand, 0);
+                Mtxf gevrFloatingMtx;
+                extern int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft);
+                if (gevrRemoteArmsWeaponBaseMtx(chr, hand, &gevrFloatingMtx, &physicalLeft))
+                {
+                    renderData.basemtx = &gevrFloatingMtx;
+                }
+                else
+                {
+                    ModelNode *trackedHand = gevrAvatarWeaponHand(chr, hand, &physicalLeft);
+                    if (trackedHand) renderData.basemtx = modelFindNodeMtx(chrModel, trackedHand, 0);
+                }
 #endif
                 if (physicalLeft)
                 {

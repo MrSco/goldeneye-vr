@@ -35,6 +35,8 @@ float getjointsize(Model *m,ModelNode *n){return 1;}
 void sub_GAME_7F074534(ModelRenderData *d,Model *m,ModelNode *n){nativeCalls++;}
 int gevrPullHeldGlow(Model *m,unsigned *fog){return 0;}
 static int s_gevrPullNode;   /* model.c: VR_DEPTH_PULL_NEXT's node rule */
+static const ModelNode *hiddenRoot;   /* gevr_remote_arms.c: a remote VR player's arm joint, floating arms (#423) */
+int gevrRemoteArmsHidesNode(const Model *m,const ModelNode *n){return n!=NULL && n==hiddenRoot;}
 '''
 main='''int main(void){
  ModelFileHeader header={0};
@@ -84,6 +86,14 @@ main='''int main(void){
   assert(nodeMarkCount==4 && nodeMarks[0]==1 && nodeMarks[1]==0 && nodeMarks[2]==1 && nodeMarks[3]==0);
   assert(data.gdl-commands==4+4+2+4);
   nodeMode=0;
+ }
+ /* floating arms (#423): the hidden arm joint's entry draws no native node; the
+    Bean body (the arm triangles are its own business) and the other joints still draw */
+ {
+  ModelRenderData data={0};data.gdl=commands;data.flags=1;
+  hiddenRoot=nodes+2;bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
+  assert(nativeCalls==3 && bodyCalls[0]==1 && bodyCalls[1]==1);
+  hiddenRoot=NULL;
  }
  ModelRenderData data={0};data.gdl=commands;data.flags=1;data.unk18=1;
  bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);

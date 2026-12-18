@@ -216,7 +216,7 @@ def build_fixture(name, source=None, source_ref=None):
         start=inventory.index('#ifdef GEVR /* copy pairs */')   # the copy pairs' bookkeeping, then bondinvAddWeaponByProp
         end=inventory.index('#ifdef GEVR',inventory.index('    return added;',start))
         fixture=fixture.replace('/* INSERT_PICKUP */',inventory[start:end])
-        start=panel.index('static s32 gevrBodyCuff(')
+        start=panel.index('\ns32 gevrBodyCuff(')+1   # not static: gevr_remote_arms.c wears it too (#423)
         end=panel.index('#endif',start)  # Preserve ALL_BONDS conditional inside the switch.
         end=panel.index('void bondviewSelectCuff(',end)
         helper=panel[start:end].rsplit('#endif',1)[0]

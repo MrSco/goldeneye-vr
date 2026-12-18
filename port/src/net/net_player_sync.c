@@ -990,6 +990,13 @@ void netPlayerSyncAfterTick(s32 playernum) {
         }
     }
 
+#ifdef GEVR_PC
+    /* test_remote_arms_play.py: GEVR_TEST_FAKE_AVATAR sends a flat copy's tracked VR pose (#423) */
+    if (playernum == local_slot && !move.avatar.flags) {
+        extern void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl);
+        gevrRemoteArmsTestPose(&move.avatar, pl);
+    }
+#endif
     if (netSyncLocalActivity(playernum, pl->speedforwards, pl->speedsideways, &move)) netTouchLocalActivity();
 
     /* The owner's side of the copy's pose line above, to compare against. */

@@ -71,6 +71,10 @@ void gevrStageGunsReset(void)
     gevrTexpackWarmDl(NULL, NULL, NULL, 0);
     gevrHeldGunReset();
     {
+        extern void gevrRemoteArmsReset(void);
+        gevrRemoteArmsReset();
+    }
+    {
         extern void gevrBodySlotsReset(void);   /* gevr_bodyslots.c: a new stage's slots start empty */
 
         gevrBodySlotsReset();

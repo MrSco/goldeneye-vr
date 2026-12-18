@@ -1042,6 +1042,12 @@ void drawjointlist(ModelRenderData *data, ModelHitEntry *entry)
 #ifdef GEVR
             if(data->flags&1)
                 modelDrawBeanBody(data,gevrBeanWholeJointGdl(entry,beanFirst));   /* the chr's shade and fade */
+            /* a remote VR player's floating arms (#423): the rig's own arms not drawn */
+            {
+                extern int gevrRemoteArmsHidesNode(const Model *model, const ModelNode *node);
+                if (gevrRemoteArmsHidesNode(entry->model, root))
+                    node = NULL;
+            }
 #endif
         }
 
@@ -1166,6 +1172,12 @@ void drawjointlist(ModelRenderData *data, ModelHitEntry *entry)
 #ifdef GEVR
             if(data->flags&1)
                 modelDrawBeanBody(data,gevrBeanWholeJointGdl(entry,beanFirst));   /* the chr's shade and fade */
+            /* a remote VR player's floating arms (#423): the rig's own arms not drawn */
+            {
+                extern int gevrRemoteArmsHidesNode(const Model *model, const ModelNode *node);
+                if (gevrRemoteArmsHidesNode(entry->model, root))
+                    node = NULL;
+            }
 #endif
         }
 
