@@ -185,7 +185,19 @@ int gevrModLoad(const char *id, gevrModInfo *info, char *, size_t) {
 #define GEVR_CAMPAIGN_GE 0
 const char *gevrCampaignRomFile(int) { return "ge.z64"; }
 std::string dataDir() { return "."; }
-int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, char *why, size_t len) {
+void gevrHackClear(gevrHackChoices *c) { *c = {}; }
+int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, gevrHackChoices *choices, char *why, size_t len) {
+    if (!f) {
+        assert(choices->selected == 1 && choices->count == 2);
+        gevrHackClear(choices);
+        installed = true;
+        snprintf(why, len, "Imported");
+        return 0;
+    }
+    if (!strcmp(label, "multiple.rar")) {
+        choices->count = 2;
+        return 1;
+    }
     assert(!strcmp(label, "test.bps") && fgetc(f) == 'B');
     installed = true;
     snprintf(why, len, "Imported");
@@ -195,6 +207,15 @@ int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, ch
 int main() {
     gevrLauncherModsTick();
     assert(s_modsView.mods.empty());
+    for (bool cancel : {true, false}) {
+        gevrLauncherModPicked(tmpfile(), nullptr, "multiple.rar");
+        do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+        assert(s_modsView.choosing && !installed);
+        if (cancel) s_modsView.cancelChoice = true;
+        else s_modsView.choice = 1;
+        do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+        assert(!s_modsView.choosing && !s_modsView.archive.count && installed == !cancel);
+    }
     FILE *f = tmpfile();
     assert(f);
     fputc('B', f);

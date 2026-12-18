@@ -17,10 +17,15 @@ first audit across all four built-in hacks plus **Enemy Xenias**.
 
 1. Install your own GoldenEye 007 USA cartridge as usual.
 2. Open **Options → Mods → Campaigns → ROM Hacks → Install from file**. Choose an IPS, BPS or
-   xdelta patch, a patched Z64, V64 or N64 cartridge, or a ZIP containing one
-   supported file. For archives with several versions, extract the one you want.
-   A converted ROM pack ZIP works too.
-3. Select the installed name under **Campaign**. Use **Restart Game** if the
+   xdelta patch, a patched Z64, V64 or N64 cartridge, or a ZIP. Quest and PC
+   also read RAR and 7z. If a file is greyed out on Quest, try **Browse archives**
+   to open a file manager. A converted ROM pack still needs to be a ZIP.
+3. A single supported file installs automatically. For multiple patches or ROMs,
+   choose one by its folder and filename. Use **Previous** and **Next** to browse
+   or **Cancel** to leave everything unchanged. Import the archive again to add
+   another variant. Extract encrypted, split or unsupported archives first.
+   The picker accepts up to 128 choices, with a 64 MiB limit per patch or ROM.
+4. Select the installed name under **Campaign**. Use **Restart Game** if the
    game is already running. Each imported campaign has its own saves and ghosts.
 
 You can also choose **Install ROM hack or patch** directly in the Campaign list.

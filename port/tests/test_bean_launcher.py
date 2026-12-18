@@ -13,6 +13,7 @@ page = page.replace('ImGui::SmallButton("CE...")', "cePick()").replace('ImGui::C
 fixture = r'''
 #include "gevr_launcher_ui.h"
 #include "gevr_modpack.h"
+#include "gevr_romhack.h"
 static int gevrCampaignChosen() { return 0; }
 static const char *gevrCampaignModChosen() { return ""; }
 static void gevrCampaignChoose(int, const char *) {}

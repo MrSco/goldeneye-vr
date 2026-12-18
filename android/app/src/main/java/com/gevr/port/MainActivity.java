@@ -293,10 +293,25 @@ public class MainActivity extends SDLActivity {
     }
 
     /**
-     * Import a patch, hacked ROM or converted zip through the document descriptor.
+     * Import a patch, hacked ROM, ZIP, RAR or 7z through the document descriptor.
      */
     public void openModPicker() {
         openDocument(REQUEST_PICK_MOD);
+    }
+
+    // Some Quest document providers grey out archives in OPEN_DOCUMENT.
+    // GET_CONTENT can also use a file manager with temporary read access.
+    public void openHackArchivePicker() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(Intent.createChooser(intent, "Choose a ROM hack archive"), REQUEST_PICK_MOD);
+            } catch (Exception e) {
+                pickResult = "No file manager available. Try Install from file.";
+            }
+        });
     }
 
     /** vr_menus.cpp: the picked document's descriptor, which the install reads and closes. */

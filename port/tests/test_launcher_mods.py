@@ -11,6 +11,7 @@ split_end = source.index('// Issue #25: the Mods page.', split_start)
 fixture = r'''
 #include "gevr_launcher_ui.h"
 #include "gevr_modpack.h"
+#include "gevr_romhack.h"
 static int gevrCampaignChosen() { return 0; }
 static const char *gevrCampaignModChosen() { return ""; }
 static void gevrCampaignChoose(int, const char *) {}
@@ -47,6 +48,8 @@ static std::string dataDir() {return "this-fixture-has-no-ROM";}
 static bool gevrOpenPicker(const char*) {return false;}
 static int gevrRomImportReplace(const char *from, const char *to) {return rename(from, to) == 0;}   /* gevr_romimport.c */
 static void vr_log(const char*,...) {}
+#define ANDROID 1
+static int gevrAndroidJava = 1;
 /* PRODUCTION */
 int main(){
     ImGui::CreateContext();auto &io=ImGui::GetIO();io.DisplaySize=ImVec2(1280,960);
@@ -82,8 +85,13 @@ for(ceApplied=0;ceApplied<2;ceApplied++)
     }
     // The Campaigns tab with a restart pending and long install feedback.
     s_modsView.mods.resize(150);
+    s_modsView.choosing = true;
+    s_modsView.archive.count = 12;
+    for (int i=0; i<12; ++i)
+        snprintf(s_modsView.archive.names[i], 256, "Version %d/Long campaign filename with difficulty variants.xdelta", i);
     s_modsView.message = "Installed a community campaign with a deliberately long filename. Select it under Campaign. Custom game code may differ.";
     for (int i=0; i<3; ++i) {
+        s_modsView.choosing = i != 1;
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0,0));
         ImGui::SetNextWindowSize(ImVec2(1244,700));
@@ -98,7 +106,7 @@ for(ceApplied=0;ceApplied<2;ceApplied++)
         ImGui::TextWrapped("This community campaign uses its own save and requires all players to have the same pack.");
         gevrHackLibrary(ImVec4(1,.8f,.3f,1),ImVec4(.5f,1,.5f,1),ImVec4(1,.5f,.4f,1));
         auto *win=ImGui::GetCurrentWindow();
-        if (i==2 && (win->DC.CursorMaxPos.y>win->ClipRect.Max.y || win->DC.CursorMaxPos.x>win->ClipRect.Max.x)) {
+        if (i>=1 && (win->DC.CursorMaxPos.y>win->ClipRect.Max.y || win->DC.CursorMaxPos.x>win->ClipRect.Max.x)) {
             fprintf(stderr,"Campaigns overflow: %.1f %.1f limit %.1f %.1f\n",win->DC.CursorMaxPos.x,win->DC.CursorMaxPos.y,win->ClipRect.Max.x,win->ClipRect.Max.y);
             return 1;
         }

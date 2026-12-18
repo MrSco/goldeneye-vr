@@ -9,6 +9,10 @@
 #include "gevr_rommeasure.h"
 #include "gevr_sha256.h"
 #include "../vr/miniz/miniz.h"
+#ifdef GEVR_ARCHIVE
+#include <archive.h>
+#include <archive_entry.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -197,50 +201,156 @@ static int convert(const char *dir, const char *path, const char *label, uint8_t
     return rc;
 }
 
-static int archive(const char *dir, const char *path, const char *label, uint8_t *data, size_t len, char *why, size_t cap)
+void gevrHackClear(gevrHackChoices *c)
+{
+    free(c->data);
+    memset(c, 0, sizeof(*c));
+}
+
+/* Names are only for display. Use the original entry index for extraction,
+ * including when two directories contain the same filename. */
+static int candidate(gevrHackChoices *c, const char *path, unsigned entry, uint64_t size)
+{
+    const char *name = path;
+    for (const char *p = path; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
+    const char *dot = strrchr(name, '.');
+    if (!dot || strlen(dot) > 7 || !strncmp(name, "._", 2) || !size || size > GEVR_MOD_ROM_MAX_BYTES) return 0;
+    char ext[8];
+    for (int k = 0; (ext[k] = dot[k]) != 0; k++)
+        if (ext[k] >= 'A' && ext[k] <= 'Z') ext[k] += 'a' - 'A';
+    if (strcmp(ext, ".ips") && strcmp(ext, ".bps") && strcmp(ext, ".xdelta") &&
+        strcmp(ext, ".vcdiff") && strcmp(ext, ".z64") && strcmp(ext, ".v64") &&
+        strcmp(ext, ".n64")) return 0;
+    if (c->count == GEVR_HACK_CHOICES) return -1;
+    c->entries[c->count] = entry;
+    char *out = c->names[c->count++];
+    size_t n = strlen(path);
+    if (n >= sizeof(c->names[0])) {
+        path += n - sizeof(c->names[0]) + 1;
+        while (((unsigned char)*path & 0xc0) == 0x80) ++path;
+    }
+    strcpy(out, path);
+    for (; *out; ++out) if ((unsigned char)*out < 32 || *out == '#') *out = '_';
+    return 0;
+}
+
+static int zipHack(const char *dir, const char *path, const char *label, gevrHackChoices *c, char *why, size_t cap)
 {
     mz_zip_archive z = {0};
-    if (!mz_zip_reader_init_mem(&z, data, len, 0))
+    if (!mz_zip_reader_init_mem(&z, c->data, c->size, 0))
         return fail(why, cap, "Could not read this ZIP.");
-    int candidate = -1, pack = 0;
-    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
-        mz_zip_archive_file_stat st;
-        if (!mz_zip_reader_file_stat(&z, i, &st) || st.m_is_directory) continue;
-        const char *name = strrchr(st.m_filename, '/');
-        name = name ? name + 1 : st.m_filename;
-        if (!strcmp(name, "mod.json")) { pack = 1; break; }
-        const char *dot = strrchr(name, '.');
-        if (!dot || strlen(dot) > 7 || !strncmp(name, "._", 2)) continue;
-        char ext[8];
-        for (int k = 0; (ext[k] = dot[k]) != 0; k++)
-            if (ext[k] >= 'A' && ext[k] <= 'Z') ext[k] += 'a' - 'A';
-        if (strcmp(ext, ".ips") && strcmp(ext, ".bps") && strcmp(ext, ".xdelta") &&
-            strcmp(ext, ".vcdiff") && strcmp(ext, ".z64") && strcmp(ext, ".v64") &&
-            strcmp(ext, ".n64")) continue;
-        if (candidate != -1) candidate = -2;
-        else if (st.m_uncomp_size > GEVR_MOD_ROM_MAX_BYTES) candidate = -2;
-        else candidate = (int)i;
+    if (!c->count) {
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); ++i) {
+            mz_zip_archive_file_stat st;
+            if (!mz_zip_reader_file_stat(&z, i, &st) || st.m_is_directory) continue;
+            const char *name = strrchr(st.m_filename, '/');
+            if (!strcmp(name ? name + 1 : st.m_filename, "mod.json")) {
+                mz_zip_reader_end(&z);
+                gevrModInfo info = {0};
+                int rc = gevrRomInstallMemory(c->data, c->size, &info, why, cap);
+                if (!rc) snprintf(why, cap, "Installed %s. Select it under Campaign.", info.m.title);
+                return rc;
+            }
+            if (candidate(c, st.m_filename, i, st.m_uncomp_size)) {
+                mz_zip_reader_end(&z);
+                return fail(why, cap, "Too many choices. Extract the file you want.");
+            }
+        }
+        if (c->count > 1) { mz_zip_reader_end(&z); return 1; }
     }
     size_t bytes = 0;
-    uint8_t *file = !pack && candidate >= 0 ? mz_zip_reader_extract_to_heap(&z, candidate, &bytes, 0) : NULL;
+    uint8_t *file = c->count ? mz_zip_reader_extract_to_heap(&z, c->entries[c->selected], &bytes, 0) : NULL;
     mz_zip_reader_end(&z);
-    if (pack) {
-        gevrModInfo info = {0};
-        int rc = gevrRomInstallMemory(data, len, &info, why, cap);
-        if (!rc) snprintf(why, cap, "Installed %s. Select it under Campaign.", info.m.title);
-        return rc;
-    }
-    if (!file) return fail(why, cap, "Extract and select one patch or hacked ROM up to 64 MB.");
+    if (!file) return fail(why, cap, "Choose a readable archive with a patch or hacked ROM up to 64 MB.");
     int rc = convert(dir, path, label, file, bytes, why, cap);
     mz_free(file);
     return rc;
 }
 
-int gevrRomHackImport(FILE *src, const char *label, const char *path, const char *dir, char *why, size_t cap)
+#ifdef GEVR_ARCHIVE
+static int compressedHack(const char *dir, const char *path, const char *label, gevrHackChoices *c,
+                          char *why, size_t cap)
+{
+    /* Two passes keep only one expanded member. Bound the work for solid
+     * archives, where seeking past an entry can require decoding it. */
+    for (int scan = !c->count; scan >= 0; --scan) {
+        struct archive *a = archive_read_new();
+        if (!a) return fail(why, cap, "Not enough memory for this archive.");
+        archive_read_support_format_7zip(a);
+        archive_read_support_format_rar(a);
+        archive_read_support_format_rar5(a);
+        int status = archive_read_open_memory(a, c->data, c->size);
+        struct archive_entry *e;
+        uint64_t remaining = 512ull << 20;
+        unsigned index = 0;
+        while (status == ARCHIVE_OK && (status = archive_read_next_header(a, &e)) == ARCHIVE_OK) {
+            const char *name = archive_entry_pathname(e);
+            int64_t bytes = archive_entry_size(e);
+            if (!name || bytes < 0 || (uint64_t)bytes > remaining || index >= 4096) break;
+            remaining -= bytes;
+            if (archive_entry_filetype(e) == AE_IFREG && !archive_entry_hardlink(e)) {
+                if (scan) {
+                    if (candidate(c, name, index, bytes)) break;
+                } else if (index == c->entries[c->selected]) {
+                    if (!bytes || bytes > GEVR_MOD_ROM_MAX_BYTES || archive_entry_is_encrypted(e)) break;
+                    uint8_t *file = malloc((size_t)bytes);
+                    if (!file) break;
+                    size_t used = 0;
+                    while (used < (size_t)bytes) {
+                        la_ssize_t got = archive_read_data(a, file + used, (size_t)bytes - used);
+                        if (got <= 0) break;
+                        used += (size_t)got;
+                    }
+                    unsigned char end;
+                    int ok = used == (size_t)bytes && archive_read_data(a, &end, 1) == 0;
+                    archive_read_free(a);
+                    int rc = ok ? convert(dir, path, label, file, used, why, cap)
+                                : fail(why, cap, "Cannot decompress this file. Try extracting it first.");
+                    free(file);
+                    return rc;
+                }
+            }
+            ++index;
+            status = archive_read_data_skip(a);
+        }
+        archive_read_free(a);
+        if (!scan || status != ARCHIVE_EOF)
+            return fail(why, cap, "Unreadable, encrypted or oversized archive. Try extracting the file first.");
+        if (!c->count) return fail(why, cap, "No supported patch or hacked ROM up to 64 MB found.");
+        if (c->count > 1) return 1;
+    }
+    return -1;
+}
+#endif
+
+static int importBytes(const char *dir, const char *path, const char *label, gevrHackChoices *c, char *why, size_t cap)
+{
+    if (c->count) {
+        if (c->selected < 0 || c->selected >= c->count) return fail(why, cap, "Invalid file choice.");
+        label = c->names[c->selected];
+    }
+    if (!memcmp(c->data, "PK\003\004", 4)) return zipHack(dir, path, label, c, why, cap);
+    if (!memcmp(c->data, "Rar!", 4) || !memcmp(c->data, "7z\xbc\xaf", 4)) {
+#ifdef GEVR_ARCHIVE
+        return compressedHack(dir, path, label, c, why, cap);
+#else
+        return fail(why, cap, "Extract RAR and 7z files first on this platform.");
+#endif
+    }
+    return convert(dir, path, label, c->data, c->size, why, cap);
+}
+
+int gevrRomHackImport(FILE *src, const char *label, const char *path, const char *dir, gevrHackChoices *c, char *why, size_t cap)
 {
     const size_t limit = GEVR_MOD_ROM_MAX_BYTES + (1u << 20);
     size_t n = 0, alloc = 65536;
     uint8_t *data = NULL;
+    if (!src && c->data) {
+        int rc = importBytes(dir, path, label, c, why, cap);
+        gevrHackClear(c);
+        return rc;
+    }
+    gevrHackClear(c);
     if (!src) return fail(why, cap, "Could not open this file.");
     do {
         uint8_t *more = realloc(data, alloc);
@@ -250,10 +360,13 @@ int gevrRomHackImport(FILE *src, const char *label, const char *path, const char
         if (n < alloc || alloc == limit) break;
         alloc = alloc > limit / 2 ? limit : alloc * 2;
     } while (1);
-    int rc;
-    if (ferror(src) || n == limit || n < 4) rc = fail(why, cap, "Unreadable, empty or oversized file.");
-    else if (!memcmp(data, "PK\003\004", 4)) rc = archive(dir, path, label, data, n, why, cap);
-    else rc = convert(dir, path, label, data, n, why, cap);
-    free(data);
+    if (ferror(src) || n == limit || n < 4) {
+        free(data);
+        return fail(why, cap, "Unreadable, empty or oversized file.");
+    }
+    c->data = data;
+    c->size = n;
+    int rc = importBytes(dir, path, label, c, why, cap);
+    if (rc != 1) gevrHackClear(c);
     return rc;
 }

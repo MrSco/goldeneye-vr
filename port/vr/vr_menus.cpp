@@ -560,7 +560,7 @@ static bool gevrKleptonPick(const char *method)
     } else if (!strcmp(method, "openModPicker") && files) {
         dest = std::string(files) + "/.import-mod.zip";
         title = "Choose a patch, hacked ROM or converted zip";
-        extensions = "ips,bps,xdelta,vcdiff,z64,v64,n64,zip";
+        extensions = "ips,bps,xdelta,vcdiff,z64,v64,n64,zip,rar,7z";
     } else {
         return false;
     }
@@ -1374,7 +1374,10 @@ static struct {
     bool busy = false;        // an install is running
     std::string message;      // the last pick's, install's or remove's outcome
     bool bad = false;
-    bool wantPick = false;
+    bool wantPick = false, alternatePicker = false;
+    bool choosing = false, cancelChoice = false;
+    int choice = -1, page = 0;
+    gevrHackChoices archive{};
     std::string wantRemove;
 } s_modsView;
 
@@ -1399,7 +1402,7 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     // online the party plays one campaign (net_core.c's join check): not changed mid-session
     ImGui::BeginDisabled(online);
     if (ImGui::BeginCombo("##campaign", preview, ImGuiComboFlags_HeightLarge)) {
-        ImGui::BeginDisabled(s_modsView.busy);
+        ImGui::BeginDisabled(s_modsView.busy || s_modsView.choosing);
         if (ImGui::Selectable("Install ROM hack or patch...")) s_modsView.wantPick = true;
         ImGui::EndDisabled();
         ImGui::Separator();
@@ -1727,17 +1730,53 @@ static void gevrHackLibrary(const ImVec4 &gold, const ImVec4 &good, const ImVec4
     ImGui::PushID("mod-packs");
     ImGui::TextColored(gold, "ROM HACKS");
     ImGui::SameLine();
-    ImGui::BeginDisabled(s_modsView.busy);
+    ImGui::BeginDisabled(s_modsView.busy || s_modsView.choosing);
     if (ImGui::SmallButton("Install from file...")) s_modsView.wantPick = true;
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        gevrTooltip("Choose an IPS, BPS or xdelta patch, a hacked ROM or a converted zip.\nThen select the hack under CAMPAIGN.");
+        gevrTooltip("Choose an IPS, BPS or xdelta patch, a hacked ROM, ZIP, RAR or 7z.\nThen select the hack under CAMPAIGN.");
     ImGui::SameLine();
+#ifdef ANDROID
+    if (gevrAndroidJava) {
+        ImGui::BeginDisabled(s_modsView.busy || s_modsView.choosing);
+        if (ImGui::SmallButton("Browse archives...")) {
+            s_modsView.alternatePicker = true;
+            s_modsView.wantPick = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+    }
+#endif
     char installedLabel[48];
     snprintf(installedLabel, sizeof(installedLabel), "Installed (%d)...", (int)s_modsView.mods.size());
     if (ImGui::SmallButton(installedLabel)) ImGui::OpenPopup("installed-mods");
-    if (s_modsView.busy) {
-        ImGui::TextColored(gold, "Installing...");
+    if (s_modsView.choosing) {
+        const auto &files = s_modsView.archive;
+        const int pages = (files.count + 3) / 4;
+        int &page = s_modsView.page;
+        ImGui::TextColored(gold, "Choose one file");
+        if (pages > 1) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(page == 0);
+            if (ImGui::SmallButton("Previous")) --page;
+            ImGui::EndDisabled();
+            ImGui::SameLine(); ImGui::Text("%d / %d", page + 1, pages); ImGui::SameLine();
+            ImGui::BeginDisabled(page + 1 >= pages);
+            if (ImGui::SmallButton("Next")) ++page;
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel")) s_modsView.cancelChoice = true;
+        for (int i = page * 4; i < files.count && i < page * 4 + 4; ++i) {
+            ImGui::PushID(i);
+            const std::string name = files.names[i];
+            const std::string shown = name.size() > 62 ? name.substr(0, 23) + "..." + name.substr(name.size()-35) : name;
+            if (ImGui::Selectable(shown.c_str())) s_modsView.choice = i;
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) gevrTooltip("%s", name.c_str());
+            ImGui::PopID();
+        }
+    } else if (s_modsView.busy) {
+        ImGui::TextColored(gold, "Reading ROM hack...");
     } else if (!s_modsView.message.empty()) {
 
         ImGui::PushStyleColor(ImGuiCol_Text, s_modsView.bad ? bad : good);
@@ -1763,7 +1802,7 @@ static void gevrHackLibrary(const ImVec4 &gold, const ImVec4 &good, const ImVec4
         for (int i = page * 4; i < count && i < page * 4 + 4; ++i) {
             const LauncherModRow &m = s_modsView.mods[i];
             ImGui::PushID(m.id.c_str());
-            ImGui::BeginDisabled(s_modsView.busy);
+            ImGui::BeginDisabled(s_modsView.busy || s_modsView.choosing);
             const bool selected = m.id == gevrCampaignModChosen();
             ImGui::BeginDisabled(selected || !m.reason.empty() || netIsActive());
             if (ImGui::SmallButton(selected ? "Selected" : "Select")) {
@@ -2257,8 +2296,9 @@ static void gevrLauncherModsTick()
 
     if (s_modsView.wantPick) {
         s_modsView.wantPick = false;
-        s_modPicking = gevrOpenPicker("openModPicker");
-        s_modsView.message = s_modPicking ? "Choose a patch, hacked ROM or converted zip." : "Could not open the file picker.";
+        s_modPicking = gevrOpenPicker(s_modsView.alternatePicker ? "openHackArchivePicker" : "openModPicker");
+        s_modsView.alternatePicker = false;
+        s_modsView.message = s_modPicking ? "Choose a patch, hacked ROM, ZIP, RAR or 7z." : "Could not open the file picker.";
         s_modsView.bad = !s_modPicking;
 #ifndef ANDROID
         // PC and Apple: the picker has returned already; nothing handed over is a cancel
@@ -2277,6 +2317,12 @@ static void gevrLauncherModsTick()
             s_modsView.bad = r.find("ancel") == std::string::npos;
         }
     }
+    if (s_modsView.cancelChoice) {
+        gevrHackClear(&s_modsView.archive);
+        s_modsView.choosing = s_modsView.cancelChoice = false;
+        s_modsView.choice = -1;
+        s_modsView.message.clear();
+    }
     if (!s_modInstall.running) {
         FILE *f = nullptr;
         std::string label;
@@ -2288,7 +2334,10 @@ static void gevrLauncherModsTick()
             s_modInstall.removeAfter.swap(s_modPickedRemove);
             s_modPickedRemove.clear();
         }
-        if (f) {
+        if (f || s_modsView.choice >= 0) {
+            s_modsView.archive.selected = s_modsView.choice;
+            s_modsView.choice = -1;
+            s_modsView.choosing = false;
             s_modPicking = false;
             s_modInstall.running = true;
             s_modInstall.why[0] = '\0';
@@ -2299,8 +2348,8 @@ static void gevrLauncherModsTick()
             const std::string basePath = gevrCampaignRomFile(GEVR_CAMPAIGN_GE);
             const std::string folder = dataDir();
             std::thread([f, label, basePath, folder]() {
-                s_modInstall.rc = gevrRomHackImport(f, label.c_str(), basePath.c_str(), folder.c_str(), s_modInstall.why, sizeof(s_modInstall.why));
-                fclose(f);
+                s_modInstall.rc = gevrRomHackImport(f, label.c_str(), basePath.c_str(), folder.c_str(), &s_modsView.archive, s_modInstall.why, sizeof(s_modInstall.why));
+                if (f) fclose(f);
                 s_modInstall.done = true;
             }).detach();
         }
@@ -2310,6 +2359,11 @@ static void gevrLauncherModsTick()
             s_modInstall.running = false;
             s_modsView.busy = false;
             if (!s_modInstall.removeAfter.empty()) remove(s_modInstall.removeAfter.c_str());
+            if (s_modInstall.rc == 1) {
+                s_modsView.page = 0;
+                s_modsView.choosing = true;
+                return;
+            }
             s_modsView.bad = s_modInstall.rc != 0;
             s_modsView.message = s_modInstall.why;
             if (!s_modsView.bad) {
@@ -3543,7 +3597,7 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     // A file picker can return after the player closes Options.
-    if (s_modPicking || s_modInstall.running || s_modsView.wantPick || !s_modsView.wantRemove.empty())
+    if (s_modPicking || s_modInstall.running || s_modsView.wantPick || s_modsView.cancelChoice || s_modsView.choice >= 0 || !s_modsView.wantRemove.empty())
         gevrLauncherModsTick();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
     else {

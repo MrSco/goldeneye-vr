@@ -829,6 +829,11 @@ add_custom_target(gevr_buildid
   VERBATIM)
 list(APPEND SRC "${GEVR_BUILDID_C}")
 
+if(ANDROID OR GEVR_PLATFORM STREQUAL "pc")
+  include(cmake/archive.cmake)
+  list(APPEND LIBS archive_static)
+endif()
+
 if(GEVR_HEADLESS)
   # The dedicated server: one executable, no Steam Audio (net_spatial.c falls
   # back without it) and no OpenXR loader.
