@@ -403,9 +403,26 @@ static void netSyncCopyOrientation(struct player *pl, const struct netplayermove
  * before the kill reaches the copy here. The achievements' unarmed kill reads
  * it (bondview2.c record_damage_kills). */
 static bool s_alive_armed[GEVR_MAX_PLAYERS];
+static bool s_remote_paused[GEVR_MAX_PLAYERS];
 
 int netCopyWasArmed(int slot) {
     return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_alive_armed[slot];
+}
+
+static int netLocalPlayerPaused(int playernum, const struct player *pl) {
+    extern int gevrNativePauseOpen(void);
+    if (!pl) return 0;
+    if (pl->watch_animation_state != WATCH_ANIMATION_0x0 || pl->mpmenuon) return 1;
+    if (playernum == netGetLocalSlot() && gevrNativePauseOpen()) return 1;
+    return 0;
+}
+
+int gevrNetPlayerPaused(int playernum) {
+    if (!netIsActive() || playernum < 0 || playernum >= GEVR_MAX_PLAYERS) return 0;
+    if (netSlotIsLocalHuman(playernum)) {
+        return netLocalPlayerPaused(playernum, g_playerPointers[playernum]);
+    }
+    return netIsRemotePlayerActive(playernum) && s_remote_paused[playernum];
 }
 
 void netPlayerSyncBeforeTick(s32 playernum) {
@@ -417,11 +434,13 @@ void netPlayerSyncBeforeTick(s32 playernum) {
     if (playernum < 0 || playernum >= GEVR_MAX_PLAYERS) return;
     s_remote_render_valid[playernum] = false;
     s_remote_ground_valid[playernum] = false;
+    s_remote_paused[playernum] = false;
     
     if (netIsRemotePlayerActive(playernum) && g_playerPointers[playernum]) {
         const struct netplayermove *m = netGetRemotePlayerMove(playernum);
         struct player *pl = g_playerPointers[playernum];
         if (!pl || !m) return;
+        s_remote_paused[playernum] = (m->ucmd & UCMD_PAUSED) != 0;
         if (!m->dead) {
             s_alive_armed[playernum] = netRemoteWeapon(playernum, GUNRIGHT) > ITEM_FIST
                 || netRemoteWeapon(playernum, GUNLEFT) > ITEM_FIST;
@@ -919,6 +938,9 @@ void netPlayerSyncAfterTick(s32 playernum) {
     }
     if (netSlotChoosing(playernum)) {
         move.ucmd |= UCMD_CHOOSING;   /* the others' co-op guards and revives (net_core.c netSlotChoosingSeen) */
+    }
+    if (netCoopActive() && netLocalPlayerPaused(playernum, pl)) {
+        move.ucmd |= UCMD_PAUSED;     /* co-op pause/watch menu open: third-person ANIM_bond_watch */
     }
     
     move.movespeed[0] = pl->speedforwards;

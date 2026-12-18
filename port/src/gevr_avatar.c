@@ -261,6 +261,11 @@ ModelNode *gevrAvatarWeaponHand(ChrRecord *chr,int hand,int *physicalLeft) {
     *physicalLeft=(hand==GUNLEFT)^((pose.flags&GEVR_POSE_LEFT_HANDED)?1:0);
     return nodes[*physicalLeft?8:9];
 }
+int gevrAvatarTrackingActive(int slot) {
+    GevrAvatarPose pose;float weight[3];
+    if(!netGetAvatarPose(slot,&pose,weight))return 0;
+    return weight[0]>0.0f || weight[1]>0.0f || weight[2]>0.0f;
+}
 
 /*
  * gevr_forcepull.c online: where another player's hand is in the world, for

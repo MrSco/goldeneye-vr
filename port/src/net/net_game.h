@@ -78,6 +78,7 @@ int gevrNetSlotChr(int slot);
 int gevrNetSlotIsBot(int slot);       /* the host runs this slot with AI input (gevr_bot.c) */
 int gevrNetOwnsSlot(int slot);        /* this headset decides the slot's life: its own, the host's bots */
 int gevrNetSlotIsLocalHuman(int slot); /* controlled by a local human at this machine */
+int gevrNetPlayerPaused(int playernum); /* co-op: local or remote player has pause/watch menu open */
 int gevrLocalViewCount(void);         /* viewports drawn on this screen (online: local humans; a couch match: its seats; offline: getPlayerCount) */
 int gevrLocalViewIndex(int slot);     /* 0..3 viewport index on this screen, or -1 if remote/bot */
 int gevrCouchLoadPlayers(int players, int eligible); /* a couch match loads four for drop-ins (net_core.c) */

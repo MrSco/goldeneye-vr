@@ -76,6 +76,7 @@ extern MENU get_currentmenu(void);   /* front.c */
  * stick clicks recentre (GEVR PC's GETV_XR_RECENTER_CHORD).
  */
 extern s32 g_gevrStereo;          /* bondview2.c: this frame is stereo */
+extern s32 gevrMenuPanelIsOpen(s32 slot);
 extern s32 gevrMenuPanelCancel(s32 slot);   /* mpmenu.c: leaves a game screen in a match (Select Character...) */
 extern s32 gevrMpOptionsStartPressed(s32 slot);   /* mpmenu.c: a deathmatch warmup's START opens the Multiplayer Options folder */
 extern s32 gevrMpOptionsIsOpen(s32 slot);
@@ -3097,6 +3098,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
          */
         {
             static int panelWas = 0;
+            static u32 panelReleaseBlock = 0;
             static bool f10Was = false, backWas = false;
             const u32 t = SDL_GetTicks();
             const Uint8 *keys = SDL_GetKeyboardState(NULL);
@@ -3115,11 +3117,16 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             const bool toggle = (f10 && !f10Was) | (back && !backWas) | (flatTouchTakePanel() != 0);
             f10Was = f10;
             backWas = back;
-            if (panelWas && !s_gevrPanel && s_gevrPanelPaused) {
-                s_gevrPanelPaused = 0;
-                if (paused) s_gevrStartUntil = t + 100;   /* the watch it opened closes */
+            if (panelWas && !s_gevrPanel) {
+                panelReleaseBlock = npad->button & (A_BUTTON | B_BUTTON | Z_TRIG);
+                if (s_gevrPanelPaused) {
+                    s_gevrPanelPaused = 0;
+                    if (paused) s_gevrStartUntil = t + 100;   /* the watch it opened closes */
+                }
             }
             panelWas = s_gevrPanel;
+            panelReleaseBlock &= npad->button;
+            npad->button &= ~panelReleaseBlock;
             if (toggle && s_gevrPanel) {
                 s_gevrPanel = 0;
             } else if (toggle) {
@@ -3242,9 +3249,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #else
         const bool nativePause=false;
 #endif
-        const bool paused = g_CurrentPlayer && g_CurrentPlayer->pause_state != 0;
+        struct player *const me = (netIsActive() && !inMenus && localSlot >= 0 && localSlot < INPUT_MAX_SLOT_PADS && g_playerPointers[localSlot])
+            ? g_playerPointers[localSlot] : g_CurrentPlayer;
+        const bool paused = me && me->pause_state != 0;
         const bool menu = nativePause || bossGetStageNum() == LEVELID_TITLE || paused ||
-                          (netIsActive() && g_CurrentPlayer && g_CurrentPlayer->mpmenuon);
+                          (netIsActive() && me && me->mpmenuon);
         XrVector2f left = {0}, right = {0};
         get_2d_input(0, "thumbstick", &left);
         get_2d_input(1, "thumbstick", &right);
@@ -3786,14 +3795,20 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             static u32 downat = 0;
             static bool consumed = false;
             static int panelWas = 0;
+            static u32 panelReleaseBlock = 0;
             const u32 t = SDL_GetTicks();
             const bool held = get_button_state(0, "menu");
             s_menuHeld = held;
-            if (panelWas && !s_gevrPanel && s_gevrPanelPaused) {
-                s_gevrPanelPaused = 0;
-                if (paused) s_gevrStartUntil = t + 100;   /* the watch it opened closes */
+            if (panelWas && !s_gevrPanel) {
+                panelReleaseBlock = npad->button & (A_BUTTON | B_BUTTON | Z_TRIG);
+                if (s_gevrPanelPaused) {
+                    s_gevrPanelPaused = 0;
+                    if (paused) s_gevrStartUntil = t + 100;   /* the watch it opened closes */
+                }
             }
             panelWas = s_gevrPanel;
+            panelReleaseBlock &= npad->button;
+            npad->button &= ~panelReleaseBlock;
             if (s_gevrPanel) {
                 /* B, Resume, or a Menu tap closes it; the hold that opened it does not */
                 if (held) {
@@ -4376,7 +4391,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
          * head-locked HUD in stereo) take either stick, both ways, as the menus do:
          * the stage grid's rows go up and down. */
         extern s32 gevrMenuPanelIsOpen(s32 slot);
-        if (netIsActive() && g_CurrentPlayer && g_CurrentPlayer->mpmenuon && !gevrMenuPanelIsOpen(localSlot)) {
+        if (netIsActive() && me && me->mpmenuon && !gevrMenuPanelIsOpen(localSlot)) {
             /* Keep page navigation on the left stick and volume on the right.
              * A diagonal adjustment must not also change pages. The left
              * stick's up and down move the LOBBY page's cursor (mpmenu.c), so
@@ -4478,12 +4493,15 @@ s32 inputReadController(s32 idx, OSContPad *npad)
     }
 
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: the Quest, PC VR */
-    /* Menu owns A/B, triggers and sticks. Co-op uses this panel without
-     * entering the campaign watch or pausing the other three headsets. */
+    /* Menu owns A/B, triggers and sticks. Deathmatch and Horde use this panel;
+     * co-op keeps GoldenEye's in-game watch pause menu (the ImGui panel stays on
+     * grips + right-stick hold and the watch's GEVR MENU option). */
     {
         static int startHeld;
         static GevrPauseInputState pauseInput;
-        if(netIsActive() && !inMenus && idx==localSlot) {
+        const int coopWatch = netCoopActive() && !netHordeActive() && !gevrSpectating();
+        const int panelOrMpMenu = gevrMenuPanelIsOpen(localSlot) || (g_playerPointers[localSlot] && g_playerPointers[localSlot]->mpmenuon);
+        if(netIsActive() && !inMenus && idx==localSlot && (!coopWatch || startHeld || panelOrMpMenu)) {
             const int start=(npad->button & START_BUTTON)!=0;
             if(start && !startHeld && g_playerPointers[localSlot]) {
                 /* a game screen up (mpmenu.c): Menu leaves it unchanged and closes the menu; in a
@@ -4529,15 +4547,19 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
     }
     /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
-    if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
-        npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
-        npad->button &= ~(Z_TRIG | A_BUTTON | B_BUTTON | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
-        /* a spectator sees what the player watched sees (docs/spectator.md): no aim
-         * of its own, so no crosshair on a right click (owner, 2026-12-01); the
-         * watching keys are gevr_spectator.c's. START still opens the pause. */
-        if (gevrSpectating()) npad->button &= START_BUTTON;
-        gevrTurnAxis = 0;
-        if (gevrCoopLocalDowned()) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+    {
+        struct player *downedPl = (netIsActive() && !inMenus && idx >= 0 && idx < INPUT_MAX_SLOT_PADS && g_playerPointers[idx])
+            ? g_playerPointers[idx] : g_CurrentPlayer;
+        if ((gevrSpectating() || gevrCoopLocalDowned()) && downedPl && !downedPl->mpmenuon && downedPl->watch_animation_state == 0) {
+            npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
+            npad->button &= ~(Z_TRIG | A_BUTTON | B_BUTTON | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
+            /* a spectator sees what the player watched sees (docs/spectator.md): no aim
+             * of its own, so no crosshair on a right click (owner, 2026-12-01); the
+             * watching keys are gevr_spectator.c's. START still opens the pause. */
+            if (gevrSpectating()) npad->button &= START_BUTTON;
+            gevrTurnAxis = 0;
+            if (gevrCoopLocalDowned()) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+        }
     }
     if (npad->button != 0 || npad->stick_x != 0 || npad->stick_y != 0 || npad->rstick_x != 0 || npad->rstick_y != 0) {
         netTouchLocalActivity();
@@ -7132,6 +7154,7 @@ int gevrNativePauseOpen(void) {
 void gevrNativePauseOpenPanel(void) {
     if (!s_gevrPanel) sysLogPrintf(LOG_NOTE, "panel: open (%s)", bossGetStageNum() == 90 ? "Options" : "in a game");
     s_gevrPanel = 1;
+    s_gevrPanelPaused = 0;
     int slot = netIsActive() ? netGetLocalSlot() : -1;
     if (slot >= 0 && slot < INPUT_MAX_SLOT_PADS && g_playerPointers[slot]) g_playerPointers[slot]->mpmenuon = 0;
 }

@@ -27695,6 +27695,68 @@ static s32 gevrPlayerModelTickOwner(void)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * Co-op third-person watch pause animation (#409): show a paused living
+ * teammate raising and holding GoldenEye's unused ANIM_bond_watch (frames
+ * 0..20), unless live VR avatar tracking owns their arms. Works for both
+ * local couch co-op seats and online remote players; ghosts (not in
+ * g_playerPointers) and downed players are excluded.
+ */
+static s32 gevrPlayerIndexOf(const struct player *pl)
+{
+    s32 i;
+    s32 n = getPlayerCount();
+
+    if (pl == NULL) return -1;
+    if (n > MAX_PLAYER_COUNT) n = MAX_PLAYER_COUNT;
+    for (i = 0; i < n; i++)
+    {
+        if (g_playerPointers[i] == pl) return i;
+    }
+    return -1;
+}
+
+static s32 gevrPlayerBodyWantsWatchAnim(const struct player *pl)
+{
+    extern int gevrAvatarTrackingActive(int slot);
+    s32 slot;
+
+    if (!gevrCoopActive() || pl == NULL || pl->bonddead != FALSE)
+    {
+        return FALSE;
+    }
+    slot = gevrPlayerIndexOf(pl);
+    if (slot < 0)
+    {
+        return FALSE;
+    }
+    if (gevrCoopDowned(slot) || gevrAvatarTrackingActive(slot))
+    {
+        return FALSE;
+    }
+    return gevrNetPlayerPaused(slot) ? TRUE : FALSE;
+}
+
+s32 gevrPlayerBodyWatchAnimActive(PropRecord *prop)
+{
+    s32 slot;
+    struct player *pl;
+
+    if (prop == NULL || prop->type != PROP_TYPE_VIEWER)
+    {
+        return FALSE;
+    }
+    slot = getPlayerPointerIndex(prop);
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT)
+    {
+        return FALSE;
+    }
+    pl = g_playerPointers[slot];
+    return pl != NULL && !pl->bonddead && pl->players_cur_animation == PTR_ANIM_bond_watch;
+}
+#endif
+
 /*
  * The multiplayer body's animation, chosen from a player's movement: the
  * chooser playerTick runs on another player's body, moved here unchanged
@@ -27789,6 +27851,45 @@ struct weapon_firing_animation_table *gevrPlayerBodyChooseAnim(struct player *pl
         local88 = 0.0f;
         goto join_768;
     }
+
+#ifdef GEVR
+    if (gevrPlayerBodyWantsWatchAnim(pl))
+    {
+        ModelAnimation *watchAnim = (ModelAnimation *) ((uintptr_t)ptr_animation_table + (u32)PTR_ANIM_bond_watch);
+        f32 hold = 20.0f;
+
+        if (!g_gevrExtraPass && 0.0f < pl->field_1280)
+        {
+            pl->field_1280 = pl->field_1280 - 15.0f;
+            if (pl->field_1280 < 0.0f) pl->field_1280 = 0.0f;
+        }
+        else if (!g_gevrExtraPass && pl->field_1280 < 0.0f)
+        {
+            pl->field_1280 = pl->field_1280 + 15.0f;
+            if (pl->field_1280 > 0.0f) pl->field_1280 = 0.0f;
+        }
+
+        anim = PTR_ANIM_bond_watch;
+        cur = pl->players_cur_animation;
+        /* Hold cleanly at frame 20 without wrapping: modelSetAnimEndFrame
+         * requires endframe < anim->unk04 - 1, and modelConstrainOrWrapAnimFrame
+         * clamps any frame > (s32)endframe to ceil(endframe). */
+        if (ptr_animation_table != NULL && watchAnim->unk04 > 1)
+        {
+            f32 maxf = (f32)(watchAnim->unk04 - 1);
+            if (hold > maxf) hold = maxf;
+            local90 = (hold >= maxf) ? (maxf - 0.5f) : hold;
+        }
+        else
+        {
+            local90 = 19.5f;
+        }
+        angle = (cur == PTR_ANIM_bond_watch && pl->bodyModel != NULL && pl->bodyModel->animframe1 >= hold) ? 0.0f : 0.5f;
+        local8c = 0.0f;
+        local88 = 0.0f;
+        goto join_768;
+    }
+#endif
  
     if ((leftprop != NULL) && (rightprop != NULL))
     {
