@@ -47,6 +47,7 @@ BOUNDED = {
     ("src/game/chr.c", "animation_table_ptrs1[g_AnimationTablePointerCountRelated+1]"):
         "the debug walk, kept between 0 and the end marker",
     ("port/src/net/net_coop.c", "animation_table_ptrs1[i]"): "a walk to the end marker",
+    ("src/game/bondview2.c", "animation_table_ptrs1[k]"): "the test hook's walk to the end marker",
     ("src/game/front.c", "animation_table_ptrs1[intro_animation_table[randomly_selected_intro_animation]"):
         "the intro's compiled table of GoldenEye's ids (no hack binds it)",
 }

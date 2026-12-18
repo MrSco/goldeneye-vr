@@ -148,6 +148,10 @@ ASSETS = {
     "GEVR_TND64_PATCH": "tnd64.zip",
     "GEVR_MARIO_PATCH": "GE with Mario Characters V3.17.zip",
     "GEVR_MIRRORMULTI_PATCH": "gemirrormulti.zip",
+    # GoldenEye: Tower Project 1.0 (n64vault.com/ge-campaigns:goldeneye-tower-project): an xdelta
+    # in a zip, 210 guard animations; its stage 33 cutscene crashed 0.6.4 (reports #87/#88,
+    # #439; test_anim_table_play)
+    "GEVR_TOWER_PATCH": "GoldenEye Tower.zip",
 }
 
 

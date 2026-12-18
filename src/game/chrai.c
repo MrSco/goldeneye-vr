@@ -909,6 +909,8 @@ extern bool            g_isBondKIA;
 
 #ifdef GEVR
 #include "system.h"
+/* 1: every AI_PlayAnimation a list runs goes to the log (the test hook "animtrace", bondview2.c) */
+s32 g_gevrAnimTrace = 0;
 /*
  * A mission script's spawn (AI_TRYSpawningChrAtPad), made or refused, in the
  * log. Some characters come from one try only: Statue's Natalya appears at
@@ -1228,6 +1230,16 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     {
                         endframe = -1;
                     }
+#ifdef GEVR
+                    if (g_gevrAnimTrace)
+                    {
+                        /* the test hook "animtrace" (test_anim_table_play.py) */
+                        sysLogPrintf(LOG_NOTE, "animtrace: %s %d plays %d (%s)", ChrEntityp ? "chr" : "aircraft",
+                                     ChrEntityp ? ChrEntityp->chrnum : AircraftEntityp ? (s32)AircraftEntityp->obj : -1,
+                                     anim_id, (ChrEntityp ? gevrAnimTable1Has(anim_id) : gevrAnimTable2Has(anim_id))
+                                     ? "held" : "not held");
+                    }
+#endif
 
                     if (ChrEntityp)
                     {

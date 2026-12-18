@@ -1842,6 +1842,54 @@ static void gevrCheatProbe(s32 inlevel)
                          chr == NULL ? "no such chr" : ailistFindById(list) == NULL ? "no such list" : "started");
             continue;
         }
+        if (strncasecmp(word, "chranim", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            /*
+             * chranim<chr>x<id>: the chr runs a list of its own, PlayAnimation(id), Yield, EndList,
+             * through chrai.c as a level's script would: an id the table may not hold (reports
+             * 3abf6bed/46430b0d, test_anim_table_play.py)
+             */
+            static u8 s_list[16];
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const s32 id = atoi(strchr(word, 'x') + 1);
+
+            s_list[0] = AI_PlayAnimation;
+            s_list[1] = (u8) (id >> 8);
+            s_list[2] = (u8) id;
+            s_list[3] = s_list[4] = s_list[5] = s_list[6] = 0xff;   /* the whole animation */
+            s_list[7] = 0x02 | 0x04;   /* bondaicommands.h ANIM_UNKNOWN | ANIM_LOOP_HOLD_LAST_FRAME */
+            s_list[8] = 16;
+            s_list[9] = AI_Yield;     /* EndList keeps no offset: without it the list would start again each frame */
+            s_list[10] = AI_EndList;
+            if (chr != NULL && !chrIsDead(chr))
+            {
+                chr->ailist = (AIRecord *) s_list;
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d plays animation %d: %s", atoi(word + 7), id,
+                         chr == NULL ? "no such chr" : chrIsDead(chr) ? "dead" : "started");
+            continue;
+        }
+        if (strncasecmp(word, "chract", 6) == 0 && word[6] >= '0' && word[6] <= '9')
+        {
+            /* chract<chr>: is it playing an animation, and which of the table's (test_anim_table_play.py) */
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 6));
+            ModelAnimation *anim = chr != NULL && chr->model != NULL ? objecthandlerGetModelAnim(chr->model) : NULL;
+            s32 k, index = -1;
+
+            for (k = 0; anim != NULL && animation_table_ptrs1[k] != 0; k++)
+            {
+                if ((ModelAnimation *) animation_table_ptrs1[k] == anim)
+                {
+                    index = k;
+                    break;
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chract %d: %s, animation %d", atoi(word + 6),
+                         chr == NULL ? "no such chr" : chr->actiontype == ACT_ANIM ? "anim" : "other", index);
+            continue;
+        }
         if (strcasecmp(word, "objdone") == 0)
         {
             extern s32 g_gevrObjectivesDone;
@@ -1953,6 +2001,14 @@ static void gevrCheatProbe(s32 inlevel)
             extern s32 g_gevrChrTrace;
             g_gevrChrTrace = word[8] ? atoi(word + 8) : -1;
             sysLogPrintf(LOG_NOTE, "cheathook: chrtrace %d", g_gevrChrTrace);
+            continue;
+        }
+        /* "animtrace": every AI_PlayAnimation a list runs, in the log (chrai.c); "animtrace0" off */
+        if (strncasecmp(word, "animtrace", 9) == 0)
+        {
+            extern s32 g_gevrAnimTrace;
+            g_gevrAnimTrace = word[9] ? atoi(word + 9) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: animtrace %d", g_gevrAnimTrace);
             continue;
         }
         /* "cut<N>": CE skeleton part N (2 head, 3/4 upper arms, 5/6 forearms,
