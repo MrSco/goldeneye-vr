@@ -13,6 +13,7 @@ typedef struct { s32 index; char *filename; u8 *hw_address; } fileentry;
 typedef struct { u32 rom_size, poolRemaining; } resource_lookup_data_entry;
 #define HUFT_SCRATCH_BYTES 16896
 #define LOG_NOTE 0
+#define sysLogHackData(fmt, ...) sysLogPrintf(LOG_NOTE, "hack data: " fmt, ##__VA_ARGS__)   /* system.h's */
 static struct { int numSwitches, numtextures; } *gevrModelPendingHeader;
 static u8 *gevrGexPendingFile;
 static u32 gevrGexPendingLen;

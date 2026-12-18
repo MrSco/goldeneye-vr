@@ -16,6 +16,8 @@
  * 41 is CmariointroZ at 1.0, which drew the pause's arm ten times too big.
  */
 struct ChrModelFileRecord *const g_gevrRetailChrRecords = gevrRetailChrRecords;
+/* rows in c_item_entries before its terminator (a hack campaign's own count, gevr_romcampaign.c) */
+s32 g_GevrChrCount = ARRAYCOUNT(gevrRetailChrRecords) - 1;
 #endif
 
 //D:8003E464

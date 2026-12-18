@@ -2077,6 +2077,16 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: tune %d", atoi(word + 4));
             continue;
         }
+        /* "langget<hex>": a script's text id, looked up and measured as a caller would (language.c):
+         * an id no loaded bank holds is an empty string (test_hack_data_play.py) */
+        if (strncasecmp(word, "langget", 7) == 0 && word[7] != 0)
+        {
+            const s32 slot = (s32) strtoul(word + 7, NULL, 16);
+            const u8 *text = langGet(slot);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: langget 0x%X: %d characters", slot, text ? (s32) strlen((const char *) text) : -1);
+            continue;
+        }
         /* "jumptrace": every AI list switch and return a list makes, in the log (chrai.c); "jumptrace0" off */
         if (strncasecmp(word, "jumptrace", 9) == 0)
         {

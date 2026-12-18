@@ -48,6 +48,8 @@ static u8 *gevrDupRom(u32 offset, u32 size)
 	u8 *dst;
 
 	if (!g_RomFile || offset + size > g_RomFileSize) {
+		/* no bank to play from: the hack's layout names bytes the ROM does not have */
+		sysLogHackData("music bank 0x%08X+%u is past the ROM's %u bytes", offset, size, g_RomFileSize);
 		sysFatalError("music bank 0x%08X+%u outside ROM (%u)", offset, size, g_RomFileSize);
 	}
 	dst = (u8 *)sysMemAlloc(size);
