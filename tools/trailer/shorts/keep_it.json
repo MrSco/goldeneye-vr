@@ -1,0 +1,51 @@
+{
+"title": "Keep It",
+"slug": "keep_it",
+"status": "published cut 2026-12-11 (Widescreen V2 fixed the yellow corner over the DIBS caption); spec transcribed from the cut's script, its opener and end card redrawn in the shared room layout",
+"hook": "Remember passing the controller every time you died? Keep it.",
+"duration": 29.5,
+"theme": {"gold": "#ffdc39", "title_top": [840, 1540], "title_size": [58, 103], "title_width": [710, 890], "kicker_top": [55, 204], "kicker_size": [49, 47], "drop": 0, "shade": false, "flash": 74, "flash_decay": 13,
+  "end": {"brand_top": [156, 530], "brand_width": [1160, 930], "feature_top": [573, 893], "feature_size": 112, "url_top": [728, 1040], "url_size": 65, "credit_top": [940, 1430], "credit_size": 35, "blur": 4}},
+"sources": {
+  "four": "captures:four.mp4"
+},
+"beats": [
+  {"at": 0, "src": "four", "in": 0, "out": 1.8497, "layout": "room", "zoom": [1.06, 1.114], "flash": false, "texts": [{"text": "1997    /    YOUR TURN", "size": 49, "y": [55, 194]}, {"text": "PASS THE PAD?", "size": 136, "y": [840, 1410], "color": "#ffdc39"}], "wide": {"gain": [0.81, 0]}},
+  {"at": 3, "src": "four", "in": 1.8497, "out": 2.5833, "layout": "room", "zoom": [1.114, 1.136], "flash": false, "texts": [{"text": "TODAY    /    COUCH CO-OP", "size": 49, "y": [55, 194]}, {"text": "KEEP IT.", "size": 136, "y": [840, 1410], "color": "#ffdc39"}], "wide": {"gain": [0.81, 0]}},
+  {"at": 4.2, "src": "four", "in": 0, "out": 2.6167, "gain": [1.35, 2], "layout": "tiles", "tiles": [[0, 1080, 0, 1920]], "wide": {"texts": [{"text": "DAM   /   SOLO", "size": 66, "y": [852, 852], "color": "#ffdc39"}]}, "vertical": {"kicker": "DAM    /    COUCH CO-OP", "title": "SOLO"}},
+  {"at": 8.3, "src": "four", "in": 2.6167, "out": 4.0167, "gain": [1.35, 2], "layout": "tiles", "tiles": [[155, 536, 0, 1920], [540, 1035, 480, 1440]], "title": "PRESS START", "wide": {"caption_box": 485}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 10.376, "src": "four", "in": 4.0167, "out": 5.5167, "gain": [1.35, 2], "layout": "tiles", "tiles": [[155, 536, 0, 1920], [650, 1031, 0, 1920]], "title": "PLAYER 2", "flash": false, "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 12.6, "src": "four", "in": 5.5167, "out": 8.0167, "gain": [1.35, 2], "layout": "tiles", "tiles": [[150, 537, 0, 960], [150, 537, 960, 1920], [616, 1032, 0, 960], [645, 1032, 960, 1920]], "title": "PLAYER 3", "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 15.65, "src": "four", "in": 8.0167, "out": 9.5833, "gain": [1.35, 2], "layout": "tiles", "tiles": [[150, 537, 0, 960], [150, 537, 960, 1920], [645, 1032, 0, 960], [616, 1032, 960, 1920]], "title": "PLAYER 4", "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 17.65, "src": "four", "in": 9.5833, "out": 10.535, "gain": [1.35, 2], "layout": "tiles", "tiles": [[150, 537, 0, 960], [150, 537, 960, 1920], [645, 1032, 0, 960], [645, 1032, 960, 1920]], "title": "FOUR PLAYERS", "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 18.95, "src": "four", "in": 10.535, "out": 11.348, "gain": [1.35, 2], "layout": "tiles", "tiles": [[150, 537, 0, 960], [150, 537, 960, 1920], [645, 1032, 0, 960], [645, 1032, 960, 1920]], "title": "ONE SOFA", "flash": false, "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 20.06, "src": "four", "in": 11.348, "out": 11.45, "gain": [1.35, 2], "layout": "tiles", "tiles": [[45, 537, 0, 960], [45, 537, 960, 1920], [540, 1032, 0, 960], [540, 1032, 960, 1920]], "title": "ONE SOFA", "flash": false, "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 20.2, "src": "four", "in": 11.45, "out": 13.009, "gain": [1.35, 2], "layout": "tiles", "tiles": [[45, 537, 0, 960], [45, 537, 960, 1920], [540, 1032, 0, 960], [540, 1032, 960, 1920]], "title": "SAME MISSION", "flash": false, "wide": {"caption_box": 540}, "vertical": {"kicker": "DAM    /    COUCH CO-OP"}},
+  {"at": 22.33, "src": "four", "in": 13.009, "out": 15.3667, "gain": [1.35, 2], "layout": "tiles", "tiles": [[45, 537, 0, 960], [45, 537, 960, 1920], [540, 1032, 0, 960], [540, 1032, 960, 1920]], "title": "DIBS ON TOP LEFT", "flash": false, "wide": {"caption_box": 540, "brackets": [5, 47, 954, 480]}, "vertical": {"kicker": "DAM    /    COUCH CO-OP", "brackets": [3, 367, 534, 905]}}
+],
+"end": {"at": 25.55, "src": "four", "in": 15.3667, "speed": 0.0717, "room": true, "feature": "COUCH CO-OP", "sub": ""},
+"proof": [0.5, 3.4, 6, 9, 11, 13, 16, 18, 20, 21, 23, 27],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "lines": [
+    {"at": 0.12, "text": "Remember passing the controller every time you died?"},
+    {"at": 3.12, "text": "Keep it."},
+    {"at": 4.37, "text": "In GoldenEye VR, start a mission on your own.", "say": "In GoldenEye V R, start a mission on your own."},
+    {"at": 7.95, "text": "Your mate hits Start, picks a character,\nand drops straight in.", "say": "Your mate hits Start, picks a character, and drops straight in."},
+    {"at": 12.23, "text": "Room for one more?"},
+    {"at": 15.05, "text": "Make that two."},
+    {"at": 17.24, "text": "Four players. One sofa. Same mission."},
+    {"at": 22.41, "text": "And you still get the top left."},
+    {"at": 25.78, "text": "GoldenEye VR. Couch co-op.", "say": "GoldenEye V R. Couch co-op."}
+  ],
+  "effects": {
+    "impact": {"sub": [49, 0.32, 6, 2], "tone": [0.15, 16], "fifth": [1.5, 0.115, 12, 0.085], "snap": [1700, 0.11, 95, 0.62], "riser": [0.042, 10000]},
+    "impacts": [[0.04, 175], [3.12, 220], [4.2, 330], [8.3, 440], [12.6, 554], [15.65, 659], [17.65, 880], [22.53, 440], [25.55, 220]]
+  },
+  "music": [
+    {"at": 0, "offset": 45.26, "seconds": 2.94, "env": [[0, 0.09], [2.6, 0.15], [2.94, 0]]},
+    {"at": 4.2, "offset": 548.18, "seconds": 18.03, "env": [[0, 0], [0.025, 0.55], [0.21, 0.19], [3.3, 0.19], [3.57, 0.39], [3.8, 0.18], [7.6, 0.19], [7.85, 0.37], [8, 0.19], [9.5, 0.2], [9.85, 0.45], [10.74, 0.19], [12, 0.2], [12.42, 0.42], [13, 0.18], [17.23, 0.18], [17.63, 0.48], [18.03, 0]]},
+    {"at": 25.55, "offset": 45.26, "seconds": 3.95, "env": [[0, 0], [0.025, 0.5], [0.22, 0.18], [2.55, 0.18], [2.92, 0.53], [3.59, 0.49], [3.95, 0]]}
+  ]
+}
+}
