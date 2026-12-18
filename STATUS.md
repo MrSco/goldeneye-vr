@@ -5,33 +5,21 @@ in docs/archive/ (0.6.0's batch log is
 [status-2026-12-10](docs/archive/status-2026-12-10.md)); features keep their own
 notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.6.3 (versionCode 151, protocol 33), 2026-12-17, tag on
-2709fa47 ([notes](docs/releases/v0.6.3.md)), main fast-forwarded to the batch
-branch t3/prepare-v0-6-3-release. Plays online with 0.6.2 and 0.6.1 (no
-network message changed; bots and guards run on the host).
-- **In:** achievements (60 badges, a page in GoldenEye's own menus, synced);
-  GoldenEye's Cheat Options as the one cheat page; menu lists in pages; Bean's
-  own briefing folder (#435, PRs #436 reverted, #438, then the folder thread's
-  78d946f5..59d8b4a4); Bean fog (#433); bots (#432) and Bot Looks (#431);
-  co-op in Control (#428); the co-op cutscene camera crash (reports 83, 84);
-  the off hand's watch arm (#426); menu picture edges (gfx_pc.cpp).
-- **Found by the gates and fixed:** a stage load could freeze for good in
-  waitForNextFrame (e6326f8c, test_stage_load_stall; in every release before);
-  the ARM64 server link picked up the host's x86 libpulse through pkg-config
-  on the new PC (ef525186). Test fixes: Bean main-menu rows, online folder
-  invincible, test_house_rooms Bond in the kitchen corner.
-- **Gates:** Windows suite 0 failures (e6326f8c; 8bc95bb7's own tests after);
-  WSL 20/20; Java (quest, mobile, frame, quest1); Release web build; server
-  and visionOS links; co-op play test and all 13 scenarios; Quest 3 smoke test
-  of the release APK (Dam, 120/120 fps, no errors, ini and save unchanged).
-  10 downloads from 2709fa47, digests checked; 10 symbols on the reports repo.
-- **TestFlight:** iOS 161, visionOS 36, tvOS 23, all from the tag.
-- **HD + AI pack:** ai-2026.12.17 on MrSco/GoldenEye-007-HD (the Copy and
-  Erase icons only; a full rebuild with Pillow 13 changes ~50 other edges).
-- **Release scripts (private) fixed for the new PC:** win_release.sh's JDK
-  (Temurin 17) and its APK check (python, no unzip in Git Bash).
+**Release:** v0.6.4 (versionCode 152, protocol 35), 2026-12-18, tag on
+9778a2d3 ([notes](docs/releases/v0.6.4.md)). Update all players and servers.
+- **Campaigns:** import IPS, BPS, xdelta, patched ROMs or ZIP files in Options
+  > Mods > Campaigns. Quest and PC also support RAR and 7z. Select a variant
+  in multi-file archives. Matching built-in releases share their original
+  saves. Community campaigns have separate saves and co-op content checks.
+- **Validation:** the full suites passed on the backport before archive
+  support (340 Windows and 333 Linux, including reruns). The release passed
+  14 targeted Windows checks, pack co-op and runtime, all 14 co-op scenarios
+  (leave rerun), 20 WSL checks, the server gate, web Release and four Android
+  unit test tasks. Earlier Quest 3 testing covered two ZIP patches. The
+  tagged APK, RAR and 7z on headset and two-headset co-op remain untested.
+- **TestFlight uploads:** iOS 162, visionOS 37, tvOS 24.
 
-**Next numbers:** versionCode 152, TestFlight iOS 162 / visionOS 37 / tvOS 24.
+**Next numbers:** versionCode 153, TestFlight iOS 163 / visionOS 38 / tvOS 25.
 
 **Owed on devices (not checked before release):** a signed iCloud build on two
 devices (a new device's first and second launch, the first-device claim); the
