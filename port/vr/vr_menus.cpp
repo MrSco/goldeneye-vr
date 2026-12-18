@@ -187,6 +187,8 @@ static void gevrCampaignChoose(int campaign, const char *mod = "");
 static int gevrCampaignChosen(void);              // the campaign the next start plays
 static const char *gevrCampaignModChosen(void);  // ... and its mod campaign's id ("" none)
 static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
+static void gevrHackStoppedAtBoot(void);                 // ... a community hack that stopped: GoldenEye again
+static void gevrHackStopTick(void);                      // ... and a running one's "hack data: " line ends it
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
 static void gevrHouseNoticeTick();                       // ... and Your House's, asked in a session
 extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
@@ -1219,12 +1221,135 @@ static void gevrHapticsPage(const ImVec4 &gold, const ImVec4 &good, const ImVec4
     }
 }
 
+/*
+ * Community ROM hacks (gevr_modpack.h; owner, 2026-12-18): "We support the hacks we support."
+ * Nothing from an imported hack is sent: the player can open a GitHub issue of their own, with
+ * the debug report saved on the device ("save|", the same bundle a send would have sent).
+ * Drawn by the stopped hack's notice (GEVR_NOTICE_HACK) and by Send debug log in a hack's run.
+ */
+static const char *const kGevrIssuesUrl = "https://github.com/MrSco/goldeneye-vr/issues";
+
+#if defined(GEVR_PC) && !defined(GEVR_IOS) && !defined(GEVR_WEB)
+extern "C" s32 pcTestInputActive(void);   // port/pc/pc_testinput.c: a scripted (test) run
+#endif
+static void gevrOpenUrl(const std::string &url)
+{
+#if defined(GEVR_PC) && !defined(GEVR_IOS) && !defined(GEVR_WEB)
+    if (pcTestInputActive()) {   // a hidden test run opens no browser or Explorer window
+        vr_log("hack help: would open %s (a scripted run)", url.c_str());
+        return;
+    }
+#endif
+    if (SDL_OpenURL(url.c_str()) != 0) vr_log("hack help: could not open %s: %s", url.c_str(), SDL_GetError());
+    else vr_log("hack help: opened %s", url.c_str());
+}
+
+#if defined(GEVR_PC) && !defined(GEVR_IOS) && !defined(GEVR_WEB)
+#define GEVR_HACK_HELP_FOLDER 1   /* a desktop: the saved report's folder opens */
+static void gevrOpenFolderOf(const std::string &path)
+{
+    std::string dir = path.substr(0, path.find_last_of("/\\"));
+    for (char &c : dir) if (c == '\\') c = '/';
+    gevrOpenUrl("file:///" + (dir.size() && dir[0] == '/' ? dir.substr(1) : dir));
+}
+#endif
+
+struct GevrHackSave {
+    bool asked = false;      // Save debug report pressed: the reporter's status is its answer
+    bool opened = false;     // its folder opened once (a desktop)
+    Uint32 lastPoll = 0;
+    std::string status;      // "saving", "saved:<path>", "error:<why>"
+};
+static GevrHackSave s_hackSave;
+
+/* note: what the saved report's Note line says (the hack, why it stopped) */
+static void gevrHackHelp(const std::string &note, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
+{
+    GevrHackSave &s = s_hackSave;
+    ImGui::Spacing();
+    ImGui::TextWrapped("If you'd like it looked at, open an issue on GitHub with:");
+    for (const char *line : { "screenshots", "the debug report (Save debug report, below)",
+                              "the hack's name and where you got it", "your platform, your settings and what you were doing",
+                              "anything and everything else you can tell us" }) {
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", line);
+    }
+    ImGui::TextDisabled("Community hack issues are looked at in due time; they aren't high priority.");
+    ImGui::TextDisabled("github.com/MrSco/goldeneye-vr/issues");
+    ImGui::Spacing();
+    if (ImGui::Button("Open GitHub issues")) gevrOpenUrl(kGevrIssuesUrl);
+    ImGui::SameLine();
+    const Uint32 now = SDL_GetTicks();
+    if (s.asked && (now - s.lastPoll > 250 || !s.lastPoll)) {
+        s.status = gevrJavaString("reportStatus");
+        s.lastPoll = now;
+    }
+    const bool saving = s.asked && s.status == "saving";
+    ImGui::BeginDisabled(saving);
+    if (ImGui::Button("Save debug report")) {
+        std::string n = note.substr(0, 500);
+        gevrJavaCommand("reportCommand", ("save|" + gevrEncodeUrl64(n.c_str()) + "|" + gevrEncodeUrl64(VrPlayerName) + "|"
+                                          + gevrBuildId).c_str());
+        s.asked = true;
+        s.opened = false;
+        s.status = "saving";
+        s.lastPoll = now;
+        vr_log("hack help: saving the debug report");
+    }
+    ImGui::EndDisabled();
+    if (!s.asked) return;
+    if (s.status == "saving") {
+        ImGui::TextColored(gold, "Saving...");
+    } else if (s.status.rfind("saved:", 0) == 0) {
+        const std::string path = s.status.substr(6);
+        ImGui::TextColored(good, "Saved. Attach this file to your issue:");
+        ImGui::TextWrapped("%s", path.c_str());
+#ifdef GEVR_HACK_HELP_FOLDER
+        if (!s.opened) {
+            s.opened = true;
+            vr_log("hack help: saved %s", path.c_str());
+            gevrOpenFolderOf(path);
+        }
+        if (ImGui::Button("Open folder")) gevrOpenFolderOf(path);
+#else
+        if (!s.opened) {
+            s.opened = true;
+            vr_log("hack help: saved %s", path.c_str());
+        }
+#endif
+    } else if (s.status.rfind("error:", 0) == 0) {
+        ImGui::TextColored(bad, "%s", s.status.c_str() + 6);
+    }
+}
+
 static void gevrReportPage(bool &open, bool crash, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
 {
     static char note[501] = {};
     static Uint32 lastPoll = 0;
     static std::string status;
     Uint32 now = SDL_GetTicks();
+    gevrHackRun hack;
+    if (!crash && gevrModHackRun(&hack)) {
+        /* Send debug log in a community hack's run: nothing is sent */
+        static bool said;
+        if (!said) {
+            said = true;
+            vr_log("hack help: debug log asked in the community ROM hack %s: not sent", hack.name);
+        }
+        ImGui::TextColored(gold, "SEND DEBUG LOG");
+        ImGui::TextWrapped("You're playing the community ROM hack %s. Debug logs from community hacks aren't sent.",
+                           hack.name);
+        gevrHackHelp(std::string("Community ROM hack ") + hack.name + " (" + hack.source + ", cartridge "
+                         + (hack.hash[0] ? hack.hash : "unknown") + "): debug log from its run",
+                     gold, good, bad);
+        ImGui::Spacing();
+        if (ImGui::Button("Back", ImVec2(-1, 0))) {
+            open = false;
+            said = false;
+            s_hackSave = GevrHackSave();
+        }
+        return;
+    }
     if (now - lastPoll > 250 || !lastPoll) {
         status = gevrJavaString("reportStatus");
         lastPoll = now;
@@ -3596,6 +3721,7 @@ extern "C" void gevrLobbyGameTick(void)
     static bool keepalivePaused = false;
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
+    gevrHackStopTick();   // a community hack's unsupported data: out, back to GoldenEye
     // A file picker can return after the player closes Options.
     if (s_modPicking || s_modInstall.running || s_modsView.wantPick || s_modsView.cancelChoice || s_modsView.choice >= 0 || !s_modsView.wantRemove.empty())
         gevrLauncherModsTick();
@@ -4588,6 +4714,7 @@ struct GevrLauncherRunState {
         if (sysArgCheck("--no-launcher") || sysArgCheck("--boot-stage")) {
             gevrVrPumpBegin();
             gevrVrPumpEnd();
+            gevrHackStoppedAtBoot();
             vr_log("launcher: skipped (command line)");
             return false;
         }
@@ -4595,6 +4722,7 @@ struct GevrLauncherRunState {
         scan();
         gevrVrPumpBegin();   // the ini, as the launcher's first frame would load it
         gevrVrPumpEnd();
+        gevrHackStoppedAtBoot();   // a community hack that stopped: GoldenEye before anything picks a campaign
         if (!launcherWanted()) {
             bootStraight();
             return false;
@@ -5037,12 +5165,14 @@ enum {
     GEVR_NOTICE_CAMPAIGN = 1 << 2,   // the chosen campaign failed to load (gevr_romload.c)
     GEVR_NOTICE_UNRANKED = 1 << 3,   // a run that won't count (the briefing's START)
     GEVR_NOTICE_HOUSE = 1 << 4,      // Your House's safety warning, before it is first played
+    GEVR_NOTICE_HACK = 1 << 5,       // a community ROM hack stopped: back to GoldenEye (gevrHackStoppedAtBoot)
 };
 static unsigned s_notices;
 static bool s_houseButtonsLogged;     // the warning's buttons, said once (test_house_warning.py clicks them)
 static bool s_noticeCrash;            // the report is the crash's (else a debug log)
 static bool s_noticeOpened;           // the panel was opened for them
 static std::string s_noticeCampaign;  // what failed
+static gevrHackRun s_hackStopped;     // the community hack that stopped (GEVR_NOTICE_HACK)
 static int s_unrankedGo;              // the briefing may start: 1 once, after Start anyway or Turn off
 
 static unsigned gevrNoticeFirst() { return s_notices & (0u - s_notices); }
@@ -5054,6 +5184,7 @@ static void gevrNoticeRaise(unsigned which)
                          : which == GEVR_NOTICE_SAVES ? "your saves"
                          : which == GEVR_NOTICE_CAMPAIGN ? "the campaign failed"
                          : which == GEVR_NOTICE_HOUSE ? "your house's safety warning"
+                         : which == GEVR_NOTICE_HACK ? "a community ROM hack stopped"
                          : "this run won't count");
 }
 
@@ -5086,6 +5217,54 @@ static void gevrNoticesAtBoot(const std::string &dir)
         gevrSyncSaveCheckBegin();
         s_saveCheckRunning = true;
         vr_log("notice: checking your other devices' saves");
+    }
+}
+
+/*
+ * A community ROM hack that stopped (gevr_modpack.h GEVR_HACK_STOPPED_FILE): its "hack data: "
+ * line ended the last session (gevrHackStopTick), the party's host ended it, or it crashed
+ * (the crash reporter wrote the file). Before the campaign this boot plays is taken, it is
+ * GoldenEye again if it still names that hack, and saved: only choosing the hack again brings it
+ * back, so a broken hack never loops (owner, 2026-12-18). Then the notice says why, once.
+ */
+static void gevrHackStoppedAtBoot(void)
+{
+    gevrHackRun h;
+    if (!gevrModHackStoppedRead(&h)) return;
+    gevrModHackStoppedClear();
+    const bool chosen = h.id[0] && (!strcmp(VrCampaignMod, h.id) || (VrCampaignModNextSet && !strcmp(VrCampaignModNext, h.id)));
+    if (chosen) gevrCampaignChoose(GEVR_CAMPAIGN_GE, "");   // before the boot: this start's, saved
+    vr_log("hack stop: %s stopped last run (%s)%s", h.name, h.reason,
+           chosen ? "; the campaign is GoldenEye again (saved)" : "; it isn't the chosen campaign (GoldenEye was saved as it stopped)");
+    s_hackStopped = h;
+    gevrNoticeRaise(GEVR_NOTICE_HACK);
+}
+
+/*
+ * A community hack's first "hack data: " line (gevr_modpack.c gevrModLogLine), or the host's
+ * NET_DISCONNECT_HACK_DATA: the run ends through the game's own exits (Leave in a session, the
+ * panel's Back to title otherwise), with the campaign GoldenEye from the next start, saved, and
+ * the next boot says why (GEVR_HACK_STOPPED_FILE). The host tells its guests first. Once: a
+ * second line, or one while the exit runs, changes nothing (gevrModHackStop asks once).
+ */
+static void gevrHackStopTick(void)
+{
+    static bool stopping;
+    const int why = gevrModHackStop();
+    if (!why || stopping) return;
+    stopping = true;
+    gevrHackRun h;
+    gevrModHackRun(&h);
+    vr_log("hack stop: %s (%s): %s; ending the %s, the campaign back to GoldenEye", h.name, h.source,
+           why == 2 ? "the host ended the session" : "unsupported hack data", netIsActive() || why == 2 ? "session" : "run");
+    gevrModHackStopWrite();
+    /* GoldenEye from the next start, saved (this run keeps the cartridge it booted until it ends) */
+    gevrCampaignChoose(GEVR_CAMPAIGN_GE, "");
+    if (netIsActive() || why == 2) {   // a guest the host sent out is offline already: still Leave's way out
+        if (netIsActive() && netIsHost()) netHostEndForHackData();   // every guest told why, then the host's own Leave
+        gevrLeaveMatch();
+    } else {
+        gevrRestartToTitle();
     }
 }
 
@@ -5371,6 +5550,29 @@ extern "C" int gevrTitleNoticeDraw(void)
         }
         if (notNow) {
             gevrHouseDecline("declined");
+            done = true;
+        }
+    } else if (first == GEVR_NOTICE_HACK) {
+        /* a community ROM hack stopped (gevrHackStoppedAtBoot): what happened, and what the player can do */
+        const gevrHackRun &h = s_hackStopped;
+        ImGui::TextColored(gold, "BACK TO GOLDENEYE");
+        if (!strcmp(h.reason, "crash"))
+            ImGui::TextWrapped("GoldenEye VR stopped while playing the community ROM hack %s, so this start plays "
+                               "standard GoldenEye. Crashes in community hacks aren't sent automatically.", h.name);
+        else if (!strcmp(h.reason, "host"))
+            ImGui::TextWrapped("The host's community ROM hack %s ran into something GoldenEye VR doesn't support, so "
+                               "the session ended and the game went back to standard GoldenEye.", h.name);
+        else
+            ImGui::TextWrapped("The community ROM hack %s ran into something GoldenEye VR doesn't support, so the "
+                               "game went back to standard GoldenEye.", h.name);
+        ImGui::TextDisabled("To play it again, choose it under Options > Mods > Campaigns.");
+        gevrHackHelp(std::string("Community ROM hack ") + h.name + " stopped (" + h.reason + (h.line[0] ? ": " : "")
+                         + h.line + "); " + (h.source[0] ? h.source : "unknown source") + ", cartridge "
+                         + (h.hash[0] ? h.hash : "unknown"),
+                     gold, good, bad);
+        ImGui::Spacing();
+        if (ImGui::Button("OK", size)) {
+            s_hackSave = GevrHackSave();
             done = true;
         }
     } else {
