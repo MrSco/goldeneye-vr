@@ -27,7 +27,7 @@ def main():
             os.environ.get("CC") or shutil.which("gcc") or "cc", "-std=c11", "-O2", "-include", "stdarg.h",
             *sanitize, "-I" + str(ROOT / "port/include"),
             str(ROOT / "port/tests/gevr_bean_material_test.c"), str(loader),
-            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_tex", "gevr_bean_logic")],
+            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_tex", "gevr_bean_logic", "gevr_fsreplace")],
             "-lm", "-o", str(exe)], check=True)
         run = subprocess.run([str(exe), files], capture_output=True, text=True)
     print(run.stdout.strip())

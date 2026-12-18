@@ -3,6 +3,7 @@
 #include "gevr_romcheck.h"
 #include "gevr_romlayout.h"
 #include "gevr_romimport.h"
+#include "gevr_fsreplace.h"
 #include "gevr_bean.h"
 #include "gevr_gex.h"
 #include "gevr_icloud.h"
@@ -355,7 +356,7 @@ bool copyFile(const std::string &from, const std::string &to)
     }
     fclose(in);
     fclose(o);
-    if (!ok || rename(tmp.c_str(), to.c_str()) != 0) {
+    if (!ok || !gevrFileReplace(tmp.c_str(), to.c_str())) {   // over the ROM that is there
         remove(tmp.c_str());
         return false;
     }
@@ -4695,7 +4696,7 @@ struct GevrLauncherRunState {
             const std::string dir = dataDir() + "/";
             for (const RomInfo &r : others) {
                 if (r.path.compare(0, dir.size(), dir) == 0 && r.path.find('/', dir.size()) == std::string::npos
-                    && rename(r.path.c_str(), (dir + "ge.z64").c_str()) == 0) {
+                    && gevrFileReplace(r.path.c_str(), (dir + "ge.z64").c_str())) {   // over an empty ge.z64
                     message = "Found " + r.path.substr(dir.size()) + " - using it.";
                     romError = false;
                     gevrCloudKick();

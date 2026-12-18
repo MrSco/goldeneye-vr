@@ -126,7 +126,7 @@ def main():
                         "-I" + str(ROOT / "port/include"),
                         str(ROOT / "port/tests/gevr_bean_material_audit.c"),
                         str(ROOT / "port/src/gevr_bean_logic.c"),
-                        str(ROOT / "port/src/gevr_bean_tex.c"), "-lm", "-o", str(exe)], check=True)
+                        str(ROOT / "port/src/gevr_bean_tex.c"), str(ROOT / "port/src/gevr_fsreplace.c"), "-lm", "-o", str(exe)], check=True)
         for i, path in enumerate(files):
             command = [str(exe), str(path)] + (["mesh"] if args.meshes else [])
             run = subprocess.run(command, capture_output=True, text=True)

@@ -117,6 +117,6 @@ with tempfile.TemporaryDirectory(prefix="bean-surface-") as temporary:
         shutil.which("gcc") or "cc", "-std=c11", "-O2", "-include", "stdarg.h", *sanitize,
         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "port/src"),
         str(source), str(loader),
-        *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_tex", "gevr_bean_logic")],
+        *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_tex", "gevr_bean_logic", "gevr_fsreplace")],
         "-lm", "-o", str(exe)], check=True)
     subprocess.run([str(exe), *map(str, models)], check=True)
