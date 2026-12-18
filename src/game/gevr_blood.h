@@ -11,13 +11,20 @@
 
 /* chrHandleBulletHit: a shot that wounded chr at hitpos (world units) */
 void gevrBloodChrHit(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotdir);
+/* chrHandleBulletHit, when a pack's blood (gevr_modblood.c) sprays the wound:
+ * the wound counts for the drips; the spray's drops make the splats */
+void gevrBloodChrWound(ChrRecord *chr);
+/* gevr_modblood.c: a pack's drop landed at pos (world units) in room, on a
+ * surface facing normal; one splat of half side radius */
+void gevrBloodStamp(const float pos[3], const float normal[3], int room, float radius);
 /* chraiFistAttackHandler, gevrChopHit: a blade's or a gun butt's blow (dir in world axes) */
 void gevrBloodMeleeHit(ChrRecord *chr, s32 hitpart, const coord3d *dir);
 /* lvlTick, once a frame: growth, drips and pools */
 void gevrBloodTick(int ticks);
 /* lvlStageLoad */
 void gevrBloodReset(void);
-/* explosionRenderBulletImpactOnProp: the splats to draw with the bullet holes */
+/* explosionRenderBulletImpactOnProp: the splats to draw with the bullet holes,
+ * in a pack's art while its blood runs (gevrModBloodSplatArt) */
 int gevrBloodDecals(void);
 const Vtx *gevrBloodDecal(int i, s32 *room, s32 *floor);
 #endif

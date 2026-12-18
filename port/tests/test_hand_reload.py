@@ -62,6 +62,8 @@ for name in ("s_gevrClubButt", "s_gevrChopSwing", "s_gevrBeltMeleeTaken", "s_gev
     match = re.search(r"^static (?:const )?(?:f32|s32) " + name + r"\[[23]\][^;]*;", view, re.M)
     if match:
         definitions.append(match.group())
+# the "drymag" test hook's flag (bondview2.c), read by gevrManualReloadOn
+definitions.append(re.search(r"^s32 g_gevrTestDryHold;", view, re.M).group())
 
 production = [function(matrix, signature) for signature in (
     "void matrix_4x4_rotate_vector(", "void mtx4RotateVecInPlace(")]
@@ -71,7 +73,6 @@ production.extend(function(body, signature) for signature in (
 production.append(function(read("src/game/gun.c"), "void attempt_reload_item_in_hand("))
 production.append(function(read("src/game/gunfire.c"), "void sub_GAME_7F0649D8(enum GUNHAND hand)\n{").replace(
     "sub_GAME_7F0649D8", "testTopUp", 1))
-production.append("s32 g_gevrTestDryHold;   /* bondview2.c: the drymag test hook (off here) */")
 production.extend(function(view, signature) for signature in (
     "static void gevrWorldToLocal(",
     "static s32 gevrHandOnBody(",

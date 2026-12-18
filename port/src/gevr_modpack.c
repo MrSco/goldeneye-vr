@@ -785,10 +785,7 @@ int gevrModParseManifest(const char *json, size_t len, gevrModManifest *out, cha
     if (!(seen & (1u << K_PLAY))) {
         out->playModes = GEVR_MOD_PLAY_ALL;   /* left out: VR and flat alike */
     }
-    if (out->kind != GEVR_MOD_ROM) {
-        return say(why, whyLen, "This version only supports ROM hack packs");
-    }
-    if (out->base != GEVR_CAMPAIGN_GE) {
+    if (out->kind == GEVR_MOD_ROM && out->base != GEVR_CAMPAIGN_GE) {
         return jFail(&j, "a \"rom\" pack's \"base\" is \"ge\": its patch applies to GoldenEye");
     }
     if (gevrModKindCampaign(out->kind)) {
@@ -1208,7 +1205,7 @@ static int installFrom(mz_zip_archive *z, gevrModInfo *out, int (*progress)(int,
         }
     }
     /* Validate the campaign before replacing a known-good installation. */
-    {
+    if (out->m.kind == GEVR_MOD_ROM) {
         char path[PATH_CAP], patch[80];
         struct gevrRomLayout layout;
         gevrModRomFacts facts;
@@ -1403,7 +1400,7 @@ static int loadMod(const char *id, gevrModInfo *out, char *why, size_t whyLen, i
     if (rc != 0) {
         return -1;
     }
-    if (checkFiles != 1 && verifyRomFiles(dir, list, count, why, whyLen)) {
+    if (out->m.kind == GEVR_MOD_ROM && checkFiles != 1 && verifyRomFiles(dir, list, count, why, whyLen)) {
         freeList(list, count);
         return -1;
     }
@@ -1423,7 +1420,7 @@ static int loadMod(const char *id, gevrModInfo *out, char *why, size_t whyLen, i
 void gevrRomLocalTitle(gevrModInfo *info, const char *label)
 {
     char dir[PATH_CAP], path[PATH_CAP], title[GEVR_MOD_TITLE_MAX + 1];
-    if (!gevrModIdValid(info->m.id) || joinPath(dir, sizeof(dir), gevrModsRoot(), info->m.id)
+    if (info->m.kind != GEVR_MOD_ROM || !gevrModIdValid(info->m.id) || joinPath(dir, sizeof(dir), gevrModsRoot(), info->m.id)
         || joinPath(path, sizeof(path), dir, "local-title.txt")) return;
     if (label) {
         for (const char *p = label; *p; p++) if (*p == '/' || *p == '\\') label = p + 1;
@@ -2089,7 +2086,10 @@ void gevrModBoot(void)
     int result = loadMod(VrCampaignMod, &s_active, why, sizeof(why), 2);
     if (!result) gevrRomLocalTitle(&s_active, NULL);
     if (result != 0) {
-        note("%s did not start: %s. GoldenEye started instead.", s_active.m.title[0] ? s_active.m.title : "ROM hack", why);
+        if (s_active.m.kind == GEVR_MOD_ROM && VrCampaign == GEVR_CAMPAIGN_GE)
+            note("%s did not start: %s. GoldenEye started instead.", s_active.m.title, why);
+        else
+            note("The mod campaign did not start: %s.", why);
     } else if (!gevrModKindCampaign(s_active.m.kind)) {
         note("%s is an overlay, not a campaign, so it did not start.", s_active.m.title);
     } else if (s_active.m.kind == GEVR_MOD_ROM && romPackLoad(s_active.m.id, why, sizeof(why)) != 0) {

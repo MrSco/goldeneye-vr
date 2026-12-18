@@ -61,7 +61,7 @@ static std::vector<ShaderProgram*> s_eyePresentationPrograms;
 static bool s_viewMode;
 static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16];
 static inline int gevr_cur_view(void) { return GEVR_VIEW_NONE; }
-static std::vector<int> s_eyeDraws, s_eyeVolBatches;
+static std::vector<int> s_eyeDraws, s_eyeVolBatches, s_eyeOptics;
 static std::vector<float> s_interpFloats;      // frames between ticks (gevr_interp.c): the recording clears them
 static std::vector<uint16_t> s_interpSlots;
 static uint32_t s_eyeKept, s_eyeMerged;

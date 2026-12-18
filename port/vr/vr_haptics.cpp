@@ -110,6 +110,9 @@ static HapticProfile s_profiles[] = {
     { GEVR_ACTION_RELOAD_HOVER,     "Reload Spot (Reach)", "Reload_Reach",    HAPTIC_CAT_DAMAGE,     5, 5,  40,  40, 160.0f },
     // the weapon wheel: a tick each time its highlight moves
     { GEVR_ACTION_WHEEL_STEP,       "Weapon Wheel (Step)", "Wheel_Step",      HAPTIC_CAT_DAMAGE,     3, 3,  20,  20, 200.0f },
+    // a mod's pulses (mod.hands.haptic): full strength scales them as the mod
+    // asks, and no pulse lasts longer than the duration
+    { GEVR_ACTION_MOD,              "Mods",                "Mods",            HAPTIC_CAT_DAMAGE,    10, 10, 500, 500, 160.0f },
 };
 
 static const int kNumProfiles = sizeof(s_profiles) / sizeof(s_profiles[0]);

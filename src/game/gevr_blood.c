@@ -30,6 +30,13 @@
  * - All of it is cosmetic and local, so it never draws from the game's
  *   random sequence (co-op, replays and speedruns depend on it), as the
  *   ragdolls' cuts don't (gevr_ragdoll.c rdChance).
+ *
+ * A pack's blood (mod.effect.blood, gevr_modblood.c) is the same blood: the
+ * pack draws what flies (spray, mist, drops), and where a drop lands it makes
+ * one of these splats (gevrBloodStamp), not stains of its own. A shot the
+ * pack sprays makes no splats here (its drops do), but it still wounds the
+ * guard for the drips. While the pack's blood runs, every splat (drips and
+ * pools too) draws in the pack's splat and pool sheets.
  */
 #ifdef GEVR
 #include <ultra64.h>
@@ -53,6 +60,7 @@
 #include "gevr_house_decal.h"
 #include "gevr_house_setup.h"
 #include "gevr_ragdoll.h"
+#include "gevr_modblood.h"
 #include "system.h"
 
 extern int VrBloodPatch;   /* vr_settings: Mods, the blood patch */
@@ -80,6 +88,8 @@ enum { SPLAT_HIT, SPLAT_PUDDLE, SPLAT_DROP };
 
 typedef struct BloodDecal {
     Vtx vtx[4];
+    Vtx art[4];                         /* the same corners in a pack's sheet, untinted */
+    u8 frame;                           /* the pack sheet's frame */
     float centre[3], across[3], up[3];  /* room units: the full splat's half sides */
     float timer, timermax;
     float fade;                         /* the oldest fade out before the ring reuses them */
@@ -217,6 +227,10 @@ static void bloodWrite(BloodDecal *d)
         v->v.cn[1] = d->rgb[1];
         v->v.cn[2] = d->rgb[2];
         v->v.cn[3] = (u8)(alpha > 255.0f ? 255.0f : alpha);
+        /* a pack's sheet is coloured already */
+        d->art[j] = *v;
+        d->art[j].v.cn[0] = d->art[j].v.cn[1] = d->art[j].v.cn[2] = 0xff;
+        gevrModBloodSplatUV(d->frame, sa[j] > 0.0f, j == 0 || j == 3, &d->art[j].v.tc[0], &d->art[j].v.tc[1]);
     }
 }
 
@@ -235,8 +249,9 @@ static void bloodColour(u8 rgba[4], int glass)
     rgba[3] = (u8)(minalpha + bloodRandom() % (0x100 - minalpha));
 }
 
-/* A splat on the level at pos (world units) in room, half sides w by h. */
-static void bloodDecalCreate(const float pos[3], const float normal[3], int room, float w, float h, float timermax)
+/* A splat on the level at pos (world units) in room, half sides w by h;
+ * FALSE when it can't go there. */
+static int bloodDecalCreate(const float pos[3], const float normal[3], int room, float w, float h, float timermax)
 {
     BloodDecal *d = &s_decals[s_next];
     const float roomscale = get_room_data_float1();
@@ -244,7 +259,7 @@ static void bloodDecalCreate(const float pos[3], const float normal[3], int room
     float across[3], up[3], most = 0.0f;
     int i, k, fine = 8;
 
-    if (room <= 0 || room >= MAXROOMCOUNT || roomscale <= 0.0f || !roompos) return;
+    if (room <= 0 || room >= MAXROOMCOUNT || roomscale <= 0.0f || !roompos) return 0;
     bloodSurfaceAxes(normal, (float)(bloodRandom() % 360), across, up);
 
     for (k = 0; k < 3; k++) {
@@ -253,7 +268,7 @@ static void bloodDecalCreate(const float pos[3], const float normal[3], int room
         if (reach > most) most = reach;
     }
     /* too far from the room's origin for a vertex: leave the slot's splat be */
-    if (most > 32000.0f) return;
+    if (most > 32000.0f) return 0;
     memset(d, 0, sizeof(*d));
     d->floor = normal[1] > 0.7f;
     for (k = 0; k < 3; k++) {
@@ -267,6 +282,7 @@ static void bloodDecalCreate(const float pos[3], const float normal[3], int room
     d->room = (s16)room;
     d->timermax = timermax;
     d->fade = 1.0f;
+    d->frame = (u8)(bloodRandom() % GEVR_MOD_BLOOD_FRAMES);
     {
         u8 rgba[4];
         bloodColour(rgba, 0);
@@ -289,6 +305,7 @@ static void bloodDecalCreate(const float pos[3], const float normal[3], int room
             }
         }
     }
+    return 1;
 }
 
 /*
@@ -703,10 +720,47 @@ void gevrBloodChrHit(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotd
     if (s && s->bulletstaken < 7) s->bulletstaken++;
     qty = bloodRandom() % 3;
     for (i = 0; i < qty; i++) made += bloodSplat(hitpos, dir, bloodChrRoom(chr), SPLAT_HIT);
+    if (made && sysArgCheck("--input-script"))
+        sysLogPrintf(LOG_NOTE, "blood: a shot's spray made %d splats", made);
     if (made && s) {
         s->tickssincesplat = 0;
         s->lastdroppos = chr->prop->pos;
     }
+}
+
+void gevrBloodChrWound(ChrRecord *chr)
+{
+    BloodChr *s;
+
+    if (!BLOOD_ON || !bloodChrBleeds(chr)) return;
+    if (chr->prop->type != PROP_TYPE_CHR && chr->prop->type != PROP_TYPE_VIEWER) return;
+    s = bloodChrState(chr, 1);
+    if (s && s->bulletstaken < 7) s->bulletstaken++;
+}
+
+/*
+ * A pack's drop that landed (gevr_modblood.c traceBloodFlight). Its flight
+ * found the surface, so there's no spray or trace here: the splat goes where
+ * the drop met it, kept on its face (bloodFit) and grown into place as a
+ * shot's are, in the same ring, so the pack's blood and the Blood patch's
+ * never pile up as two sets of stains.
+ */
+void gevrBloodStamp(const float pos[3], const float normal[3], int room, float radius)
+{
+    float n[3], len, fit;
+    int k;
+
+    if (!BLOOD_ON || !pos || !normal || !(radius > 0.0f) || !isfinite(radius)) return;
+    len = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    if (!(len > 1e-6f) || !isfinite(len)) return;
+    for (k = 0; k < 3; k++) {
+        if (!isfinite(pos[k])) return;
+        n[k] = normal[k] / len;
+    }
+    if (radius > SPLAT_SIZE_MAX) radius = SPLAT_SIZE_MAX;
+    fit = bloodFit(pos, n, room, radius, radius);
+    if (bloodDecalCreate(pos, n, room, radius * fit, radius * fit, 50.0f) && sysArgCheck("--input-script"))
+        sysLogPrintf(LOG_NOTE, "blood: a pack's drop made a %s splat in room %d", n[1] > 0.7f ? "floor" : "wall", room);
 }
 
 /*
@@ -888,6 +942,6 @@ const Vtx *gevrBloodDecal(int i, s32 *room, s32 *floor)
     if (i < 0 || i >= BLOOD_DECALS || s_decals[i].room <= 0) return NULL;
     *room = s_decals[i].room;
     *floor = s_decals[i].floor;
-    return s_decals[i].vtx;
+    return gevrModBloodEnabled() ? s_decals[i].art : s_decals[i].vtx;
 }
 #endif

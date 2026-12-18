@@ -1591,6 +1591,30 @@ static s32 hordeHouseLastResort(PropRecord *bond,s32 boss,f32 *nearest)
 extern void sub_GAME_7F03D058(PropRecord *prop, bool unset);   /* chrai.h */
 extern void setsubroty(Model *model, f32 angle);               /* model.h */
 extern void setsuboffset(Model *objinst, coord3d *offset);
+
+/* a guard put on a pad, facing its way, as the AI's teleport to a pad (chrai.c
+ * AI_TRYTeleportingChrToPad); FALSE if he does not fit there (another guard on it) */
+static s32 hordePlaceAtPad(ChrRecord *chr,s32 at)
+{
+    PadRecord *pad=&g_CurrentSetup.pads[at];
+    const f32 facing=atan2f(pad->look.x,pad->look.z);
+    coord3d pos=pad->pos;
+    StandTile *stan=pad->stan;
+    s32 moved=FALSE;
+    sub_GAME_7F03D058(chr->prop,FALSE);
+    if (chrAdjustPosForSpawn(&pos,&stan,facing,TRUE) && stan) {
+        chr->prop->pos=pos;
+        chr->prop->stan=stan;
+        chr->chrflags|=CHRFLAG_INIT;
+        setsubroty(chr->model,facing);
+        setsuboffset(chr->model,&pos);
+        chrDetectRooms(chr);
+        moved=TRUE;
+    }
+    sub_GAME_7F03D058(chr->prop,TRUE);
+    return moved;
+}
+
 static void hordeHouseOffstage(s32 slot,s32 ticks)
 {
     ChrRecord *chr=&g_ChrSlots[slot];
@@ -1711,6 +1735,37 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
         s_id[slot],room,way[k],(s32)stan->room,cm[k]*0.01f,(s32)bond->stan->room);
 }
 
+/*
+ * GoldenEye carries a guard nobody sees along his way by magic (chraction.c chrlvTickGoPos,
+ * WAYMODE_MAGIC: off screen, the rooms between him and his next pad not drawn), so off screen
+ * none snags. The house's rooms are always drawn, so it never does there, and a guard who caught
+ * a door's jamb stood beside it: three in four a round, 6 s at a time, a few at the same spot by
+ * the living room's door to the kitchen (test_house_rooms, 2026-12-11; the owner's "they kind of
+ * just stand still"). Stood unseen for 6 s, he is put on the next pad of his way to Bond, as the
+ * magic would have carried him, if no player sees it: the pad after the one nearest him, else that
+ * one, a metre away at least. TRUE if he moved.
+ */
+static s32 hordeHouseMagicStep(ChrRecord *chr)
+{
+    const s32 target=gevrCoopGuardTarget(chr);
+    PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
+    if (!bond || !bond->stan || !chr->prop->stan) return FALSE;
+    waypoint *from=chrlvStanPathRelated(&chr->prop->pos,chr->prop->stan), *to=chrlvStanPathRelated(&bond->pos,bond->stan);
+    waypoint *route[MAX_CHRWAYPOINTS];
+    const s32 n=from && to && from!=to?waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS):0;
+    for (s32 i=n>=2?1:0;i>=0 && i<n;i--) {
+        PadRecord *pad=&g_CurrentSetup.pads[route[i]->padID];
+        const f32 x=pad->pos.x-chr->prop->pos.x,z=pad->pos.z-chr->prop->pos.z;
+        if (!pad->stan || x*x+z*z<100.0f*100.0f || hordeHouseSeen(&pad->pos,pad->stan)) continue;
+        if (hordePlaceAtPad(chr,route[i]->padID)) {
+            sysLogPrintf(LOG_NOTE,"horde: guard stood unseen: on to pad %d (room %d) of his way to Bond in room %d",
+                route[i]->padID,(s32)chr->prop->stan->room,(s32)bond->stan->room);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static void hordeRecoverGuard(s32 slot,s32 ticks)
 {
     ChrRecord *chr=&g_ChrSlots[slot];
@@ -1763,10 +1818,17 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
      * (reports#49, SIGSEGV in chrlvGetChrOrPresetLocation). */
     if (s_stall_ticks[slot]<18*60) {
         if (s_stall_ticks[slot]-ticks<6*60) {
+            sysLogPrintf(LOG_NOTE,"horde: guard %u stands unseen 6 s at %.0f %.0f %.0f (room %d): a fresh chase",
+                s_id[slot],pos->x,pos->y,pos->z,chr->prop->stan?(s32)chr->prop->stan->room:-1);
+            if (s_house && hordeHouseMagicStep(chr)) {s_stall_ticks[slot]=0;s_last_pos[slot]=*pos;}
             chrlvMergeKneelToStand(chr,16.0f);
             chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
         }
-    } else chr->hidden|=CHRHIDDEN_REMOVE;
+    } else {
+        sysLogPrintf(LOG_NOTE,"horde: guard %u stands unseen 18 s at %.0f %.0f %.0f (room %d): replaced",
+            s_id[slot],pos->x,pos->y,pos->z,chr->prop->stan?(s32)chr->prop->stan->room:-1);
+        chr->hidden|=CHRHIDDEN_REMOVE;
+    }
 }
 
 /*
