@@ -1037,13 +1037,19 @@ void load_bg_file(LEVEL_INDEX levelid)
     if (((levelid && ptr_bg_data) && levelentry_index));
 
     size = gevrBgHeaderSize((u8 *)header);
-    if (size < 64) sysFatalError("stage: invalid BG header");
+    if (size < 64) {
+        /* no level geometry to stand on: stays fatal, named as the hack's */
+        sysLogHackData("stage geometry %s has no valid header", levelinfotable[levelentry_index].bg_seg_filename);
+        sysFatalError("stage: invalid BG header");
+    }
     _Static_assert(sizeof(bg_room_data) == sizeof(struct gevrBgRoom), "BG room host layout");
     _Static_assert(sizeof(bg_portal_data_entry) == sizeof(struct gevrBgPortal), "BG portal host layout");
     ptr_bg_data = (uintptr_t) mempAllocBytesInBank(size * 3 + 4096, 4);
     obLoadBGFileBytesAtOffset(levelinfotable[levelentry_index].bg_seg_filename, (u8 *) ptr_bg_data, 0, size);
-    if (!gevrConvertBg((u8 *)ptr_bg_data, size, size * 3 + 4096))
+    if (!gevrConvertBg((u8 *)ptr_bg_data, size, size * 3 + 4096)) {
+        sysLogHackData("stage geometry %s is not one the port can read", levelinfotable[levelentry_index].bg_seg_filename);
         sysFatalError("stage: BG host conversion failed");
+    }
     sysLogPrintf(LOG_NOTE, "stage: converted BG metadata %s (%d cartridge bytes)",
             levelinfotable[levelentry_index].bg_seg_filename, size);
  

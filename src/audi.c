@@ -722,7 +722,16 @@ s32 amDmaCallback(s32 addr, s32 len, void* state)
     if (!g_RomFile || len <= 0 || len > AUDIO_DMA_MAX_BUFFER_LENGTH - 8 ||
         addr < (uintptr_t)g_RomFile ||
         addr - (uintptr_t)g_RomFile >= g_RomFileSize) {
-        sysLogPrintf(LOG_NOTE, "amDma: reject addr=%p len=%d", (void *)addr, len);
+        /* a hack's sound asking for more than a DMA buffer holds (a sample pitched past
+         * GoldenEye's own: RickrollEye) or for bytes outside its ROM: the cartridge reads
+         * past its 512-byte buffer into the next; silence plays, named once */
+        static int said;
+        if (!said) {
+            said = 1;
+            sysLogHackData("a sound asks for %d bytes at ROM offset %lld; the DMA buffer holds %d and the ROM %u; it plays silence",
+                           len, g_RomFile ? (long long)((intptr_t)addr - (intptr_t)g_RomFile) : -1LL,
+                           AUDIO_DMA_MAX_BUFFER_LENGTH - 8, g_RomFileSize);
+        }
         return (uintptr_t)silence;
     }
 

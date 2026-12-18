@@ -308,8 +308,8 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
         s32 padCount = 0;
         while (scan->plink != NULL) { padCount++; scan++; }
         if ((s32)arg1->PadID >= padCount) {
-            sysLogPrintf(LOG_NOTE, "setup: guard PadID %d out of range (%d pads) - skipped",
-                    (s32)arg1->PadID, padCount);
+            sysLogHackData("guard %d (setup object %d) stands at pad %d, past the stage's %d pads; it is left out",
+                    (s32)arg1->chrnum, arg2, (s32)arg1->PadID, padCount);
             return;
         }
     }
@@ -322,6 +322,23 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
             ? get_current_random_body()
             : arg1->BodyID;
 
+#ifdef GEVR
+        /* a body or head number past the character table (GoldenEye's, or the
+         * hack's own): the cartridge would read past the table; a random body
+         * and its own head stand in, as for a guard whose setup asks for none */
+        if (bodyid < 0 || bodyid >= g_GevrChrCount)
+        {
+            const s32 asked = bodyid;
+
+            bodyid = get_current_random_body();
+            if (bodyid < 0 || bodyid >= g_GevrChrCount)
+            {
+                bodyid = 0;
+            }
+            sysLogHackData("guard %d (setup object %d) has body %d, past the %d characters; body %d stands in",
+                           (s32)arg1->chrnum, arg2, asked, g_GevrChrCount, bodyid);
+        }
+#endif
         cmfr = &c_item_entries[bodyid];
         if (cmfr->hasHead == 0)
         {
@@ -331,6 +348,20 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
                 : gevrBodyChooseHead(bodyid, arg1->HeadID);
 #else
                 : bodyChooseHead(bodyid);
+#endif
+#ifdef GEVR
+            if (headid >= g_GevrChrCount)
+            {
+                const s32 asked = headid;
+
+                headid = gevrBodyChooseHead(bodyid, -1);
+                if (headid < 0 || headid >= g_GevrChrCount)
+                {
+                    headid = -1;
+                }
+                sysLogHackData("guard %d (setup object %d) has head %d, past the %d characters; head %d stands in",
+                               (s32)arg1->chrnum, arg2, asked, g_GevrChrCount, headid);
+            }
 #endif
         }
 
@@ -647,6 +678,15 @@ void chrlvPerformAnimationForActor(ChrRecord *self, s32 animID, s32 startframe, 
     {
         phi_f0 = -0.5f;
     }
+
+#ifdef GEVR
+    if (!gevrAnimTable1Has(animID))
+    {
+        /* an id past the table, or a null row: the slot holds no animation to read (reports 3abf6bed/46430b0d) */
+        gevrAnimSkipped("chr", self->chrnum, animID);
+        return;
+    }
+#endif
 
     chrStopFiring(self);
     modelSetAnimation(self->model, (void *)animation_table_ptrs1[animID], (bitfield & ANIM_MIRROR) != 0, startframef, phi_f0, (f32)interpol_time60);

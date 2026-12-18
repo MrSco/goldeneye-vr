@@ -83,6 +83,16 @@ are checked for every run): --level and --difficulty pick the mission.
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
               is Valentin's "Now I must leave - the guards ..." on a phone)
+  cutscene    a ROM hack's level script plays its own animations, past GoldenEye's 183
+              (--rom-pack GoldenEye Tower, --level 33: its opening cutscene plays 189-192):
+              the host plays each from the table, none is skipped, both play on (#439)
+  cutscenehostleave the same, the host's game ending at the hack's first own animation: the
+              client takes the match over and plays the cutscene's rest (reports #87/#88:
+              0.6.4 crashed on the host at 191, then on the client that took over)
+  hacklist    a ROM hack's global AI list GoldenEye lacks (--rom-pack GoldenEye Tower,
+              --level 35: Runway's background list jumps to 00fd once chr 16 dies): the
+              host kills the guards, its list finds 00fd and returns, both play on
+              (report 4f291d40: 0.6.4 read the next command at address 0)
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -171,6 +181,7 @@ class Copy:
         self._partial = b''
         self.menu = None
         self.intro = None
+        self.played = False   # the intro reached 4 (play) on this stage: a level's own cutscene may follow at once
         self._pressed = 0.0
 
     def start(self, env):
@@ -203,8 +214,10 @@ class Copy:
             m = re.search(r'intro-mode: \d+ -> (\d+)', line)
             if m:
                 self.intro = int(m.group(1))
+                self.played |= self.intro == 4
             if 'stage: switching to' in line:
                 self.intro = None
+                self.played = False
 
     def find(self, pattern, since=0):
         rx = re.compile(pattern)
@@ -404,7 +417,8 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                             'cutscene', 'cutscenehostleave', 'hacklist'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -1469,6 +1483,90 @@ def main():
     def hackguest():
         hack_stop(client)
 
+    # the test hook "animtrace" (chrai.c): each AI_PlayAnimation a level's list runs
+    ANIM_RX = r'animtrace: (chr|aircraft) (-?\d+) plays (\d+) \((held|not held)\)'
+    SKIP_RX = r'hack data: \w+ -?\d+ asked for animation -?\d+, which the table does not hold'
+    GE_ANIMS = 183   # GoldenEye's own guard animations: a hack's start at this id
+
+    def played(c, since, least):
+        """(id, held) of each animation c's lists played from line since, id least and up"""
+        return [(int(m.group(3)), m.group(4) == 'held') for m in c.findall(ANIM_RX, since) if int(m.group(3)) >= least]
+
+    def cutscene_start():
+        # on before the hack's cutscene reaches its own animations (Tower: ~40 s in)
+        for c in copies:
+            cheat(c, 'animtrace', r'cheathook: animtrace 1')
+        return {c.name: len(c.lines) for c in copies}
+
+    def cutscene():
+        # #439: GoldenEye Tower's stage 33 opens on a cutscene whose list plays its own
+        # animations (189-192); with 8 spare slots 0.6.4 read 191 past the table and crashed
+        mark = cutscene_start()
+        wait('the host plays the hack\'s animations past slot 190',
+             lambda: played(host, mark['host'], 191), 120)
+        pause(10.0)
+        own = played(host, mark['host'], GE_ANIMS)
+        scheck('13. the host plays the hack\'s own animations, each from the table', own and all(h for _, h in own),
+               ', '.join(f'{i}{"" if h else " (not held)"}' for i, h in own))
+        skipped = [c.find(SKIP_RX) for c in copies]
+        scheck('13. no animation is skipped', not any(skipped),
+               '; '.join(m.group(0) for m in skipped if m))
+        scheck('13. both play on 10 s after the cutscene\'s last', host.alive() and client.alive())
+
+    def cutscenehostleave():
+        # reports #87/#88: the host crashed at 191; the client took the match over, ran the
+        # same list on and crashed a second later. Here the host's game ends at the hack's
+        # first own animation, before 191, so the client plays the rest as the new host.
+        mark = cutscene_start()
+        wait('the host starts the hack\'s own animations', lambda: played(host, mark['host'], GE_ANIMS), 120)
+        before = played(host, mark['host'], GE_ANIMS)
+        cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
+        since = len(client.lines)
+        host.leaving = True
+        host.proc.kill()
+        host.proc.wait()
+        host.poll()
+        late = played(host, mark['host'], 191)
+        scheck('14. the host left before the cutscene\'s animations past slot 190', not late,
+               'host played ' + ', '.join(str(i) for i, _ in played(host, mark['host'], GE_ANIMS)))
+        wait('the client takes the match over',
+             lambda: client.find(r'net: Host left: this headset \(slot \d+\) takes the match over', since), 90)
+        wait('the client plays the cutscene\'s animations past slot 190', lambda: played(client, since, 191), 60)
+        pause(10.0)
+        own = played(client, since, GE_ANIMS)
+        scheck('14. the new host plays the rest of the hack\'s own animations, each from the table',
+               own and all(h for _, h in own),
+               'host played ' + ', '.join(str(i) for i, _ in before) + '; the client then '
+               + ', '.join(f'{i}{"" if h else " (not held)"}' for i, h in own))
+        m = client.find(SKIP_RX)
+        scheck('14. no animation is skipped', not m, m.group(0) if m else '')
+        scheck('14. the new host plays on 10 s after the cutscene\'s last', client.alive())
+
+    # the test hook "jumptrace" (chrai.c): each AI list switch and return a level's lists make
+    JUMP_RX = r'jumptrace: (chr|object) (-?\d+) (switches to|returns to) AI list (\w+) \((found|missing)\)'
+    MISSING_RX = r'hack data: (AI list \w+ names AI list \w+|\w+ -?\d+ jumped to AI list \w+)'
+
+    def hacklist():
+        # report 4f291d40: GoldenEye Tower's Runway (stage 35) has a background list that waits
+        # for chr 16 to die and then jumps to global list 00fd, one the hack adds; 0.6.4 bound
+        # only GoldenEye's own ids, found no list and the co-op host crashed
+        for c in copies:
+            cheat(c, 'jumptrace', r'cheathook: jumptrace 1')
+        mark = {c.name: len(c.lines) for c in copies}
+        cheat(host, 'kill100000', r'cheathook: kill 100000: \d+ guards')
+        wait('the host\'s list jumps to 00fd', lambda: host.find(r'jumptrace: \w+ -?\d+ switches to AI list 00fd', mark['host']), 30)
+        pause(10.0)
+        hits = host.findall(JUMP_RX, mark['host'])
+        who = next((m.group(2) for m in hits if m.group(4) == '00fd'), None)
+        jumps = [m.groups()[2:] for m in hits if m.group(2) == who]
+        found = ('switches to', '00fd', 'found') in jumps
+        scheck('15. the host\'s list finds the hack\'s 00fd and returns to 0001',
+               found and ('returns to', '0001', 'found') in jumps[jumps.index(('switches to', '00fd', 'found')):],
+               f'{who}: ' + ', '.join(' '.join(j) for j in jumps[:4]))
+        missing = [m.group(0) for c in copies for m in c.findall(MISSING_RX)]
+        scheck('15. no list names one the tables lack, none jumps to one', not missing, '; '.join(missing[:4]))
+        scheck('15. both play on 10 s after it', host.alive() and client.alive())
+
     CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '
               r'(\w+), alpha (\d+), sees players \[([\d,]*)\](, removed)?')
 
@@ -1718,7 +1816,8 @@ def main():
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
-                 'hackhost': hackhost, 'hackguest': hackguest}
+                 'hackhost': hackhost, 'hackguest': hackguest,
+                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -1745,7 +1844,8 @@ def main():
             raise Done()
         host.script('0 pad start 120')
         wait('the host starts the mission', lambda: host.find(r'net: co-op: the host starts'), 20)
-        wait('playing (the intro over)', lambda: host.intro == 4 and (late or client.intro == 4), 90)
+        # played: GoldenEye Tower's stage 33 goes from the intro (4) to its own cutscene (7) within one log read
+        wait('playing (the intro over)', lambda: host.played and (late or client.played), 90)
         level_at = {c.name: len(c.lines) for c in copies}
         pause(3.0)
         if args.scenario != 'guns':
@@ -1930,7 +2030,7 @@ def main():
                 continue   # the hack exit's own test hook (no crash: gevr_hackdata.txt's lines)
             bad.append(line)
         code = c.proc.returncode if c.proc else None
-        if c is host and args.scenario in ('hostleave', 'hostleavemenu'):
+        if c is host and args.scenario in ('hostleave', 'hostleavemenu', 'cutscenehostleave'):
             code = 0   # killed on purpose
         check(f'e. no crash or new errors ({c.name})', code == 0 and not bad,
               f'exit code {code}' + (f', {len(bad)} lines, first: {bad[0][20:160]}' if bad else ''))

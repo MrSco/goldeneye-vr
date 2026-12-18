@@ -27,6 +27,13 @@ void sysUserError(const char *fmt, ...) __attribute__((noreturn));
 
 s32 sysLogIsOpen(void);
 void sysLogPrintf(s32 level, const char *fmt, ...);
+/*
+ * One line for something wrong in a ROM hack's data that the game survives,
+ * doing what the N64 does with it: "hack data: " and what was wrong (a literal
+ * format). The imported-hack notice keys on that prefix, so callers say each
+ * problem once. Real bank or heap corruption stays sysFatalError.
+ */
+#define sysLogHackData(fmt, ...) sysLogPrintf(LOG_NOTE, "hack data: " fmt, ##__VA_ARGS__)
 
 void sysGetExecutablePath(char *outPath, const u32 outLen);
 void sysGetHomePath(char *outPath, const u32 outLen);

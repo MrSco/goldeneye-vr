@@ -55,6 +55,7 @@ struct ItemModelFileRecord *PitemZ_entries = s_retailProps;
 static ExplosionDetailsRecord s_retailBlast[2];
 ExplosionDetailsRecord *object_explosion_details = s_retailBlast;
 s32 g_GevrPropCount = 1;
+s32 g_GevrChrCount = 1;
 
 static struct image_entry s_retailImages[2] = { { 0 }, { 0, 0, 0xffff } };
 struct image_entry *g_Textures = s_retailImages;

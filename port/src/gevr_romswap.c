@@ -59,16 +59,28 @@ struct font *gevrRomSwapFont(const u8 *src, u32 srclen, u8 bank)
 {
 	const u32 cartCharsOfs  = FONT_NUM_KERNING * sizeof(s32);
 	const u32 cartPixelsOfs = cartCharsOfs + FONT_NUM_CHARS * sizeof(struct gevrCartFontChar);
-	const s32 *cartKerning = (const s32 *)src;
-	const struct gevrCartFontChar *cartChars = (const struct gevrCartFontChar *)(src + cartCharsOfs);
+	const s32 *cartKerning;
+	const struct gevrCartFontChar *cartChars;
 	struct font *font;
 	u8 *pixels;
 	u32 pixelsLen;
 	s32 i;
+	u8 *padded = NULL;
 
 	if (srclen < cartPixelsOfs) {
-		sysFatalError("gevrRomSwapFont: segment is %u bytes, smaller than its tables (%u)", srclen, cartPixelsOfs);
+		/* a hack's font segment shorter than its own tables: what is missing reads as
+		 * zeros, so those characters draw nothing */
+		sysLogHackData("font segment is %u bytes, smaller than its tables (%u); the rest read as zeros", srclen, cartPixelsOfs);
+		padded = (u8 *)calloc(1, cartPixelsOfs);
+		if (!padded) {
+			sysFatalError("gevrRomSwapFont: out of memory");
+		}
+		memcpy(padded, src, srclen);
+		src = padded;
+		srclen = cartPixelsOfs;
 	}
+	cartKerning = (const s32 *)src;
+	cartChars = (const struct gevrCartFontChar *)(src + cartCharsOfs);
 
 	pixelsLen = srclen - cartPixelsOfs;
 	font = mempAllocBytesInBank(sizeof(struct font) + pixelsLen, bank);
@@ -91,7 +103,7 @@ struct font *gevrRomSwapFont(const u8 *src, u32 srclen, u8 bank)
 		if (ofs == 0) {
 			font->chars[i].pixeldata = (u8 *)font;
 		} else if (ofs < cartPixelsOfs || ofs >= srclen) {
-			sysLogPrintf(LOG_ERROR, "font: char %d pixel offset 0x%X is outside the pixel data (0x%X..0x%X)",
+			sysLogHackData("font char %d pixel offset 0x%X is outside the pixel data (0x%X..0x%X); it draws nothing",
 					i, ofs, cartPixelsOfs, srclen);
 			font->chars[i].pixeldata = (u8 *)font;
 		} else {
@@ -100,6 +112,7 @@ struct font *gevrRomSwapFont(const u8 *src, u32 srclen, u8 bank)
 	}
 
 	memcpy(pixels, src + cartPixelsOfs, pixelsLen);
+	free(padded);
 
 	sysLogPrintf(LOG_NOTE, "font: %u-byte cartridge font -> %u-byte host font (%u bytes of pixels) at %p, first char %d x %d",
 			srclen, (u32)(sizeof(struct font) + pixelsLen), pixelsLen, (void *)font, font->chars[0].width, font->chars[0].height);

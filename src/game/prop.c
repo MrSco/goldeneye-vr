@@ -35,6 +35,8 @@
 #include "gevr_dam_boat.h"
 #include "gevr_arena.h"
 #include "gevr_house_setup.h"
+#include "chrobjdata.h"
+#include <stdlib.h>
 #endif
 #include "token.h"
 
@@ -62,6 +64,83 @@ void setupMultiMonitor(s32 stageID, MultiMonitorObjRecord* monitor, s32 cmdindex
 void sub_GAME_7F00324C(struct BoundPadRecord *arg0, s32 *arg1, s32 *arg2, struct coord3d *arg3, struct coord3d *arg4);
 void setupDoor(s32 arg0, struct DoorRecord *door, s32 arg2);
 
+
+#ifdef GEVR
+/*
+ * A setup object whose model number is past the prop table (GoldenEye's, or
+ * the hack's own): the cartridge would read a header past the table. It is
+ * left out as the difficulty flags leave an object out (its prop stays NULL,
+ * which every later pass checks), and named in one line.
+ */
+static s32 gevrSetupObjectBad(PropDefHeaderRecord *phead, s32 pdefIndex)
+{
+    s32 model;
+
+    switch (phead->type)
+    {
+        case PROPDEF_DOOR: case PROPDEF_COLLECTABLE: case PROPDEF_KEY: case PROPDEF_HAT:
+        case PROPDEF_CCTV: case PROPDEF_AUTOGUN: case PROPDEF_RACK: case PROPDEF_MONITOR:
+        case PROPDEF_MULTI_MONITOR: case PROPDEF_ARMOUR: case PROPDEF_TINTED_GLASS: case PROPDEF_PROP:
+        case PROPDEF_ALARM: case PROPDEF_MAGAZINE: case PROPDEF_GAS_RELEASING: case PROPDEF_UNK41:
+        case PROPDEF_GLASS: case PROPDEF_SAFE: case PROPDEF_AMMO: case PROPDEF_TANK:
+        case PROPDEF_VEHICHLE: case PROPDEF_AIRCRAFT:
+            break;
+        default:
+            return 0;
+    }
+    model = ((ObjectRecord *) phead)->obj;
+    if (model >= 0 && model < g_GevrPropCount && PitemZ_entries[model].header != NULL)
+    {
+        return 0;
+    }
+    sysLogHackData("setup object %d (type %d) is model %d, past the %d props; it is left out",
+                   pdefIndex, phead->type, model, g_GevrPropCount);
+    return 1;
+}
+
+/*
+ * Test hook (test_hack_data_play.py): with GEVR_TEST_BAD_SETUP set, the stage's
+ * setup is spoiled as a broken hack's would be before its objects are made:
+ * the first prop's model past the prop table, the first guard's body and the
+ * second's head past the character table, the third guard's pad past the pads.
+ */
+static void gevrTestBadSetup(void)
+{
+    PropDefHeaderRecord *p;
+    s32 guards = 0, props = 0;
+
+    if (getenv("GEVR_TEST_BAD_SETUP") == NULL)
+    {
+        return;
+    }
+    for (p = g_CurrentSetup.propDefs; p->type != PROPDEF_END; p = (PropDefHeaderRecord *) ((u32 *) p + sizepropdef(p)))
+    {
+        if (p->type == PROPDEF_PROP && props++ == 0)
+        {
+            ((ObjectRecord *) p)->obj = (s16) (g_GevrPropCount + 40);
+        }
+        else if (p->type == PROPDEF_GUARD)
+        {
+            GuardRecord *g = (GuardRecord *) p;
+
+            if (guards == 0)
+            {
+                g->BodyID = (u16) (g_GevrChrCount + 7);
+            }
+            else if (guards == 1)
+            {
+                g->HeadID = (s16) (g_GevrChrCount + 9);
+            }
+            else if (guards == 2)
+            {
+                g->PadID = 9999;
+            }
+            guards++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "testhook: setup spoiled (%d props, %d guards)", props, guards);
+}
+#endif
 
 s32 load_proptype(PROPDEF_TYPE type)
 {
@@ -1417,6 +1496,9 @@ void proplvreset2(enum LEVELID stageId)
                 }
             }
         }
+#ifdef GEVR
+        gevrAiListAudit();   /* a list id no table holds, in the log (report 4f291d40) */
+#endif
 
         if (g_CurrentSetup.patrolpaths)
         {
@@ -1621,11 +1703,14 @@ void proplvreset2(enum LEVELID stageId)
 
             phead = g_CurrentSetup.propDefs;
             pdefIndex = 0;
+#ifdef GEVR
+            gevrTestBadSetup();
+#endif
 
             while ((i1 = phead->type) != PROPDEF_END)
             {
 #ifdef GEVR
-                if (gevrHordeSkipProp(phead->type) || gevrArenaSkipProp(phead)) {
+                if (gevrHordeSkipProp(phead->type) || gevrArenaSkipProp(phead) || gevrSetupObjectBad(phead, pdefIndex)) {
                     phead=(PropDefHeaderRecord *)((u32 *)phead+sizepropdef(phead));
                     pdefIndex++; continue;
                 }

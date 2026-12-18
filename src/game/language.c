@@ -425,6 +425,36 @@ void langClearBank(s32 textBank) {
  * @param slotID: UniqueID of string (a combination of Bank ID and string index)
  * @return char* string.
  */
+#ifdef GEVR
+/*
+ * A text id no loaded bank holds (a hack's setup or script naming a string
+ * GoldenEye's banks lack): the cartridge reads through a NULL bank or slot and
+ * stops; every caller strcats or draws the result. An empty string stands in,
+ * named once per id (the first 16).
+ */
+static u8 *gevrLangMissing(s32 slotID, const char *why)
+{
+    static s32 said[16];
+    static s32 count;
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (said[i] == slotID)
+        {
+            return (u8 *) "";
+        }
+    }
+    if (count < (s32) ARRAYCOUNT(said))
+    {
+        said[count++] = slotID;
+        sysLogHackData("text 0x%X (bank %d, entry %d) %s; an empty string stands in", slotID, slotID >> 10,
+                       slotID & 0x3FF, why);
+    }
+    return (u8 *) "";
+}
+#endif
+
 u8 * langGet(s32 slotID)
 {
     /*
@@ -442,25 +472,26 @@ u8 * langGet(s32 slotID)
      * string. */
     if ((u32)slotID >= (u32)(ARRAYCOUNT(g_LangBanks) << 10))
     {
-        sysLogPrintf(LOG_ERROR, "text: slot 0x%X is outside the %d banks", slotID, (s32)ARRAYCOUNT(g_LangBanks));
-        return NULL;
+        return gevrLangMissing(slotID, "is past the text banks");
     }
 #endif
     textbank_ptr = g_LangBanks[slotID >> 10]; /* get the text file bank ID index the text ptr table */
 
+#ifdef GEVR
     if (textbank_ptr == NULL)
     {
-        sysLogPrintf(LOG_ERROR, "text: slot 0x%X asks for bank %d, which is not loaded", slotID, slotID >> 10);
-        return NULL;
+        return gevrLangMissing(slotID, "asks for a bank that is not loaded");
     }
+#endif
 
     textslot_offset = textbank_ptr[slotID & 0x03FF]; /* load the textbank ptr table then get the slot's offset */
 
+#ifdef GEVR
     if (textslot_offset == 0)
     {
-        sysLogPrintf(LOG_WARNING, "text: slot 0x%X (bank %d, entry %d) is empty; table starts %08X %08X %08X",
-                slotID, slotID >> 10, slotID & 0x3FF, textbank_ptr[0], textbank_ptr[1], textbank_ptr[2]);
+        return gevrLangMissing(slotID, "is an empty entry");
     }
+#endif
 
     #ifdef DEBUG
     return (textslot_offset != 0) ? (u8 *)textbank_ptr + textslot_offset : "Sorry, string not loaded.";

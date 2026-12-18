@@ -31,6 +31,7 @@ const uint8_t *gevrRomDataBytes(const struct gevrDataWindow *w, uint32_t address
 static unsigned char data_window[GEVR_CAST_AT - GEVR_DATA_VRAM + (20 * GEVR_CAST_CAP)];
 void sysLogPrintf(int level, const char *fmt, ...) { (void)level; (void)fmt; }
 #define LOG_ERROR 2
+#define sysLogHackData(fmt, ...) sysLogPrintf(LOG_ERROR, "hack data: " fmt, ##__VA_ARGS__)   /* system.h's */
 /* INSERT_BINDER */
 
 static void put32(unsigned char *p, uint32_t value) {
