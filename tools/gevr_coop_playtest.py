@@ -402,7 +402,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -457,6 +457,9 @@ def main():
                 config.write(f'Campaign=0\nCampaignMod={pack.name}\n')
         if hack_file:
             shutil.copy2(hack_rom, d / hack_file)   # the first place the game looks
+        if args.scenario in ('hackhost', 'hackguest'):
+            # gfx_pc.cpp gevrMaybeHackDataTest: gevr_hackdata.txt's lines logged as "hack data: "
+            (d / 'gevr_crashtest.txt').write_text('d')
         # an axis at rest: the script's virtual pad is there from the start, as a player's
         (d / 'script.txt').write_text('0 axis leftx 0 1\n')
         copies.append(Copy(name, d))
@@ -1305,6 +1308,99 @@ def main():
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
 
+    def hack_logs(c):
+        """every run's text in c's folder: a restarted copy rotates gevr.log, vr_log appends"""
+        text = ''
+        for name in ('gevr.prev.log', 'gevr.log', 'vr_debug.txt'):
+            for attempt in range(20):
+                try:
+                    p = c.dir / name
+                    text += p.read_text(errors='replace') if p.exists() else ''
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+        return text
+
+    def hack_restarted_copies_quit():
+        """the copies' own restarts (gevrLeaveMatch) outlive the processes started here"""
+        for c in copies:
+            try:
+                c.script('0 quit')
+            except OSError:
+                pass
+        time.sleep(5)
+        if os.name != 'nt':   # Linux: each process's executable is /proc/<pid>/exe
+            for c in copies:
+                inside = os.path.realpath(c.dir) + os.sep
+                for pid in filter(str.isdigit, os.listdir('/proc')):
+                    try:
+                        if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
+                            os.kill(int(pid), 9)
+                    except OSError:
+                        pass   # gone already, or not ours to read
+        else:
+            for c in copies:
+                subprocess.run(['powershell', '-NoProfile', '-Command',
+                                f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{c.dir}\\*' }} | "
+                                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
+
+    def hack_stop(who):
+        """the community hack exit (gevr_modpack.h): who's "hack data: " line, mid-mission. The
+        host's ends the party's session (every guest told), a guest's only its own; each copy
+        out says why once, at its next start, in GoldenEye with the hack's choice saved off"""
+        out = [host, client] if who is host else [client]
+        stay = [c for c in copies if c not in out]
+        # a. first: each has the other on its screen, before the session ends
+        wait('each copy tracks the other', lambda: all(
+            c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies), 60)
+        for c in out:
+            c.leaving = True   # each restarts itself (gevrLeaveMatch)
+        mark = {c.name: len(c.lines) for c in copies}
+        who.hook('gevr_hackdata.txt', 'test: an unsupported thing\ntest: a second line in the same frame')
+        notice = 'notice: a community ROM hack stopped'
+        try:
+            end = time.time() + 90
+            while time.time() < end and not all(hack_logs(c).count(notice) >= 1 for c in out):
+                for c in stay:
+                    if not c.alive():
+                        raise Stop(f'{c.name} exited (code {c.proc.returncode})')
+                time.sleep(1)
+            pause(2.0)
+            shots = {}
+            for c in out:
+                c.script(f'0 shot hack_notice_{args.scenario}_{c.name}')
+            time.sleep(3)
+            for c in copies:
+                text = hack_logs(c)
+                ini = (c.dir / 'goldeneye-vr.ini').read_text(errors='replace')
+                mod = re.search(r'^CampaignMod=(.*)$', ini, re.M)
+                if c in out:
+                    why = 'unsupported hack data' if c is who else 'the host ended the session'
+                    scheck(f'{c.name}: the session ends once ({why})', text.count('hack stop: ') >= 2
+                           and len(re.findall(r'hack stop: .*; ending the session', text)) == 1 and why in text,
+                           f"{len(re.findall(r'hack stop: .*; ending the session', text))} stops")
+                    scheck(f'{c.name}: GoldenEye saved (CampaignMod empty)', mod is not None and mod.group(1).strip() == '',
+                           mod.group(0) if mod else 'no CampaignMod line')
+                    reason = 'data' if c is who else 'host'   # the notice's wording (vr_menus.cpp GEVR_NOTICE_HACK)
+                    scheck(f'{c.name}: the message once, at its next start, as {reason}', text.count(notice) == 1
+                           and f'stopped last run ({reason})' in text, f'{text.count(notice)} shown')
+                    scheck(f'{c.name}: the new run plays GoldenEye', 'restarted to online' in text
+                           and (c.dir / 'shots' / f'hack_notice_{args.scenario}_{c.name}.bmp').is_file())
+                else:
+                    scheck(f'{c.name}: plays on, no exit of its own', c.alive() and 'hack stop:' not in text
+                           and notice not in text and mod is not None and mod.group(1).strip() == args.rom_pack.name)
+            if who is client:
+                scheck('host: told the guest left', bool(host.find(r'notice: Client Agent DISCONNECTED|net: .*disconnect',
+                                                                   mark['host'])))
+        finally:
+            hack_restarted_copies_quit()
+
+    def hackhost():
+        hack_stop(host)
+
+    def hackguest():
+        hack_stop(client)
+
     CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '
               r'(\w+), alpha (\d+), sees players \[([\d,]*)\](, removed)?')
 
@@ -1553,7 +1649,8 @@ def main():
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
-                 'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop}
+                 'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
+                 'hackhost': hackhost, 'hackguest': hackguest}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -1755,10 +1852,14 @@ def main():
         for line in c.lines:
             if not re.search(r'ERROR|assert|Assert|crash|FATAL|fatal error', line):
                 continue
+            if re.match(r'(\S+ \S+ )?version: ', line):
+                continue   # the build's branch name (t3/suppress-hack-crash-reports) is no error
             if 'reports:' in line and 'crash' not in line.lower():
                 continue
             if any(re.search(rx, line) for rx, _ in KNOWN_ERRORS):
                 continue
+            if args.scenario in ('hackhost', 'hackguest') and 'crashdl: crash test armed' in line and 'hack data' in line:
+                continue   # the hack exit's own test hook (no crash: gevr_hackdata.txt's lines)
             bad.append(line)
         code = c.proc.returncode if c.proc else None
         if c is host and args.scenario in ('hostleave', 'hostleavemenu'):

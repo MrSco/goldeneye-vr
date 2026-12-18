@@ -250,6 +250,11 @@ enum {
 #define NET_RELOAD_BUTTON 1u
 #define NET_RELOAD_HAND 2u
 #define NET_DISCONNECT_HAND_RELOAD 0x47454852u   /* 'GEHR': "Hand reload only", and the joiner reloads with the button */
+/* 'GEHD': the host ends the session because its community ROM hack ran into data the
+ * port can't play (gevr_modpack.h): each guest leaves too, puts its campaign back to
+ * GoldenEye and says why. Additive, without a protocol bump: an older guest sees the
+ * host leave, as before. */
+#define NET_DISCONNECT_HACK_DATA 0x47454844u
 #define NET_CLIENT_CAP_KICK 1u
 /* The guest reads NET_FUN_NO_RADAR (protocol 19 has it). A guest that says otherwise
  * is removed while the rule is pending or live (net_core.c netHostRemoveOldForNoRadar). */

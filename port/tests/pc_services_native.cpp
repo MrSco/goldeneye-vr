@@ -10,9 +10,11 @@
  *
  * Run it from an empty folder: it writes its zips and their unpacked files there.
  */
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <thread>
 #ifndef _WIN32
 #include <unistd.h>   // symlink
 #include <signal.h>   // kill, for the still-open run's child
@@ -439,6 +441,69 @@ static void testReports()
         LogReporter r;
         CHECK(r.status() == "offer");
         r.cleanExit(true);
+    }
+    removeFile("gevr_prefs.txt");
+
+    // imported community ROM hacks (gevr_modpack.h): the dead run's own record decides
+    auto fileExists = [](const char *path) {
+        FILE *f = fopen(path, "rb");
+        if (f) fclose(f);
+        return f != nullptr;
+    };
+    auto hackRecord = [](int pid, long long at) {
+        CHECK(writeFileAtomic(kHackRunFile, std::to_string(pid) + " " + std::to_string(at)
+                                                + "\nname=GoldenEye Tower\nid=rom-0123456789abcdef0123456789ab\nhash=ab12"
+                                                  "\nsource=local import (a patch or cartridge the player chose)\n"));
+    };
+    auto waitDone = [](LogReporter &r) {
+        for (int i = 0; i < 200 && (r.status() == "saving" || r.status() == "sending"); i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        return r.status();
+    };
+    {
+        // a crash in a hack's run: not offered (now or later), the record used up, the stop
+        // handed to the next boot (vr_menus.cpp gevrHackStoppedAtBoot) as a crash
+        CHECK(writeFileAtomic("gevr_crash.txt", std::to_string(crashAt) + " EXCEPTION hack\n#00\n"));
+        hackRecord(424242, crashAt - 5000);
+        LogReporter r;
+        CHECK(r.status() == "idle");
+        CHECK(prefGetInt("debug_reports.offered_crash", 0) == crashAt);
+        CHECK(!fileExists(kHackRunFile));
+        std::string stopped;
+        CHECK(readFile(kHackStoppedFile, &stopped, 8192) && stopped.find("reason=crash\n") != std::string::npos
+              && stopped.find("name=GoldenEye Tower\n") != std::string::npos
+              && stopped.find("id=rom-0123456789abcdef0123456789ab\n") != std::string::npos);
+        // Save debug report: the bundle in debug-reports/, the hack named, the crash in it
+        r.command("save|" + std::string("dGVzdA") + "|QWdlbnQ|test");
+        const std::string saved = waitDone(r);
+        CHECK(saved.compare(0, 6, "saved:") == 0);
+        std::string text;
+        const size_t slash = saved.find_last_of("/\\");
+        CHECK(readFile(std::string(kSaveFolder) + "/" + saved.substr(slash + 1), &text, 1 << 22)
+              && text.find("Community ROM hack: the run that stopped: GoldenEye Tower") != std::string::npos
+              && text.find("EXCEPTION hack") != std::string::npos && text.find("Note: test") != std::string::npos);
+        r.cleanExit(true);
+        removeFile(kHackStoppedFile);
+    }
+    {
+        // a hack record newer than the crash is a later run's (it exited cleanly): the crash is
+        // GoldenEye's and offered as before
+        CHECK(writeFileAtomic("gevr_crash.txt", std::to_string(crashAt + 2000) + " EXCEPTION retail\n#00\n"));
+        hackRecord(424242, crashAt + 2000 + kHackRecordSlackMs + 1000);
+        LogReporter r;
+        CHECK(r.status() == "offer");
+        CHECK(!fileExists(kHackRunFile) && !fileExists(kHackStoppedFile));
+        r.cleanExit(true);
+    }
+    removeFile("gevr_crash.txt");
+    {
+        // this run plays a hack (its own record): Send debug log refuses, nothing posted
+        hackRecord(myPid(), wallMs());
+        LogReporter r;
+        r.command("send|dGVzdA|QWdlbnQ|test");
+        CHECK(r.status().compare(0, 6, "error:") == 0 && r.status().find("community ROM hacks") != std::string::npos);
+        r.cleanExit(true);
+        removeFile(kHackRunFile);
     }
     removeFile("gevr_prefs.txt");
 }
