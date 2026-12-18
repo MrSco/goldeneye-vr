@@ -13515,6 +13515,15 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
     chr = ((ChrRenderContext *)renderContext)->chr;
     prop = chrGetEquippedWeaponProp(chr, hand);
 #ifdef GEVR
+    {
+        extern s32 gevrPlayerBodyWatchAnimActive(PropRecord *prop);
+        /* Hide a dual-wielded left-hand weapon while the body raises its left
+         * wrist for ANIM_bond_watch, matching first-person watch lowering. */
+        if (hand == GUNLEFT && chr != NULL && gevrPlayerBodyWatchAnimActive(chr->prop))
+        {
+            prop = NULL;
+        }
+    }
     gevrHeldGunBegin(chr, hand);
 #endif
 

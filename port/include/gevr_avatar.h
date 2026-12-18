@@ -14,6 +14,8 @@ void gevrAvatarJointOffset(Model *model, ModelNode *node);
 RenderPosView *gevrAvatarCollisionPose(Model *model);
 /* Weapon roles follow physical hands in left-handed mode. */
 ModelNode *gevrAvatarWeaponHand(ChrRecord *chr, int hand, int *physicalLeft);
+/* Whether this remote slot currently has live VR avatar tracking active. */
+int gevrAvatarTrackingActive(int slot);
 #ifdef __cplusplus
 }
 #endif
