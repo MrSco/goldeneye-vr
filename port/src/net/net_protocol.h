@@ -689,6 +689,10 @@ static inline u32 netbufWritePlayerMove(struct netbuf *buf, const struct netplay
         for(int k=0;k<3;k++)netbufWriteF32(buf,p->pos[k]);
         for(int k=0;k<4;k++)netbufWriteF32(buf,p->q[k]);
     }
+    /* #423: each hand's grip and trigger (gevrPosePackGesture), two bytes more: the packet
+     * changed, so the release that ships it bumps GEVR_NET_VERSION */
+    netbufWriteU8(buf, m->avatar.hand_gesture[0]);
+    netbufWriteU8(buf, m->avatar.hand_gesture[1]);
     return buf->error;
 }
 
@@ -722,6 +726,8 @@ static inline u32 netbufReadPlayerMove(struct netbuf *buf, struct netplayermove 
         for(int k=0;k<3;k++)p->pos[k]=netbufReadF32(buf);
         for(int k=0;k<4;k++)p->q[k]=netbufReadF32(buf);
     }
+    m->avatar.hand_gesture[0]=netbufReadU8(buf);
+    m->avatar.hand_gesture[1]=netbufReadU8(buf);
     if(!buf->error && !gevrPoseValidate(&m->avatar))buf->error=1;
     return buf->error;
 }

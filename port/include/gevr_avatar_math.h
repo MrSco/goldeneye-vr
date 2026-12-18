@@ -12,6 +12,7 @@ typedef struct GevrAvatarPose {
     GevrTrackedPose head, hand[2];
     float body_yaw; /* game's yaw in degrees */
     uint8_t flags;
+    uint8_t hand_gesture[2]; /* #423, PLAYER_STATE (the next protocol bump): [role] low 4b grip 0..15, high 4b trigger 0..15 */
 } GevrAvatarPose;
 
 #define GEVR_POSE_HISTORY 8
@@ -50,6 +51,10 @@ int gevrArmTrack(const float reach[3], float upper, float lower, int right,
 /* Returns elbow and reachable wrist; lengths are never stretched. */
 int gevrArmSolve(const float shoulder[3], const float target[3], float upper, float lower,
                  const float pole[3], const float previous[3], float elbow[3], float wrist[3]);
+/* #423: quantized 4-bit grip (low) + 4-bit trigger (high) per hand. */
+uint8_t gevrPosePackGesture(float grip, float trigger);
+float gevrPoseGestureGrip(uint8_t packed);
+float gevrPoseGestureTrigger(uint8_t packed);
 #ifdef __cplusplus
 }
 #endif

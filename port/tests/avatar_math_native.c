@@ -129,12 +129,15 @@ static void protocol(void) {
     struct netplayermove m={0},r={0};m.avatar=identity();m.tick=123;m.epoch=123456;m.life_id=8;
     m.avatar.flags|=GEVR_POSE_LEFT_HANDED;m.avatar.head.pos[1]=25;m.avatar.hand[0].q[2]=.6f;m.avatar.hand[0].q[3]=.8f;
     m.avatar.body_yaw=-179;m.aimdir.z=1;m.weaponnum=4;
+    m.avatar.hand_gesture[0]=gevrPosePackGesture(1.0f,0.2f);
+    m.avatar.hand_gesture[1]=gevrPosePackGesture(0.4f,0.8f);
     /* The real 8-byte transport header plus the real serializer fits 256 bytes. */
     netbufStartWrite(&b);netbufWriteU32(&b,GEVR_NET_MAGIC);netbufWriteU16(&b,GEVR_NET_VERSION);
     netbufWriteU8(&b,NET_MSG_PLAYER_STATE);netbufWriteU8(&b,3);netbufWritePlayerMove(&b,&m);
-    assert(!b.error && b.wp==253);unsigned total=b.wp;
+    assert(!b.error && b.wp==255);unsigned total=b.wp;
     netbufStartReadData(&b,raw+8,total-8);netbufReadPlayerMove(&b,&r);
     assert(!b.error && !netbufReadLeft(&b));assert(r.avatar.flags==15 && r.tick==123 && r.life_id==8);
+    assert(r.avatar.hand_gesture[0]==m.avatar.hand_gesture[0] && r.avatar.hand_gesture[1]==m.avatar.hand_gesture[1]);
     near(r.avatar.head.pos[1],25);near(r.avatar.hand[0].q[2],.6f);near(r.avatar.hand[1].pos[0],-20);
     for(unsigned size=0;size<total-8;size++) {
         netbufStartReadData(&b,raw+8,size);netbufReadPlayerMove(&b,&r);assert(b.error);
@@ -150,9 +153,13 @@ static void protocol(void) {
 }
 static void history(void) {
     GevrPoseHistory h={0};GevrAvatarPose p=identity(),out;float anchor[3]={0},w[3];
-    p.body_yaw=179;gevrPosePush(&h,&p,anchor,1,1,1000000);
-    p.hand[0].pos[0]=40;p.body_yaw=-179;gevrPosePush(&h,&p,anchor,1,1,1100000);
+    p.body_yaw=179;p.hand_gesture[0]=gevrPosePackGesture(0.0f,0.0f);p.hand_gesture[1]=gevrPosePackGesture(1.0f,0.0f);
+    gevrPosePush(&h,&p,anchor,1,1,1000000);
+    p.hand[0].pos[0]=40;p.body_yaw=-179;p.hand_gesture[0]=gevrPosePackGesture(1.0f,1.0f);p.hand_gesture[1]=gevrPosePackGesture(0.0f,1.0f);
+    gevrPosePush(&h,&p,anchor,1,1,1100000);
     assert(gevrPoseSample(&h,1100000,&out,w));near(out.hand[0].pos[0],30);near(fabsf(out.body_yaw),180);
+    assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[0])-0.5f)<0.08f && fabsf(gevrPoseGestureTrigger(out.hand_gesture[0])-0.5f)<0.08f);
+    assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[1])-0.5f)<0.08f && fabsf(gevrPoseGestureTrigger(out.hand_gesture[1])-0.5f)<0.08f);
     /* One lost controller fades independently while the other keeps tracking. */
     p.flags=GEVR_POSE_HEAD|GEVR_POSE_LEFT;
     gevrPosePush(&h,&p,anchor,1,1,1250000);

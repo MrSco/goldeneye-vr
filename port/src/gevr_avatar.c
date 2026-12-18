@@ -19,6 +19,7 @@ extern s32 g_gevrExtraPass; /* lv.c: a copy's or barrel's view pass, never drawn
 extern int gevrVrReady(void), gevrVrGripTracked(int hand), gevrVrGripUsable(int hand);
 extern int gevrVrSessionFocused(void);
 extern int gevrVrGripPoseCamera(int hand,float pos[3],float q[4]);
+extern float get_analog_value(int hand_index,const char *input_name);
 extern s32 gevrStereoShotWorld(s32 hand,coord3d *origin,coord3d *dir);
 extern coord3d *gevrEyePosition(void);
 extern float gevrStereoBaseYaw(void); /* bondview2.c: stick turns plus game turns, vv_theta degrees */
@@ -86,6 +87,7 @@ void gevrAvatarCapture(GevrAvatarPose *p,struct player *pl) {
             aimBone(forward,dir.f,world,aligned);memcpy(world,aligned,sizeof(world));
         }
         gevrPoseMatrixQuat(world,p->hand[role].q);
+        p->hand_gesture[role]=gevrPosePackGesture(get_analog_value(ctrl,"grip"),get_analog_value(ctrl,"trigger"));
         p->flags|=1u<<(role+1);
     }
     if(!gevrPoseValidate(p))memset(p,0,sizeof(*p));

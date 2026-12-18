@@ -23,7 +23,7 @@ int gevrPoseValidate(GevrAvatarPose *p) {
     if(!isfinite(p->body_yaw) || fabsf(p->body_yaw)>3600)return 0;
     for(int j=0;j<3;j++) {
         GevrTrackedPose *t=j?&p->hand[j-1]:&p->head;
-        if(!(p->flags & (1u<<j))) {memset(t,0,sizeof(*t));t->q[3]=1;continue;}
+        if(!(p->flags & (1u<<j))) {memset(t,0,sizeof(*t));t->q[3]=1;if(j)p->hand_gesture[j-1]=0;continue;}
         float d=0;
         for(int k=0;k<3;k++) {
             if(!isfinite(t->pos[k]))return 0;
@@ -78,7 +78,8 @@ void gevrPosePush(GevrPoseHistory *h,const GevrAvatarPose *input,const float anc
         if(p.flags & (1u<<j))h->valid_time[j]=now;
         else if(h->count) {
             const GevrAvatarPose *last=&h->pose[h->count-1];
-            if(j)p.hand[j-1]=last->hand[j-1];else {p.head=last->head;p.body_yaw=last->body_yaw;}
+            if(j) {p.hand[j-1]=last->hand[j-1];p.hand_gesture[j-1]=last->hand_gesture[j-1];}
+            else {p.head=last->head;p.body_yaw=last->body_yaw;}
         }
     }
     if(h->count && h->time[h->count-1]==now) {h->pose[h->count-1]=p;return;}
@@ -104,6 +105,15 @@ int gevrPoseSample(const GevrPoseHistory *h,uint64_t now,GevrAvatarPose *out,flo
         if(!(h->pose[a].flags & (1u<<j)) && (h->pose[b].flags & (1u<<j)))pa=pb;
         for(int k=0;k<3;k++)o->pos[k]=pa->pos[k]*(1-t)+pb->pos[k]*t;
         gevrPoseQuatLerp(pa->q,pb->q,t,o->q);
+        if(j) {
+            int role=j-1;
+            uint8_t ga=(!(h->pose[a].flags & (1u<<j)) && (h->pose[b].flags & (1u<<j)))
+                ? h->pose[b].hand_gesture[role] : h->pose[a].hand_gesture[role];
+            uint8_t gb=h->pose[b].hand_gesture[role];
+            float grip=gevrPoseGestureGrip(ga)*(1-t)+gevrPoseGestureGrip(gb)*t;
+            float trig=gevrPoseGestureTrigger(ga)*(1-t)+gevrPoseGestureTrigger(gb)*t;
+            out->hand_gesture[role]=gevrPosePackGesture(grip,trig);
+        }
         if(h->valid_time[j] && now>=h->valid_time[j])
             weight[j]=clamp(1-((float)(now-h->valid_time[j])-100000)/200000,0,1);
     }
@@ -274,3 +284,13 @@ int gevrArmTrack(const float reach[3],float upper,float lower,int right,
     turn(pose->up[1],hinge,.75f*state->roll);
     return 1;
 }
+
+uint8_t gevrPosePackGesture(float grip,float trigger) {
+    float g=isfinite(grip)?clamp(grip,0.0f,1.0f):0.0f;
+    float tr=isfinite(trigger)?clamp(trigger,0.0f,1.0f):0.0f;
+    unsigned gi=(unsigned)(g*15.0f+0.5f)&0x0Fu;
+    unsigned ti=(unsigned)(tr*15.0f+0.5f)&0x0Fu;
+    return (uint8_t)(gi|(ti<<4));
+}
+float gevrPoseGestureGrip(uint8_t packed) { return (float)(packed&0x0Fu)/15.0f; }
+float gevrPoseGestureTrigger(uint8_t packed) { return (float)((packed>>4)&0x0Fu)/15.0f; }

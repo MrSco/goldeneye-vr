@@ -37,6 +37,13 @@ int gevrVrGripPoseCamera(int ctrl,float pos[3],float q[4]) {
     pos[0]=physical?.2f:-.2f;pos[1]=-.1f;pos[2]=-.3f;
     q[0]=q[1]=q[2]=0;q[3]=1;return 1;
 }
+static float analogGrip[2]={0.2f,0.8f},analogTrigger[2]={0.4f,1.0f};
+float get_analog_value(int ctrl,const char *name) {
+    if(ctrl<0||ctrl>1||!name)return 0;
+    if(!strcmp(name,"grip"))return analogGrip[ctrl];
+    if(!strcmp(name,"trigger"))return analogTrigger[ctrl];
+    return 0;
+}
 coord3d *gevrEyePosition(void) {return &eye;}
 static float baseYaw;
 float gevrStereoBaseYaw(void) {return baseYaw;}
@@ -200,6 +207,8 @@ static void capture(void) {
     fixture(&m,&header,&chr,&prop,&data,.2f);
     struct player pl={0};pl.prop=&prop;eye=prop.pos;eye.y+=10;
     GevrAvatarPose p;gevrAvatarCapture(&p,&pl);assert(p.flags==7);near(p.hand[0].pos[0],20);near(p.hand[1].pos[0],-20);near(p.head.pos[1],10);
+    assert(p.hand_gesture[0]==gevrPosePackGesture(analogGrip[1],analogTrigger[1]));
+    assert(p.hand_gesture[1]==gevrPosePackGesture(analogGrip[0],analogTrigger[0]));
     VrLeftHandedMode=1;gevrAvatarCapture(&p,&pl);assert(p.flags==15);near(p.hand[0].pos[0],-20);near(p.hand[1].pos[0],20);
     tracked[0]=0;gevrAvatarCapture(&p,&pl);assert(p.flags==(GEVR_POSE_HEAD|GEVR_POSE_LEFT|GEVR_POSE_LEFT_HANDED));
     ready=0;gevrAvatarCapture(&p,&pl);assert(!p.flags);
