@@ -70,7 +70,8 @@ int gevrRomImportTakeEnd(const char *dataDir);
 #define GEVR_ROM_IMPORT_NOTE_MODS_BUSY 2
 int gevrRomImportTakeNote(const char *dataDir, const char *label, int note);
 
-/* from replaces to; Windows' rename() does not (MoveFileEx). 1 when it did. */
+/* from replaces to; Windows' rename() does not. 1 when it did. gevrFileReplace
+ * (gevr_fsreplace.h), kept under this name for its callers. */
 int gevrRomImportReplace(const char *from, const char *to);
 
 #ifdef __cplusplus

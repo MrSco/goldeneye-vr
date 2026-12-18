@@ -13,6 +13,7 @@
 #define _FILE_OFFSET_BITS 64
 
 #include "gevr_romimport.h"
+#include "gevr_fsreplace.h"
 #include "gevr_romcheck.h"
 #include "gevr_romlayout.h"
 
@@ -119,19 +120,7 @@ static int classify(const uint8_t *hdr, uint32_t size, const char **name, const 
 
 int gevrRomImportReplace(const char *from, const char *to)
 {
-#ifdef _WIN32
-	/* rename() does not replace there, and remove-then-rename loses the old file if the move fails */
-	wchar_t wf[1100], wt[1100];
-	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, from, -1, wf, 1100)
-	    && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, to, -1, wt, 1100)
-	    && MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING))
-		return 1;
-	/* not UTF-8, or not there as UTF-8: the ANSI code page, as fopen() and rename() read it
-	 * (a launcher path from _fullpath, in a folder with an accent) */
-	return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-	return rename(from, to) == 0;
-#endif
+	return gevrFileReplace(from, to);   /* gevr_fsreplace.c: MoveFileEx on Windows */
 }
 
 static int writeWhole(const char *path, const uint8_t *data, uint32_t size)
@@ -636,8 +625,7 @@ int gevrRomImportRun(const char *dataDir, char *summary, int summaryLen, int *go
 		char picked[1100], moved[1100];
 		snprintf(picked, sizeof(picked), "%s/picked.z64", dataDir);
 		snprintf(moved, sizeof(moved), "%s/picked-sorting.bin", dataDir);
-		remove(moved);
-		if (rename(picked, moved) == 0) {
+		if (gevrFileReplace(picked, moved)) {   /* over one a locked earlier sort left */
 			sortFile(dataDir, moved, "the file chosen", &s);
 			remove(moved);
 		} else {
@@ -777,8 +765,7 @@ int gevrRomImportTakeEnd(const char *dataDir)
 		if (e->d_name[0] == '.' || isPart(e->d_name)) continue;
 		snprintf(a, sizeof(a), "%s/%s", from, e->d_name);
 		snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
-		remove(b);
-		if (rename(a, b) == 0) moved++;
+		if (gevrFileReplace(a, b)) moved++;   /* over the same name from an earlier take */
 		else remove(a);
 	}
 	closedir(d);
