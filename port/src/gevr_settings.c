@@ -506,15 +506,15 @@ static void dropWeaponSet(int i)
 static int dropWeaponPositions(void) { return 2; }
 static void dropWeaponText(int i, char *b, int n)
 {
-    if (netIsActive()) snprintf(b, n, "%s", !gevrNetConfigPve() ? "N/A" : i ? "Host: on" : "Host: off");
+    if (netIsActive()) snprintf(b, n, "%s", i ? "Host: on" : "Host: off");
     else snprintf(b, n, "%s", i ? "On" : "Off");
 }
 static const char *blockedDropWeapon(void)
 {
-    if (!netIsActive()) return NULL;
-    if (!gevrNetConfigPve()) return "Co-op & Horde only";
-    return netIsHost() ? NULL : "Host's choice";
+    return !netIsActive() || netIsHost() ? NULL : "Host's choice";
 }
+/* online, only where the rule plays: Co-op and Horde (a deathmatch's Game rules page keeps its fit) */
+static int shownDropWeapon(void) { return !netIsActive() || gevrNetConfigPve(); }
 
 /*
  * Each headset's graphics defaults: what Refresh, Resolution and Anisotropic filtering
@@ -1332,7 +1332,7 @@ static const Row s_rows[] = {
     { .label = "Drop weapon", .tooltip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde. Host's rule online.",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .def = NAN,
       .blocked = blockedDropWeapon, .cpositions = dropWeaponPositions, .cget = dropWeaponGet,
-      .cset = dropWeaponSet, .ctext = dropWeaponText, .cdefault = 1 },
+      .cset = dropWeaponSet, .ctext = dropWeaponText, .cdefault = 1, .shown = shownDropWeapon },
     TOGGLE(GEVR_SEC_RULES, "Ragdolls", VrRagdolls, "Bodies fall with physics. Each headset simulates its own."),
     { .label = "Dismemberment", .tooltip = "Strong hits can take limbs off a ragdoll.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .ivar = &VrDismemberment, .def = NAN, .blocked = blockedDismember },
