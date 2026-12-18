@@ -30,7 +30,12 @@ if __name__ == "__main__":
     parser.add_argument("--jolt-source", type=Path)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build" / ("ragdoll-tests-" + sys.platform))
     args = parser.parse_args()
+    # The fixture requires GNU flags and pthread. Keep its Ninja build
+    # separate from an existing Visual Studio generator cache.
+    mingw = sys.platform == "win32" and shutil.which("ninja") and shutil.which("g++")
     build = args.build_dir.resolve()
+    if mingw and build.name == "ragdoll-tests-win32":
+        build = build.with_name("ragdoll-tests-mingw")
     build.mkdir(parents=True, exist_ok=True)
     model = (ROOT / "src/game/model.c").read_text()
     fixture = (ROOT / "port/tests/ragdoll_native.c").read_text()
@@ -53,6 +58,14 @@ if __name__ == "__main__":
                  "-DCMAKE_BUILD_TYPE=Release", "-DGEVR_TEST_SOURCE=" + test_source.as_posix(),
                  "-DGEVR_TEST_SANITIZE=" + ("ON" if sanitize("-fsanitize=address,undefined", cc=shutil.which("c++") or "c++")
                                             else "OFF")]
+    if mingw:
+        configure.extend(["-G", "Ninja", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++"])
+        cached = ROOT / "port/tests/ragdoll/build/_deps/joltphysics-src"
+        if not args.jolt_source and (cached / ".git").exists():
+            revision = subprocess.run(["git", "-C", str(cached), "rev-parse", "HEAD"],
+                                      capture_output=True, text=True)
+            if revision.returncode == 0 and "GIT_TAG " + revision.stdout.strip() in (ROOT / "cmake/physics.cmake").read_text():
+                args.jolt_source = cached
     if args.jolt_source:
         configure.append("-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=" + args.jolt_source.resolve().as_posix())
     subprocess.run(configure, check=True)

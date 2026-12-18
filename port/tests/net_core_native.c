@@ -1039,6 +1039,8 @@ EXPORT int test_core_content_check(void) {
     const char *why = netTakeJoinRefusal();
     CHECK(why && strstr(why, "ROM") && !netTakeJoinRefusal());
     /* a GoldenEye joiner (this block) at a Goldfinger 64 host: the campaign, named */
+    /* Exercise two real, nonzero ROM hashes as well as different campaigns. */
+    netbufStartWrite(&w);netContentWrite(&w);
     fixture_campaign = 1;fixture_rom_hash ^= 2;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_CAMPAIGN);
     fixture_rom_hash ^= 2;

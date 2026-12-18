@@ -1,3 +1,4 @@
+# gevr_run_tests: hosts on the game's port
 """Check the game's picker with real patches, normalized cartridges and ZIPs."""
 import hashlib
 import json
