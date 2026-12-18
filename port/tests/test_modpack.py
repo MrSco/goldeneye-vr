@@ -531,7 +531,7 @@ def rom_packs(temp, run, z, mods, manifest):
           in out, "another dump: " + out)
     (mods / "test-hack/rom/patch.ips").write_bytes(ips([(0x20, b"GOLDENEYF")]))
     out = run("rombuild", "test-hack", temp / "base.z64")
-    check("FAIL its patch built a different cartridge" in out, "a changed patch: " + out)
+    check("rom/patch.ips changed since installation" in out and "active=- setting=-" in out, "a changed patch: " + out)
     (mods / "test-hack/rom/layout.json").unlink()
     out = run("rombuild", "test-hack", temp / "base.z64")
     check("layout=-" in out and "active=- setting=-" in out and "note=" in out and "layout.json" in out,

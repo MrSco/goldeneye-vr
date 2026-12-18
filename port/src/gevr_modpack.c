@@ -510,7 +510,7 @@ static int jNumber(Json *j, long long *value, int *whole)
         digits = 1;
     } else {
         while (j->p < j->end && *j->p >= '0' && *j->p <= '9') {
-            if (v > 100000000) {
+            if (v > (4294967295LL - (*j->p - '0')) / 10) {
                 big = 1;
             } else {
                 v = v * 10 + (*j->p - '0');
@@ -1204,6 +1204,27 @@ static int installFrom(mz_zip_archive *z, gevrModInfo *out, int (*progress)(int,
             }
         }
     }
+    /* Validate the campaign before replacing a known-good installation. */
+    if (out->m.kind == GEVR_MOD_ROM) {
+        char path[PATH_CAP], patch[80];
+        struct gevrRomLayout layout;
+        gevrModRomFacts facts;
+        size_t len;
+        char *json = joinPath(path, sizeof(path), staging, "rom/layout.json") ? NULL
+                     : readSmall(path, GEVR_MOD_MAX_MANIFEST_BYTES, &len);
+        if (!json) {
+            say(why, whyLen, "Missing or oversized rom/layout.json");
+            goto done;
+        }
+        int bad = gevrModParseRomLayout(json, len, &layout, &facts, why, whyLen);
+        free(json);
+        if (bad) goto done;
+        snprintf(patch, sizeof(patch), "rom/%s", facts.patch);
+        if (!findListed(list, listCount, patch)) {
+            say(why, whyLen, "Missing patch %s", patch);
+            goto done;
+        }
+    }
     /* in place: the old version aside, the new one in, the old one gone */
     snprintf(name, sizeof(name), ".%s.backup", out->m.id);
     if (joinPath(dest, sizeof(dest), gevrModsRoot(), out->m.id) != 0 || joinPath(backup, sizeof(backup), gevrModsRoot(), name) != 0) {
@@ -1249,6 +1270,16 @@ done:
     return rc;
 }
 
+int gevrRomInstallMemory(const void *data, size_t len, gevrModInfo *out, char *why, size_t whyLen)
+{
+    mz_zip_archive z = {0};
+    memset(out, 0, sizeof(*out));
+    if (!mz_zip_reader_init_mem(&z, data, len, 0)) return say(why, whyLen, "Invalid ROM pack zip");
+    int rc = installFrom(&z, out, NULL, NULL, why, whyLen);
+    mz_zip_reader_end(&z);
+    return rc;
+}
+
 int gevrModInstallZipFile(FILE *f, gevrModInfo *out, int (*progress)(int percent, void *ud), void *ud,
                           char *why, size_t whyLen)
 {
@@ -1287,6 +1318,40 @@ int gevrModInstallZip(const char *zipPath, gevrModInfo *out, int (*progress)(int
 }
 
 /* ---- installed mods ---- */
+
+/* A pack's ID describes what both peers load. Recheck the actual bytes
+ * before advertising a selection and at boot, including manual installs. */
+static int verifyRomFiles(const char *dir, ListEntry *list, int count, char *why, size_t whyLen)
+{
+    char path[PATH_CAP], patch[80];
+    struct gevrRomLayout row;
+    gevrModRomFacts facts;
+    const char *required[] = {"mod.json", "rom/layout.json", patch};
+    for (int i = 0; i < 3; i++) {
+        const ListEntry *entry = findListed(list, count, required[i]);
+        size_t len;
+        char *bytes = entry && !strcmp(entry->path, required[i])
+                      && !joinPath(path, sizeof(path), dir, required[i])
+                      ? readSmall(path, i == 2 ? GEVR_MOD_ROM_MAX_BYTES : GEVR_MOD_MAX_MANIFEST_BYTES, &len) : NULL;
+        if (!bytes) return say(why, whyLen, "Missing or unlisted %s", required[i]);
+        gevrSha256 sha;
+        uint8_t hash[32];
+        gevrSha256Init(&sha);
+        gevrSha256Update(&sha, bytes, len);
+        gevrSha256Final(&sha, hash);
+        if (memcmp(hash, entry->sum, 32)) {
+            free(bytes);
+            return say(why, whyLen, "%s changed since installation", required[i]);
+        }
+        if (i == 1) {
+            int bad = gevrModParseRomLayout(bytes, len, &row, &facts, why, whyLen);
+            if (bad) { free(bytes); return -1; }
+            snprintf(patch, sizeof(patch), "rom/%s", facts.patch);
+        }
+        free(bytes);
+    }
+    return 0;
+}
 
 /* checkFiles: each listed file is there too (a start, the launcher's list);
  * without, only what names the mod and its build (the lobby's check) */
@@ -1335,6 +1400,10 @@ static int loadMod(const char *id, gevrModInfo *out, char *why, size_t whyLen, i
     if (rc != 0) {
         return -1;
     }
+    if (out->m.kind == GEVR_MOD_ROM && checkFiles != 1 && verifyRomFiles(dir, list, count, why, whyLen)) {
+        freeList(list, count);
+        return -1;
+    }
     /* each listed file is there (install checked their contents) */
     for (i = 0; checkFiles && i < count; i++) {
         if (joinPath(path, sizeof(path), dir, list[i].path) != 0 || !isFile(path)) {
@@ -1347,9 +1416,44 @@ static int loadMod(const char *id, gevrModInfo *out, char *why, size_t whyLen, i
     return 0;
 }
 
+/* A menu label local to this installation. Never use it to construct a path. */
+void gevrRomLocalTitle(gevrModInfo *info, const char *label)
+{
+    char dir[PATH_CAP], path[PATH_CAP], title[GEVR_MOD_TITLE_MAX + 1];
+    if (info->m.kind != GEVR_MOD_ROM || !gevrModIdValid(info->m.id) || joinPath(dir, sizeof(dir), gevrModsRoot(), info->m.id)
+        || joinPath(path, sizeof(path), dir, "local-title.txt")) return;
+    if (label) {
+        for (const char *p = label; *p; p++) if (*p == '/' || *p == '\\') label = p + 1;
+        const char *dot = strrchr(label, '.');
+        size_t n = dot ? (size_t)(dot - label) : strlen(label);
+        if (!n) return;
+        if (n > GEVR_MOD_TITLE_MAX) n = GEVR_MOD_TITLE_MAX;
+        while (n && ((unsigned char)label[n] & 0xc0) == 0x80) n--;
+        memcpy(title, label, n);
+        title[n] = 0;
+    } else {
+        size_t n;
+        char *text = readSmall(path, GEVR_MOD_TITLE_MAX, &n);
+        if (!text) return;
+        memcpy(title, text, n + 1);
+        free(text);
+    }
+    if (!title[0] || strstr(title, "##")) return;
+    for (const unsigned char *p = (const unsigned char *)title; *p; p++) if (*p < 32) return;
+    if (label) {
+        FILE *f = fopen(path, "wb");
+        if (!f) return;
+        fputs(title, f);
+        fclose(f);
+    }
+    strcpy(info->m.title, title);
+}
+
 int gevrModLoad(const char *id, gevrModInfo *out, char *why, size_t whyLen)
 {
-    return loadMod(id, out, why, whyLen, 1);
+    int rc = loadMod(id, out, why, whyLen, 1);
+    if (!rc) gevrRomLocalTitle(out, NULL);
+    return rc;
 }
 
 const gevrModInfo *gevrModPlay(void)
@@ -1382,6 +1486,7 @@ const gevrModInfo *gevrModPlay(void)
         chosenStamp = stamp;
         chosenGeneration = generation;
         chosenOk = loadMod(VrCampaignMod, &chosen, why, sizeof(why), 0) == 0 && gevrModKindCampaign(chosen.m.kind);
+        if (chosenOk) gevrRomLocalTitle(&chosen, NULL);
     }
     return chosenOk ? &chosen : NULL;
 }
@@ -1978,8 +2083,13 @@ void gevrModBoot(void)
     if (!VrCampaignMod[0]) {
         return;
     }
-    if (gevrModLoad(VrCampaignMod, &s_active, why, sizeof(why)) != 0) {
-        note("The mod campaign did not start: %s.", why);
+    int result = loadMod(VrCampaignMod, &s_active, why, sizeof(why), 2);
+    if (!result) gevrRomLocalTitle(&s_active, NULL);
+    if (result != 0) {
+        if (s_active.m.kind == GEVR_MOD_ROM && VrCampaign == GEVR_CAMPAIGN_GE)
+            note("%s did not start: %s. GoldenEye started instead.", s_active.m.title, why);
+        else
+            note("The mod campaign did not start: %s.", why);
     } else if (!gevrModKindCampaign(s_active.m.kind)) {
         note("%s is an overlay, not a campaign, so it did not start.", s_active.m.title);
     } else if (s_active.m.kind == GEVR_MOD_ROM && romPackLoad(s_active.m.id, why, sizeof(why)) != 0) {

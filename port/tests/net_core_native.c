@@ -131,7 +131,8 @@ static int fixture_campaign;   /* GEVR_CAMPAIGN_GE */
 int gevrRomPlayCampaign(void) { return fixture_campaign; }
 static gevrModInfo fixture_mod;   /* the mod campaign this machine plays (gevr_modpack.c gevrModPlay) */
 static int fixture_mod_on;
-const gevrModInfo *gevrModPlay(void) { return fixture_mod_on ? &fixture_mod : NULL; }
+static gevrModInfo *fixture_pack;
+const gevrModInfo *gevrModPlay(void) { return fixture_mod_on ? &fixture_mod : fixture_pack; }
 void vrSettingsSave(void) {}
 void netVoiceForgetSlot(uint8_t slot) { (void)slot;voice_resets++; }
 void netCoopHostLost(int oldhost,int elected) { (void)oldhost;(void)elected; }
@@ -987,19 +988,61 @@ EXPORT int test_core_connected_roster(void) {
 }
 /* A dedicated server (port/server): its seat is no player, and the warmup
  * clock running out starts a round only with a person in it, never bots alone. */
-/* The content check: a joiner whose ROM differs is named and turned away; an
- * older joiner (no block) or an unknown part (0) is let in. A joiner on another
- * campaign is told the host's, even when its ROM differs too (it always does). */
+char VrCampaignMod[GEVR_MOD_ID_MAX + 1];
+
+EXPORT int test_core_content_pack(void) {
+    u8 raw[64];
+    struct netbuf w = { .data = raw, .size = sizeof(raw) }, r;
+    gevrModInfo pack = {0};
+    pack.m.kind = GEVR_MOD_ROM;
+    pack.m.coop = 1;
+    strcpy(pack.m.id, "test");
+    strcpy(VrCampaignMod, pack.m.id);
+    fixture_pack = &pack;
+    pack.content[0] = 9;
+    netbufStartWrite(&w);netContentWrite(&w);
+    CHECK(!w.error && w.wp == 55);
+    netbufStartReadData(&r, raw, w.wp);CHECK(!netContentDiffers(&r));
+    for (int i = 0; i < 32; ++i) {
+        pack.content[i] ^= 1;
+        netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+        pack.content[i] ^= 1;
+    }
+    for (int n = 0; n < w.wp; ++n) {
+        netbufStartReadData(&r, raw, n);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    }
+    raw[28] = NET_CONTENT_MOD;  /* duplicate part */
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    raw[28] = NET_CONTENT_MOD + 1;
+    pack.m.coop = 0;
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    pack.m.coop = 1;
+    fixture_pack = NULL;
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    VrCampaignMod[0] = 0;
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    netbufStartWrite(&w);netContentWrite(&w);
+    strcpy(VrCampaignMod, pack.m.id);
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    fixture_pack = &pack;
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    fixture_pack = NULL;
+    netbufStartWrite(&w);netContentWrite(&w);
+    VrCampaignMod[0] = 0;
+    netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+    return 0;
+}
+
 EXPORT int test_core_content_check(void) {
     u8 raw[32];
     struct netbuf w = { .data = raw, .size = sizeof(raw) }, r;
     netbufStartWrite(&w);netContentWrite(&w);
-    CHECK(!w.error && w.wp == 28);   /* the ROM, the campaign and the mod */
+    CHECK(!w.error && w.wp == 19);   /* built-in ROM and campaign */
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == 0);
     fixture_rom_hash ^= 1;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_ROM);
     CHECK(strstr(netContentPartName(NET_CONTENT_ROM), "ROM") != NULL);
-    netbufStartReadData(&r, raw, 0);CHECK(netContentDiffers(&r) == 0);   /* an older joiner */
+    netbufStartReadData(&r, raw, 0);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);   /* missing block */
     u64 host = fixture_rom_hash;fixture_rom_hash = 0;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == 0);   /* this host has no ROM hash */
     fixture_rom_hash = host;
@@ -1014,6 +1057,8 @@ EXPORT int test_core_content_check(void) {
     const char *why = netTakeJoinRefusal();
     CHECK(why && strstr(why, "ROM") && !netTakeJoinRefusal());
     /* a GoldenEye joiner (this block) at a Goldfinger 64 host: the campaign, named */
+    /* Exercise two real, nonzero ROM hashes as well as different campaigns. */
+    netbufStartWrite(&w);netContentWrite(&w);
     fixture_campaign = 1;fixture_rom_hash ^= 2;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_CAMPAIGN);
     fixture_rom_hash ^= 2;
@@ -1024,15 +1069,6 @@ EXPORT int test_core_content_check(void) {
     CHECK(strstr(netContentPartName(NET_CONTENT_ROM), "Goldfinger 64 ROM") != NULL);
     fixture_rom_hash ^= 4;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == 0);
-    /* an older joiner sends only its ROM part, which is GoldenEye's: refused by the ROM */
-    {
-        u8 old[10];
-        struct netbuf o = { .data = old, .size = sizeof(old) };
-        netbufStartWrite(&o);netbufWriteU8(&o, 1);netbufWriteU8(&o, NET_CONTENT_ROM);
-        netbufWriteU32(&o, 0x55667788u);netbufWriteU32(&o, 0x11223344u);
-        fixture_rom_hash = 0x99ull;
-        netbufStartReadData(&r, old, o.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_ROM);
-    }
     fixture_rom_hash = 0x1122334455667788ull;fixture_campaign = 0;
     fixture(0);s_local_slot = 2;s_host_slot = 0;s_state = NET_STATE_CONNECTING;s_server_peer = &hit_peers[0];
     CHECK(netClientContentRefused(&hit_peers[0], NET_DISCONNECT_CAMPAIGN | 2u));
@@ -1061,8 +1097,8 @@ EXPORT int test_core_content_check(void) {
     s_hello_sent = false;
     return 0;
 }
-/* The mod part (NET_CONTENT_MOD, docs/mod-system.md): every peer sends one, a
- * mod or none, so a party plays one mod build. The mod is named before the
+/* The mod part (NET_CONTENT_MOD, docs/mod-system.md): modded peers send the
+ * full digest, so a party plays one mod build. The mod is named before the
  * campaign, and the joiner turned away hears which mod (NET_MSG_MOD_REQUIRED). */
 static void modRefusal(const char *packet, size_t size) {
     struct netbuf b;
@@ -1321,7 +1357,7 @@ EXPORT int test_core_mod_pickups(void) {
     return 0;
 }
 EXPORT int test_core_content_mod(void) {
-    u8 raw[40], sent[256];
+    u8 raw[64], sent[256];
     size_t sentSize;
     struct netbuf w = { .data = raw, .size = sizeof(raw) }, r;
     const char *why;
@@ -1332,17 +1368,17 @@ EXPORT int test_core_content_mod(void) {
     for (int i = 0; i < 32; i++) fixture_mod.content[i] = (u8)(0xA0 + i);
     /* none on either side: both send the part (1), nothing differs */
     netbufStartWrite(&w);netContentWrite(&w);
-    CHECK(!w.error && w.wp == 28 && netModPart() == NET_CONTENT_MOD_NONE);
+    CHECK(!w.error && w.wp == 19);
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == 0);
     /* a joiner without the host's mod; then one with a mod at a host without */
-    fixture_mod_on = 1;
+    fixture_mod_on = 1;strcpy(VrCampaignMod, fixture_mod.m.id);
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
     netbufStartWrite(&w);netContentWrite(&w);
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == 0);   /* the same build */
-    fixture_mod_on = 0;
+    fixture_mod_on = 0;VrCampaignMod[0] = 0;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
     /* another build of the same mod */
-    fixture_mod_on = 1;fixture_mod.content[3] ^= 1;
+    fixture_mod_on = 1;strcpy(VrCampaignMod, fixture_mod.m.id);fixture_mod.content[3] ^= 1;
     netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
     fixture_mod.content[3] ^= 1;
     /* a mod on another cartridge: the mod is said, not the campaign nor its ROM */
@@ -1353,9 +1389,13 @@ EXPORT int test_core_content_mod(void) {
     /* a content ID starting with 0 or 1 still reads as neither "none" nor "unknown" */
     {
         const gevrModInfo keep = fixture_mod;
-        memset(fixture_mod.content, 0, 8);CHECK(netModPart() == 2);
-        fixture_mod.content[0] = 1;CHECK(netModPart() == 3);
-        fixture_mod = keep;
+        memset(fixture_mod.content, 0, 8);
+        netbufStartWrite(&w);netContentWrite(&w);
+        CHECK(!w.error && w.wp == 55);
+        netbufStartReadData(&r, raw, w.wp);CHECK(!netContentDiffers(&r));
+        fixture_mod.content[0] = 1;
+        netbufStartReadData(&r, raw, w.wp);CHECK(netContentDiffers(&r) == NET_CONTENT_MOD);
+        fixture_mod = keep;VrCampaignMod[0] = 0;
     }
     /* the host's word to the joiner it turns away, and what the joiner is told */
     sent_size = 0;netSendModRequired(&hit_peers[1]);

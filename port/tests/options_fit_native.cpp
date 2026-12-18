@@ -81,6 +81,9 @@ static bool s_testRestart = true;   // a choice only a fresh boot applies: Resta
 static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Options' Mods tab: the campaign
 static int VrUnlockAll = 1;
 static int customPages;
+static bool s_modPicking;
+static struct { bool busy; } s_modsView;
+static void gevrHackLibrary(const ImVec4 &, const ImVec4 &, const ImVec4 &) {}
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
 /* SPECTATE */   // Controls > Spectating: the real page, from vr_menus.cpp
 static void gevrModsPage(unsigned, const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }

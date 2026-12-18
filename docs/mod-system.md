@@ -229,7 +229,7 @@ work in both where it can. A mod that doesn't name any runs in both.
   for is turned away: the host sends `NET_MSG_MOD_REQUIRED` (the mod's
   title), then disconnects with `NET_DISCONNECT_MOD_PLAY | the mod's
   GEVR_MOD_PLAY_* bits` (`'GES'` in the top three bytes; additive on
-  protocol 34, which has no release before it). The joiner reads "Cannot
+  protocol 36). The joiner reads "Cannot
   join: this party's mod Hands On is for VR only. Set Play mode to Stereo VR
   to join." (a headset) or "...Join from a headset." (a flat build), and the
   same for flat screen. A class the host doesn't know (an older or headless
@@ -252,12 +252,11 @@ work in both where it can. A mod that doesn't name any runs in both.
 ## Multiplayer
 
 - Co-op in a mod campaign needs the same mod on every machine. The lobby's
-  content check (`net_protocol.h` `NET_CONTENT_*`) gets one part: the mod's
-  content ID. The host refuses a joiner without the same mod, and says
-  which mod and version is needed.
-  - The part (`NET_CONTENT_MOD`) is the content ID's first 8 bytes, or 1
-    for "no mod". Every peer sends it (protocol 34), since a part that is 0
-    on either side counts as unknown and is let through.
+  content check (`net_protocol.h` `NET_CONTENT_*`) compares the ROM and
+  campaign. With a mod, protocol 36 also compares all 32 bytes of its
+  SHA-256 content ID in four 64-bit parts starting at `NET_CONTENT_MOD`.
+  Zero words count too. A missing or invalid selection cannot join as
+  a built-in campaign.
   - A host with a mod refuses a joiner without it or with another build;
     a host without one refuses a joiner with one. The mod is named before
     the campaign, as it names its cartridge too.
@@ -1106,7 +1105,7 @@ in-game screen). We maintain the adapters, not the mods.
   - Not built: bullet impacts. `explosionCreateBulletImpact()` marks a
     surface a shot hit, with its normal and room; a mod has no shot's hit
     to give it.
-- **Network.** One message, `NET_MSG_MOD` (protocol 34), sent and
+- **Network.** One message, `NET_MSG_MOD` (protocol 36), sent and
   checked in `net_core.c` (`netSendModMessage()`, `netReceiveMod()`);
   the calls and the held messages are in `gevr_modapi.c`.
   - `mod.net.send(channel, data [, to])`: `data` is a string of any

@@ -124,7 +124,7 @@ static s32 achCheatOn(void)
 /* GoldenEye's campaign, nothing spoiling this mission or match so far */
 static s32 achRulesCount(void)
 {
-    if (gevrRomCampaign() != GEVR_CAMPAIGN_GE) {
+    if (gevrRomCampaign() != GEVR_CAMPAIGN_GE || gevrRomPackLayout()) {
         return FALSE;
     }
     if (VrGexGuns || achCheatOn()) {
@@ -182,7 +182,7 @@ void gevrAchGameSavesRead(void)
     GevrAchSave save;
     s32 folder;
 
-    if (gevrAchScanned() || gevrRomCampaign() != GEVR_CAMPAIGN_GE) {
+    if (gevrAchScanned() || (gevrRomCampaign() != GEVR_CAMPAIGN_GE || gevrRomPackLayout())) {
         return;
     }
     for (folder = FOLDER1; folder < MAX_FOLDER_COUNT; folder++) {
@@ -367,7 +367,7 @@ void gevrAchGameVrFeat(s32 feat)
     }
     gevrAchLogf("achievements: %s does not count: %s", key,
                 !g_gevrStereo ? "not in VR"
-                : gevrRomCampaign() != GEVR_CAMPAIGN_GE ? "not GoldenEye's campaign"
+                : (gevrRomCampaign() != GEVR_CAMPAIGN_GE || gevrRomPackLayout()) ? "not GoldenEye's campaign"
                 : VrGexGuns ? "GoldenEye X guns are on"
                 : achCheatOn() ? "a cheat is on"
                 : "a cheat or GoldenEye X guns were on earlier in this mission");

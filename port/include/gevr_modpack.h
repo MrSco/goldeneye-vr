@@ -74,6 +74,8 @@ int gevrModInstallZip(const char *zipPath, gevrModInfo *out, int (*progress)(int
                       char *why, size_t whyLen);
 /* The same from an open file (a picker's: Windows' wide path, Android's
  * descriptor); it must be seekable. The caller closes it. */
+void gevrRomLocalTitle(gevrModInfo *info, const char *label);
+int gevrRomInstallMemory(const void *data, size_t len, gevrModInfo *out, char *why, size_t whyLen);
 int gevrModInstallZipFile(FILE *f, gevrModInfo *out, int (*progress)(int percent, void *ud), void *ud,
                           char *why, size_t whyLen);
 int gevrModLoad(const char *id, gevrModInfo *out, char *why, size_t whyLen);

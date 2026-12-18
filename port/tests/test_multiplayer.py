@@ -76,11 +76,11 @@ def build_core():
                  "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeSomeonePlays", "netHordeHostStart", "netHordeStartWave",
                  "netHordeMaySwitch", "netHordeSwitchTick", "netHordeHeldOut",
                  "netIsVirtualIceIp", "netSlotAddress", "netHordeNoteLeftDown", "netHordeRejoinHeld"})
-    keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
+    keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentCount","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
     keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netWatcherWantsIn","netWatcherRoom","netAdmitWatchers","netSlotMayWatch","netSlotWantsToWatch","netPlayerWantsOut","netSetSlotWatch","netLobbySetWatchSlot","netRetireWatchers","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
     keep.update({"netApplyLoadingTimeouts","netSlotLoading","netPeerTimeouts","netNoteStall","netAnnounceSlotLeft","netGetSlotName"})
     keep.update({"netSendModMessage","netReceiveMod","netReadModName"})   # mods' messages (NET_MSG_MOD)
-    keep.update({"netModPart","netSendModRequired","netReceiveModRequired","netReadPrintable","netModRefusalText","netModPlayRefusal","netModPlayRefusalText"})   # the mod's content part and play modes
+    keep.update({"netSendModRequired","netReceiveModRequired","netReadPrintable","netModRefusalText","netModPlayRefusal","netModPlayRefusalText"})   # the mod's content part and play modes
     keep.update({"netHostCanKickPlayer","netReceiveClientCaps","netSendClientCaps","netHostRemoveOldForNoRadar","netRoundLoadStage","netRoundFullMap","netRoundMatchesLoadedMap"})
     keep.update({"netLocalInputClass","netInputClassName","netInputIsFlat","netGetFlatPlayerCount","netSendInputClass","netClientInputTick","netReceiveInputClass"})
     keep.update({"netSlotInputNow","netHostInputTableTick","netReceiveInputClasses","netGetSlotInputClass"})
@@ -422,6 +422,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)
     def test_dedicated_server_warmup_waits_for_a_person(self): self.assertEqual(self.core.test_core_dedicated_warmup(),0)
+    def test_rom_pack_identity(self): self.assertEqual(self.core.test_core_content_pack(),0)
     def test_content_check_names_a_different_rom(self): self.assertEqual(self.core.test_core_content_check(),0)
     def test_content_check_names_the_mod(self): self.assertEqual(self.core.test_core_content_mod(),0)
     def test_mod_play_modes_refuse_joiner(self):

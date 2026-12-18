@@ -5,13 +5,55 @@ GoldenEye VR currently ships hand-measured layout rows (`g_Layouts` in
 campaign-specific C checks for four N64 ROM hacks: **Goldfinger 64 1.0**,
 **Tomorrow Never Dies 64 Expanded 06-22**, **Wreck's Mirror Mode**, and
 **GoldenEye with Mario Characters V3.17**. Since v0.6.0 removed the pre-game
-launcher, campaign selection lives in **Options -> Mods -> Campaign**
+launcher, campaign selection lives in **Options -> Mods -> Campaigns -> Campaign**
 (`gevrCampaignCombo` in `port/vr/vr_menus.cpp`).
 
 This document specifies how to make community GoldenEye 007 (USA) ROM hacks
 (for example n64vault.com releases distributed as `.xdelta`, `.bps`, or `.ips`
 patches) drop-in without adding per-hack C code to the engine, and records the
 first audit across all four built-in hacks plus **Enemy Xenias**.
+
+## Install a hack in the game
+
+1. Install your own GoldenEye 007 USA cartridge as usual.
+2. Open **Options → Mods → Campaigns → ROM Hacks → Install from file**. Choose an IPS, BPS or
+   xdelta patch, a patched Z64, V64 or N64 cartridge, or a ZIP. Quest and PC
+   also read RAR and 7z. If a file is greyed out on Quest, try **Browse archives**
+   to open a file manager. A converted ROM pack still needs to be a ZIP.
+3. A single supported file installs automatically. For multiple patches or ROMs,
+   choose one by its folder and filename. Use **Previous** and **Next** to browse
+   or **Cancel** to leave everything unchanged. Import the archive again to add
+   another variant. Extract encrypted, split or unsupported archives first.
+   The picker accepts up to 128 choices, with a 64 MiB limit per patch or ROM.
+4. Select the installed name under **Campaign**. Use **Restart Game** if the
+   game is already running. Each imported campaign has its own saves and ghosts.
+
+You can also choose **Install ROM hack or patch** directly in the Campaign list.
+Use **Installed** to page through community packs, select one, or remove it.
+Use **Mods > Visuals** for texture packs and Bean settings.
+
+Exact matches for the supported Goldfinger 64, Tomorrow Never Dies, Mario
+Characters and Mirror Mode releases use their existing campaign entries, saves
+and co-op identity. The original Add ROM choices remain available. Modified
+versions and Multiplayer Mirror Mode use separate community packs.
+
+For online campaign co-op, everyone needs the same game version and pack. Import
+the same patch or equivalent cartridge in-game on both copies, or install the
+same prebuilt pack ZIP on both. Different filenames are fine. Protocol 36 checks
+the full pack checksum and the base ROM. Players using v0.6.3 must update.
+As with built-in hack campaigns, deathmatch, Horde and bots use the original
+campaign. No cartridge or patch is sent to another player.
+
+The picker uses gevr_romhack.c, gevr_rommeasure.c and gevr_patch.c. It needs
+no Python installation. A local import stores a BPS delta, layout and checksums.
+The local filename is a display label outside the checksum list. The optional
+Python publisher tool adds audit reports and metadata, so a published ZIP and
+a local import can have different identities. The engine accepts only ROM
+packs in this version. Scripts and other mod types are unavailable.
+
+The game rejects unsupported layouts. Hacks relying on new N64 executable code
+can still behave differently even when conversion succeeds. Keep the original
+patch and use the audit tool below for a detailed compatibility report.
 
 ## Why a converter is needed
 
@@ -68,9 +110,7 @@ Several lessons carry over directly from Paper Mario's decomp port converter
 
 ## Converter workflow and mod pack layout
 
-The converter lives in `tools/gevr_romhack.py` (later ported to C for in-game
-install; the patch applier already is, `port/src/gevr_patch.c`). It has two
-commands:
+The optional Python tool in tools/gevr_romhack.py has two commands.
 
 ### 1. `audit` (implemented)
 

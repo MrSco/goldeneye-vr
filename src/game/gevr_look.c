@@ -44,7 +44,7 @@ extern int VrMpHead[4];
 extern int VrMpHands[4];
 extern int gevrNetSlotLook(int slot, int *outfit, int *head);
 extern int gevrNetSlotHands(int slot);
-extern int gevrRomCampaign(void);
+extern int gevrRomIsVariant(void);
 extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bondtypes.h) */
 
 /* Bond's mission outfits (#405), as solo dresses him (bondview2.c gevrSoloBondBodyHead) */
@@ -135,7 +135,7 @@ static void lookBuild(void)
             s_headChr[s_heads++] = (s16)i;
         }
     }
-    if (gevrRomCampaign() != 0 || rows == 0) return;
+    if (gevrRomIsVariant() || rows == 0) return;
     for (i = 0; i < (s32)(sizeof(s_bondOutfits) / sizeof(s_bondOutfits[0])); i++)
     {
         s32 k;

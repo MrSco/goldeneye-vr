@@ -35,7 +35,7 @@ def balanced_end(text, opening):
 source = (ROOT / "port/vr/vr_menus.cpp").read_bytes().decode().replace("\r\n", "\n")
 state = source[source.index("// Installed campaign mods, listed after the hacks"):
                source.index("// The campaign combo: GoldenEye or an installed hack campaign")]
-start = source.index("/*\n * Mod packs (docs/mod-system.md; the installer is port/src/gevr_modpack.c).")
+start = source.index("// Import the picked file off the render thread.")
 online = source.index("static bool gevrLauncherCampaignOnline()", start)
 machinery = source[start:balanced_end(source, source.index("{", online))]
 # the choice itself: a campaign and its mod, this start's or the next's
@@ -48,6 +48,7 @@ title_line = source[title_at:balanced_end(source, source.index("{", source.index
 assert '"Sure?###remove" : "Remove###remove"' in source, "Remove and Sure? must keep one ID (a pad's focus stays)"
 
 fixture = r'''
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -60,6 +61,12 @@ fixture = r'''
 #include <vector>
 #include "gevr_modpack.h"
 #include "gevr_romlayout.h"
+#include "gevr_romhack.h"
+void gevrHackClear(gevrHackChoices *) {}
+int gevrRomHackImport(FILE *, const char *, const char *, const char *, gevrHackChoices *, char *, size_t) { assert(false); return -1; }
+const char *gevrCampaignRomFile(int) { return "ge.z64"; }
+static std::string dataDir() { return ""; }
+
 
 extern "C" {
 int VrCampaign;
@@ -78,7 +85,7 @@ FILE *fsFileOpenWrite(const char *name) { return fopen(fsFullPath(name), "wb"); 
 void sysLogPrintf(int, const char *, ...) {}
 /* gevr_romlayout.c's rows ("rom" packs start from GoldenEye's): no "rom" pack here */
 const struct gevrRomLayout *gevrRomCampaignLayout(int) { return nullptr; }
-void gevrLauncherModPicked(FILE *f, const char *removeAfter);
+void gevrLauncherModPicked(FILE *f, const char *removeAfter, const char *label);
 /* gevr_romload.c's: a cartridge's co-op, and the running mod's manifest says co-op */
 int gevrCampaignCoopOk(int campaign) { return gevrCampaignCoop(campaign) && (!gevrModActive() || gevrModActive()->m.coop); }
 }
@@ -101,14 +108,14 @@ static bool nextPickIsCopy;
 static bool gevrOpenPicker(const char *method)
 {
     assert(!strcmp(method, "openModPicker"));
-    if (!nextPick.empty()) gevrLauncherModPicked(fopen(nextPick.c_str(), "rb"), nextPickIsCopy ? nextPick.c_str() : nullptr);
+    if (!nextPick.empty()) gevrLauncherModPicked(fopen(nextPick.c_str(), "rb"), nextPickIsCopy ? nextPick.c_str() : nullptr, nextPick.c_str());
     return true;
 }
 static void gevrCampaignChoose(int campaign, const char *mod = "");
 static bool s_gameBooted;   /* the game has booted: a choice is the next start's */
 static bool s_saveCheckRunning;
 static std::string startsWith;   /* gevrStartsWith's extras (HD, cheats) */
-static std::string gevrStartsWith(int) { return startsWith; }
+static std::string gevrStartsWith(int, bool) { return startsWith; }
 
 /* STATE */
 /* CHOICE */
@@ -129,7 +136,7 @@ static void pick(const char *path, bool copy = false)
 {
     nextPick = path ? path : "";
     nextPickIsCopy = copy;
-    s_modsView.wantPick = true;
+    s_modsView.packPicker = true; s_modsView.wantPick = true;
     settle();
 }
 
@@ -157,8 +164,8 @@ int main(int argc, char **argv)
 
     /* a campaign mod installs and is listed under CAMPAIGN */
     pick(good);
-    CHECK(s_modsView.message == "Installed Tactical 1.0.0. Choose it under CAMPAIGN." && !s_modsView.bad);
-    CHECK(s_modsView.mods.size() == 1 && s_modsView.mods[0].campaign && s_modCampaigns.size() == 1);
+    CHECK(s_modsView.message == "Installed Tactical 1.0.0. Select it under Campaign." && !s_modsView.bad);
+    CHECK(s_modsView.mods.size() == 1 && s_modsView.mods[0].base >= 0 && s_modCampaigns.size() == 1);
     CHECK(s_modCampaigns[0].base == GEVR_CAMPAIGN_GF64 && s_modCampaigns[0].reason.empty());
 
     /* before the game boots, a choice is this start's: the cartridge and the mod */
@@ -182,7 +189,7 @@ int main(int argc, char **argv)
 
     /* a zip that fails a check: said, and nothing changes */
     pick(bad);
-    CHECK(s_modsView.bad && s_modsView.message.find("Not installed: ") == 0);
+    CHECK(s_modsView.bad && s_modsView.message.find("checksum in files.sha256") != std::string::npos);
     CHECK(s_modsView.message.find("doesn't match its checksum") != std::string::npos);
     CHECK(s_modsView.mods.size() == 1);
 
@@ -193,7 +200,7 @@ int main(int argc, char **argv)
     /* a cancelled install: nothing changes */
     nextPick = big;
     nextPickIsCopy = false;
-    s_modsView.wantPick = true;
+    s_modsView.packPicker = true; s_modsView.wantPick = true;
     gevrLauncherModsTick();
     CHECK(s_modsView.busy);
     s_modsView.wantCancel = true;
@@ -246,7 +253,7 @@ int main(int argc, char **argv)
     VrPlayMode = 1;
     gevrLauncherModsTick();
     CHECK(vr->modeReason.empty() && flat->modeReason == "This mod is for flat screen" && flat->reason.empty());
-    /* the installed list's rows say it too (sorted by id: desk-job, hands-on, tactical) */
+    /* the installed list's rows say it too (sorted by title: Desk Job, Hands On, Tactical) */
     CHECK(s_modsView.mods[0].reason == "This mod is for flat screen" && s_modsView.mods[1].reason.empty());
     gevrCampaignChoose(GEVR_CAMPAIGN_GF64, "hands-on");
     CHECK(!strcmp(gevrCampaignModChosen(), "hands-on") && gevrLauncherModFooter().find("Hands On by") == 0);

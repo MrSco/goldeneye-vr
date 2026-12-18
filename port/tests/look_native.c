@@ -34,7 +34,7 @@ static int s_campaign = 1;   /* a hack's first: its table alone, no Bond outfits
 bool netIsActive(void) { return s_online; }
 int gevrNetSlotLook(int slot, int *outfit, int *head) { *outfit = s_slotOutfit[slot]; *head = s_slotHead[slot]; return 1; }
 int gevrNetSlotHands(int slot) { return s_slotHands[slot]; }
-int gevrRomCampaign(void) { return s_campaign; }
+int gevrRomIsVariant(void) { return s_campaign != 0; }
 
 int main(void)
 {

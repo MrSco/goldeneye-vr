@@ -293,16 +293,30 @@ public class MainActivity extends SDLActivity {
     }
 
     /**
-     * The Mods page's Install from file...: a mod's zip (docs/mod-system.md).
-     * Nothing is copied: the launcher's installer (port/src/gevr_modpack.c)
-     * reads it through its descriptor, so a 2 GB mod needs no second 2 GB.
+     * Import a patch, hacked ROM, ZIP, RAR or 7z through the document descriptor.
      */
     public void openModPicker() {
         openDocument(REQUEST_PICK_MOD);
     }
 
-    /** vr_menus.cpp: the picked zip's descriptor, which the install reads and closes. */
-    private static native void nativeModPicked(int fd);
+    // Some Quest document providers grey out archives in OPEN_DOCUMENT.
+    // GET_CONTENT can also use a file manager with temporary read access.
+    public void openHackArchivePicker() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(Intent.createChooser(intent, "Choose a ROM hack archive"), REQUEST_PICK_MOD);
+            } catch (Exception e) {
+                pickResult = "No file manager available. Try Install from file.";
+            }
+        });
+    }
+
+    /** vr_menus.cpp: the picked document's descriptor, which the install reads and closes. */
+    private static native boolean nativeModPicked(int fd, String label);
+
     // --- a picture for the FACE page's photos (src/game/gevr_online.c, port/src/gevr_photo.c) ---
     private static final int REQUEST_PICK_PHOTO = 0x73;
 
@@ -412,7 +426,8 @@ public class MainActivity extends SDLActivity {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(data.getData(), "r")) {
                     if (pfd == null) throw new java.io.IOException("no descriptor");
-                    nativeModPicked(pfd.detachFd());   // the native side reads and closes it (fdopen)
+                    String label = pickName(data.getData(), 0).substring(2);
+                    if (!nativeModPicked(pfd.detachFd(), label)) pickResult = "Could not read that file.";
                 } catch (Exception e) {
                     Log.e(TAG, "mod pick", e);
                     pickResult = "Could not read that file.";

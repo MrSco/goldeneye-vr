@@ -237,7 +237,7 @@ static PickResult pcChooseFiles(const char *title, const char *patterns, std::ve
 
 bool pcModsImportOwn(const char *id, const std::string &path);   // pc_mods.cpp: false when Mods is busy
 void pcModsApplyCe(const std::string &path);
-extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter);   // vr_menus.cpp
+extern "C" void gevrLauncherModPicked(FILE *f, const char *removeAfter, const char *label);   // vr_menus.cpp
 int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 2 busy
 
 // What the launcher says when a pick left nothing for its ROM check (MainActivity.pickResult).
@@ -382,28 +382,26 @@ bool pcOpenPicker(const char *method)
         return r != PICK_FAILED;
     }
 #endif
-    // A mod's zip (the Mods page, docs/mod-system.md): opened here, so a Windows
-    // path in any letters works, and installed from the open file by the
-    // launcher (vr_menus.cpp gevrLauncherModsTick). Nothing is copied, except
-    // that iOS, Apple TV and Vision Pro hand over a copy of their own, deleted
-    // once it is installed.
+    // Keep the wide Windows path for opening, and pass only the filename as the hack title.
     if (!strcmp(method, "openModPicker")) {
         FILE *f = nullptr;
 #ifdef _WIN32
         std::wstring file;
-        const PickResult r = pcChooseFile(L"Mods (*.zip)\0*.zip\0All files\0*.*\0", L"Choose a mod's .zip", &file);
-        if (r == PICK_CHOSEN && (f = _wfopen(file.c_str(), L"rb")) != nullptr) gevrLauncherModPicked(f, nullptr);
+        const PickResult r = pcChooseFile(L"Mods and ROM hacks\0*.ips;*.bps;*.xdelta;*.vcdiff;*.z64;*.v64;*.n64;*.zip;*.rar;*.7z\0All files\0*.*\0", L"Choose a patch, hacked ROM, mod ZIP, RAR or 7z", &file);
+        if (r == PICK_CHOSEN && (f = _wfopen(file.c_str(), L"rb")) != nullptr)
+            gevrLauncherModPicked(f, nullptr, pcNarrow(file.substr(file.find_last_of(L"/\\") + 1)).c_str());
 #else
         std::string file;
-        const PickResult r = pcChooseFile("Choose a mod's .zip", "*.zip", &file);
+        const PickResult r = pcChooseFile("Choose a patch, hacked ROM, mod ZIP, RAR or 7z", "*.ips *.bps *.xdelta *.vcdiff *.z64 *.v64 *.n64 *.zip *.rar *.7z", &file);
 #ifdef GEVR_IOS
         const char *copy = file.c_str();   // ios_picker.m's, tvos_upload.mm's or VosApp.swift's own copy
 #else
         const char *copy = nullptr;        // the player's own file
 #endif
-        if (r == PICK_CHOSEN && (f = fopen(file.c_str(), "rb")) != nullptr) gevrLauncherModPicked(f, copy);
+        if (r == PICK_CHOSEN && (f = fopen(file.c_str(), "rb")) != nullptr)
+            gevrLauncherModPicked(f, copy, file.substr(file.find_last_of('/') + 1).c_str());
 #endif
-        sysLogPrintf(r == PICK_CHOSEN && !f ? 1 : 0, "launcher: mod zip %s", r != PICK_CHOSEN ? "not chosen" : f ? "chosen" : "unreadable");
+        sysLogPrintf(r == PICK_CHOSEN && !f ? 1 : 0, "launcher: ROM hack %s", r != PICK_CHOSEN ? "not chosen" : f ? "chosen" : "unreadable");
         return r != PICK_FAILED && (r != PICK_CHOSEN || f != nullptr);
     }
     const char *dest = !strcmp(method, "openRomPicker") ? "picked.z64"

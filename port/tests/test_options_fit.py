@@ -29,7 +29,8 @@ def replace(text, old, new):
 # Options as the panel draws it, measured where the page and the bar end
 draw = function('void gevrOptionsDraw(float footerH)')
 draw = replace(draw, '    static GevrLauncherTabs tabs;', '    GevrLauncherTabs &tabs = launcherTabs;')
-draw = replace(draw, 'const bool restart = gevrBootChoiceNow() != s_bootChoice;', 'const bool restart = s_testRestart;')
+draw = replace(draw, '    if (!VrCampaignMod[0]) s_bootChoice.mod.clear();', '')
+draw = replace(draw, 'const bool restart = gevrBootChoiceNow() != s_bootChoice || s_modsView.updatedActive;', 'const bool restart = s_testRestart;')
 draw = replace(draw, '        gevrOptionsPage(tab, sub, SDL_GetTicks(), gold, good, bad);\n        ImGui::EndChild();',
                '        gevrOptionsPage(tab, sub, SDL_GetTicks(), gold, good, bad);\n'
                '        { ImGuiWindow *w = ImGui::GetCurrentWindow(); pageBottom = w->DC.CursorMaxPos.y; '

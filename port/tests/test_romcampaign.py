@@ -178,7 +178,7 @@ def anim_tables(folder):
     (folder / "anim_tables.h").write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
-def build(harness="port/tests/romcampaign_native.c", extra=(), defines=()):
+def build(harness="port/tests/romcampaign_native.c", extra=(), defines=(), archive_flags=()):
     out = Path(tempfile.mkdtemp(prefix="gevr-romcampaign-")) / (Path(harness).stem + ".exe")
     anim_tables(out.parent)
     args = [shutil.which("gcc") or "gcc", "-O1", "-fms-extensions", "-Wno-builtin-declaration-mismatch", "-static",
@@ -190,6 +190,9 @@ def build(harness="port/tests/romcampaign_native.c", extra=(), defines=()):
     args += [str(ROOT / p) for p in (harness,) + tuple(extra) + ("port/src/gevr_romcampaign.c",
                                       "port/src/gevr_romlayout.c", "port/src/gevr_romcheck.c", "src/random.c",
                                       "port/src/gevr_rom_manifest.c", "port/src/gevr_romswap.c")]
+    if archive_flags:
+        args.remove("-static")
+        args += ["-DGEVR_ARCHIVE=1", *archive_flags]
     args += ["-lz", "-o", str(out)]
     subprocess.run(args, check=True, cwd=ROOT)
     return out

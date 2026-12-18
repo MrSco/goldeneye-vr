@@ -115,6 +115,7 @@ extern int VrMpFaces;                      /* the host's Faces rule: players' ph
 extern int netIsActive(void);
 extern int netIsHost(void);
 extern int VrCampaign;
+extern char VrCampaignMod[];
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 extern int VrMpHands[4];                 /* ... and its first-person sleeves (#405) */
 extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
@@ -277,7 +278,7 @@ void gevrOnlineCheatToggle(s32 practice, s32 i)
            gevrOnlineCheatOn(practice, i) ? "On" : "Off");
 }
 
-static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
+static s32 onlineHackCampaign(void) { return VrCampaign != 0 || VrCampaignMod[0]; }   /* a ROM hack's campaign: co-op only */
 /* Practice plays solo Horde (owner 2026-12-07: Horde a mode inside Multiplayer, not a
  * separate row): GoldenEye's maps only, as online Horde */
 static s32 onlinePracticeHorde(void) { return VrPracticeMode == NET_MODE_HORDE && !onlineHackCampaign(); }

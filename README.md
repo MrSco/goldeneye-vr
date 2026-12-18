@@ -90,6 +90,7 @@ Every platform runs the same game from **your own ROM**, with the same launcher,
 - Optional **ragdolls** and dismemberment, **3D sound**, 16:9 and third person
 
 **🗺️ More to play**
+- **[Community ROM hacks](docs/rom-hack-converter.md#install-a-hack-in-the-game)** for solo and online campaign co-op. Choose a patch, hacked ROM or archive (ZIP, plus RAR and 7z on Quest and PC) in Options > Mods > Campaigns > ROM Hacks > Install from file, then select it under Campaign.
 - **Goldfinger 64**, **Tomorrow Never Dies 64** and **Mirror Mode** as separate campaigns (your own patched ROMs)
 - The classic **cheats**, tiny or big guns, and **unlock everything**
 

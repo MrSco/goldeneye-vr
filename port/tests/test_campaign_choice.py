@@ -1,8 +1,8 @@
 """A campaign chosen in a running game (Options > Mods, a hack ROM added) waits for
 the next start (port/vr/vr_menus.cpp gevrCampaignChoose): the running game keeps
 the campaign it booted, whose ROM and tables are loaded, and Restart Game applies
-the choice. A mod campaign (docs/mod-system.md) is a cartridge and a mod's id,
-and its choice waits the same way (VrCampaignModNext): its scripts start with
+the choice. A mod campaign (docs/rom-hack-converter.md) is a cartridge and a mod's id,
+and its choice waits the same way (VrCampaignModNext): its scripts or patched ROM load with
 the game. It switched the ROM layout and VrCampaign at once before (found in
 review), under the loaded ROM and the online engine.
 
@@ -97,6 +97,7 @@ typedef unsigned int Uint32;
 struct ImVec4 { float x, y, z, w; };
 enum { ImGuiCol_TextDisabled };
 namespace ImGui {
+static void TextWrapped(const char *, ...) {}
 static void AlignTextToFramePadding() {}
 static void SameLine() {}
 static void TextColored(const ImVec4 &, const char *, ...) {}
@@ -131,6 +132,118 @@ int main()
     assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3 && s_mod == "tactical");
     std::puts("ok");
     return 0;
+}
+'''
+
+
+PICKER_FIXTURE = r'''
+#include "gevr_modpack.h"
+#include "gevr_romhack.h"
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <algorithm>
+#include <memory>
+#include <cctype>
+#include <vector>
+enum { GEVR_CAMPAIGN_COUNT = 5 };
+bool s_campaignInstalled[5] = {true};
+const char *gevrCampaignTitle(int) { return "GoldenEye"; }
+int gevrCampaignChosen() { return 0; }
+const char *gevrCampaignModChosen() { return ""; }
+void gevrCampaignChoose(int) { assert(false); }
+bool gevrOpenPicker(const char *) { return false; }
+std::string gevrTakePickResult() { return {}; }
+void gevrModStartup() {}
+unsigned gevrModSessionPlayMode() { return GEVR_MOD_PLAY_FLAT; }
+const gevrModInfo *gevrModActive() { return nullptr; }
+int gevrModRemove(const char *, char *, size_t) { return -1; }
+static bool installed;
+static bool many, script;
+int gevrModInstallZipFile(FILE *f, gevrModInfo *out, int (*progress)(int, void *), void *ud, char *, size_t) {
+    assert(f && progress(50, ud));
+    strcpy(out->m.title, "Tactical");
+    out->m.kind = GEVR_MOD_CAMPAIGN;
+    script = true;
+    return 0;
+}
+int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int cap) {
+    if (many) {
+        for (int i=0; i<cap && i<150; ++i) snprintf(ids[i], GEVR_MOD_ID_MAX+1, "hack-%03d", i);
+        return cap < 150 ? cap : 150;
+    }
+    strcpy(ids[0], "overlay");
+    strcpy(ids[1], "hack");
+    strcpy(ids[2], "other");
+    strcpy(ids[3], "alpha");
+    if (script) strcpy(ids[4], "script");
+    return script ? 5 : installed ? 4 : 1;
+}
+int gevrModLoad(const char *id, gevrModInfo *info, char *, size_t) {
+    *info = {};
+    strcpy(info->m.id, id);
+    info->m.kind = strcmp(id, "overlay") ? GEVR_MOD_ROM : GEVR_MOD_OVERLAY;
+    if (!strcmp(id, "script")) info->m.kind = GEVR_MOD_CAMPAIGN;
+    strcpy(info->m.title, !strcmp(id, "alpha") ? "Alpha" : "Same");
+    info->m.playModes = GEVR_MOD_PLAY_ALL;
+    return 0;
+}
+#define GEVR_CAMPAIGN_GE 0
+const char *gevrCampaignRomFile(int) { return "ge.z64"; }
+std::string dataDir() { return "."; }
+void gevrHackClear(gevrHackChoices *c) { *c = {}; }
+int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, gevrHackChoices *choices, char *why, size_t len) {
+    if (!f) {
+        assert(choices->selected == 1 && choices->count == 2);
+        gevrHackClear(choices);
+        installed = true;
+        snprintf(why, len, "Imported");
+        return 0;
+    }
+    if (!strcmp(label, "multiple.rar")) {
+        choices->count = 2;
+        return 1;
+    }
+    assert(!strcmp(label, "test.bps") && fgetc(f) == 'B');
+    installed = true;
+    snprintf(why, len, "Imported");
+    return 0;
+}
+/* picker */
+int main() {
+    gevrLauncherModsTick();
+    assert(s_modsView.mods.size() == 1 && s_modsView.mods.front().base == -1 && !gevrLauncherModCampaign("overlay"));
+    for (bool cancel : {true, false}) {
+        gevrLauncherModPicked(tmpfile(), nullptr, "multiple.rar");
+        do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+        assert(s_modsView.choosing && !installed);
+        if (cancel) s_modsView.cancelChoice = true;
+        else s_modsView.choice = 1;
+        do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+        assert(!s_modsView.choosing && !s_modsView.archive.count && installed == !cancel);
+    }
+    FILE *f = tmpfile();
+    assert(f);
+    fputc('B', f);
+    rewind(f);
+    gevrLauncherModPicked(f, nullptr, "test.bps");
+    do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+    assert(s_modsView.mods.size() == 4 && gevrLauncherModCampaign("hack"));
+    assert(gevrLauncherModCampaign("hack")->title != gevrLauncherModCampaign("other")->title);
+    assert(s_modCampaigns.front().title == "Alpha");
+    for (auto &row : s_modsView.mods) if (row.base >= 0) assert(row.title == gevrLauncherModCampaign(row.id.c_str())->title);
+    assert(!s_modsView.bad && s_modsView.message == "Imported");
+    s_modsView.packPicker = true;
+    gevrLauncherModPicked(tmpfile(), nullptr, "script.zip");
+    do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+    assert(script && !s_modsView.packPicker && gevrLauncherModCampaign("script"));
+    assert(!gevrLauncherModCampaign("script")->rom && gevrLauncherModCampaign("hack")->rom);
+    many = true;
+    gevrLauncherModsRescan();
+    assert(s_modsView.mods.size() == 150 && gevrLauncherModCampaign("hack-149"));
 }
 '''
 
@@ -185,6 +298,15 @@ def main():
         check(f'Options > Mods saves the campaign the combo chose ({opt})',
               ran is not None and ran.returncode == 0 and 'ok' in ran.stdout,
               built.stderr[-600:] if ran is None else (ran.stdout + ran.stderr)[-300:])
+    # Run the picker handoff and rescan against a fake importer and two pack kinds.
+    picker = launcher[launcher.index('struct LauncherModCampaign {'):launcher.index('} s_modsView;') + len('} s_modsView;')]
+    picker += block('static std::mutex s_modPickLock;', 'static void gevrLauncherModsTick()')
+    src.write_text(PICKER_FIXTURE.replace('/* picker */', picker), encoding='utf-8')
+    built = subprocess.run([gxx, '-std=c++17', '-I', str(root / 'port/include'), str(src), '-o', str(exe)],
+                           capture_output=True, text=True)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10) if not built.returncode else None
+    check('the picked file and label reach the importer and only ROM packs appear',
+          ran is not None and ran.returncode == 0, built.stderr[-800:] if ran is None else ran.stderr)
     shutil.rmtree(tmp, ignore_errors=True)
     print('FAIL' if failed else 'PASS: a campaign chosen in the game waits for Restart Game')
     return 1 if failed else 0
