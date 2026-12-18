@@ -8,7 +8,8 @@
  *  - Dual-wield downgrade (drops only the active hand's copy)
  *  - Wall-safe forward toss via gunInitProjectileFromPlayer
  *  - Side table mapping WeaponObjRecord* -> exact transferred ammo, drop_id,
- *    dropper_slot, and 1.5s self-pickup cooldown (teammates pick up immediately)
+ *    dropper_slot, and the dropper's self-pickup rule: 1.5 s, then out of its reach
+ *    once before walking back takes it (teammates pick up immediately)
  *  - Atomic host-mediated pickup & rest synchronization across Co-op, Horde,
  *    dedicated servers and local couch co-op.
  */
@@ -80,6 +81,7 @@ extern void gevrCoopSendPlayerDropRest(u16 drop_id, const f32 pos[3], const f32 
 extern void gevrCoopSendPlayerDropTakeReq(s32 slot, u16 drop_id);
 extern void gevrCoopSendPlayerDropTaken(u16 drop_id, u8 taker_slot);
 extern void gevrCoopSendPlayerDropLies(s32 to, u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 rot[9]);
+extern void gevrCoopSendPlayerDropLeft(s32 to, u16 drop_id);
 
 typedef struct {
     u8 active;
@@ -89,6 +91,7 @@ typedef struct {
     u8 rest_known;      /* a client: the host's rest place arrived (pos, rot) */
     u8 settled;         /* a client: the copy lies at the host's place */
     u8 gliding;         /* a client: still, sliding to the host's place */
+    u8 left_reach;      /* the dropper has been out of its reach once since the cooldown (the host's call) */
     u8 dropper_slot;
     u8 item;
     s16 prop_id;
@@ -292,6 +295,7 @@ static GevrPlayerDrop *gevrDropSpawnProp(u16 drop_id, u8 dropper_slot, u8 item, 
     d->drop_id = drop_id;
     d->ammo_count = ammo_count;
     d->cooldown_until_us = sysGetMicroseconds() + GEVR_DROP_COOLDOWN_US;
+    d->left_reach = 0;
     d->claim_sent_us = 0;
     d->wep = wep;
     d->was_wep = NULL;
@@ -517,7 +521,8 @@ s32 gevrPlayerDropBlockedForPlayer(PropRecord *prop, s32 playernum)
     if (d == NULL) return 0;
     if (d->taken) return 1;
     if (d->claim_pending) return 1;
-    return gevrDropSelfPickupBlocked((int)d->dropper_slot, (int)playernum, sysGetMicroseconds(), d->cooldown_until_us);
+    return gevrDropSelfPickupBlocked((int)d->dropper_slot, (int)playernum, sysGetMicroseconds(), d->cooldown_until_us,
+                                     d->left_reach);
 }
 
 s32 gevrPlayerDropIsTracked(ObjectRecord *obj)
@@ -651,6 +656,28 @@ void gevrPlayerDropTick(void)
                 sysLogPrintf(LOG_NOTE, "drop: drop %d rests at %.1f %.1f %.1f", d->drop_id, d->pos[0], d->pos[1], d->pos[2]);
                 gevrCoopSendPlayerDropRest(d->drop_id, d->pos, d->rot);
             }
+            if (!d->left_reach && d->wep != NULL && d->wep->prop != NULL)
+            {
+                /* the dropper's own drop is theirs again once they have walked out of its reach
+                 * (where the host sees them): every screen hears it, so all agree */
+                const struct player *pl = d->dropper_slot < MAX_PLAYER_COUNT ? g_playerPointers[d->dropper_slot] : NULL;
+                const PropRecord *pp = pl != NULL ? pl->prop : NULL;
+                const ObjectRecord *obj = (const ObjectRecord *)d->wep;
+                f32 dx = 0.0f, dy = 0.0f, dz = 0.0f;
+                if (pp != NULL)
+                {
+                    dx = obj->runtime_pos.x - pp->pos.x;
+                    dy = obj->runtime_pos.y - pp->pos.y;
+                    dz = obj->runtime_pos.z - pp->pos.z;
+                }
+                if (gevrDropLeftReachStep(0, d->rested_sent, pp != NULL, now, d->cooldown_until_us, dx, dy, dz))
+                {
+                    d->left_reach = 1;
+                    sysLogPrintf(LOG_NOTE, "drop: drop %d: player %d left its reach (%.0f away), theirs to take again",
+                                 d->drop_id, (int)d->dropper_slot, sqrtf(dx * dx + dz * dz));
+                    gevrCoopSendPlayerDropLeft(-1, d->drop_id);
+                }
+            }
         }
         else
         {
@@ -680,6 +707,7 @@ void gevrPlayerDropSendRoster(s32 to)
                 for (s32 c = 0; c < 3; c++)
                     rot[r * 3 + c] = d->wep->mtx.m[r][c];
             gevrCoopSendPlayerDropLies(to, d->drop_id, d->dropper_slot, d->item, d->prop_id, d->ammo_count, pos, rot);
+            if (d->left_reach) gevrCoopSendPlayerDropLeft(to, d->drop_id);
         }
     }
 }
@@ -775,6 +803,7 @@ void gevrPlayerDropOnNetLies(u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id,
     d->drop_id = drop_id;
     d->ammo_count = ammo;
     d->cooldown_until_us = 0; /* already resting on floor for late joiner */
+    d->left_reach = 0;        /* the host's NET_PLAYER_DROP_LEFT follows if its dropper has left it */
     d->rest_known = 1;
     d->settled = 1;
     d->wep = wep;
@@ -794,8 +823,9 @@ void gevrPlayerDropOnNetTakeReq(s32 slot, u16 drop_id)
         if (d != NULL) gevrCoopSendPlayerDropTaken(drop_id, 0xFF);
         return;
     }
-    if (gevrDropSelfPickupBlocked((int)d->dropper_slot, slot, sysGetMicroseconds(), d->cooldown_until_us))
+    if (gevrDropSelfPickupBlocked((int)d->dropper_slot, slot, sysGetMicroseconds(), d->cooldown_until_us, d->left_reach))
     {
+        sysLogPrintf(LOG_NOTE, "drop: drop %d refused to player %d: its dropper has not walked away from it yet", drop_id, slot);
         return;
     }
 
@@ -811,6 +841,19 @@ void gevrPlayerDropOnNetTakeReq(s32 slot, u16 drop_id)
     }
     sysLogPrintf(LOG_NOTE, "drop: drop %d given to player %d", drop_id, slot);
     gevrCoopSendPlayerDropTaken(drop_id, (u8)slot);
+}
+
+/* a client: the host saw this drop's dropper leave its reach; walking back over it takes it */
+void gevrPlayerDropOnNetLeft(u16 drop_id)
+{
+    GevrPlayerDrop *d;
+
+    if (netIsHost()) return;
+    d = gevrDropFindById(drop_id);
+    if (d == NULL || d->taken || d->left_reach) return;
+    d->left_reach = 1;
+    d->cooldown_until_us = 0;   /* the host counted the cooldown before it said so */
+    sysLogPrintf(LOG_NOTE, "drop: drop %d: player %d left its reach, as on the host", drop_id, (int)d->dropper_slot);
 }
 
 void gevrPlayerDropOnNetTaken(u16 drop_id, u8 taker_slot)
