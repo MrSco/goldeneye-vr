@@ -294,6 +294,15 @@ int main(void)
     check(VrFog == 0 && !strcmp(t, "Off"), "fog switches live to Off");
     gevrSettingSet(id, 1);
     check(VrFog == 1, "fog back to Original");
+    /* Remote VR players' arms (#423): Character IK by default, Floating optional */
+    id = find("VR player arms");
+    text(id, t);
+    check(gevrSettingIndex(id) == 0 && VrRemoteArms == 0 && !strcmp(t, "Character IK"),
+          "VR player arms default to Character IK");
+    gevrSettingSet(id, 1); text(id, t);
+    check(VrRemoteArms == 1 && !strcmp(t, "Floating"), "VR player arms switch live to Floating");
+    gevrSettingSet(id, 0);
+    check(VrRemoteArms == 0, "VR player arms back to Character IK");
     id = find("Movement speed");
     gevrSettingSet(id, 2); text(id, t);
     check(!strcmp(t, "100% (default)") && VrMovementSpeed == 0, "movement speed 100% is the normal mode");

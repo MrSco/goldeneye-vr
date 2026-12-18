@@ -200,3 +200,13 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
         hold = hold[:hold.index("\n}")]
         assert "mr_clamp(VrMrSpectatorBoard[i], -VR_MR_SPECTATOR_BOARD_MAX, VR_MR_SPECTATOR_BOARD_MAX)" in hold
         print("PASS: the spectator's board placement persists and clamps")
+        # Remote VR players' arms (#423): RemoteVrArms default 0 (Character IK), persists 0/1 and clamps nonzero
+        subprocess.run([str(exe), "remote_arms_write", "1"], cwd=temp, check=True)
+        assert "RemoteVrArms=1" in ini.read_text(encoding="utf-8")
+        subprocess.run([str(exe), "remote_arms_read", "1"], cwd=temp, check=True)
+        subprocess.run([str(exe), "remote_arms_write", "0"], cwd=temp, check=True)
+        assert "RemoteVrArms=0" in ini.read_text(encoding="utf-8")
+        subprocess.run([str(exe), "remote_arms_read", "0"], cwd=temp, check=True)
+        ini.write_text("RemoteVrArms=7\n", encoding="utf-8")
+        subprocess.run([str(exe), "remote_arms_read", "1"], cwd=temp, check=True)
+        print("PASS: RemoteVrArms persists and clamps cleanly")

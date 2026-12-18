@@ -34,6 +34,7 @@ bool VrTwoHandAim         = false;  /* two-handed weapons aim along the line bet
 bool vr_grip_for_unarmed  = false;  /* the grip button still does something with no weapon held */
 
 int  VrHideArms           = 0;      /* draw no arm models */
+int  VrRemoteArms         = 0;      /* remote VR players' arms (#423): 0 = Character IK, 1 = Floating */
 int  VrStickClickToCrouch = 0;      /* crouch on stick click instead of physically ducking */
 int  VrAimNoLean          = 0;      /* aiming keeps the move stick moving: no lean, no duck (issue #81) */
 int  VrAimSight           = 1;      /* stereo: the crosshair shows while a grip aims; 0 never (user) */

@@ -211,6 +211,7 @@ extern int VrGunSizeCheat;      // VR fun cheat: 0 normal, 1 tiny, 2 big guns
 extern int VrUnlockAll;         // every mission, 007 mode and every cheat unlocked (issue #54)
 extern int VrGunFitArmed;       // launcher "Gun fit...": fit the gun in the next level (not saved)
 extern int VrHideArms;
+extern int VrRemoteArms;   // remote VR players' arms (#423): 0 = Character IK (default), 1 = Floating
 
 extern float VrHudDistance;
 #define HUD_DISTANCE_MIN 0.30f

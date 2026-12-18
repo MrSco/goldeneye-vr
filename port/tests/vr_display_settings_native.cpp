@@ -317,9 +317,19 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 3; i++) assert(close(VrMrSpectatorBoard[i], (float)std::atof(argv[3 + i])));
         return 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "remote_arms_write") == 0) {
+        VrRemoteArms = std::atoi(argv[2]);
+        vrSettingsSave();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "remote_arms_read") == 0) {
+        assert(VrRemoteArms == std::atoi(argv[2]));
+        return 0;
+    }
     if (argc == 1) {
         assert(VrFastReinforcements == 0);
         assert(VrCoopFastReinforcements == 0);
+        assert(VrRemoteArms == 0);
         assert(VrRefreshRate == initial); // No DisplayHz, including the obsolete RefreshRate key.
         assert(VrWatchFaceStatus == GEVR_WATCH_FACE_ON && VrWatchGesturePause == 1);
         assert(VrScreenPassthrough == 0);

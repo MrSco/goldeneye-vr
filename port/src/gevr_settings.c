@@ -53,6 +53,7 @@ extern int VrTextureAniso;           /* anisotropic filtering of HD pack and Bea
 extern int VrVolumetricExplosions;   /* 1 = 3D volumetric smoke/explosions, 0 = classic sprites (#249) */
 extern int VrDynamicLights;          /* #386: 0 off, 1 explosions, 2 all (gevr_dlight.h) */
 extern int VrFog;                    /* 1 the levels' own fog, 0 none */
+extern int VrRemoteArms;             /* #423: remote VR players' arms: 0 Character IK, 1 Floating */
 extern float vr_render_scale(void);  /* the eye images' scale this session */
 extern int VrPlayMode, VrBodySlotShow, VrCampaign;
 extern int VrAlly, VrAllyWeapon, VrAllyAggression, VrAllyHealth, VrAllyDamage, VrAllyInvincible;
@@ -94,6 +95,7 @@ extern float VrGyroSpeed;
 static const char *const s_gyroNames[] = { "Off", "While aiming", "Always" };
 static const char *const s_volExpNames[] = { "Classic", "Volumetric" };
 static const char *const s_dynLightNames[] = { "Off", "Explosions", "On" };
+static const char *const s_remoteArmsNames[] = { "Character IK", "Floating" };
 extern void vr_screen_resize(float dist, float fov);
 extern int VrRefreshRate;
 extern int VrSpaceWarp;
@@ -1232,6 +1234,11 @@ static const Row s_rows[] = {
     { .label = "Passthrough", .headset = 1,
       .tooltip = "Your room behind Flat screen and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenPassthrough, .def = NAN, .blocked = blockedPassthrough },
+    { .label = "VR player arms",
+      .tooltip = "How other VR players' arms are drawn online: Character IK bends their body's arms to their hands; "
+                 "Floating hides their body's arms and draws first-person hands at their tracked wrists.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrRemoteArms,
+      .ivalues = s_two, .names = s_remoteArmsNames, .count = 2, .def = NAN },
     { .label = "Fullscreen", .pcflat = 1,
       .tooltip = "Fill the monitor (Alt+Enter also toggles fullscreen at any time).",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,

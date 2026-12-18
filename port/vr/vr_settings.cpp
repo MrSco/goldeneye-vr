@@ -475,6 +475,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; 1 = every mission at every difficulty, 007 mode and every cheat unlocked.\n");
     iniPrintf(f, "UnlockAll=%d\n", VrUnlockAll ? 1 : 0);
     iniPrintf(f, "HideArms=%d\n", VrHideArms ? 1 : 0);
+    iniPrintf(f, "; Remote VR players' arms (#423): 0 = Character IK (default), 1 = Floating first-person hands.\n");
+    iniPrintf(f, "RemoteVrArms=%d\n", VrRemoteArms ? 1 : 0);
     iniPrintf(f, "ActiveTexturePack=%s\n", g_ActiveExtTexPack);
     iniPrintf(f, "; Your standing EYE height in cm -- where your eyes are off the floor, which is\n");
     iniPrintf(f, "; what the headset reports, roughly 13 cm below the top of your head. Set it from\n");
@@ -1228,6 +1230,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "GunSizeCheat") == 0) VrGunSizeCheat = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "UnlockAll") == 0) VrUnlockAll = ival != 0;
             else if (strcmp(key, "HideArms") == 0) VrHideArms = (ival != 0);
+            else if (strcmp(key, "RemoteVrArms") == 0) VrRemoteArms = (ival != 0) ? 1 : 0;
             else if (strcmp(key, "MatchCharacterHeight") == 0) VrMatchCharacterHeight = (ival != 0);
             else if (strcmp(key, "GexFistClench") == 0) VrFistClench = ival != 0;
             else if (strcmp(key, "AutoSwitchKeepMs") == 0) VrAutoSwitchKeepMs = ival < 0 ? 0 : ival > 5000 ? 5000 : ival;

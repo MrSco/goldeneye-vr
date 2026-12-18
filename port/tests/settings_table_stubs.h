@@ -44,6 +44,7 @@ int VrTextureAniso;           /* anisotropic filtering: 0, Auto (the default) */
 int VrVolumetricExplosions = 0; /* volumetric smoke and explosions (#249), off by default */
 int VrDynamicLights = 0;        /* dynamic lights (#386), off by default */
 int VrFog = 1;                  /* the levels' own fog, on by default */
+int VrRemoteArms = 0;           /* remote VR players' arms (#423): 0 Character IK, 1 Floating */
 float s_liveRenderScale = 1.0f;
 unsigned int s_texFilter = 1;   /* video.c: Video.TextureFilter, FILTER_LINEAR */
 int s_configSaves;
