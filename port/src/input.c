@@ -4720,10 +4720,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         netTouchLocalActivity();
     }
     if (idx == localSlot) {
-        unsigned held = (get_button_state(1, "b") ? 1u : 0u)
-                      | (get_button_state(0, "y") ? 2u : 0u);
+        const unsigned held = (((get_button_state(1, "b") ? 1u : 0u)
+                              | (get_button_state(0, "y") ? 2u : 0u)) & ~s_vrDropHeldHide)
+                            | s_vrDropTapReplay;
         /* a Grip+B/Y press waiting to be a drop (#409) is no reload yet; let go early, it is one now */
-        held = (held & ~s_vrDropHeldHide) | s_vrDropTapReplay;
         s_vrDropTapReplay = 0;
         unsigned allowed = reloadGameplay
             && g_playerPointers[localSlot] && !g_playerPointers[localSlot]->bonddead
