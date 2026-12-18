@@ -1369,7 +1369,7 @@ static int readAnimTable(uint32_t at, uint32_t *dst, int cap)
 
 		if (p && be32at(p) != 0) {
 			/* the scripts' ids past the cap find no animation: initanitable.c's guard skips them */
-			sysLogPrintf(LOG_ERROR, "rom: the animation table at 0x%08X runs past %d records; the rest are not bound",
+			sysLogHackData("the animation table at 0x%08X runs past %d records; the rest are not bound",
 					at, cap);
 		}
 	}

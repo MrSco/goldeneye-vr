@@ -37,7 +37,8 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
 	vprintf(fmt, ap);
 	va_end(ap);
 	printf("\n");
-	s_errors += level == LOG_ERROR;
+	/* an ERROR, or a "hack data: " line (system.h sysLogHackData): what the binder and loader say of a hack */
+	s_errors += level == LOG_ERROR || strncmp(fmt, "hack data: ", 11) == 0;
 }
 
 void sysFatalError(const char *fmt, ...)
@@ -232,14 +233,14 @@ int main(int argc, char **argv)
 	check("binder_reads", g_AnimCount1 == n1 && g_AnimCount2 == n2, "%d and %d records of %d and %d (caps %d and %d)",
 			g_AnimCount1, g_AnimCount2, want1, want2, GEVR_ANIM_TABLE1_CAP, GEVR_ANIM_TABLE2_CAP);
 	check("binder_says_cut", (s_errors - errorsBefore) == (want1 > n1) + (want2 > n2),
-			"%d errors for %d tables cut at the cap", s_errors - errorsBefore, (want1 > n1) + (want2 > n2));
+			"%d hack data lines for %d tables cut at the cap", s_errors - errorsBefore, (want1 > n1) + (want2 > n2));
 	s_bound = 1;
 
 	_animation_dataSegmentStart = _animation_dataSegmentRomStart = seg;
 	_animation_dataSegmentEnd = seg + segLen;
 	errorsBefore = s_errors;
 	alloc_load_expand_ani_table();
-	check("loads_clean", s_errors == errorsBefore, "%d errors loading the hack's segment", s_errors - errorsBefore);
+	check("loads_clean", s_errors == errorsBefore, "%d hack data lines loading the hack's segment", s_errors - errorsBefore);
 	checkIds(n1, n2, 1, want1);   /* the aircraft's records follow every guard record the hack has */
 	return s_failed;
 }

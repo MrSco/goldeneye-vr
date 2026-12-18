@@ -365,9 +365,16 @@ static s32 gevrAnimLoadHackSegment(s32 hackSize)
     {
         s32 short1 = n1 > ge1 + (int)appended, short2 = n2 > ge2 + (int)appended2;
 
-        sysLogPrintf(short1 || short2 ? LOG_ERROR : LOG_WARNING,
-                     "anim: the hack's tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added%s",
-                     n1, n2, ge1, ge2, appended, appended2, short1 || short2 ? ", the rest have no slot" : "");
+        if (short1 || short2)
+        {
+            sysLogHackData("the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added, "
+                           "the rest have no slot", n1, n2, ge1, ge2, appended, appended2);
+        }
+        else
+        {
+            sysLogPrintf(LOG_WARNING, "anim: the hack's tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added",
+                         n1, n2, ge1, ge2, appended, appended2);
+        }
     }
     bytes = malloc((size_t)hackSize);
     if (bytes == NULL)
@@ -435,7 +442,7 @@ void gevrAnimSkipped(const char *who, s32 num, s32 id)
     if (count < (s32)ARRAYCOUNT(logged))
     {
         logged[count++] = id;
-        sysLogPrintf(LOG_ERROR, "anim: %s %d asked for animation %d, which the table does not hold; skipped",
+        sysLogHackData("%s %d asked for animation %d, which the table does not hold; skipped",
                      who, num, id);
     }
 }

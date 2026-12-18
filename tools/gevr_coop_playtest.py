@@ -1210,7 +1210,7 @@ def main():
 
     # the test hook "animtrace" (chrai.c): each AI_PlayAnimation a level's list runs
     ANIM_RX = r'animtrace: (chr|aircraft) (-?\d+) plays (\d+) \((held|not held)\)'
-    SKIP_RX = r'anim: \w+ -?\d+ asked for animation -?\d+, which the table does not hold'
+    SKIP_RX = r'hack data: \w+ -?\d+ asked for animation -?\d+, which the table does not hold'
     GE_ANIMS = 183   # GoldenEye's own guard animations: a hack's start at this id
 
     def played(c, since, least):

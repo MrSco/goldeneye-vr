@@ -41,7 +41,7 @@ import gevr_romhack as rh  # noqa: E402
 TOWER_PACK = "rom-f38f3435efed5339a70329efef3b"   # the CampaignMod of reports 3abf6bed/46430b0d
 BAD_IDS = (50, 183, 300, 1025, 65535)   # a null row, the end marker, past the table, past the cap, the most
 ANIM_RX = re.compile(r'animtrace: chr -?\d+ plays (\d+) \((held|not held)\)')
-SKIP_RX = re.compile(r'anim: chr (-?\d+) asked for animation (-?\d+), which the table does not hold; skipped')
+SKIP_RX = re.compile(r'hack data: chr (-?\d+) asked for animation (-?\d+), which the table does not hold; skipped')
 
 
 def import_pack(work, env="GEVR_TOWER_PATCH", choice=None):
