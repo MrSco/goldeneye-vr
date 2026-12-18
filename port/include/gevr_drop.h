@@ -1,5 +1,5 @@
 /*
- * Pure weapon-drop rules, zero-duping ammo math, 1.5s self-pickup cooldown
+ * Pure weapon-drop rules, zero-duping ammo math, the dropper's self-pickup rule
  * and contextual touch visibility (Discussion #409).
  *
  * No N64/engine headers: compiled directly by both src/game/gevr_weapondrop.c
@@ -34,6 +34,10 @@ enum {
 /* 1.5 seconds self-pickup cooldown for the dropper (teammates pick up immediately). */
 #define GEVR_DROP_COOLDOWN_US    1500000ULL
 #define GEVR_DROP_COOLDOWN_TICKS 90
+
+/* A walk-over pickup's reach (propobj.c objTickPlayer, no magnet): 100 units across, 200 up or down. */
+#define GEVR_DROP_REACH_XZ       100.0f
+#define GEVR_DROP_REACH_Y        200.0f
 
 /* VR controller chord hold duration: Grip + B (right) / Grip + Y (left) = 0.45 s. */
 #define GEVR_DROP_VR_CHORD_MS    450u
@@ -125,14 +129,35 @@ static inline GevrDropAmmoResult gevrDropComputeAmmo(int item, int ammo_type, in
     return r;
 }
 
-/* 1.5s self-pickup cooldown: blocks ONLY dropper_slot until cooldown_until_us.
- * Teammates (picker_slot != dropper_slot) are never blocked. */
+/* Is a player dx, dy, dz from a lying gun (gun minus player) within a walk-over pickup's reach? */
+static inline int gevrDropInReach(float dx, float dy, float dz)
+{
+    return dx * dx + dz * dz <= GEVR_DROP_REACH_XZ * GEVR_DROP_REACH_XZ
+        && dy >= -GEVR_DROP_REACH_Y && dy <= GEVR_DROP_REACH_Y;
+}
+
+/* The dropper's own drop: refused until the 1.5 s cooldown has passed AND the dropper has
+ * since been out of its reach once (left_reach, the host's call). Standing still after a
+ * drop never takes it back; walking away and back does. Teammates (picker_slot !=
+ * dropper_slot) are never blocked. */
 static inline int gevrDropSelfPickupBlocked(int dropper_slot, int picker_slot,
-                                            uint64_t now_us, uint64_t cooldown_until_us)
+                                            uint64_t now_us, uint64_t cooldown_until_us, int left_reach)
 {
     if (dropper_slot < 0 || picker_slot < 0) return 0;
     if (dropper_slot != picker_slot) return 0;
-    return now_us < cooldown_until_us ? 1 : 0;
+    if (now_us < cooldown_until_us) return 1;
+    return left_reach ? 0 : 1;
+}
+
+/* The host, each tick, for a drop whose dropper has not yet left it: has the dropper now?
+ * Counted only once the gun lies still (at_rest) and the cooldown has passed, with the
+ * dropper in the match (dropper_here); dx, dy, dz = gun minus dropper. Once 1, stays 1. */
+static inline int gevrDropLeftReachStep(int left_reach, int at_rest, int dropper_here, uint64_t now_us,
+                                        uint64_t cooldown_until_us, float dx, float dy, float dz)
+{
+    if (left_reach) return 1;
+    if (!at_rest || !dropper_here || now_us < cooldown_until_us) return 0;
+    return gevrDropInReach(dx, dy, dz) ? 0 : 1;
 }
 
 /* Contextual touch DROP button visibility: shown ONLY during gameplay when Drop Weapon

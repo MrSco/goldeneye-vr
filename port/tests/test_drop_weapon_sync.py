@@ -13,10 +13,14 @@ tools/gevr_coop_playtest.py --scenario playerdrop hosts Dam on two hidden copies
   3. the client drops it back (its own request, spawned by the host): the dropper
      does not take it straight back, the host takes it with exactly its rounds,
      gone on the client;
-  4. the host turns the rule off: neither player may drop; back on, the client can.
+  4. the host turns the rule off: neither player may drop; back on, the client can;
+  5. each player drops a KF7 against a wall, within its reach: standing by it for
+     5 s never takes it back; walking away (the host sees it, then the client
+     hears it) and back takes it with exactly its rounds; and a teammate standing
+     in the toss's way takes the host's drop at once, before it rests.
 
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
-GEVR_GE_ROM, or the main checkout's. Windows only. About two minutes.
+GEVR_GE_ROM, or the main checkout's. Windows only. About two and a half minutes.
 """
 # gevr_run_tests: only on windows (tools/gevr_coop_playtest.py reads the hidden windows' titles (user32))
 # gevr_run_tests: hosts on the game's port

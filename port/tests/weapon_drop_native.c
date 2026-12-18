@@ -3,7 +3,8 @@
  *  - Droppable item filtering
  *  - Zero-duping ammo transfer (loaded mag, empty mag + reserve, 0/0, throwable/mine, ammo-less)
  *  - Dual-wield downgrade plan (flat & VR)
- *  - 1.5s self-pickup cooldown vs immediate teammate pickup
+ *  - The dropper's own drop: 1.5 s, then out of its reach once (standing still never
+ *    takes it back, walking away and back does) vs immediate teammate pickup
  *  - Contextual touch DROP visibility helper
  *  - NetMatchConfig drop_weapon rule helper
  */
@@ -116,17 +117,62 @@ int main(void)
         check(downgradeOnly == 0 && dropHand == 0 /* GUNRIGHT */, "single weapon removes item completely");
     }
 
-    /* 5. 1.5s self-pickup cooldown logic */
+    /* 5. The dropper's own drop: the cooldown, then out of reach once */
     {
         const uint64_t t0 = 10000000ULL;
         const uint64_t until = t0 + GEVR_DROP_COOLDOWN_US;
-        check(gevrDropSelfPickupBlocked(0, 0, t0, until) == 1, "dropper blocked at 0ms");
-        check(gevrDropSelfPickupBlocked(0, 0, t0 + 750000ULL, until) == 1, "dropper blocked at 750ms");
-        check(gevrDropSelfPickupBlocked(0, 0, until - 1ULL, until) == 1, "dropper blocked at 1499.999ms");
-        check(gevrDropSelfPickupBlocked(0, 0, until, until) == 0, "dropper allowed at 1500ms");
-        check(gevrDropSelfPickupBlocked(0, 0, until + 100000ULL, until) == 0, "dropper allowed after 1500ms");
-        check(gevrDropSelfPickupBlocked(0, 1, t0, until) == 0, "teammate picks up immediately at 0ms");
-        check(gevrDropSelfPickupBlocked(2, 3, t0 + 1000ULL, until) == 0, "other teammate picks up immediately");
+        check(gevrDropSelfPickupBlocked(0, 0, t0, until, 0) == 1, "dropper blocked at 0ms");
+        check(gevrDropSelfPickupBlocked(0, 0, t0 + 750000ULL, until, 0) == 1, "dropper blocked at 750ms");
+        check(gevrDropSelfPickupBlocked(0, 0, until - 1ULL, until, 1) == 1, "dropper blocked at 1499.999ms, even out of reach");
+        check(gevrDropSelfPickupBlocked(0, 0, until, until, 0) == 1, "dropper still blocked after 1500ms until it walks away");
+        check(gevrDropSelfPickupBlocked(0, 0, until, until, 1) == 0, "dropper allowed after 1500ms once it walked away");
+        check(gevrDropSelfPickupBlocked(0, 1, t0, until, 0) == 0, "teammate picks up immediately at 0ms");
+        check(gevrDropSelfPickupBlocked(2, 3, t0 + 1000ULL, until, 0) == 0, "other teammate picks up immediately");
+
+        /* the reach: propobj.c objTickPlayer's walk-over pickup, 100 across and 200 up or down */
+        check(gevrDropInReach(100.0f, 0.0f, 0.0f) && gevrDropInReach(60.0f, -200.0f, 80.0f), "in reach at its edge");
+        check(!gevrDropInReach(100.5f, 0.0f, 0.0f) && !gevrDropInReach(0.0f, 200.5f, 0.0f) && !gevrDropInReach(71.0f, 0.0f, 71.0f),
+              "out of reach past it");
+    }
+
+    /* 5b. The host's tick, played over time (60 ticks a second): where the dropper stands */
+    {
+        const uint64_t t0 = 50000000ULL, tick = 16667ULL;
+        const uint64_t until = t0 + GEVR_DROP_COOLDOWN_US;
+        int left = 0, took = 0, blockedAll = 1;
+        uint64_t now;
+
+        /* standing still 30 units off it for 5 s: never theirs again */
+        for (now = t0; now < t0 + 5000000ULL; now += tick)
+        {
+            left = gevrDropLeftReachStep(left, 1, 1, now, until, 30.0f, -10.0f, 0.0f);
+            blockedAll &= gevrDropSelfPickupBlocked(1, 1, now, until, left);
+        }
+        check(!left && blockedAll, "standing still for 5 s never takes the drop back");
+
+        /* a teammate standing there takes it at once */
+        check(gevrDropSelfPickupBlocked(1, 2, t0, until, 0) == 0, "a teammate takes it at once");
+
+        /* walking out to 160 and back to 20 after the cooldown: taken on the way back */
+        left = 0;
+        for (int i = 0; i < 300; i++)
+        {
+            float d = i < 120 ? 20.0f : i < 180 ? 20.0f + (i - 120) * 2.5f : 170.0f - (i - 180) * 2.5f;
+            if (d < 20.0f) d = 20.0f;
+            now = t0 + (uint64_t)i * tick;
+            left = gevrDropLeftReachStep(left, 1, 1, now, until, d, 0.0f, 0.0f);
+            if (!took && d <= 100.0f && !gevrDropSelfPickupBlocked(1, 1, now, until, left)) took = i;
+        }
+        check(left && took > 180, "walking away and back takes it, on the way back");
+
+        /* out and back inside the cooldown does not count; nor does the gun flying off before it rests */
+        left = 0;
+        for (now = t0; now < until; now += tick)
+            left = gevrDropLeftReachStep(left, 1, 1, now, until, now < t0 + 700000ULL ? 300.0f : 20.0f, 0.0f, 0.0f);
+        check(!left, "out of reach only during the cooldown does not count");
+        check(!gevrDropLeftReachStep(0, 0, 1, until + 1ULL, until, 400.0f, 0.0f, 0.0f), "a gun still flying does not count");
+        check(!gevrDropLeftReachStep(0, 1, 0, until + 1ULL, until, 400.0f, 0.0f, 0.0f), "no dropper in the match, no leaving");
+        check(gevrDropLeftReachStep(1, 1, 1, until + 1ULL, until, 0.0f, 0.0f, 0.0f), "once left, it stays left");
     }
 
     /* 6. Contextual touch DROP visibility helper */
@@ -136,6 +182,6 @@ int main(void)
     check(gevrTouchDropVisible(0, 1, 0) == 0, "hidden when holding unarmed/gadget");
     check(gevrTouchDropVisible(1, 0, 0) == 0, "hidden when all off");
 
-    printf("PASS: weapon drop rules, zero-duping ammo, dual-wield downgrade, 1.5s cooldown & touch visibility\n");
+    printf("PASS: weapon drop rules, zero-duping ammo, dual-wield downgrade, the dropper's walk-away rule & touch visibility\n");
     return 0;
 }

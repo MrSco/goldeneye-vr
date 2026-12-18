@@ -97,6 +97,7 @@ extern void gevrPlayerDropOnNetRest(u16 drop_id, const f32 pos[3], const f32 rot
 extern void gevrPlayerDropOnNetLies(u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, const f32 pos[3], const f32 rot[9]);
 extern void gevrPlayerDropOnNetTakeReq(s32 slot, u16 drop_id);
 extern void gevrPlayerDropOnNetTaken(u16 drop_id, u8 taker_slot);
+extern void gevrPlayerDropOnNetLeft(u16 drop_id);
 
 static void coopHostMission(u64 now);
 static void coopMissionReset(void);
@@ -4409,6 +4410,20 @@ void gevrCoopSendPlayerDropLies(s32 to, u16 drop_id, u8 dropper_slot, u8 item, s
     if (!b.error) netCoopSendTo(to, b.data, b.wp);
 }
 
+/* the dropper has walked out of drop_id's reach (where the host saw it): to everyone, or to a joiner */
+void gevrCoopSendPlayerDropLeft(s32 to, u16 drop_id)
+{
+    u8 raw[16];
+    struct netbuf b = { .data = raw, .size = sizeof(raw) };
+    if (!netCoopActive() || !netIsHost()) return;
+    coopHeader(&b, NET_MSG_PLAYER_DROP);
+    netbufWriteU8(&b, NET_PLAYER_DROP_LEFT);
+    netbufWriteU16(&b, drop_id);
+    if (b.error) return;
+    if (to < 0) netCoopBroadcast(b.data, b.wp, true);
+    else netCoopSendTo(to, b.data, b.wp);
+}
+
 static void coopReceivePlayerDrop(int slot, int from_host, struct netbuf *b)
 {
     u8 op = netbufReadU8(b);
@@ -4464,6 +4479,10 @@ static void coopReceivePlayerDrop(int slot, int from_host, struct netbuf *b)
         if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
         if (!coopGunFinite(pos, 3) || !coopGunFinite(rot, 9)) return;
         gevrPlayerDropOnNetLies(drop_id, dropper_slot, item, prop_id, ammo, pos, rot);
+    } else if (op == NET_PLAYER_DROP_LEFT) {
+        u16 drop_id = netbufReadU16(b);
+        if (b->error || netbufReadLeft(b) || !from_host || netIsHost()) return;
+        gevrPlayerDropOnNetLeft(drop_id);
     }
 }
 

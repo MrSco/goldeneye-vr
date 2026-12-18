@@ -153,7 +153,7 @@ typedef enum {
      * joiner and spectator plays the round in the same house; net_photo.h's chunks, halves 0 */
     NET_MSG_HOUSE = 75,         /* Host -> all: u32 id, u32 total (0: no house round), u32 offset, u8 0, u16 len, bytes */
     /* Next protocol (#409): Co-op & Horde player-dropped weapons (gevr_weapondrop.c, net_coop.c) */
-    NET_MSG_PLAYER_DROP = 76,   /* Client -> host: REQ, TAKE_REQ; host -> all: SPAWN, REST, TAKEN, LIES */
+    NET_MSG_PLAYER_DROP = 76,   /* Client -> host: REQ, TAKE_REQ; host -> all: SPAWN, REST, TAKEN, LIES, LEFT */
 } NetMsgType;
 
 /* A player's look (src/game/gevr_look.c): an outfit and a head over their
@@ -449,8 +449,9 @@ enum {
 };
 
 /* NET_MSG_PLAYER_DROP (#409, next protocol): Co-op & Horde player-dropped weapons.
- * Every peer sees the tossed gun fly & rest in the same place, enforces the 1.5 s
- * self-pickup cooldown for dropper_slot, and resolves pickup atomically through the host. */
+ * Every peer sees the tossed gun fly & rest in the same place, refuses dropper_slot its own
+ * drop for 1.5 s and then until the host saw it leave the drop's reach once (LEFT), and
+ * resolves pickup atomically through the host. */
 enum {
     NET_PLAYER_DROP_REQ = 1,      /* client -> host: u8 item, s16 prop_id, u16 ammo, f32 pos[3], f32 vel[3] */
     NET_PLAYER_DROP_SPAWN = 2,    /* host -> all: u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, f32 pos[3], f32 vel[3] */
@@ -458,6 +459,7 @@ enum {
     NET_PLAYER_DROP_TAKE_REQ = 4, /* client -> host: u16 drop_id */
     NET_PLAYER_DROP_TAKEN = 5,    /* host -> all: u16 drop_id, u8 taker_slot */
     NET_PLAYER_DROP_LIES = 6,     /* host -> joiner: u16 drop_id, u8 dropper_slot, u8 item, s16 prop_id, u16 ammo, f32 pos[3], f32 rot[9] */
+    NET_PLAYER_DROP_LEFT = 7,     /* host -> all (a joiner after LIES): u16 drop_id; its dropper has been out of its reach */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */

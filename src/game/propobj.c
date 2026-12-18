@@ -12142,8 +12142,9 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
 #ifdef GEVR
         {
-            /* Co-op & Horde player-dropped weapon (#409): 1.5s self-pickup cooldown
-             * for dropper_slot; teammates pick up immediately. Also refuse eating a
+            /* Co-op & Horde player-dropped weapon (#409): the dropper waits 1.5 s and then
+             * must walk out of its reach once before walking back takes it; teammates
+             * pick up immediately. Also refuse eating a
              * 0-ammo dropped gun if the player already owns it (and won't dual-wield). */
             extern s32 gevrPlayerDropBlockedForPlayer(PropRecord *p, s32 playernum);
             extern s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out);
@@ -12152,7 +12153,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
             s32 dropAmmo = 0;
             if (gevrPlayerDropBlockedForPlayer(prop, get_cur_playernum()))
             {
-                OBJTICK_REFUSE("dropper cooldown");
+                OBJTICK_REFUSE("its dropper has not walked away from it yet");
             }
             if (gevrPlayerDropGetAmmo(weaponObj, &dropAmmo) && dropAmmo == 0 &&
                 bondinvHasInvItem(weaponObj->weaponnum) != 0 &&
