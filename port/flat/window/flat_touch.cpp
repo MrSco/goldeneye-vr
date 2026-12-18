@@ -47,6 +47,7 @@
 #include "../../vr/imgui/imgui_impl_opengl3.h"
 #include <PR/ultratypes.h>
 #include "system.h"
+#include "gevr_drop.h"
 
 extern SDL_Window *wnd;   // flat_window.cpp
 extern "C" int gevrNativePauseOpen(void);   // port/src/input.c: the in-game panel or the online pause is up
@@ -77,9 +78,10 @@ enum {
     TOUCH_WEAPON = 1 << 5,
     TOUCH_START = 1 << 6,
     TOUCH_TALK = 1 << 7,     // voice chat's Talk: flatTouchTalkHeld, never a pad bit
+    TOUCH_DROP = 1 << 8,     // Co-op & Horde drop weapon (#409): contextual in gameplay
 };
 
-enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START, G_TALK };
+enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START, G_TALK, G_DROP };
 
 struct TouchButton {
     const char *name;
@@ -105,6 +107,9 @@ static const TouchButton kButtons[] = {
      * an online match; under START, clear of it, the right thumb's buttons and the layout
      * editor's bar on a phone, a tablet and a wide window (port/tests/test_talk_binds.py) */
     { "TALK",   TOUCH_TALK,   0.9400f, 0.3000f, 22.0f, false, G_TALK },
+    /* Co-op & Horde drop weapon (#409): contextual in gameplay above RELOAD and left of TALK,
+     * clear of all buttons and the layout editor bar across phone, 16:9, tablet and 21:9. */
+    { "DROP",   TOUCH_DROP,   0.8250f, 0.3150f, 22.0f, false, G_DROP },
 };
 static const int kCount = (int)(sizeof(kButtons) / sizeof(kButtons[0]));
 static const int kLeftFire = kCount;   // the aim-mode left FIRE's index
@@ -207,11 +212,14 @@ static void touchMeasure(void)
 }
 
 extern "C" int netVoiceTalkWanted(void);   // net_voice.c: Push to talk or Toggle, online, a mic to send
+extern "C" int gevrDropWeaponEnabled(void); // net_core.c: Drop Weapon host rule active (Co-op / Horde)
+extern "C" int gevrCanDropLocalWeapon(void); // gevr_weapondrop.c: local player holds a droppable weapon
 
 static bool buttonVisible(int i)
 {
     if (i == kLeftFire) return !s_menu && aimHeld();
     if (kButtons[i].action == TOUCH_TALK) return !s_menu && netVoiceTalkWanted();
+    if (kButtons[i].action == TOUCH_DROP) return gevrTouchDropVisible(s_menu ? 1 : 0, gevrDropWeaponEnabled(), gevrCanDropLocalWeapon()) != 0;
     return s_menu ? kButtons[i].inMenu : true;
 }
 
@@ -1090,6 +1098,17 @@ static void drawGlyph(ImDrawList *dl, Glyph g, ImVec2 c, float r, ImU32 col)
         for (int k = -1; k <= 1; k++) {
             dl->AddLine(ImVec2(c.x - w, c.y + k * s), ImVec2(c.x + w, c.y + k * s), col, t);
         }
+        break;
+    }
+    case G_DROP: {    // downward drop arrow into an open tray
+        const float top = c.y - r * 0.44f, tip = c.y + r * 0.14f, aw = r * 0.28f;
+        const float trayW = r * 0.42f, trayTop = c.y + r * 0.18f, trayBot = c.y + r * 0.42f;
+        dl->AddLine(ImVec2(c.x, top), ImVec2(c.x, tip), col, t);
+        dl->AddLine(ImVec2(c.x - aw, tip - aw * 0.85f), ImVec2(c.x, tip), col, t);
+        dl->AddLine(ImVec2(c.x + aw, tip - aw * 0.85f), ImVec2(c.x, tip), col, t);
+        dl->AddLine(ImVec2(c.x - trayW, trayTop), ImVec2(c.x - trayW, trayBot), col, t);
+        dl->AddLine(ImVec2(c.x - trayW, trayBot), ImVec2(c.x + trayW, trayBot), col, t);
+        dl->AddLine(ImVec2(c.x + trayW, trayBot), ImVec2(c.x + trayW, trayTop), col, t);
         break;
     }
     }
