@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include <SDL.h>
 #include <PR/ultratypes.h>
+#include "gevr_modpack.h"
 #include "platform.h"
 #include "system.h"
 
@@ -251,6 +252,9 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(logmsg, sizeof(logmsg), fmt, ap);
     va_end(ap);
+
+    /* a community ROM hack's "hack data: " line ends its session (gevr_modpack.h) */
+    gevrModLogLine(logmsg);
 
 #ifdef ANDROID
     int android_level = ANDROID_LOG_INFO;

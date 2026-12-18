@@ -6172,6 +6172,7 @@ static volatile unsigned long s_dlThread;               // the thread drawing th
 static const void* volatile s_dlVtx;                    // the last vertex load's resolved address
 static volatile int s_gevrCrashTest;                    // gevr_crashtest.txt: the next top-level load faults
 static int s_gevrHangTest;                              // gevr_crashtest.txt "hang": a frame stops for 9 s
+static int s_gevrHackDataTest;                          // gevr_crashtest.txt "d": gevr_hackdata.txt's lines logged
 struct GevrDlTrack {
     const int depth;
     explicit GevrDlTrack(const Gfx* start) : depth(s_dlDepth) {
@@ -6311,7 +6312,12 @@ static void gevrMaybeCrashTest(void) {
         const int tkill = first == 't';
         fclose(f);
         remove(marker);
-        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang" : "");
+        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang"
+                     : first == 'd' ? ", hack data" : "");
+        if (first == 'd') {
+            s_gevrHackDataTest = 1;   // gevrMaybeHackDataTest: no fault, "hack data: " lines
+            return;
+        }
         if (first == 'h') {
             s_gevrHangTest = 1;   // gevrMaybeHangTest: no fault, a stop
             return;
@@ -6333,6 +6339,30 @@ extern "C" __attribute__((noinline)) void gevrCrashTestHang(void) {
     while (std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+}
+
+/* The community hack exit's test (gevr_modpack.h, test_hack_reports.py): with
+ * gevr_crashtest.txt saying "d" at the start, gevr_hackdata.txt (beside it) is
+ * looked for every quarter second; each of its lines is logged the way a fallback
+ * for data the port can't play logs one ("hack data: <line>"), and the file deleted.
+ * No file is looked for in a run that did not ask. */
+static void gevrMaybeHackDataTest(void) {
+    static int frames;
+    if (!s_gevrHackDataTest || (++frames % 15) != 0) return;
+#ifdef ANDROID
+    const char* path = "/sdcard/Android/data/com.gevr.port/files/gevr_hackdata.txt";
+#else
+    const char* path = "gevr_hackdata.txt";
+#endif
+    FILE* f = fopen(path, "rb");
+    if (!f) return;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0]) sysLogPrintf(LOG_WARNING, "hack data: %s", line);
+    }
+    fclose(f);
+    remove(path);
 }
 
 static void gevrMaybeHangTest(void) {
@@ -6605,6 +6635,7 @@ static void gfx_run_dl(Gfx* cmd) {
         s_dlThread = tid;
         gevrMaybeCrashTest();
         gevrMaybeHangTest();
+        gevrMaybeHackDataTest();
     }
 
     for (;;) {
