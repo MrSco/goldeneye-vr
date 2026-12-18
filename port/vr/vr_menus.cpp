@@ -2889,6 +2889,10 @@ static void gevrNetHookGameProbe(void)
         /* "faces N": the host's Faces rule, live (test_host_faces_sync.py) */
         if (netIsHost() && (side == 0 || side == 1)) gevrNetConfigSet(CFG_FACES, side);
         vr_log("nethook: faces %d%s", side, netIsHost() ? "" : " ignored: not the host");
+    } else if (n >= 1 && strcmp(word, "drop") == 0) {
+        /* "drop N": the host's Drop Weapon rule, live (#409) */
+        if (netIsHost() && (side == 0 || side == 1)) gevrNetConfigSet(CFG_DROP_WEAPON, side);
+        vr_log("nethook: drop weapon %d%s", side, netIsHost() ? "" : " ignored: not the host");
     } else if (n >= 1 && strcmp(word, "house") == 0) {
         /* the Horde lobby's YOUR HOUSE row (test_house_warning.py) */
         gevrHordeHouseToggle();

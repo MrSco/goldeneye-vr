@@ -11,10 +11,12 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_CUSTOM2, CFG_CUSTOM3, CFG_VOICE_MODE, CFG_FRIENDLY_FIRE, CFG_FUN_FLAGS, CFG_GUN_SIZE,
        CFG_MAX_PLAYERS, CFG_FAST_REINFORCEMENTS, CFG_BOT_MODE, CFG_BOT_COUNT, CFG_BOT_DIFFICULTY, CFG_MOVEMENT_SPEED,
        CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC,
-       CFG_HORDE_HOUSE, CFG_FACES };
+       CFG_HORDE_HOUSE, CFG_FACES, CFG_DROP_WEAPON };
 /* the host's Faces rule (NetMatchConfig.faces_off): 1 while players' photo faces are drawn in this
  * session (always offline) */
 int netMatchFacesShown(void);
+/* the host's Drop Weapon rule (NetMatchConfig.drop_weapon, #409): 1 when active in Co-op or Horde */
+int gevrDropWeaponEnabled(void);
 int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: came into a running match */
 /* The Host Options page (gevr_online.c): the saved match hosting starts with, a row's value and its
  * step by the host's rules, saved (net_core.c netHostStep: CFG_BOT_COUNT is the Bots row, 0 Off,

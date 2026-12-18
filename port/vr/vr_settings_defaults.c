@@ -67,6 +67,7 @@ int VrMpHandReloadOnly = 0;   /* host: "Hand reload only" (net_core.c turns butt
 int VrMpHideButton = 0;       /* the Join list: hide games where someone reloads with the button */
 int VrMpMusic = 0;            /* host: the match's music (NetMatchConfig.music, net_rules.h NET_MUSIC_*): the level's own */
 int VrMpFaces = 1;            /* host: the Faces rule, players' photo faces drawn in the room (owner: On by default) */
+int VrMpDropWeapon = 1;       /* host: allow dropping held weapons in Co-op & Horde (default on, #409) */
 int VrMpAllowSpectators = 1;  /* host: "Allow spectators" (default on; net_core.c refuses permanent spectators when off) */
 int VrMpServerFilter = 0;      /* the public list: 0 all games, 1 dedicated servers, 2 player-hosted, 3 a custom server */
 char VrMpCustomServers[512] = "";   /* custom dedicated servers, "host[:port]" joined by ';', newest first */

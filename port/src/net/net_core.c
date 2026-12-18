@@ -350,6 +350,7 @@ extern int VrMpLobby, VrMpWarmup;
 extern int VrMpVoiceMode, VrMpFriendlyFire, VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers;
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty;
 extern int VrCoopFastReinforcements;
+extern int VrMpDropWeapon;
 extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
 extern int VrHouseWarned;   /* Your House's safety warning read (vr_settings_defaults.c) */
 extern unsigned long long VrMpFavStages;
@@ -1512,6 +1513,7 @@ bool netCouchCoopStart(int seats) {
     c.max_players = NET_COOP_MAX_PLAYERS;
     c.fun_flags = (uint8_t)(c.fun_flags & ~NET_COOP_FAST_REINFORCEMENTS);
     if (VrCoopFastReinforcements) c.fun_flags |= NET_COOP_FAST_REINFORCEMENTS;
+    c.drop_weapon = VrMpDropWeapon ? 1 : 0;
     netLobbySetConfig(&c);
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (s_lobby_state.slots[i].connected) s_lobby_state.slots[i].ready = 1;
@@ -3527,6 +3529,10 @@ void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
      * machine, whatever slot its object has here (net_coop.c, #374) */
     if (gevrCoopGuardGunTaken(obj, netActingSlot())) return;
     {
+        extern s32 gevrPlayerDropOnTakenLocal(ObjectRecord *obj, s32 playernum);   /* gevr_weapondrop.c */
+        if (gevrPlayerDropOnTakenLocal(obj, netActingSlot())) return;
+    }
+    {
         extern void gevrCoopObjectCollected(ObjectRecord *obj);   /* net_coop.c */
         gevrCoopObjectCollected(obj);
     }
@@ -4462,6 +4468,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
         c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_ANY;c.handicaps=0;
         c.lobby=0;c.warmup=0;
+        c.drop_weapon = VrMpDropWeapon ? 1 : 0;
         return c;
     }
     if (VrMpMode == NET_MODE_COOP) {
@@ -4473,8 +4480,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.stage = NET_COOP_FRONT_STAGE;
         c.difficulty = 0;
         c.max_players = NET_COOP_MAX_PLAYERS;
+        c.drop_weapon = VrMpDropWeapon ? 1 : 0;
         return c;
     }
+    c.drop_weapon = 0;
     return c;
 }
 
@@ -4490,6 +4499,7 @@ void netLobbySetConfig(const NetMatchConfig *config) {
     oldRound.voice_mode = newRound.voice_mode = 0;
     oldRound.movement_speed = newRound.movement_speed = 0;
     oldRound.friendly_fire = newRound.friendly_fire = 0;
+    oldRound.drop_weapon = newRound.drop_weapon = 0;
     if (oldRound.mode == NET_MODE_COOP && newRound.mode == NET_MODE_COOP) {
         oldRound.fun_flags &= ~NET_COOP_FAST_REINFORCEMENTS;
         newRound.fun_flags &= ~NET_COOP_FAST_REINFORCEMENTS;
@@ -4506,6 +4516,8 @@ void netLobbySetConfig(const NetMatchConfig *config) {
     }
     s_round.config.friendly_fire = config->friendly_fire;
     s_round.config.movement_speed = config->movement_speed;
+    if (netModePve(s_round.config.mode) && netModePve(config->mode))
+        s_round.config.drop_weapon = config->drop_weapon;
     if (s_round.config.mode == NET_MODE_COOP && config->mode == NET_MODE_COOP)
         s_round.config.fun_flags = (s_round.config.fun_flags & ~NET_COOP_FAST_REINFORCEMENTS)
             | (config->fun_flags & NET_COOP_FAST_REINFORCEMENTS);
@@ -4746,6 +4758,9 @@ int gevrCoopSession(void) { return netCoopSession(); }
 
 int gevrCoopFastReinforcements(void) {
     return netCoopSession() && (s_round.config.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+}
+int gevrDropWeaponEnabled(void) {
+    return (netCoopSession() || netHordeActive()) && netDropWeaponRuleActive(s_round.config.mode, s_round.config.drop_weapon);
 }
 
 /*
@@ -5285,6 +5300,7 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
     case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
     case CFG_FACES: return !c->faces_off;
+    case CFG_DROP_WEAPON: return netModePve(c->mode) && c->drop_weapon != 0;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
@@ -5528,8 +5544,8 @@ int netHostSet(int field, int value) {
 void netMatchConfigText(const NetMatchConfig *c, char *out, int size) {
     if (!c || !out || size <= 0) return;
     if (c->mode != NET_MODE_DEATHMATCH) {
-        snprintf(out, (size_t)size, "%s, stage %d, faces %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
-                 c->faces_off ? "off" : "on");
+        snprintf(out, (size_t)size, "%s, stage %d, faces %s, drop %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
+                 c->faces_off ? "off" : "on", c->drop_weapon ? "on" : "off");
         return;
     }
     snprintf(out, (size_t)size, "%s on %s, %s (%s %s %s %s), %s, players %d, bots %s %d %s, music %d, rules 0x%02x, faces %s",
@@ -5585,6 +5601,11 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
     /* the host's Faces rule: every mode, live (gevr_photohead.c reads the lobby's config) */
     case CFG_FACES: if (value > 1) return; c.faces_off = (uint8_t)!value; break;
+    /* Co-op & Horde Drop Weapon rule (#409, next protocol): applies live */
+    case CFG_DROP_WEAPON:
+        if (!netModePve(c.mode) || value > 1) return;
+        c.drop_weapon = (uint8_t)value;
+        break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
@@ -5633,6 +5654,7 @@ void gevrNetConfigSet(int field, int value) {
     VrMpFunFlags=c.fun_flags & NET_FUN_MASK; VrMpGunSize=c.gun_size;
     VrMpMovementSpeed=c.movement_speed;
     if (c.mode == NET_MODE_COOP) VrCoopFastReinforcements = (c.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+    if (netModePve(c.mode)) VrMpDropWeapon = c.drop_weapon != 0;
     if (s_practice) {
         /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's
          * rules; its Turbo mode and the Scenario row's Watch stay */
@@ -7435,6 +7457,13 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             break;
         case NET_MSG_COOP_GUN:
             /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup or shot to the host */
+            if (s_state != NET_STATE_INGAME) break;
+            if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
+            else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))
+                netCoopReceive(msg_type, slot_id, 0, &buf);
+            break;
+        case NET_MSG_PLAYER_DROP:
+            /* Co-op & Horde player-dropped weapon (#409, next protocol): host broadcasts or client requests */
             if (s_state != NET_STATE_INGAME) break;
             if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
             else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))

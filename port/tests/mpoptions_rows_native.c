@@ -120,16 +120,16 @@ int main(void)
     CHECK(gevrMpOptionsRowSet(&s, ids, hostonly) == 0, "co-op: no folder");
     CHECK(gevrMpOptionsRowSet(NULL, ids, hostonly) == 0, "no state");
 
-    /* Horde: the run's map, first wave, friendly fire and AI ally (the host's), the character, then the way out */
+    /* Horde: the run's map, first wave, friendly fire, drop weapon, faces and AI ally (the host's), the character, then the way out */
     s = dm(1);
     s.mode = GEVR_SETUP_MODE_HORDE;
     s.ally = 1;
     n = gevrMpOptionsRowSet(&s, ids, hostonly);
-    CHECK(n == 7 && ids[0] == GEVR_SETUP_HORDE_MAP && ids[1] == GEVR_SETUP_STARTING_WAVE && ids[2] == GEVR_SETUP_FRIENDLY_FIRE &&
-          ids[3] == GEVR_SETUP_FACES && ids[4] == GEVR_SETUP_AI_ALLY && ids[5] == GEVR_SETUP_CHARACTER && ids[6] == GEVR_SETUP_FULL_MENU,
-          "Horde: Map, Starting Wave, Friendly Fire, Faces, AI Ally, Character, Full Menu (%d rows)", n);
-    for (int i = 0; i < 5; i++) CHECK(hostonly[i], "Horde: row %d is the host's", ids[i]);
-    CHECK(!hostonly[5] && !hostonly[6], "Horde: the character and the full menu are anyone's");
+    CHECK(n == 8 && ids[0] == GEVR_SETUP_HORDE_MAP && ids[1] == GEVR_SETUP_STARTING_WAVE && ids[2] == GEVR_SETUP_FRIENDLY_FIRE &&
+          ids[3] == GEVR_SETUP_DROP_WEAPON && ids[4] == GEVR_SETUP_FACES && ids[5] == GEVR_SETUP_AI_ALLY && ids[6] == GEVR_SETUP_CHARACTER && ids[7] == GEVR_SETUP_FULL_MENU,
+          "Horde: Map, Starting Wave, Friendly Fire, Drop Weapon, Faces, AI Ally, Character, Full Menu (%d rows)", n);
+    for (int i = 0; i < 6; i++) CHECK(hostonly[i], "Horde: row %d is the host's", ids[i]);
+    CHECK(!hostonly[6] && !hostonly[7], "Horde: the character and the full menu are anyone's");
     CHECK(!has(GEVR_SETUP_HEALTH) && !has(GEVR_SETUP_HANDICAPS) && !has(GEVR_SETUP_TEAMS) && !has(GEVR_SETUP_BOTS) &&
           !has(GEVR_SETUP_LEVEL) && !has(GEVR_SETUP_RETURN), "Horde: no handicaps, teams, bots, deathmatch map or return");
     s.ally = 0;
@@ -140,7 +140,7 @@ int main(void)
     s.teams = 1;
     s.voting = 1;
     n = gevrMpOptionsRowSet(&s, ids, hostonly);
-    CHECK(n == 6 && !has(GEVR_SETUP_AI_ALLY) && hostonly[at(GEVR_SETUP_HORDE_MAP)] && ids[n - 1] == GEVR_SETUP_DROP_OUT &&
+    CHECK(n == 7 && !has(GEVR_SETUP_AI_ALLY) && hostonly[at(GEVR_SETUP_HORDE_MAP)] && ids[n - 1] == GEVR_SETUP_DROP_OUT &&
           !has(GEVR_SETUP_FULL_MENU) && !has(GEVR_SETUP_NEXT_MAP), "Horde, a guest: no ally offered, the host's rows read-only, DROP OUT");
 
     /* a player's Watch Next Round: their own row, the host's seat too (#396), never a split screen's */

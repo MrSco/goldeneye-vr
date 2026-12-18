@@ -29,6 +29,10 @@ static inline int netWithHitImmunity(int flags, int immunity) {
 /* Co-op-only rule in the existing config byte; no packet layout changes. */
 #define NET_COOP_FAST_REINFORCEMENTS 8
 #define NET_COOP_FUN_MASK (NET_FUN_MASK | NET_COOP_FAST_REINFORCEMENTS)
+/* Drop weapon host rule (#409, next protocol): default ON in Co-op and Horde, off in Deathmatch. */
+static inline int netDropWeaponRuleActive(int mode, int drop_weapon) {
+    return (mode == 1 /* NET_MODE_COOP */ || mode == 2 /* NET_MODE_HORDE */) && drop_weapon != 0;
+}
 /* Zero is normal so existing saved preferences and zeroed configs stay normal. */
 enum { NET_MOVE_NORMAL, NET_MOVE_50, NET_MOVE_75, NET_MOVE_125,
        NET_MOVE_150, NET_MOVE_175, NET_MOVE_200, NET_MOVE_COUNT };
