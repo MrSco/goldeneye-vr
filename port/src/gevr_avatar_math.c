@@ -115,6 +115,10 @@ int gevrPoseSample(const GevrPoseHistory *h,uint64_t now,GevrAvatarPose *out,flo
     return weight[0]>0;
 }
 
+static float foldedReach(float upper,float lower) {
+    return sqrtf(upper*upper+lower*lower-1.7320508f*upper*lower);
+}
+
 int gevrArmSolve(const float shoulder[3],const float target[3],float upper,float lower,
                  const float pole[3],const float previous[3],float elbow[3],float wrist[3]) {
     if(!isfinite(upper) || !isfinite(lower) || upper<0.01f || lower<0.01f)return 0;
@@ -122,16 +126,151 @@ int gevrArmSolve(const float shoulder[3],const float target[3],float upper,float
     for(int k=0;k<3;k++) {if(!isfinite(shoulder[k]) || !isfinite(target[k]))return 0;u[k]=target[k]-shoulder[k];d+=u[k]*u[k];}
     d=sqrtf(d);
     if(!norm(u,3)) {u[0]=0;u[1]=-1;u[2]=0;}
-    d=clamp(d,fabsf(upper-lower)+0.001f,(upper+lower)*0.9999f);
+    /* Keep a small bend at extension and stop flexion at 150 degrees.
+     * A fully folded arm has no well-defined hinge and clips the biceps. */
+    float folded=foldedReach(upper,lower);
+    d=clamp(d,folded,(upper+lower)*0.9999f);
     float a=(upper*upper-lower*lower+d*d)/(2*d),h=sqrtf(fmaxf(0,upper*upper-a*a));
     float dot=dot3(pole,u);for(int k=0;k<3;k++)n[k]=pole[k]-u[k]*dot;
     if(!norm(n,3)) {
         dot=dot3(previous,u);for(int k=0;k<3;k++)n[k]=previous[k]-u[k]*dot;
         if(!norm(n,3)) {
             int axis=fabsf(u[0])<fabsf(u[1])?0:1;if(fabsf(u[2])<fabsf(u[axis]))axis=2;
-            for(int k=0;k<3;k++)n[k]=(k==axis?1.0f:0)-u[k]*u[axis];norm(n,3);
+            for(int k=0;k<3;k++)n[k]=(k==axis?1.0f:0)-u[k]*u[axis];
+            norm(n,3);
         }
     }
     for(int k=0;k<3;k++) {elbow[k]=shoulder[k]+u[k]*a+n[k]*h;wrist[k]=shoulder[k]+u[k]*d;}
+    return 1;
+}
+
+static void cross3(const float a[3],const float b[3],float out[3]) {
+    out[0]=a[1]*b[2]-a[2]*b[1];
+    out[1]=a[2]*b[0]-a[0]*b[2];
+    out[2]=a[0]*b[1]-a[1]*b[0];
+}
+
+static float project(float v[3],const float axis[3]) {
+    float d=dot3(v,axis);
+    for(int k=0;k<3;k++)v[k]-=d*axis[k];
+    return sqrtf(dot3(v,v));
+}
+
+/* Rotate an orthogonal pair in its own plane. */
+static void turn(float a[3],float b[3],float radians) {
+    float c=cosf(radians),s=sinf(radians);
+    for(int k=0;k<3;k++) {
+        float x=a[k],y=b[k];
+        a[k]=c*x+s*y;
+        b[k]=c*y-s*x;
+    }
+}
+
+int gevrArmTrack(const float reach[3],float upper,float lower,int right,
+                 const float grip[3][3],int armed,float dt,
+                 GevrArmState *state,GevrArmPose *pose) {
+    float distance=sqrtf(dot3(reach,reach));
+    if(!isfinite(distance))return 0;
+    float dir[3],old[3],tangent[3],side=right?1.f:-1.f;
+    memcpy(dir,reach,sizeof(dir));
+    if(!norm(dir,3)) {dir[0]=dir[2]=0;dir[1]=-1;}
+    /* Inside the unreachable inner sphere, tiny tracking errors can reverse
+     * the shoulder-to-hand vector. Keep the last direction at the centre
+     * and turn toward the measurement as it approaches the boundary. */
+    float target[3],minimum=foldedReach(upper,lower);
+    if(state->valid && distance<minimum) {
+        float next[3];
+        memcpy(next,dir,sizeof(next));
+        memcpy(dir,state->direction,sizeof(dir));
+        float cosine=dot3(next,dir);
+        float error=atan2f(project(next,dir),cosine);
+        if(!norm(next,3))memcpy(next,state->pole,sizeof(next));
+        turn(dir,next,fminf(error,15*clamp(dt,0,.05f)*distance/minimum));
+    }
+    for(int k=0;k<3;k++)target[k]=dir[k]*fmaxf(distance,minimum);
+    /* Tuck elbows when aiming, fan them out as hands rise, and trail
+     * behind the wrist at the hip. Cross-body reaches need more clearance. */
+    float high=clamp(dir[1],0,1),across=clamp(-side*dir[0],0,1);
+    float pole[3]={side*(.38f+.65f*high+.45f*across),-1,.24f-.65f*fminf(dir[1],0)};
+    float confidence=project(pole,dir);
+    memcpy(old,state->pole,sizeof(old));
+    if(state->valid && project(old,dir)>.01f) {
+        norm(old,3);
+        cross3(dir,old,tangent);
+        /* A projected pole vanishes and changes sign at parallel reach.
+         * Ease out its influence there and steer along the circle, so even
+         * opposite poles cannot cancel or flip in a single sample. */
+        float error=atan2f(dot3(pole,tangent),dot3(pole,old));
+        float speed=clamp(error*16,-7,7)*clamp(confidence*4,0,1);
+        turn(old,tangent,speed*clamp(dt,0,.05f));
+        memcpy(pole,old,sizeof(old));
+    } else if(confidence<.01f) {
+        pole[0]=side;pole[1]=pole[2]=0;
+        project(pole,dir);
+    }
+    norm(pole,3);
+    float origin[3]={0},elbow[3],wrist[3],hinge[3];
+    if(!gevrArmSolve(origin,target,upper,lower,pole,pole,elbow,wrist))return 0;
+    cross3(pole,dir,hinge);
+    for(int k=0;k<3;k++) {
+        pose->axis[0][k]=elbow[k];
+        pose->axis[1][k]=wrist[k]-elbow[k];
+    }
+    for(int i=0;i<2;i++) {
+        if(!norm(pose->axis[i],3))return 0;
+        cross3(hinge,pose->axis[i],pose->up[i]);
+        norm(pose->up[i],3);
+    }
+
+    /* Express the controller's swing in the forearm tangent plane. Undo
+     * that swing on its up axis to isolate pronation from wrist flexion. */
+    float *fore=pose->axis[1],*up=pose->up[1],forward[3],palm[3];
+    for(int k=0;k<3;k++) {forward[k]=-grip[1][k];palm[k]=-grip[2][k];}
+    float x=dot3(forward,up),y=dot3(forward,hinge),z=dot3(forward,fore);
+    float radius=sqrtf(x*x+y*y),bend=atan2f(radius,z);
+    if(radius>.0001f) {x/=radius;y/=radius;}
+    else {x=1;y=0;}
+    float lift[3],flat[3];
+    for(int k=0;k<3;k++)lift[k]=x*up[k]+y*hinge[k];
+    float along=dot3(palm,lift),depth=dot3(palm,fore);
+    for(int k=0;k<3;k++)flat[k]=palm[k]+((z-1)*along-radius*depth)*lift[k];
+    float roll=atan2f(dot3(flat,hinge),dot3(flat,up));
+    float swing[2]={x*fminf(bend,1.22f),y*fminf(bend,1.22f)};
+    if(state->valid) {
+        float step=clamp(dt,0,.05f)*12;
+        /* Stay on the same side of the roll seam through small grip jitter. */
+        if(fabsf(roll)>2.85f && roll*state->roll<0)roll=-roll;
+        roll=state->roll+clamp(roll-state->roll,-step,step);
+        float dx=swing[0]-state->swing[0],dy=swing[1]-state->swing[1];
+        float scale=fminf(1,step/fmaxf(.00001f,sqrtf(dx*dx+dy*dy)));
+        swing[0]=state->swing[0]+dx*scale;
+        swing[1]=state->swing[1]+dy*scale;
+    }
+    state->valid=1;
+    memcpy(state->direction,dir,sizeof(dir));
+    memcpy(state->pole,pole,sizeof(old));
+    memcpy(state->swing,swing,sizeof(swing));
+    state->roll=clamp(roll,-2,2);
+    if(armed) {
+        /* This frame also drives the barrel. Preserve exact captured aim. */
+        memcpy(pose->forward,forward,sizeof(forward));
+        memcpy(pose->palmUp,palm,sizeof(palm));
+    } else {
+        bend=sqrtf(swing[0]*swing[0]+swing[1]*swing[1]);
+        x=bend>.00001f?swing[0]/bend:1;
+        y=bend>.00001f?swing[1]/bend:0;
+        float c=cosf(bend),s=sinf(bend),a=cosf(state->roll),b=sinf(state->roll);
+        for(int k=0;k<3;k++) {
+            lift[k]=x*up[k]+y*hinge[k];
+            pose->forward[k]=c*fore[k]+s*lift[k];
+            pose->palmUp[k]=a*up[k]+b*hinge[k]+(a*x+b*y)*((c-1)*lift[k]-s*fore[k]);
+        }
+    }
+    /* Limit humeral twist to 14 degrees and forearm roll to 86 degrees.
+     * The remaining 29 degrees at maximum roll are carried by the hand. */
+    float lateral[3];
+    memcpy(lateral,hinge,sizeof(lateral));
+    turn(pose->up[0],lateral,.12f*state->roll);
+    turn(pose->up[1],hinge,.75f*state->roll);
     return 1;
 }

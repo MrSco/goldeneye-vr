@@ -34,6 +34,19 @@ int gevrPoseSample(const GevrPoseHistory *h, uint64_t now, GevrAvatarPose *out, 
 void gevrPoseQuatMatrix(const float q[4], float m[3][3]);
 void gevrPoseMatrixQuat(const float m[3][3], float q[4]);
 void gevrPoseQuatLerp(const float a[4], const float b[4], float t, float out[4]);
+/* Tracked arm in torso coordinates (+X right, +Y up, +Z back).
+ * Keep one zero-initialized state per physical arm, independent of the camera. */
+typedef struct GevrArmState {
+    float direction[3], pole[3], roll, swing[2];
+    int valid;
+} GevrArmState;
+typedef struct GevrArmPose {
+    float axis[2][3], up[2][3]; /* unit upper/forearm frames */
+    float forward[3], palmUp[3];
+} GevrArmPose;
+int gevrArmTrack(const float reach[3], float upper, float lower, int right,
+                 const float grip[3][3], int armed, float dt,
+                 GevrArmState *state, GevrArmPose *pose);
 /* Returns elbow and reachable wrist; lengths are never stretched. */
 int gevrArmSolve(const float shoulder[3], const float target[3], float upper, float lower,
                  const float pole[3], const float previous[3], float elbow[3], float wrist[3]);

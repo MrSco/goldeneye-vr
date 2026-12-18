@@ -55,8 +55,10 @@ Mtxf *modelFindNodeMtx(Model *m,ModelNode *n,s32 which) {
 union ModelRwData *modelGetNodeRwData(Model *m,ModelNode *n) {(void)m;(void)n;return (union ModelRwData *)&rootRw;}
 void (*g_ModelJointPositionedFunc)(s32,Mtxf *);
 coord3d D_80036094,D_800360A0,D_800360AC,D_800360B8;
+static float animationTwist;
 void sub_GAME_7F06DEC0(s32 j,s32 flip,ModelSkeleton *s,ModelAnimation *a,uintptr_t bits,coord3d *rot)
-{(void)j;(void)flip;(void)s;(void)a;(void)bits;memset(rot,0,sizeof(*rot));}
+{(void)flip;(void)s;(void)a;(void)bits;memset(rot,0,sizeof(*rot));
+    if(j>=4 && j<=7)rot->x=animationTwist;}
 void sub_GAME_7F06D160(coord3d *a,coord3d *b,f32 t) {for(int k=0;k<3;k++)a->f[k]+=(b->f[k]-a->f[k])*t;}
 /* PRODUCTION_BUILDERS */
 
@@ -96,6 +98,7 @@ static void rig(float scale,int lefty,float yaw,float height) {
     Model m={0};ModelFileHeader header={0};ChrRecord chr={0};PropRecord prop={0};ModelRenderData data={0};
     fixture(&m,&header,&chr,&prop,&data,scale);
     for(int role=0;role<2;role++)received.hand[role].pos[1]=height;
+    chr.weapons_held[0]=chr.weapons_held[1]=&prop; /* both wrists drive barrels */
     prop.pos.y-=70; /* native animated pelvis, below the movement eye */
     if(lefty) {
         received.flags|=GEVR_POSE_LEFT_HANDED;
@@ -151,6 +154,47 @@ static void rig(float scale,int lefty,float yaw,float height) {
     nodes[6].Parent=&nodes[2];gevrAvatarApply(&chr,&data);assert(m.render_pos==base); /* unsupported rig */
     clearFrame();
 }
+static void leanAndTwist(void) {
+    Model m={0};ModelFileHeader header={0};ChrRecord chr={0};PropRecord prop={0};ModelRenderData data={0};
+    fixture(&m,&header,&chr,&prop,&data,1);
+    /* Anatomical right is -X at yaw zero. Use non-axial child offsets and
+     * twist the animation underneath an otherwise stationary tracked pose. */
+    for(int side=0;side<2;side++) {
+        float sign=side?-1:1;
+        ro[4+side].Group.Origin.x=20*sign;
+        ro[6+side].Group.Origin.x=24*sign;ro[6+side].Group.Origin.y=-18;
+        ro[8+side].Group.Origin.x=24*sign;ro[8+side].Group.Origin.z=7;
+        received.hand[1-side].pos[0]=20*sign;
+        received.hand[1-side].pos[2]=-5;
+    }
+    received.head.pos[0]=received.head.pos[2]=30;
+    RenderPosView *base=m.render_pos,copy[30],first[30];
+    now+=500000;
+    for(int pass=0;pass<2;pass++) {
+        animationTwist=pass?2.9f:0;
+        m.render_pos=base;modelUpdateMatrices(&data,&m);memcpy(copy,base,sizeof(copy));
+        gevrAvatarApply(&chr,&data);
+        assert(gevrAvatarCollisionPose(&m)==base && !memcmp(copy,base,sizeof(copy)));
+        for(int side=0;side<2;side++) {
+            Mtxf *sh=modelFindNodeMtx(&m,&nodes[4+side],0);
+            Mtxf *el=modelFindNodeMtx(&m,&nodes[6+side],0);
+            Mtxf *wr=modelFindNodeMtx(&m,&nodes[8+side],0);
+            near(length(sh->m[3],base[(4+side)*3].pos.m[3]),18);
+            near(length(sh->m[3],el->m[3]),30);near(length(el->m[3],wr->m[3]),25);
+            float alignment=0;
+            for(int k=0;k<3;k++) {
+                near(wr->m[3][k],remote.field_488.collision_position.f[k]+received.head.pos[k]
+                    +received.hand[1-side].pos[k]+(k==1?4:0));
+                alignment+=(side?-1:1)*wr->m[0][k]*(wr->m[3][k]-el->m[3][k])/25;
+            }
+            assert(alignment>.34f);
+        }
+        if(!pass)memcpy(first,m.render_pos,sizeof(first));
+        else for(int i=12;i<30;i++)for(int k=0;k<16;k++)
+            near(((float *)&m.render_pos[i].pos)[k],((float *)&first[i].pos)[k]);
+    }
+    animationTwist=0;clearFrame();
+}
 static void capture(void) {
     Model m={0};ModelFileHeader header={0};ChrRecord chr={0};PropRecord prop={0};ModelRenderData data={0};
     fixture(&m,&header,&chr,&prop,&data,.2f);
@@ -179,4 +223,4 @@ static void capture(void) {
     assert(fabsf(remainderf(pl.vv_theta-p.body_yaw,360))<=35.5f); /* a physical turn brings it round */
     baseYaw=0;pl.vv_theta=0;clearFrame();
 }
-int main(void) {rig(1,0,0,-10);rig(.2f,0,0,-40);rig(1,1,0,20);rig(1,0,90,-10);rig(.2f,1,350,20);capture();puts("avatar: production rig builders, both wrists, left-handed attachments, scale, collision pose and capture passed");return 0;}
+int main(void) {rig(1,0,0,-10);rig(.2f,0,0,-40);rig(1,1,0,20);rig(1,0,90,-10);rig(.2f,1,350,20);leanAndTwist();capture();puts("avatar: production rig builders, both wrists, left-handed attachments, scale, collision pose and capture passed");return 0;}

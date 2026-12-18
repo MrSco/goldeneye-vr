@@ -168,6 +168,31 @@ void gevrAvatarJointOffset(Model *model,ModelNode *node) {
     }
 }
 
+typedef struct ArmHistory {
+    Model *model;
+    uint64_t time;
+    int lefty;
+    GevrArmState arm[2];
+} ArmHistory;
+static ArmHistory s_arms[GEVR_MAX_PLAYERS];
+
+/* Map the actual child translation and guard +Z bend reference to the
+ * solved frame. Independent shortest swings from the walking animation
+ * leave axial twist unconstrained, particularly near antiparallel reach. */
+static void boneFrame(const float origin[3],const float axis[3],const float up[3],
+                      const float level[3][3],float out[3][3]) {
+    float bind[3],normal[3],top[3],lateral[3],local[3];
+    memcpy(bind,origin,sizeof(bind));unit(bind);
+    float ref[3]={0,0,1};
+    if(fabsf(bind[2])>.99f) {ref[1]=1;ref[2]=0;}
+    cross(bind,ref,normal);unit(normal);cross(normal,bind,top);
+    cross(axis,up,lateral);
+    for(int i=0;i<3;i++) {
+        for(int k=0;k<3;k++)local[k]=bind[i]*axis[k]+top[i]*up[k]+normal[i]*lateral[k];
+        rotate(level,local,out[i]);
+    }
+}
+
 void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     if(!chr || !chr->prop || chr->prop->type!=PROP_TYPE_VIEWER || !chr->model)return;
     int slot=getPlayerPointerIndex(chr->prop);
@@ -176,9 +201,13 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     /* Extra passes only place bodies for shot traces; skip the extra matrix
      * builds and dyn memory there (up to ~15 passes a frame with eight players). */
     if(g_gevrExtraPass)return;
-    if(chr->actiontype==ACT_DIE || chr->actiontype==ACT_DEAD)return;
+    ArmHistory *history=&s_arms[slot];
     GevrAvatarPose pose;float weight[3];
-    if(!netGetAvatarPose(slot,&pose,weight) || !chr->model->anim)return;
+    if(chr->actiontype==ACT_DIE || chr->actiontype==ACT_DEAD ||
+       !netGetAvatarPose(slot,&pose,weight) || !chr->model->anim) {
+        history->model=NULL;
+        return;
+    }
     Model *m=chr->model;ModelNode *nodes[16];
     if(!findRig(m,nodes))return;
     /* Preserve the game's animated body hitboxes. Visual IK has no authority
@@ -197,8 +226,12 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     g_ModelJointPositionedFunc=NULL;
     modelUpdateMatrices(data,m); /* base walking rig at the independent torso yaw */
     memset(&s_build,0,sizeof(s_build));memcpy(s_build.node,nodes,sizeof(nodes));
-    float shift[3];
-    for(int k=0;k<3;k++)shift[k]=fmaxf(-35,fminf(35,pose.head.pos[k]))*weight[0];
+    /* Translate the shoulder girdle and neck together. Bound lateral lean
+     * radially so a diagonal lean cannot separate the chest from the hips. */
+    float shift[3],lean=sqrtf(pose.head.pos[0]*pose.head.pos[0]+pose.head.pos[2]*pose.head.pos[2]);
+    float follow=weight[0]*18/fmaxf(lean,18);
+    shift[0]=pose.head.pos[0]*follow;shift[2]=pose.head.pos[2]*follow;
+    shift[1]=fmaxf(-35,fminf(35,pose.head.pos[1]))*weight[0];
     Mtxf *w2v=camGetWorldToScreenMtxf();
     for(int k=0;k<3;k++)s_build.offset[k]=shift[0]*w2v->m[0][k]+shift[1]*w2v->m[1][k]+shift[2]*w2v->m[2][k];
 
@@ -213,33 +246,40 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     for(int i=0;i<3;i++)for(int k=0;k<3;k++)inv[i][k]=level[k][i];
     product(tracked,inv,delta);product(delta,hb,want);desired(3,want,hb,weight[0]);
 
+    uint64_t now=sysGetMicroseconds();
+    int lefty=pose.flags&GEVR_POSE_LEFT_HANDED;
+    if(history->model!=m || history->lefty!=lefty || now-history->time>250000)
+        memset(history->arm,0,sizeof(history->arm));
+    float dt=(now-history->time)*1e-6f;
+    history->time=now;history->model=m;history->lefty=lefty;
     for(int side=0;side<2;side++) { /* 0 anatomical left, 1 anatomical right */
         int role=(side==0?GUNLEFT:GUNRIGHT)^((pose.flags&GEVR_POSE_LEFT_HANDED)?1:0);
-        if(weight[role+1]<=0)continue;
+        GevrArmState *state=&history->arm[side];
+        if(weight[role+1]<=0) {state->valid=0;continue;}
         int sh=4+side,el=6+side,wr=8+side;
         Mtxf sm,em,wm;worldMatrix(m,nodes[sh],&sm);worldMatrix(m,nodes[el],&em);worldMatrix(m,nodes[wr],&wm);
-        float a[3],b[3],s[3],target[3],pole[3],ep[3],wp[3],fore[3];
+        float a[3],b[3],deltaHand[3],reach[3],grip[3][3],localGrip[3][3];
+        gevrPoseQuatMatrix(pose.hand[role].q,grip);
         for(int k=0;k<3;k++) {
-            s[k]=sm.m[3][k]+shift[k];a[k]=em.m[3][k]-sm.m[3][k];b[k]=wm.m[3][k]-em.m[3][k];
-            /* chrTick temporarily places the viewer prop at its animated
-             * pelvis. Movement packets and head offsets use the eye position. */
-            target[k]=g_playerPointers[slot]->field_488.collision_position.f[k]
-                +pose.head.pos[k]+pose.hand[role].pos[k];
-            pole[k]=level[0][k]*(side==0?-.6f:.6f)+level[2][k]*.3f;
+            a[k]=em.m[3][k]-sm.m[3][k];b[k]=wm.m[3][k]-em.m[3][k];
+            /* Movement uses eye position even while chrTick places the prop
+             * at the pelvis. The grip is 4 cm ahead of the wrist. */
+            deltaHand[k]=g_playerPointers[slot]->field_488.collision_position.f[k]-sm.m[3][k]
+                +pose.head.pos[k]-shift[k]+pose.hand[role].pos[k]+grip[1][k]*4;
         }
-        pole[1]-=.6f;
-        /* The runtime's grip is at the palm, roughly 4 cm ahead of the wrist. */
-        float grip[3][3];gevrPoseQuatMatrix(pose.hand[role].q,grip);
-        for(int k=0;k<3;k++)target[k]+=grip[1][k]*4;
-        if(!gevrArmSolve(s,target,sqrtf(dot(a,a)),sqrtf(dot(b,b)),pole,a,ep,wp))continue;
-        float orig[3][3],aim[3][3];
-        for(int k=0;k<3;k++)fore[k]=ep[k]-s[k];
-        basis(&sm,orig);aimBone(a,fore,orig,aim);desired(sh,aim,orig,weight[role+1]);
-        for(int k=0;k<3;k++)fore[k]=wp[k]-ep[k];
-        basis(&em,orig);aimBone(b,fore,orig,aim);desired(el,aim,orig,weight[role+1]);
-        /* Guard hand/Pchr frame: barrel -X, up +Z. Native left wrist is
-         * turned 180 about Z before attaching its weapon (propobj.c). */
-        for(int k=0;k<3;k++) {want[0][k]=grip[1][k]*(side==0?-1:1);want[1][k]=grip[0][k]*(side==0?-1:1);want[2][k]=-grip[2][k];}
+        rotate(inv,deltaHand,reach);product(inv,grip,localGrip);
+        GevrArmPose arm;
+        if(!gevrArmTrack(reach,sqrtf(dot(a,a)),sqrtf(dot(b,b)),side,localGrip,
+                         chr->weapons_held[role]!=NULL,dt,state,&arm))continue;
+        float orig[3][3];
+        boneFrame(nodes[el]->Data->Group.Origin.f,arm.axis[0],arm.up[0],level,want);
+        basis(&sm,orig);desired(sh,want,orig,weight[role+1]);
+        boneFrame(nodes[wr]->Data->Group.Origin.f,arm.axis[1],arm.up[1],level,want);
+        basis(&em,orig);desired(el,want,orig,weight[role+1]);
+        /* Guard barrel -X, up +Z. propobj rotates the left grip by pi. */
+        rotate(level,arm.forward,want[0]);rotate(level,arm.palmUp,want[2]);
+        if(side)for(int k=0;k<3;k++)want[0][k]=-want[0][k];
+        cross(want[2],want[0],want[1]);
         basis(&wm,orig);desired(wr,want,orig,weight[role+1]);
     }
     s_build.model=m;

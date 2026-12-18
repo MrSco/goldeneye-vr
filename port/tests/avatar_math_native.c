@@ -33,6 +33,86 @@ static void arms(void) {
         near(distance(shoulder,el),30);near(distance(el,wr),25);
     }
 }
+static float dotArm(const float a[3],const float b[3]) {
+    return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+}
+static void frame(const float axis[3],const float up[3]) {
+    near(dotArm(axis,axis),1);near(dotArm(up,up),1);near(dotArm(axis,up),0);
+}
+static void gestures(void) {
+    /* Torso-local right-hand path, mirrored below. Include both the old
+     * fixed pole and a near-parallel reach behind the hip. */
+    static const float path[][3]={
+        {0,0,-47},{-15,12,-34},{-35,-8,-21},{-15,-24,-22}, /* point, ADS, support, reload */
+        {0,-47,0},{16,-36,18},{14,-36,27},{5,-28,32}, /* holster and behind */
+        {20,-15,-12},{22,20,-16},{0,49,0},{-15,42,-6},{15,42,-6},{-15,42,-6}
+    };
+    for(int side=0;side<2;side++) {
+        GevrArmState state={0};
+        GevrArmPose arm,prev;
+        float sign=side?1:-1,prior[3];
+        for(unsigned j=1;j<sizeof(path)/sizeof(*path);j++)for(int i=0;i<=100;i++) {
+            float reach[3],t=i*.01f;
+            for(int k=0;k<3;k++)reach[k]=path[j-1][k]*(1-t)+path[j][k]*t;
+            reach[0]*=sign;
+            float roll=3.14f*sinf((100*j+i)*.018f),c=cosf(roll),s=sinf(roll);
+            float grip[3][3]={{c,s,0},{0,0,1},{s,-c,0}};
+            int armed=j<4;
+            assert(gevrArmTrack(reach,30,25,side,grip,armed,1.f/90,&state,&arm));
+            for(int b=0;b<2;b++)frame(arm.axis[b],arm.up[b]);
+            frame(arm.forward,arm.palmUp);
+            for(int k=0;k<3;k++) {
+                near(30*arm.axis[0][k]+25*arm.axis[1][k],reach[k]);
+                if(armed) {near(arm.forward[k],-grip[1][k]);near(arm.palmUp[k],-grip[2][k]);}
+            }
+            if(!armed)assert(dotArm(arm.forward,arm.axis[1])>.34f);
+            if(j==1 && !i) {
+                assert(sign*arm.axis[0][0]>0 && arm.axis[0][1]<-.35f);
+            } else {
+                assert(dotArm(prior,state.pole)>.98f);
+                for(int b=0;b<2;b++) {
+                    assert(dotArm(prev.axis[b],arm.axis[b])>.98f);
+                    assert(dotArm(prev.up[b],arm.up[b])>.95f);
+                }
+            }
+            if(j==10 && i==100)assert(sign*arm.axis[0][0]>.2f);
+            memcpy(prior,state.pole,sizeof(prior));prev=arm;
+        }
+    }
+}
+static void rollLimits(void) {
+    float reach[3]={0,0,-10000},grip[3][3]={{1,0,0},{0,0,1},{0,-1,0}};
+    GevrArmState state={0};
+    GevrArmPose arm;
+    assert(gevrArmTrack(reach,30,25,1,grip,0,.01f,&state,&arm));
+    near(-30*arm.axis[0][2]-25*arm.axis[1][2],54.9945f);
+    /* Rotate through the seam repeatedly. Compare to the untwisted hinge
+     * instead of only checking that the solver's internal roll was clamped. */
+    float prior=0;
+    for(int i=0;i<600;i++) {
+        float angle=i*.025f;
+        grip[0][0]=cosf(angle);grip[0][1]=sinf(angle);
+        grip[2][0]=sinf(angle);grip[2][1]=-cosf(angle);
+        assert(gevrArmTrack(reach,30,25,1,grip,0,.01f,&state,&arm));
+        float hinge[3]={-state.pole[1],state.pole[0],0};
+        float upper=dotArm(hinge,arm.up[0]),lower=dotArm(hinge,arm.up[1]);
+        assert(fabsf(upper)<.239f && fabsf(lower)<.998f);
+        assert(fabsf(lower-prior)<.1f || !i);
+        prior=lower;
+    }
+    GevrArmPose extended=arm;
+    float zero[3]={0};
+    assert(gevrArmTrack(zero,30,25,1,grip,0,.01f,&state,&arm));
+    near(dotArm(arm.axis[0],arm.axis[1]),-.8660254f);
+    near(state.direction[2],-1);
+    assert(dotArm(extended.axis[0],arm.axis[0])>0);
+    for(int i=0;i<100;i++) {
+        GevrArmPose previous=arm;
+        float jitter[3]={0,0,(i&1)?.01f:-.01f};
+        assert(gevrArmTrack(jitter,30,25,1,grip,0,.01f,&state,&arm));
+        assert(dotArm(previous.axis[0],arm.axis[0])>.999f);
+    }
+}
 static void rotations(void) {
     for(int i=0;i<500;i++) {
         float q[4]={sinf(i*.1f),cosf(i*.2f),sinf(i*.3f),cosf(i*.4f)},m[3][3],q2[4],n[3][3];
@@ -93,4 +173,4 @@ static void history(void) {
     p=identity();p.body_yaw=90;gevrPosePush(&fresh,&p,anchor,3,1,2040000);
     assert(gevrPoseSample(&fresh,2070000,&out,w));near(out.body_yaw,90);
 }
-int main(void) {arms();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}
+int main(void) {arms();gestures();rollLimits();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}
