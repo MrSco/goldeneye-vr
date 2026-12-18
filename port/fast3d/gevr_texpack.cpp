@@ -446,6 +446,12 @@ int find(uint64_t key, uint8_t fmt, uint8_t siz, bool bean) {
     return -1;
 }
 
+bool failed(int id) {
+    if (!s_ready || id < 0 || id >= (int)s_entries.size()) return false;
+    std::lock_guard<std::mutex> lk(s_mu);
+    return s_entries[id].state == FAILED;
+}
+
 const uint8_t *image(int id, uint32_t *w, uint32_t *h) {
     if (!s_ready || id < 0 || id >= (int)s_entries.size()) return nullptr;
     std::lock_guard<std::mutex> lk(s_mu);

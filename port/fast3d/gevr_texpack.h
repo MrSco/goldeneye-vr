@@ -26,6 +26,8 @@ const char *name(int id);
 // The entry for a checksum key (see gfx_pc.cpp gevr_texpack_lookup) and the draw
 // tile's format and size, or -1.
 int find(uint64_t key, uint8_t fmt, uint8_t siz, bool bean = false);
+// The entry's file could not be decoded (the game's own texture shows instead).
+bool failed(int id);
 // The decoded image (RGBA8, top row first) when it's ready; otherwise NULL, and
 // the decode is queued.
 const uint8_t *image(int id, uint32_t *w, uint32_t *h);

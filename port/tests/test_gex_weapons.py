@@ -940,7 +940,7 @@ with tempfile.TemporaryDirectory(prefix="gex-weapons-") as directory:
     subprocess.run([shutil.which('gcc') or 'cc','-std=c11','-O2','-D_LANGUAGE_C','-DGEVR','-DVERSION_US',
                     '-I'+str(ROOT),'-I'+str(ROOT/'include'),'-I'+str(ROOT/'src'),'-I'+str(ROOT/'port/include'),
                     str(file),str(ROOT/'port/src/gevr_gexweapon.c'),str(ROOT/'port/src/gevr_gexmodel.c'),
-                    str(ROOT/'port/src/gevr_model.c'),str(ROOT/'port/src/gevr_pdanim.c'),'-lm','-o',str(exe)],check=True)
+                    str(ROOT/'port/src/gevr_model.c'),str(ROOT/'port/src/gevr_bezel.c'),str(ROOT/'port/src/gevr_pdanim.c'),'-lm','-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
     if len(sys.argv)>1:
         sys.path.insert(0,str(ROOT/'tools/gex'))

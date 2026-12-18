@@ -3,6 +3,7 @@
  * Exercise the production cartridge converter without loading game assets
  * into the repository. The caller supplies an ignored, decompressed file. */
 #include "../src/gevr_model.c"
+#include "../src/gevr_bezel.c"   /* gevrModelConvert notes the watch bezel (#440) */
 #include <stdarg.h>
 #include <stdio.h>
 
