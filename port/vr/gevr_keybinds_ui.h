@@ -49,7 +49,8 @@ enum {
     GEVR_CK_SPEC_BACK = 38,
     GEVR_CK_SPEC_HUD = 39,
     GEVR_CK_SPEC_FLOOR = 40,
-    GEVR_CK_TALK = 41          // input.h CK_TALK: voice chat's push to talk, read playing and watching
+    GEVR_CK_TALK = 41,         // input.h CK_TALK: voice chat's push to talk, read playing and watching
+    GEVR_CK_DROP_WEAPON = 42   // input.h CK_DROP_WEAPON: Co-op & Horde drop held weapon (default: G / R-Stick)
 };
 
 enum {
@@ -167,6 +168,7 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
         case GEVR_CK_SPEC_FLOOR:  label = "Next floor";   tip = "Watching a match: the whole arena cut at the next floor up the players have stood on, past the top the lowest. Backing out at the arena gives it the players' floor again."; break;
         case GEVR_CK_CANCEL:      label = "Menu back";    tip = "Go back in menus."; break;
         case GEVR_CK_TALK:        label = "Talk";         tip = "Voice chat with Push to talk (hold) or Toggle (press) in Options > Voice, Talk (default: T / L-Stick). Playing and watching."; break;
+        case GEVR_CK_DROP_WEAPON: label = "Drop weapon";  tip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde (default: G / R-Stick)."; break;
         default: break;
     }
     if (campaign == 1 && ck == GEVR_CK_B) tip = "Goldfinger 64: open doors, use gadgets, or reload.";
@@ -198,7 +200,7 @@ inline const unsigned *gevrKbmBindActions(int &count) {
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG, GEVR_CK_START, GEVR_CK_CROUCH,
         GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L, GEVR_CK_C_R,
         GEVR_CK_STICK_YPOS, GEVR_CK_STICK_YNEG, GEVR_CK_STICK_XNEG, GEVR_CK_STICK_XPOS,
-        GEVR_CK_RESTART, GEVR_CK_TALK
+        GEVR_CK_RESTART, GEVR_CK_TALK, GEVR_CK_DROP_WEAPON
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -221,7 +223,7 @@ inline const unsigned *gevrGamepadActions(int &count) {
         GEVR_CK_ZTRIG, GEVR_CK_RTRIG, GEVR_CK_B, GEVR_CK_A,
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG,
         GEVR_CK_START, GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L,
-        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_TALK
+        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_TALK, GEVR_CK_DROP_WEAPON
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -233,7 +235,7 @@ inline const unsigned *gevrGamepadBindActions(int &count) {
         GEVR_CK_ZTRIG, GEVR_CK_RTRIG, GEVR_CK_B, GEVR_CK_A,
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG,
         GEVR_CK_START, GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L,
-        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_RESTART, GEVR_CK_CROUCH, GEVR_CK_TALK
+        GEVR_CK_C_R, GEVR_CK_ACCEPT, GEVR_CK_RESTART, GEVR_CK_CROUCH, GEVR_CK_TALK, GEVR_CK_DROP_WEAPON
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -561,6 +563,7 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
         }
         if (ImGui::IsItemHovered()) gevrTooltip("Bypass OS pointer acceleration for 1:1 mouse movement.");
         gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_RESTART);
+        gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_DROP_WEAPON);
 
         ImGui::TableNextColumn();
         int lockMode = api.getMouseLockMode ? api.getMouseLockMode() : 2;

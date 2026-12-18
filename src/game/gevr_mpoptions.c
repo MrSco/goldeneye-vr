@@ -30,6 +30,7 @@ int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned ch
             n = add(ids, hostonly, n, GEVR_SETUP_HORDE_MAP, 1);
             n = add(ids, hostonly, n, GEVR_SETUP_STARTING_WAVE, 1);
             n = add(ids, hostonly, n, GEVR_SETUP_FRIENDLY_FIRE, 1);
+            n = add(ids, hostonly, n, GEVR_SETUP_DROP_WEAPON, 1);
             n = add(ids, hostonly, n, GEVR_SETUP_FACES, 1);
             if (s->ally) n = add(ids, hostonly, n, GEVR_SETUP_AI_ALLY, 1);
             n = add(ids, hostonly, n, GEVR_SETUP_CHARACTER, 0);

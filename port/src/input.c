@@ -4,6 +4,7 @@
 #include "../vr/gevr_pause_menu.h"
 #include "../vr/gevr_pause_input.h"
 #include "gevr_reload_input.h"
+#include "gevr_drop.h"         /* #409: the Grip+B/Y drop hold */
 #include "gevr_watch_status.h"
 #include "gevr_scope.h"
 #include "gevr_gexweapon.h"
@@ -60,7 +61,7 @@ int gevrReloadOnlyHeld(void) { return gevrReloadOnly; }
 #ifdef GEVR_FLAT
 /* port/flat/window/flat_touch.cpp: the on-screen controls */
 enum { TOUCH_FIRE = 1, TOUCH_AIM = 2, TOUCH_USE = 4, TOUCH_RELOAD = 8, TOUCH_CROUCH = 16,
-       TOUCH_WEAPON = 32, TOUCH_START = 64 };
+       TOUCH_WEAPON = 32, TOUCH_START = 64, TOUCH_DROP = 256 };
 extern unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy);
 extern int flatTouchTakeCrouch(void);
 extern int flatTouchTakePanel(void);
@@ -411,6 +412,8 @@ f32 gevrMrAimStickX, gevrMrAimStickY;
 int gevrMrDioramaPitchHold;
 extern s32 gevrWeaponPanelStep;            /* bondview2.c: trigger steps through the wheel's category */
 extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left hand's panel */
+extern int gevrDropWeaponEnabled(void);    /* net_core.c: Drop Weapon host rule active */
+extern s32 gevrCanDropWeapon(struct player *pl, s32 hand); /* gevr_weapondrop.c */
 extern s32 gevrLeftPanelAvailable(void);
 extern void gevrCycleHandWeapon(s32 hand, s32 dir);
 #define GEVR_WEAPON_PANEL_HOLD_MS 350
@@ -640,7 +643,8 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "SPEC_BACK",
         "SPEC_HUD",
         "SPEC_FLOOR",
-        "TALK"
+        "TALK",
+        "DROP_WEAPON"
 };
 
 static const char *vkPunctNames[] = {
@@ -758,6 +762,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             /* voice chat: read playing and watching, so free in both tables (V is the spectator's;
              * port/tests/test_talk_binds.py checks every platform's defaults) */
             { CK_TALK,          SDL_SCANCODE_T,      0                   },
+            /* Co-op & Horde drop weapon (#409): G on keyboard */
+            { CK_DROP_WEAPON,   SDL_SCANCODE_G,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -785,6 +791,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_FLOOR,  SDL_CONTROLLER_BUTTON_X        },
             /* voice chat: the one button play and watching leave free (Back is the panel's) */
             { CK_TALK,        SDL_CONTROLLER_BUTTON_LEFTSTICK },
+            /* Co-op & Horde drop weapon (#409): R3 on gamepad */
+            { CK_DROP_WEAPON, SDL_CONTROLLER_BUTTON_RIGHTSTICK },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -809,7 +817,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_4000,          SDL_SCANCODE_LSHIFT, 0                   },
             { CK_2000,          SDL_SCANCODE_LCTRL,  0                   },
             { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
-            { CK_TALK,          SDL_SCANCODE_T,      0                   }
+            { CK_TALK,          SDL_SCANCODE_T,      0                   },
+            { CK_DROP_WEAPON,   SDL_SCANCODE_G,      0                   }
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -2748,6 +2757,12 @@ static void inputFlatPadSticks(SDL_GameController *pad, const struct controllerc
 
 static u8 s_prevWeaponHeld[INPUT_MAX_SLOT_PADS];
 static u8 s_prevWeaponPending[INPUT_MAX_SLOT_PADS];
+static u8 s_dropWeaponHeld[INPUT_MAX_SLOT_PADS];
+static u8 s_dropWeaponPending[INPUT_MAX_SLOT_PADS];
+static u8 s_vrDropPending[2];
+static unsigned s_vrDropHeldHide;   /* #409: reload bits (1 gun hand, 2 off hand) a waiting Grip+B/Y press hides */
+static unsigned s_vrDropTapReplay;  /* #409: reload bits of a Grip+B/Y let go before 0.45 s: one press, once */
+static bool s_vrWheelDropped;       /* #409: the weapon wheel dropped its hand's weapon: its release chooses nothing */
 
 s32 inputConsumePrevWeapon(s32 player)
 {
@@ -2756,6 +2771,34 @@ s32 inputConsumePrevWeapon(s32 player)
     }
     const s32 hit = s_prevWeaponPending[player] != 0;
     s_prevWeaponPending[player] = 0;
+    return hit;
+}
+
+s32 inputConsumeDropWeapon(s32 player)
+{
+    if (player < 0 || player >= INPUT_MAX_SLOT_PADS) {
+        return 0;
+    }
+    const s32 hit = s_dropWeaponPending[player] != 0;
+    s_dropWeaponPending[player] = 0;
+    return hit;
+}
+
+/* the cheat hook's "dropgun" (bondview2.c gevrCheatProbe): a press of Drop weapon for this player */
+void inputQueueDropWeapon(s32 player)
+{
+    if (player >= 0 && player < INPUT_MAX_SLOT_PADS) {
+        s_dropWeaponPending[player] = 1;
+    }
+}
+
+s32 inputConsumeVrDropWeapon(s32 hand)
+{
+    if (hand < 0 || hand > 1) {
+        return 0;
+    }
+    const s32 hit = s_vrDropPending[hand] != 0;
+    s_vrDropPending[hand] = 0;
     return hit;
 }
 
@@ -2857,6 +2900,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
         s32 xdiff = 0, ydiff = 0;
         u8 prevWeapDown = 0;
+        u8 dropWeapDown = 0;
         bool restartDown = false;
         bool crouchKeyDown = false;
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
@@ -2870,6 +2914,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
             if (inputBindPressed(k, CK_PREV_WEAPON)) {
                 prevWeapDown = 1;
+            }
+            if (inputBindPressed(k, CK_DROP_WEAPON)) {
+                dropWeapDown = 1;
             }
             if (inputBindPressed(k, CK_RESTART)) {
                 restartDown = true;
@@ -2888,13 +2935,31 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     s_prevWeaponPending[pslot] = 1;
                 }
                 s_prevWeaponHeld[pslot] = prevWeapDown;
+                if (dropWeapDown && !s_dropWeaponHeld[pslot]) {
+                    s_dropWeaponPending[pslot] = 1;
+                }
+                s_dropWeaponHeld[pslot] = dropWeapDown;
             }
         } else {
             memset(s_prevWeaponHeld, 0, sizeof(s_prevWeaponHeld));
             memset(s_prevWeaponPending, 0, sizeof(s_prevWeaponPending));
+            memset(s_dropWeaponHeld, 0, sizeof(s_dropWeaponHeld));
+            memset(s_dropWeaponPending, 0, sizeof(s_dropWeaponPending));
         }
 #else
         (void)prevWeapDown;
+        if (bossGetStageNum() != LEVELID_TITLE && !gevrNativePauseOpen()) {
+            const s32 pslot = gevrPlayerIdx;
+            if (pslot >= 0 && pslot < INPUT_MAX_SLOT_PADS) {
+                if (dropWeapDown && !s_dropWeaponHeld[pslot]) {
+                    s_dropWeaponPending[pslot] = 1;
+                }
+                s_dropWeaponHeld[pslot] = dropWeapDown;
+            }
+        } else {
+            memset(s_dropWeaponHeld, 0, sizeof(s_dropWeaponHeld));
+            memset(s_dropWeaponPending, 0, sizeof(s_dropWeaponPending));
+        }
 #endif
         /*
          * Restart the mission (#280, a speedrunner's reset): the key's press,
@@ -3076,6 +3141,13 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
             if ((flatTouchTakeCrouch() & 1) && !menu && player >= 0 && player < MAX_PLAYER_COUNT)
                 gevrCrouchToggle[player] = !gevrCrouchToggle[player];
+            {
+                static u8 s_touchDropHeld = 0;
+                const u8 td = (!menu && (touch & TOUCH_DROP)) ? 1 : 0;
+                if (td && !s_touchDropHeld && player >= 0 && player < INPUT_MAX_SLOT_PADS)
+                    s_dropWeaponPending[player] = 1;
+                s_touchDropHeld = td;
+            }
         }
 #ifdef GEVR_PC_FLAT
         /* gepc-ref: in the front end the free mouse's left button selects (A)
@@ -3968,11 +4040,13 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         apanel = true;
                         gevrWeaponPanelLeft = 0;
                         gevrWeaponPanelOpen = 1;
+                        s_vrWheelDropped = false;
                         LOGI("input: weapon panel open\n");
                     }
                 } else if (adown) {
                     if (apanel) {
-                        gevrWeaponPanelRelease = 1;
+                        if (!s_vrWheelDropped) gevrWeaponPanelRelease = 1;   /* a wheel Drop (#409) chose nothing */
+                        s_vrWheelDropped = false;
                         gevrWeaponPanelOpen = 0;
                     } else if (!aspoilt) {
                         if (get_button_state(1, "grip")) aback = true;
@@ -3987,11 +4061,13 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         xpanel = true;
                         gevrWeaponPanelLeft = 1;
                         gevrWeaponPanelOpen = 1;
+                        s_vrWheelDropped = false;
                         LOGI("input: left hand panel open\n");
                     }
                 } else if (xdown) {
                     if (xpanel) {
-                        gevrWeaponPanelRelease = 1;
+                        if (!s_vrWheelDropped) gevrWeaponPanelRelease = 1;   /* a wheel Drop (#409) chose nothing */
+                        s_vrWheelDropped = false;
                         gevrWeaponPanelOpen = 0;
                     } else if (!xspoilt) {
                         if (get_button_state(0, "grip")) xback = true;
@@ -4024,11 +4100,90 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             } else {
                 adown = xdown = 0;
                 gevrWeaponPanelOpen = 0;
+                s_vrWheelDropped = false;
             }
         }
         if (fitting) npad->button &= ~(A_BUTTON | B_BUTTON | R_TRIG);   /* gun fit keeps them (the right grip rolls the grip hand) */
         reloadGameplay = !menu && !fitting && !gevrWeaponPanelOpen
             && !lvlGetControlsLockedFlag();
+        /* Co-op & Horde Drop Weapon (#409), the headset's two ways:
+         *  - the weapon wheel's Drop: the wheel hand's upper button (B on the gun hand's
+         *    wheel, Y on the off hand's) while it is up and that hand's weapon may go; the
+         *    wheel closes and its button's release chooses nothing
+         *  - Grip + B (gun hand) / Grip + Y (off hand) held 0.45 s drops that hand's weapon,
+         *    with a buzz. A press that starts with the grip held waits: let go sooner it is
+         *    an ordinary B/Y tap after all (use, reload: the grip is the aim) and goes in
+         *    then; held on, the weapon drops and the press is swallowed until let go.
+         * Menu + B/Y stays the microphone's (no chord starts while Menu is held). */
+        {
+            static u32 s_dropChordAt[2];
+            static bool s_dropChordWait[2], s_dropChordFired[2], s_dropBtnWas[2];
+            static u32 s_dropTapUntil[2];
+            const u32 dtNow = SDL_GetTicks();
+            const bool btns[2] = { get_button_state(0, "y"), get_button_state(1, "b") };   /* logical: 0 off hand, 1 gun hand */
+            const bool grips[2] = { leftGrip, rightGrip };
+            struct player *mePl = (localSlot >= 0 && localSlot < MAX_PLAYER_COUNT) ? g_playerPointers[localSlot] : NULL;
+            const bool dropOk = stereoplay && !fitting && !gevrSpectating() && !s_menuHeld && gevrDropWeaponEnabled();
+            bool waiting = false, tapping = false;
+
+            if (gevrWeaponPanelOpen && dropOk) {
+                const int wc = gevrWeaponPanelLeft ? 0 : 1;
+                const s32 wHand = gevrWeaponPanelLeft ? GUNLEFT : GUNRIGHT;
+                if (btns[wc] && !s_dropBtnWas[wc] && gevrCanDropWeapon(mePl, wHand)) {
+                    s_vrDropPending[wHand] = 1;
+                    gevrWeaponPanelOpen = 0;
+                    s_vrWheelDropped = true;
+                    s_dropChordWait[wc] = true;   /* swallowed until let go */
+                    s_dropChordFired[wc] = true;
+                    if (vr_haptics_ready()) trigger_haptic_vibration_freq_c(wc, 0.55f, 0.08f, 160.0f);
+                    LOGI("input: weapon wheel drop (ctrl %d, hand %d)\n", wc, (int)wHand);
+                }
+            }
+            s_vrDropHeldHide = 0;
+            for (int c = 0; c < 2; c++) {
+                const s32 hand = c ? GUNRIGHT : GUNLEFT;
+                const unsigned rbit = c ? 1u : 2u;   /* gevrReloadInputUpdate's bits: 1 the gun hand, 2 the off hand */
+                if (btns[c] && !s_dropBtnWas[c] && !s_dropChordWait[c] && dropOk && !gevrWeaponPanelOpen
+                    && grips[c] && gevrCanDropWeapon(mePl, hand)) {
+                    s_dropChordWait[c] = true;
+                    s_dropChordFired[c] = false;
+                    s_dropChordAt[c] = dtNow ? dtNow : 1;
+                }
+                if (s_dropChordWait[c]) {
+                    if (btns[c]) {
+                        if (!s_dropChordFired[c] && dtNow - s_dropChordAt[c] >= GEVR_DROP_VR_CHORD_MS) {
+                            s_dropChordFired[c] = true;
+                            if (gevrCanDropWeapon(mePl, hand)) {
+                                s_vrDropPending[hand] = 1;
+                                if (vr_haptics_ready()) trigger_haptic_vibration_freq_c(c, 0.55f, 0.08f, 160.0f);
+                                LOGI("input: VR drop chord fired (ctrl %d, hand %d)\n", c, (int)hand);
+                            }
+                        }
+                    } else {
+                        if (!s_dropChordFired[c]) {
+                            /* let go before 0.45 s: the tap it was, now */
+                            s_dropTapUntil[c] = dtNow + 80;
+                            s_vrDropTapReplay |= rbit;
+                        }
+                        s_dropChordWait[c] = false;
+                        s_dropChordFired[c] = false;
+                    }
+                }
+                if (s_dropChordWait[c]) {
+                    s_vrDropHeldHide |= rbit;
+                    waiting = true;
+                }
+                if ((s32)(s_dropTapUntil[c] - dtNow) > 0) tapping = true;
+                s_dropBtnWas[c] = btns[c];
+            }
+            if (waiting || tapping) {
+                /* B as the two upper buttons give it (lines above), less a waiting one, plus a replayed tap */
+                const bool bSrc = btns[1] && !s_dropChordWait[1] && !(!VrLeftHandedMode && s_menuHeld);
+                const bool ySrc = btns[0] && !s_dropChordWait[0] && !(VrLeftHandedMode && s_menuHeld);
+                npad->button &= ~B_BUTTON;
+                if (!fitting && (bSrc || ySrc || tapping)) npad->button |= B_BUTTON;
+            }
+        }
         const bool lclick = get_button_state(0, "thumbstick_click");
         const bool rclick = get_button_state(1, "thumbstick_click");
         const u32 now = SDL_GetTicks();
@@ -4565,8 +4720,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         netTouchLocalActivity();
     }
     if (idx == localSlot) {
-        const unsigned held = (get_button_state(1, "b") ? 1u : 0u)
-                            | (get_button_state(0, "y") ? 2u : 0u);
+        const unsigned held = (((get_button_state(1, "b") ? 1u : 0u)
+                              | (get_button_state(0, "y") ? 2u : 0u)) & ~s_vrDropHeldHide)
+                            | s_vrDropTapReplay;
+        /* a Grip+B/Y press waiting to be a drop (#409) is no reload yet; let go early, it is one now */
+        s_vrDropTapReplay = 0;
         unsigned allowed = reloadGameplay
             && g_playerPointers[localSlot] && !g_playerPointers[localSlot]->bonddead
             && !gevrSpectating() && !gevrCoopLocalDowned() ? 3u : 0u;

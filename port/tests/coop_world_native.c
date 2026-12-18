@@ -38,6 +38,7 @@ int gevrCoopSharedGadget(s32 item) { return item == ITEM_DOORDECODER; }
 /* a guard's dropped gun is named by its guard and hand (net_coop.c, coop_drop_native.c): none here */
 static int named_guns;
 int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return named_guns; }
+s32 gevrPlayerDropOnTakenLocal(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
 static int netActingSlot(void) { return s_local_slot; }
 static int s_object_destroyed_rx, last_damage_owner, damage_invincible;
 void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum);

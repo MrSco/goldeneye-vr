@@ -37,7 +37,7 @@ int inputPadLookInverted(void) { return s_lookInvert; }
 void inputPadLookSet(float speed, float deadzone, int inverted) { s_lookSpeed = speed; s_lookDead = deadzone; s_lookInvert = inverted; }
 void inputRumbleTest(int cidx) { (void)cidx; }   /* input.c: the Vibration row's buzz */
 float VrGyroSpeed = 1.5f;
-int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrRagdolls, VrDismemberment, VrDismemberChance = 40;
+int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrMpDropWeapon = 1, VrRagdolls, VrDismemberment, VrDismemberChance = 40;
 int VrGexGuns, VrBeanFillTextures, VrBloodPatch, VrOddjobHat, VrEyeMsaa = 1;
 float VrRenderScale;          /* Resolution: the config's scale */
 int VrTextureAniso;           /* anisotropic filtering: 0, Auto (the default) */

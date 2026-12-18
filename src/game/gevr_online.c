@@ -112,6 +112,7 @@ extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrP
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
 extern int VrMpFaces;                      /* the host's Faces rule: players' photo faces in the room (J4) */
+extern int VrMpDropWeapon;                 /* the host's Drop Weapon rule: Co-op & Horde (default on, #409) */
 extern int netIsActive(void);
 extern int netIsHost(void);
 extern int VrCampaign;
@@ -157,7 +158,7 @@ enum {
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES, ROW_DROP_WEAPON,
     ROW_CUSTOM_GUNS, ROW_HOST_CHEATS, ROW_BOT_LOOKS, ROW_HOST_START, ROW_PRACTICE_GUNS,
     ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
     ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
@@ -1191,6 +1192,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
             if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
+            add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
             if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
@@ -1213,6 +1215,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
             /* last, the rows above keep their places; live: the room's rule */
             add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);
+            add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", gevrNetConfigGet(CFG_DROP_WEAPON) ? "On" : "Off", 0, 0);
             *start = "START";
             snprintf(info, infosize, "%d/4 - %s", players,
                      code != NULL && code[0] ? gevrHint("{A} on the code copies it - {START}: the missions")
@@ -1498,6 +1501,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                     add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Theme:", netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
             }
             add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
+            if (!dm) add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
             if (dm) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
@@ -1790,6 +1794,11 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES));
             else VrMpFaces = !VrMpFaces;
             vr_log("host: faces %s", VrMpFaces ? "on" : "off");
+            break;
+        case ROW_DROP_WEAPON:
+            if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_DROP_WEAPON, !gevrNetConfigGet(CFG_DROP_WEAPON));
+            else VrMpDropWeapon = !VrMpDropWeapon;
+            vr_log("host: drop weapon %s", VrMpDropWeapon ? "on" : "off");
             break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
@@ -3001,6 +3010,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                            : gevrHint("A weapon set for Shuffle and Playlist. {A}: favorite or not."));
     if (cursor < count && rows[cursor].id == ROW_FACES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "%s", "Players' photo faces, for everyone in your game.");
+    if (cursor < count && rows[cursor].id == ROW_DROP_WEAPON && !gevrOnlineMessage()[0])
+        snprintf(info, sizeof(info), "%s", "Drop your held weapon with its loaded ammo for teammates.");
     if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count

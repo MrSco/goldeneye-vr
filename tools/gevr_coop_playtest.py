@@ -69,6 +69,10 @@ are checked for every run): --level and --difficulty pick the mission.
   control     Control (--level 23): Boris's exit to the armory leaves both screens, Natalya's
               door list gets past its sight test with only the client in her sight, and her
               exit leaves both screens (#428); --explore warps players and logs her sight
+  playerdrop  Drop weapon (#409): the host drops a loaded KF7, it lies in the same place on
+              both screens, the client takes it with exactly its rounds and it goes on
+              the host; the client drops it back and the host takes it; the host's
+              rule off, nobody may drop, back on, the client drops again
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -398,7 +402,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -660,6 +664,113 @@ def main():
         pause(3.0)
         scheck('1. taken once: the host finds nothing there', not host.find(rf"player 0 took guard {g}'s gun", before))
         same_world('1. after the pickup, the same guns on both screens', guns(host), guns(client))
+
+    DROP_RX = (r'drop: player {p} dropped .*?\(item (\d+), hand (\d), (\d+) rounds: magazine (-?\d+) -> (-?\d+), '
+               r'pool (-?\d+) -> (-?\d+), dual_down (\d)\)')
+    MAY_RX = r'cheathook: dropgun: player {p} may drop (\d+) \(item (-?\d+), magazine (-?\d+), pool (-?\d+)\)'
+
+    def all_rounds(c, ammo_type):
+        """every round of ammo_type c's player has: the pool and the magazines of guns taking it"""
+        return int(cheat(c, f'rounds{ammo_type}', rf'cheathook: rounds type {ammo_type}: (-?\d+) ').group(1))
+
+    def dropgun(c, p):
+        """c's player presses Drop weapon (the cheat hook queues it, the game's own path drops it):
+        (may, item, magazine, pool) before, and the drop line's numbers or None"""
+        since = len(c.lines)
+        may = cheat(c, 'dropgun', MAY_RX.format(p=p))
+        if may.group(1) != '1':
+            pause(1.5)
+            return tuple(int(v) for v in may.groups()), None
+        wait(f'{c.name}: the drop', lambda: c.find(DROP_RX.format(p=p), since), 10)
+        return tuple(int(v) for v in may.groups()), tuple(int(v) for v in c.find(DROP_RX.format(p=p), since).groups())
+
+    def drop_spot(c, since, p, rounds):
+        """the host's spawn of player p's drop and where it rests: (id, (x, y, z))"""
+        spawn_rx = rf'drop: drop (\d+) of player {p} \(item \d+, {rounds} rounds\) spawned at'
+        wait(f'the host spawns player {p}\'s drop', lambda: host.find(spawn_rx, since['host']), 10)
+        did = int(host.find(spawn_rx, since['host']).group(1))
+        rest_rx = rf'drop: drop {did} rests at (\S+) (\S+) (\S+)'
+        wait(f'drop {did} rests on the host', lambda: host.find(rest_rx, since['host']), 15)
+        return did, tuple(float(v) for v in host.find(rest_rx, since['host']).groups())
+
+    def playerdrop():
+        """#409: Drop weapon in co-op, both ways, through the host (gevr_weapondrop.c)"""
+        invincible()
+        hx, hy, hz, hang = where(host)
+        ahead = (-math.sin(math.radians(hang)), math.cos(math.radians(hang)))   # theta_transform: Bond's forward
+        back = (hx - ahead[0] * 150 + ahead[1] * 60, hy, hz - ahead[1] * 150 - ahead[0] * 60)
+        warp(client, *back, hang)   # beside the host and behind it: the toss goes the other way
+        # 1. the host drops a loaded KF7 (item 8, rifle rounds: ammo type 3)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        pause(2.0)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(host, 0)
+        scheck('1. the host may drop the KF7 it holds', may[0] == 1 and may[1] == 8, f'may {may[0]}, item {may[1]}')
+        if d is None:
+            return
+        item, hand, rounds, mag0, mag1, pool0, pool1, dual = d
+        scheck('1. the drop carries the loaded magazine and nothing more: the pool keeps its rounds',
+               item == 8 and rounds == mag0 > 0 and mag1 == 0 and pool1 == pool0,
+               f'{rounds} rounds, magazine {mag0} -> {mag1}, pool {pool0} -> {pool1}')
+        did, at = drop_spot(host, since, 0, rounds)
+        here_rx = rf'drop: drop {did} of player 0 \(item 8, {rounds} rounds\) spawned here, as on the host'
+        lies_rx = rf'drop: drop {did}: this copy now lies at (\S+) (\S+) (\S+)'
+        wait('the client sees the drop', lambda: client.find(here_rx, since['client']), 10)
+        wait('the client\'s copy settles', lambda: client.find(lies_rx, since['client']), 15)
+        lay = tuple(float(v) for v in client.find(lies_rx, since['client']).groups())
+        scheck('1. the client\'s copy lies where the host\'s rests', math.dist(at, lay) <= 1.5,
+               f'gap {math.dist(at, lay):.1f}')
+        # 2. the client walks onto it: the gun and exactly its rounds, once, gone on the host
+        s = take(client, host, f'drop {did}', at, hy, hang,
+                 rf'drop: drop {did} granted to player 1 \({rounds} rounds\), pool (-?\d+) -> (-?\d+)',
+                 rf'drop: drop {did} given to player 1')
+        g = client.find(rf'drop: drop {did} granted to player 1 \({rounds} rounds\), pool (-?\d+) -> (-?\d+)', s['client'])
+        before, after = int(g.group(1)), int(g.group(2))
+        scheck('2. the client gets exactly the dropped rounds', after - before == rounds, f'pool {before} -> {after}')
+        mark = len(host.lines)
+        warp(host, at[0], hy, at[2], hang)
+        pause(3.0)
+        scheck('2. taken once: the host finds nothing there', not host.find(rf'drop: drop {did} (taken here|granted)', mark))
+        # 3. the client drops it back: the host spawns it, the host takes it, gone on the client
+        cheat(client, 'hold8', r'cheathook: hold item 8')
+        pause(2.0)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(client, 1)
+        client.hook('gevr_warp.txt', f'at {back[0]:.0f} {back[1]:.0f} {back[2]:.0f} {hang:.1f}')   # away, before 1.5 s
+        scheck('3. the client may drop the KF7', may[0] == 1 and may[1] == 8, f'may {may[0]}, item {may[1]}')
+        if d is None:
+            return
+        item, hand, rounds2, mag0, mag1, pool0, pool1, dual = d
+        scheck('3. the client\'s drop: its magazine, or one clip from the pool, never more than it had',
+               rounds2 > 0 and rounds2 + (mag1 if mag1 > 0 else 0) + pool1 == mag0 + pool0,
+               f'{rounds2} rounds, magazine {mag0} -> {mag1}, pool {pool0} -> {pool1}')
+        did2, at2 = drop_spot(host, since, 1, rounds2)
+        wait('the client sees its own drop', lambda: client.find(
+            rf'drop: drop {did2} of player 1 \(item 8, {rounds2} rounds\) spawned here, as on the host', since['client']), 10)
+        pause(1.0)
+        scheck('3. the dropper does not take its own drop back at once',
+               not client.find(rf'drop: drop {did2} granted', since['client']))
+        r0 = all_rounds(host, 3)
+        take(host, client, f'drop {did2}', at2, hy, hang, rf'drop: drop {did2} taken here by player 0 \({rounds2} rounds\)',
+             rf'drop: drop {did2} taken by player 0: this copy goes')
+        pause(1.0)
+        r1 = all_rounds(host, 3)
+        scheck('3. the host gets exactly the dropped rounds', r1 - r0 == rounds2, f'rifle rounds {r0} -> {r1}')
+        # 4. the host turns the rule off (the pause window's DROP WEAPON row, the hook's "drop 0"): nobody drops
+        host.hook('gevr_net.txt', 'drop 0')
+        pause(3.0)
+        cheat(host, 'hold8', r'cheathook: hold item 8')
+        pause(1.0)
+        may_h, d_h = dropgun(host, 0)
+        cheat(client, 'hold4 ammo1_20', r'cheathook: ammo type 1 -> \d+')
+        pause(1.0)
+        may_c, d_c = dropgun(client, 1)
+        scheck('4. with the rule off neither player may drop', may_h[0] == 0 and may_c[0] == 0 and d_h is None and d_c is None,
+               f'host may {may_h[0]}, client may {may_c[0]}')
+        host.hook('gevr_net.txt', 'drop 1')
+        pause(3.0)
+        may_c, d_c = dropgun(client, 1)
+        scheck('4. turned back on, the client drops again', may_c[0] == 1 and d_c is not None, f'client may {may_c[0]}')
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
@@ -1442,7 +1553,7 @@ def main():
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
-                 'guardaim': guardaim, 'control': control, 'camera': camera}
+                 'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

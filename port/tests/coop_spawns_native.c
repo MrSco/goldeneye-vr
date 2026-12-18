@@ -86,6 +86,7 @@ s32 getPlayerCount(void) { return 4; }
 s32 gevrBodyRetireForAi(ChrRecord *chr) { return FALSE; } /* online corpses use ordinary cleanup */
 u64 sysGetMicroseconds(void) { return now; }
 void netAllyHostTick(void) {}
+void gevrPlayerDropTick(void) {}   /* gevr_weapondrop.c: Drop weapon's host tick (#409) */
 void netAllySend(int slot) {}
 s32 gevrAllyIs(ChrRecord *chr) { return chr && chr==world->ally && chr->model && chr->chrnum==world->ally_state.identity; }
 void gevrAllyGetState(GevrAllyState *state) { *state=world->ally_state; }

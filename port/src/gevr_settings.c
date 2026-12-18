@@ -42,7 +42,7 @@ extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;
 extern int VrHeadBob;   /* vr_settings.cpp: the walk's head bob in a flat game (#269) */
 extern int VrThirdPerson, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide;
 extern int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
-extern int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements;
+extern int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrMpDropWeapon;
 extern int VrRagdolls, VrDismemberment, VrDismemberChance;
 extern float VrDismemberDamage;
 extern int VrGexGuns;
@@ -493,6 +493,30 @@ static const char *blockedFast(void)
     if (!gevrNetConfigCoop()) return "Co-op only";
     return netIsHost() ? NULL : "Host's choice";
 }
+
+/* Drop weapon: host rule for Co-op and Horde (default on, #409) */
+static int dropWeaponGet(void)
+{
+    if (netIsActive()) return gevrNetConfigPve() && gevrNetConfigGet(CFG_DROP_WEAPON) ? 1 : 0;
+    return VrMpDropWeapon != 0;
+}
+static void dropWeaponSet(int i)
+{
+    if (netIsActive()) gevrNetConfigSet(CFG_DROP_WEAPON, i);
+    else VrMpDropWeapon = i != 0;
+}
+static int dropWeaponPositions(void) { return 2; }
+static void dropWeaponText(int i, char *b, int n)
+{
+    if (netIsActive()) snprintf(b, n, "%s", i ? "Host: on" : "Host: off");
+    else snprintf(b, n, "%s", i ? "On" : "Off");
+}
+static const char *blockedDropWeapon(void)
+{
+    return !netIsActive() || netIsHost() ? NULL : "Host's choice";
+}
+/* online, only where the rule plays: Co-op and Horde (a deathmatch's Game rules page keeps its fit) */
+static int shownDropWeapon(void) { return !netIsActive() || gevrNetConfigPve(); }
 
 /*
  * Each headset's graphics defaults: what Refresh, Resolution and Anisotropic filtering
@@ -1312,6 +1336,10 @@ static const Row s_rows[] = {
     CHOICE(GEVR_SEC_RULES, "Bodies stay", VrBodiesStay, s_bodies, s_bodyNames, "How many bodies stay before the oldest fades."),
     CUSTOM(GEVR_SEC_RULES, "Fast reinforcements", GEVR_SET_TOGGLE, fastPositions, fastGet, fastSet, fastText, 0,
            "Reinforcements arrive sooner. In co-op it is the host's rule."),
+    { .label = "Drop weapon", .tooltip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde. Host's rule online.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .def = NAN,
+      .blocked = blockedDropWeapon, .cpositions = dropWeaponPositions, .cget = dropWeaponGet,
+      .cset = dropWeaponSet, .ctext = dropWeaponText, .cdefault = 1, .shown = shownDropWeapon },
     TOGGLE(GEVR_SEC_RULES, "Ragdolls", VrRagdolls, "Bodies fall with physics. Each headset simulates its own."),
     { .label = "Dismemberment", .tooltip = "Strong hits can take limbs off a ragdoll.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .ivar = &VrDismemberment, .def = NAN, .blocked = blockedDismember },

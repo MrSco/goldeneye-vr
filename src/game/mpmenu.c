@@ -565,6 +565,9 @@ static void rowHandicapsStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_HANDICAP
 /* the host's Faces rule (every mode, live): players' photo faces drawn in the room, or every head its own */
 static void rowFacesValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_FACES) ? "ON" : "OFF"); }
 static void rowFacesStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES)); }
+/* the host's Drop Weapon rule (Co-op & Horde, live, #409) */
+static void rowDropWeaponValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_DROP_WEAPON) ? "ON" : "OFF"); }
+static void rowDropWeaponStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_DROP_WEAPON, !gevrNetConfigGet(CFG_DROP_WEAPON)); }
 static void rowMyHealthValue(char *b,s32 n)
 {
     s32 me = menuActingSlot();
@@ -699,6 +702,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "NEXT ROUND READY", GEVR_ROW_VALUE, 0, lobbyReadyShown, rowReadyValue, rowReadyStep, "R-STICK:ON/OFF" },
     { "WATCH NEXT ROUND", GEVR_ROW_VALUE, 0, lobbyMayWatch, rowWatchValue, rowWatchStep, "R-STICK:ON/OFF" },
     { "FRIENDLY FIRE", GEVR_ROW_VALUE, 1, lobbyFriendlyFire, rowFriendlyFireValue, rowFriendlyFireStep, "R-STICK:ON/OFF" },
+    { "DROP WEAPON",   GEVR_ROW_VALUE, 1, lobbyPve,          rowDropWeaponValue,   rowDropWeaponStep,   "R-STICK:ON/OFF" },
     { "START WAVE",      GEVR_ROW_ACTION, 1, lobbyHordeCanStart, rowHordeStartValue, rowHordeStartStep, "A:START" },
     { "HORDE MAP",       GEVR_ROW_VALUE,  1, lobbyHorde,        rowHordeMapValue,   rowHordeMapStep,    "A/R-STICK:PICK" },
     { "YOUR HOUSE",      GEVR_ROW_VALUE,  1, lobbyHordeHouse,   rowHordeHouseValue, rowHordeHouseStep,  "R-STICK:ON/OFF" },
@@ -1941,6 +1945,7 @@ static const struct { u16 text; const char *label; void (*step)(s32); u8 open; c
     [GEVR_SETUP_LEAVE]         = { 0, "Leave Match", rowLeaveStep, SETUP_OPEN_ACTION, "Leave" },
     [GEVR_SETUP_WATCH]         = { 0, "Watch Next Round:", rowWatchStep, SETUP_OPEN_NONE, "Watch:" },
     [GEVR_SETUP_FACES]         = { 0, "Faces:", rowFacesStep, SETUP_OPEN_NONE, "Faces:" },
+    [GEVR_SETUP_DROP_WEAPON]   = { 0, "Drop Weapon:", rowDropWeaponStep, SETUP_OPEN_NONE, "Drop:" },
 };
 static s32 s_setupSheet[MAX_PLAYER_COUNT];
 static s32 s_setupCursor[MAX_PLAYER_COUNT][SETUP_SHEET_COUNT];   /* the main sheet: a row id or SETUP_START_TAB; else an index */
@@ -3132,6 +3137,7 @@ static int gevrPausePveRow(const GevrMenuRow *r)
 {
     return r->step == rowHordeMapStep || r->step == rowHordeHouseStep || r->step == rowHordeWaveStep || r->step == rowAllyStep ||
            r->step == rowFacesStep ||   /* the host's Faces rule: every mode's */
+           r->step == rowDropWeaponStep || /* the host's Drop Weapon rule: Co-op & Horde */
            (r->step == rowFriendlyFireStep && r->visible == lobbyFriendlyFire);
 }
 /* field, choice count, and current index for the game's own named choices */

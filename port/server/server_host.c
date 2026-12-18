@@ -176,6 +176,7 @@ static void serverList(void)
 	printf("\nMpMaxPlayers=  2-%d, the server's own seat included\n", GEVR_MAX_PLAYERS);
 	printf("\nMpMusic=  each round's music\n");
 	for (i = 0; i < gevrMpMusicCount(); i++) printf("  %3d  %s\n", i, gevrMpMusicName(i));
+	printf("\nMpDropWeapon=  1: players may drop held weapons in co-op and Horde (default 1), 0: off\n");
 }
 
 void gevrLauncherRun(void)

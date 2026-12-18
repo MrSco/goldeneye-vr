@@ -21,6 +21,7 @@ struct Hand { int weapon, weapon_current_animation; };
 struct player { int bonddead, field_D0; Hand hands[2]; } players[8];
 player *g_playerPointers[8], *g_CurrentPlayer = &players[0];
 static GevrReloadInput s_gevrReloadInput;
+static unsigned s_vrDropHeldHide, s_vrDropTapReplay;   /* input.c (#409): a waiting Grip+B/Y press, an early release's tap */
 int slot, localSlot, stage = 33, pauseOpen, locked, spectator, downed;
 bool connected, reloadGameplay = true, s_menuHeld, interact;
 int interactionCount;
@@ -130,5 +131,16 @@ int main() {
         buttons(0,0); buttons(1,0); tick();
         assert(players[0].hands[lefty ? 1 : 0].weapon_current_animation == 9);
     }
+    /* Drop Weapon (#409): a Grip+B press waiting to be a drop is no reload; let go before
+     * 0.45 s, the tap it was reloads then; held into a drop, nothing reloads. */
+    VrManualReloading = 0; VrLeftHandedMode = 0; buttons(0,0); clearGuns();
+    s_vrDropHeldHide = 1; buttons(1,0); tick(); assert(!players[0].hands[0].weapon_current_animation);
+    s_vrDropHeldHide = 0; s_vrDropTapReplay = 1; buttons(0,0); tick();
+    assert(players[0].hands[0].weapon_current_animation == 9 && !s_vrDropTapReplay);
+    clearGuns(); buttons(0,0); tick(); assert(!players[0].hands[0].weapon_current_animation);   /* once */
+    s_vrDropHeldHide = 2; buttons(0,1); tick(); buttons(0,1); tick();
+    s_vrDropHeldHide = 0; buttons(0,0); tick(); assert(!players[0].hands[1].weapon_current_animation);
+    buttons(0,1); tick(); assert(players[0].hands[1].weapon_current_animation == 9);   /* the next press is its own */
+    buttons(0,0); clearGuns();
     puts("PASS: production button mapping, queued independent reloads, activation priority, chords, lifecycle and local slots");
 }

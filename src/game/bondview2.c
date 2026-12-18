@@ -1993,6 +1993,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: ammo type %d -> %d", id, check_cur_player_ammo_amount_in_inventory(id));
             continue;
         }
+        /* "rounds<T>": every round of ammo type T the player has, read only: the pool and the
+         * magazine of each hand whose gun takes T (a pickup may load its rounds straight in) */
+        if (strncasecmp(word, "rounds", 6) == 0 && word[6] >= '0' && word[6] <= '9')
+        {
+            s32 mag[2];
+
+            id = atoi(word + 6);
+            if (id <= 0 || id >= AMMOTYPE_MAX)
+            {
+                sysLogPrintf(LOG_ERROR, "cheathook: no ammo type %d", id);
+                continue;
+            }
+            for (s32 h = 0; h < 2; h++)
+                mag[h] = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(h)) == id ? get_ammo_in_hands_magazine(h) : 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: rounds type %d: %d (pool %d, magazines %d %d)", id,
+                         check_cur_player_ammo_amount_in_inventory(id) + mag[0] + mag[1],
+                         check_cur_player_ammo_amount_in_inventory(id), mag[0], mag[1]);
+            continue;
+        }
         /* "drymag": the gun hand's magazine empty and kept empty (its pool kept, no reload by
          * itself), so the gun stays in hand and its trigger only clicks, as a headset's does
          * under hand reload until the reload (test_net_dry_fire.py) */
@@ -2005,6 +2024,20 @@ static void gevrCheatProbe(s32 inlevel)
             g_CurrentPlayer->hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
             sysLogPrintf(LOG_NOTE, "cheathook: drymag: item %d, magazine %d, pool %d", getCurrentPlayerWeaponId(GUNRIGHT),
                          get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
+            continue;
+        }
+        /* "dropgun": a press of Drop weapon (#409, input.c inputQueueDropWeapon): the gun hand's
+         * weapon goes through the game's own path next tick (gevr_weapondrop.c) */
+        if (strcasecmp(word, "dropgun") == 0)
+        {
+            extern s32 gevrCanDropWeapon(struct player *pl, s32 hand);
+            extern void inputQueueDropWeapon(s32 player);
+            const s32 type = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(GUNRIGHT));
+
+            sysLogPrintf(LOG_NOTE, "cheathook: dropgun: player %d may drop %d (item %d, magazine %d, pool %d)",
+                         get_cur_playernum(), gevrCanDropWeapon(g_CurrentPlayer, GUNRIGHT), getCurrentPlayerWeaponId(GUNRIGHT),
+                         get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
+            inputQueueDropWeapon(get_cur_playernum());
             continue;
         }
         /* "cycle" / "cycleback": the gun hand's cycle tap (input.c), without a controller */
@@ -15969,6 +16002,29 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         {
             advance_through_inventory();
         }
+#ifdef GEVR
+        {
+            extern s32 inputConsumeDropWeapon(s32 player);
+            extern s32 inputConsumeVrDropWeapon(s32 hand);
+            extern s32 gevrDropActiveWeapon(s32 playernum, s32 hand);
+            s32 pnum = get_cur_playernum();
+            if (!moveData.detonating && inputConsumeDropWeapon(pnum))
+            {
+                gevrDropActiveWeapon(pnum, GUNRIGHT);
+            }
+            if (!moveData.detonating && g_gevrStereo)
+            {
+                if (inputConsumeVrDropWeapon(GUNRIGHT))
+                {
+                    gevrDropActiveWeapon(pnum, GUNRIGHT);
+                }
+                if (inputConsumeVrDropWeapon(GUNLEFT))
+                {
+                    gevrDropActiveWeapon(pnum, GUNLEFT);
+                }
+            }
+        }
+#endif
     }
 
     if (moveData.canSwivelGun)
@@ -23007,6 +23063,47 @@ s32 gevrReloadStow(s32 hand, s32 item)
     return TRUE;
 }
 
+/* gevr_weapondrop.c: collect loaded + pending racked/stowed rounds for (hand, item)
+ * and return any loose held mag to reserve so dropping never leaks or duplicates rounds. */
+s32 gevrReloadTakeDroppedRounds(s32 hand, s32 item)
+{
+    if (g_CurrentPlayer == NULL || hand < 0 || hand > 1) return 0;
+    if (gevrHandReloadBase() && gevrReloadItemByHand(item))
+    {
+        GevrStoredMagazine *saved = &s_gevrStoredMag[hand][item];
+        if (hand == s_gevrGexHeldGun && s_gevrGexMag[hand] == GEVR_GEXMAG_INHAND)
+        {
+            gevrGexHeldDropped();
+            s_gevrGexMag[hand] = GEVR_GEXMAG_OUT;
+        }
+        gevrRackGiveBack(&s_gevrRack[hand], &g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine);
+        memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
+        if (saved->valid)
+        {
+            g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine += saved->rounds;
+            saved->valid = FALSE;
+            saved->rounds = 0;
+        }
+    }
+    return g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
+}
+
+void gevrReloadClearDropped(s32 hand, s32 item)
+{
+    if (hand < 0 || hand > 1) return;
+    if (item >= ITEM_WPPK && item <= ITEM_ROCKETLAUNCH)
+    {
+        s_gevrStoredMag[hand][item].valid = FALSE;
+        s_gevrStoredMag[hand][item].rounds = 0;
+    }
+    memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
+    if (s_gevrGexMagItem[hand] == item)
+    {
+        s_gevrGexMag[hand] = GEVR_GEXMAG_IN;
+        s_gevrGexMagItem[hand] = -1;
+    }
+}
+
 s32 gevrReloadDraw(s32 hand)
 {
     s32 item;
@@ -25403,6 +25500,16 @@ Gfx *gevrDrawWeaponPanel(Gfx *gdl)
     }
     gdl = gevrDrawWeaponPanelModel(gdl, s_gevrWpShownItem,
                                    cx - GEVR_WP_MODEL_W / 2, cy - GEVR_WP_MODEL_H / 2, GEVR_WP_MODEL_W, GEVR_WP_MODEL_H);
+    {
+        extern s32 gevrCanDropWeapon(struct player *pl, s32 h);
+        extern int VrLeftHandedMode;
+        if (gevrCanDropWeapon(g_CurrentPlayer, hand))
+        {
+            const char *dropHint = ((hand == GUNLEFT) != (VrLeftHandedMode != 0)) ? "Y: DROP HELD" : "B: DROP HELD";
+            gdl = microcode_constructor(gdl);
+            gdl = gevrWpText(gdl, dropHint, cx, cy + GEVR_WP_MODEL_H / 2 + 2, 0xFFE65AFF, lh, GEVR_WP_MODEL_W + 24, NULL);
+        }
+    }
 
     gdl = combiner_bayer_lod_perspective(gdl);
     gDPNoOpTag(gdl++, 0x565C0001); /* VR_WEAPON_PANEL_CAPTURE_END */

@@ -26,7 +26,7 @@ static void check(bool ok, const char *what) {
 namespace {
 
 struct FakeBackend {
-    unsigned binds[42][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH, the spectator's 7 and CK_TALK */
+    unsigned binds[43][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH, the spectator's 7, CK_TALK and CK_DROP_WEAPON */
     int lastKey = 0;
     bool capture = false;
     int saveCount = 0;
@@ -71,10 +71,11 @@ struct FakeBackend {
         binds[GEVR_CK_RESTART][0] = GEVR_VK_BACKSPACE;
         binds[GEVR_CK_CROUCH][0] = 6; /* C */ binds[GEVR_CK_CROUCH][1] = 224; /* Left Ctrl */
         binds[GEVR_CK_TALK][0] = 23; /* T */ binds[GEVR_CK_TALK][2] = GEVR_VK_JOY_BEGIN + 7; /* L-Stick */
+        binds[GEVR_CK_DROP_WEAPON][0] = 10; /* G */ binds[GEVR_CK_DROP_WEAPON][2] = GEVR_VK_JOY_BEGIN + 8; /* R-Stick */
     }
 
     unsigned getClassBind(unsigned ck, bool pad, int slot) const {
-        if (ck >= 42 || slot < 0 || slot >= 2) return 0;
+        if (ck >= 43 || slot < 0 || slot >= 2) return 0;
         int seen = 0;
         for (int i = 0; i < 4; i++) {
             const unsigned vk = binds[ck][i];
@@ -87,7 +88,7 @@ struct FakeBackend {
     }
 
     void setClassBind(unsigned ck, bool pad, int slot, unsigned vk) {
-        if (ck >= 42 || slot < 0 || slot >= 2) return;
+        if (ck >= 43 || slot < 0 || slot >= 2) return;
         unsigned mine[2] = {0, 0}; int nm = 0;
         unsigned other[4] = {0}; int no = 0;
         for (int i = 0; i < 4; i++) {
@@ -361,8 +362,22 @@ int main() {
     // Restart sits outside the table (on the mouse row): its duplicates count across every bind
     int allCount = 0;
     const unsigned *allActs = gevrKbmBindActions(allCount);
-    check(allCount == kbmCount + 2 && allActs[allCount - 2] == GEVR_CK_RESTART && allActs[allCount - 1] == GEVR_CK_TALK,
-          "every K&M bind: the table, Restart and Talk");
+    check(allCount == kbmCount + 3 && allActs[allCount - 3] == GEVR_CK_RESTART && allActs[allCount - 2] == GEVR_CK_TALK &&
+          allActs[allCount - 1] == GEVR_CK_DROP_WEAPON,
+          "every K&M bind: the table, Restart, Talk and Drop weapon");
+    /* Drop weapon: G on KBM, R-Stick on Gamepad, each its only bind, and on both pages */
+    check(api.getBind(GEVR_CK_DROP_WEAPON, false, 0) == 10 && api.getBind(GEVR_CK_DROP_WEAPON, true, 0) == GEVR_VK_JOY_BEGIN + 8,
+          "Drop weapon defaults to G and R-Stick");
+    check(api.countBinds(10, false, allActs, allCount) == 1, "G is bound to Drop weapon alone");
+    check(std::strcmp(gevrActionLabel(0, GEVR_CK_DROP_WEAPON), "Drop weapon") == 0, "Drop weapon label");
+    {
+        int padAll = 0;
+        const unsigned *padActs = gevrGamepadBindActions(padAll);
+        check(api.countBinds(GEVR_VK_JOY_BEGIN + 8, true, padActs, padAll) == 1, "R-Stick is bound to Drop weapon alone");
+        bool listed = false;
+        for (int i = 0; i < padAll; i++) listed = listed || padActs[i] == GEVR_CK_DROP_WEAPON;
+        check(listed, "the gamepad page binds Drop weapon");
+    }
     /* Talk (voice chat's push to talk): T and the left stick click, each its only bind, and on both pages */
     check(api.getBind(GEVR_CK_TALK, false, 0) == 23 && api.getBind(GEVR_CK_TALK, true, 0) == GEVR_VK_JOY_BEGIN + 7,
           "Talk defaults to T and L-Stick");
