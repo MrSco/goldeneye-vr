@@ -1257,7 +1257,7 @@ def main():
             pause(2.0)
             shots = {}
             for c in out:
-                c.script('0 shot hack_notice_' + c.name)
+                c.script(f'0 shot hack_notice_{args.scenario}_{c.name}')
             time.sleep(3)
             for c in copies:
                 text = hack_logs(c)
@@ -1270,9 +1270,11 @@ def main():
                            f"{len(re.findall(r'hack stop: .*; ending the session', text))} stops")
                     scheck(f'{c.name}: GoldenEye saved (CampaignMod empty)', mod is not None and mod.group(1).strip() == '',
                            mod.group(0) if mod else 'no CampaignMod line')
-                    scheck(f'{c.name}: the message once, at its next start', text.count(notice) == 1, f'{text.count(notice)} shown')
+                    reason = 'data' if c is who else 'host'   # the notice's wording (vr_menus.cpp GEVR_NOTICE_HACK)
+                    scheck(f'{c.name}: the message once, at its next start, as {reason}', text.count(notice) == 1
+                           and f'stopped last run ({reason})' in text, f'{text.count(notice)} shown')
                     scheck(f'{c.name}: the new run plays GoldenEye', 'restarted to online' in text
-                           and (c.dir / 'shots' / f'hack_notice_{c.name}.bmp').is_file())
+                           and (c.dir / 'shots' / f'hack_notice_{args.scenario}_{c.name}.bmp').is_file())
                 else:
                     scheck(f'{c.name}: plays on, no exit of its own', c.alive() and 'hack stop:' not in text
                            and notice not in text and mod is not None and mod.group(1).strip() == args.rom_pack.name)
