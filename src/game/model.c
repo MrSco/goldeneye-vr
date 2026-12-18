@@ -29,6 +29,7 @@
 #include "random.h"
 #ifdef GEVR
 #include "gevr_photohead.h"
+#include "gevr_model.h"   /* VR_PAINTER_* (#440) */
 #endif
 
 
@@ -5660,6 +5661,14 @@ void subdraw(ModelRenderData *mrData, Model *mdl)
     #endif
     gSPSegment(mrData->gdl++, 3, osVirtualToPhysical(mdl->render_pos));
 #ifdef GEVR
+    /*
+     * Issue #440: a first-person model (the gun and hands, PropType 4; the watch
+     * arm, a weapon), which the N64 drew without depth, drawn depth-tested here:
+     * its lists' painter's sections apply (gevr_model.h VR_PAINTER_*).
+     */
+    const s32 painter = mrData->zbufferenabled
+        && (mrData->PropType == PROP_TYPE_CHR + 1 || mrData->PropType == PROP_TYPE_WEAPON);
+    if (painter) gDPNoOpTag(mrData->gdl++, VR_PAINTER_ALLOW);
     if(mrData->unk18==0 && (mrData->flags&1))
         modelDrawBeanBody(mrData,gevrBeanWholeModelGdl(mdl));
 #endif
@@ -5706,6 +5715,7 @@ void subdraw(ModelRenderData *mrData, Model *mdl)
         }
     }
 #ifdef GEVR
+    if (painter) gDPNoOpTag(mrData->gdl++, VR_PAINTER_DISALLOW);
     if (trace) {
         sysLogPrintf(LOG_NOTE, "menubg-walk: visited=%u commands=%d detail-limit=128",
             visited, (s32)(mrData->gdl - drawStart));

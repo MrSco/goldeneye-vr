@@ -54,6 +54,8 @@ static bool s_depthArgs[4],s_alphaArgs[2]; static uint16_t s_depthZmode;
 static float s_drawDecalPull; static bool current_depth_mask,s_isDecal,s_decalZ,s_opaqueDepthWrite,s_uniCacheValid;
 static uint8_t gevrFadeDepthAlpha=255;   // gfx_opengl.cpp: VR_FADE_DEPTH
 static uint8_t s_portalMode;   // gfx_opengl.cpp: a house breach's stencil mode, kept with each draw
+static float s_painterReach;   // gfx_opengl.cpp: GEVR_ZMODE_PAINTER's push, kept with each draw
+struct GevrPainterReachKeep { float live = s_painterReach; ~GevrPainterReachKeep() { s_painterReach = live; } };
 static GLuint opengl_vao=7, opengl_vbo=8; static int s_activeTexUnit,gevrZDebugMode;
 // gfx_opengl.cpp: the mapped ring here, so replays draw from fast3d's own buffer
 using GLsizeiptr=long; static int s_pmSeg,s_scopeSeg=-1; static GLsizeiptr s_pmOff,s_scopeNeed;

@@ -52,7 +52,14 @@ struct GfxMeshDrawParams {
  * each a step further, so what was drawn later wins a tie. Above the RDP's
  * ZMODE_* bits, so recorded draws carry it in their zmode. */
 #define GEVR_ZMODE_PULL_SHIFT 12
-#define GEVR_ZMODE_PULL_MASK 0xF000
+#define GEVR_ZMODE_PULL_MASK 0x7000
+
+/* A painter's section of a model's list (gfx_pc.cpp VR_PAINTER_*, gevr_model.h):
+ * layers the N64 drew over one another in list order, without depth. Each draw
+ * puts its colour against the depth already there, writing none, then its depth
+ * pushed back by the section's reach (gfx_opengl_set_painter_reach), so what the
+ * list draws later shows over a layer up to that far in front of it. */
+#define GEVR_ZMODE_PAINTER 0x8000
 
 struct GfxRenderingAPI {
     const char* (*get_name)(void);
