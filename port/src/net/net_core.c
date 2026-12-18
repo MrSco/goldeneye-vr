@@ -2937,6 +2937,42 @@ static bool netClientContentRefused(ENetPeer *peer, uint32_t reason) {
     return true;
 }
 
+/* The guest's side of NET_DISCONNECT_HACK_DATA: out of the session, and the game's tick
+ * (vr_menus.cpp gevrHackStopTick) takes it from there. */
+static bool netClientHackDataDisconnected(ENetPeer *peer, uint32_t reason) {
+    if (!peer || netIsHost() || peer != s_server_peer || reason != NET_DISCONNECT_HACK_DATA) return false;
+    NET_LOG("The host ended the session: its community ROM hack ran into data this game can't play");
+    gevrModHackStopRemote();
+    s_server_peer = NULL;
+    s_state = NET_STATE_OFFLINE;
+    netVoiceReset();
+    return true;
+}
+
+void netHostEndForHackData(void) {
+    if (!s_host || !netIsHost()) return;
+    int told = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        ENetPeer *p = s_client_peers[i];
+        if (p && !netPeerSeenBefore(i, p) && p->state == ENET_PEER_STATE_CONNECTED) {
+            enet_peer_disconnect(p, NET_DISCONNECT_HACK_DATA);
+            told++;
+        }
+    }
+    NET_LOG("Ending the session for the community ROM hack's data: %d guest%s told", told, told == 1 ? "" : "s");
+    /* a graceful disconnect is acknowledged: serve the host until each has it, or half a second */
+    const uint64_t until = sysGetMicroseconds() + 500000;
+    ENetEvent event;
+    while (told > 0 && sysGetMicroseconds() < until) {
+        const int got = enet_host_service(s_host, &event, 20);
+        if (got < 0) break;
+        if (got == 0) continue;
+        if (event.type == ENET_EVENT_TYPE_RECEIVE) enet_packet_destroy(event.packet);
+        else if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT) told--;
+    }
+    enet_host_flush(s_host);
+}
+
 const char *netTakeJoinRefusal(void) {
     static char taken[sizeof(s_join_refusal)];
     if (!s_join_refusal[0]) return NULL;
@@ -9241,6 +9277,8 @@ void netPoll(void) {
                     if (primary >= 0) netHostDropSlot(primary, NULL);
                 } else if (netClientKickDisconnected(event.peer, event.data)) {
                     return;
+                } else if (netClientHackDataDisconnected(event.peer, event.data)) {
+                    /* the game's tick ends the hack's run (vr_menus.cpp gevrHackStopTick) */
                 } else if (netClientContentRefused(event.peer, event.data)) {
                     /* the launcher shows why (netTakeJoinRefusal) */
                 } else if (s_state == NET_STATE_INGAME && event.peer == s_server_peer) {
