@@ -72,7 +72,9 @@ are checked for every run): --level and --difficulty pick the mission.
   playerdrop  Drop weapon (#409): the host drops a loaded KF7, it lies in the same place on
               both screens, the client takes it with exactly its rounds and it goes on
               the host; the client drops it back and the host takes it; the host's
-              rule off, nobody may drop, back on, the client drops again
+              rule off, nobody may drop, back on, the client drops again; each
+              dropper's drop against a wall: not taken back standing still, taken
+              walking away and back; a teammate in the toss's way takes one at once
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -698,8 +700,8 @@ def main():
         invincible()
         hx, hy, hz, hang = where(host)
         ahead = (-math.sin(math.radians(hang)), math.cos(math.radians(hang)))   # theta_transform: Bond's forward
-        back = (hx - ahead[0] * 150 + ahead[1] * 60, hy, hz - ahead[1] * 150 - ahead[0] * 60)
-        warp(client, *back, hang)   # beside the host and behind it: the toss goes the other way
+        back = (hx - ahead[0] * 60 + ahead[1] * 120, hy, hz - ahead[1] * 60 - ahead[0] * 120)
+        warp(client, *back, hang)   # beside the host and behind it, on floor: the toss goes the other way
         # 1. the host drops a loaded KF7 (item 8, rifle rounds: ammo type 3)
         cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
         pause(2.0)
@@ -771,6 +773,72 @@ def main():
         pause(3.0)
         may_c, d_c = dropgun(client, 1)
         scheck('4. turned back on, the client drops again', may_c[0] == 1 and d_c is not None, f'client may {may_c[0]}')
+        # 5. the dropper's own drop: never taken back standing still, taken walking away and back;
+        # a teammate takes one at once. Facing 45 degrees left of the start, a wall stops the toss
+        # within reach (about 30 units off)
+        wall = (hx, hy, hz, hang + 45)
+        away = (hx + ahead[0] * 250, hy, hz + ahead[1] * 250)   # down the open floor ahead, 230 off the gun
+
+        def line_at(c, rx, since):
+            return next((i for i in range(since, len(c.lines)) if re.search(rx, c.lines[i])), None)
+
+        def stand_still_then_walk_back(dropper, other, p, label):
+            warp(other, *back, hang)
+            warp(dropper, *wall)
+            cheat(dropper, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+            pause(1.0)
+            since = {c.name: len(c.lines) for c in copies}
+            may, d = dropgun(dropper, p)
+            if d is None:
+                scheck(f'5. {label} drops a KF7 by the wall', False, f'may {may[0]}')
+                return
+            rounds5 = d[2]
+            did, at = drop_spot(host, since, p, rounds5)
+            sx, sy, sz, _ = where(dropper)
+            off = math.hypot(at[0] - sx, at[2] - sz)
+            scheck(f'5. {label}\'s drop rests within its reach', off <= 90, f'{off:.0f} units off')
+            pause(5.0)
+            left_rx = rf'drop: drop {did}: player {p} left its reach'
+            took_rx = rf'drop: drop {did} (taken here by player {p}|given to player {p}|granted to player {p})'
+            scheck(f'5. {label} stands by its drop for 5 s: never taken back',
+                   not host.find(took_rx, since['host']) and not dropper.find(took_rx, since[dropper.name])
+                   and not host.find(left_rx, since['host']),
+                   f'{off:.0f} units off')
+            r0 = all_rounds(dropper, 3)
+            warp(dropper, *away, hang)
+            wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 10)
+            if dropper is client:
+                wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 10)
+            warp(dropper, *wall)
+            if dropper is host:
+                wait(f'{label} walks back onto it', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 10)
+                wait('the client\'s copy goes', lambda: client.find(rf'drop: drop {did} taken by player 0: this copy goes',
+                                                                       since['client']), 10)
+            else:
+                wait(f'{label} walks back onto it', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 10)
+                wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 10)
+            pause(1.0)
+            r1 = all_rounds(dropper, 3)
+            scheck(f'5. {label} walks away and back: its drop again, exactly its rounds', r1 - r0 == rounds5,
+                   f'rifle rounds {r0} -> {r1} ({rounds5} dropped)')
+
+        stand_still_then_walk_back(host, client, 0, 'the host')
+        stand_still_then_walk_back(client, host, 1, 'the client')
+        # a teammate in the toss's way takes it at once: before it rests, well inside 1.5 s
+        warp(host, hx, hy, hz, hang)
+        warp(client, hx + ahead[0] * 120, hy, hz + ahead[1] * 120, hang + 180)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        pause(1.0)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(host, 0)
+        spawn_rx = r'drop: drop (\d+) of player 0 \(item 8, \d+ rounds\) spawned at'
+        wait('the host spawns the drop', lambda: host.find(spawn_rx, since['host']), 10)
+        did = int(host.find(spawn_rx, since['host']).group(1))
+        wait('the teammate takes it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 10)
+        given = line_at(host, rf'drop: drop {did} given to player 1', since['host'])
+        rests = line_at(host, rf'drop: drop {did} rests at', since['host'])
+        scheck('5. a teammate takes a drop at once (in flight, before it rests)', rests is None or given < rests,
+               f'given at line {given}, rests at line {rests}')
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
