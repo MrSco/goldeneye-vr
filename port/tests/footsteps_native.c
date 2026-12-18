@@ -40,7 +40,9 @@ u32 gasDoesDamageFlag = 1;
 ALBank *g_musicSfxBufferPtr;
 EnvironmentRecord *g_EnvironmentMainp, *g_EnvironmentAltp;
 static u8 s_retail0D[] = { 0x04 };   /* stands in for GoldenEye's own list 0x000D: not the cartridge's */
-AIListRecord g_GlobalAILists[] = { { (AIRecord *)s_retail0D, 0x0d }, { NULL, 0 } };
+/* as many rows as the game's (chraidata.c): a hack's own global lists bind into the free ones */
+AIListRecord g_GlobalAILists[GEVR_GLOBAL_AILISTS_ROWS] = { { (AIRecord *)s_retail0D, 0x0d }, { NULL, 0 } };
+const int gevrGlobalAiListsRows = GEVR_GLOBAL_AILISTS_ROWS;
 
 /* A teammate's memory: the game's own global lists, as before any bind. A
  * bind points them into the cartridge's window, which applying the variant
@@ -48,6 +50,8 @@ AIListRecord g_GlobalAILists[] = { { (AIRecord *)s_retail0D, 0x0d }, { NULL, 0 }
 static void freshGlobalLists(void)
 {
 	g_GlobalAILists[0].ailist = (AIRecord *)s_retail0D;
+	g_GlobalAILists[1].ailist = NULL;   /* the rows a bind added go with it */
+	g_GlobalAILists[1].ID = 0;
 }
 CheatInfo g_CheatInfo[17];   /* cheats 1-16 in their rows, as cheat.c has them; the end row */
 const s32 gevrCheatInfoCount = 17;

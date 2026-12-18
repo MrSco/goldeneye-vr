@@ -1417,6 +1417,9 @@ void proplvreset2(enum LEVELID stageId)
                 }
             }
         }
+#ifdef GEVR
+        gevrAiListAudit();   /* a list id no table holds, in the log (report 4f291d40) */
+#endif
 
         if (g_CurrentSetup.patrolpaths)
         {

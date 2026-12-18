@@ -282,6 +282,9 @@ void               chrpropActivate(PropRecord *);
 void               chrpropEnable(PropRecord *);
 void               chrpropActivateThisFrame(PropRecord *);
 AIRecord          *ailistFindById(s32 ID);
+#ifdef GEVR
+void               gevrAiListAudit(void);
+#endif
 void               chraiGetCollisionBounds(PropRecord *prop, struct rect4f **polygon, s32 *edges, f32 *arg3, f32 *arg4);
 void               sub_GAME_7F03D058(PropRecord *prop, bool unset);
 void               chraiGetCollisionBoundsWithoutY(PropRecord *prop, struct rect4f **polygon, s32 *edges);

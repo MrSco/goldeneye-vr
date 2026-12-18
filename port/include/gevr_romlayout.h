@@ -209,6 +209,14 @@ int gevrRomAnimTables(const uint32_t **ptrs1, int *count1, const uint32_t **ptrs
  */
 #define GEVR_ANIM_TABLE1_CAP 1024
 #define GEVR_ANIM_TABLE2_CAP 16
+/*
+ * g_GlobalAILists' rows (chraidata.c), its end row included: one for every
+ * global AI list id a script can name (0 to 1024, isGlobalAIListID) and the
+ * end row, so every list a hack's table declares has one (gevr_footsteps.c
+ * bindGlobalLists). GoldenEye has 18; Tower Project adds 00fd in the retail
+ * table's end row (report 4f291d40).
+ */
+#define GEVR_GLOBAL_AILISTS_ROWS 1026
 /* 1 when GexGuns was on but a hack campaign turned it off for this run; it is still saved as on. */
 extern int gevrGexCampaignOff;
 /* The campaign's row, or the "rom" mod pack's layout this run plays (gevrRomUsePackLayout). */

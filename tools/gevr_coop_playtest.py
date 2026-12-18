@@ -83,6 +83,10 @@ are checked for every run): --level and --difficulty pick the mission.
   cutscenehostleave the same, the host's game ending at the hack's first own animation: the
               client takes the match over and plays the cutscene's rest (reports #87/#88:
               0.6.4 crashed on the host at 191, then on the client that took over)
+  hacklist    a ROM hack's global AI list GoldenEye lacks (--rom-pack GoldenEye Tower,
+              --level 35: Runway's background list jumps to 00fd once chr 16 dies): the
+              host kills the guards, its list finds 00fd and returns, both play on
+              (report 4f291d40: 0.6.4 read the next command at address 0)
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -408,7 +412,7 @@ def main():
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera',
-                             'cutscene', 'cutscenehostleave'),
+                             'cutscene', 'cutscenehostleave', 'hacklist'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -1263,6 +1267,31 @@ def main():
         scheck('14. no animation is skipped', not m, m.group(0) if m else '')
         scheck('14. the new host plays on 10 s after the cutscene\'s last', client.alive())
 
+    # the test hook "jumptrace" (chrai.c): each AI list switch and return a level's lists make
+    JUMP_RX = r'jumptrace: (chr|object) (-?\d+) (switches to|returns to) AI list (\w+) \((found|missing)\)'
+    MISSING_RX = r'hack data: (AI list \w+ names AI list \w+|\w+ -?\d+ jumped to AI list \w+)'
+
+    def hacklist():
+        # report 4f291d40: GoldenEye Tower's Runway (stage 35) has a background list that waits
+        # for chr 16 to die and then jumps to global list 00fd, one the hack adds; 0.6.4 bound
+        # only GoldenEye's own ids, found no list and the co-op host crashed
+        for c in copies:
+            cheat(c, 'jumptrace', r'cheathook: jumptrace 1')
+        mark = {c.name: len(c.lines) for c in copies}
+        cheat(host, 'kill100000', r'cheathook: kill 100000: \d+ guards')
+        wait('the host\'s list jumps to 00fd', lambda: host.find(r'jumptrace: \w+ -?\d+ switches to AI list 00fd', mark['host']), 30)
+        pause(10.0)
+        hits = host.findall(JUMP_RX, mark['host'])
+        who = next((m.group(2) for m in hits if m.group(4) == '00fd'), None)
+        jumps = [m.groups()[2:] for m in hits if m.group(2) == who]
+        found = ('switches to', '00fd', 'found') in jumps
+        scheck('15. the host\'s list finds the hack\'s 00fd and returns to 0001',
+               found and ('returns to', '0001', 'found') in jumps[jumps.index(('switches to', '00fd', 'found')):],
+               f'{who}: ' + ', '.join(' '.join(j) for j in jumps[:4]))
+        missing = [m.group(0) for c in copies for m in c.findall(MISSING_RX)]
+        scheck('15. no list names one the tables lack, none jumps to one', not missing, '; '.join(missing[:4]))
+        scheck('15. both play on 10 s after it', host.alive() and client.alive())
+
     CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '
               r'(\w+), alpha (\d+), sees players \[([\d,]*)\](, removed)?')
 
@@ -1512,7 +1541,7 @@ def main():
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera,
-                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave}
+                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

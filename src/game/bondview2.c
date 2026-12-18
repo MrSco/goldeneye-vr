@@ -1871,6 +1871,45 @@ static void gevrCheatProbe(s32 inlevel)
                          chr == NULL ? "no such chr" : chrIsDead(chr) ? "dead" : "started");
             continue;
         }
+        if (strncasecmp(word, "chrjump", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            /*
+             * chrjump<chr>x<id>: the chr runs a list of its own that switches itself to AI list id
+             * (AI_SetChrAiList); chrjump<chr>x<id>r returns to it (AI_SetReturnAiList, AI_Return):
+             * a list the stage may not hold (report 4f291d40, test_ai_lists_play.py)
+             */
+            static u8 s_list[8];
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const char *x = strchr(word, 'x') + 1;
+            const s32 id = atoi(x);
+            const s32 back = x[strlen(x) - 1] == 'r';
+
+            if (back)
+            {
+                s_list[0] = AI_SetReturnAiList;
+                s_list[1] = (u8) (id >> 8);
+                s_list[2] = (u8) id;
+                s_list[3] = AI_Return;
+                s_list[4] = AI_EndList;
+            }
+            else
+            {
+                s_list[0] = AI_SetChrAiList;
+                s_list[1] = (u8) CHR_SELF;
+                s_list[2] = (u8) (id >> 8);
+                s_list[3] = (u8) id;
+                s_list[4] = AI_EndList;
+            }
+            if (chr != NULL && !chrIsDead(chr))
+            {
+                chr->ailist = (AIRecord *) s_list;
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d %s AI list %04x: %s", atoi(word + 7), back ? "returns to" : "jumps to",
+                         id, chr == NULL ? "no such chr" : chrIsDead(chr) ? "dead" : "started");
+            continue;
+        }
         if (strncasecmp(word, "chract", 6) == 0 && word[6] >= '0' && word[6] <= '9')
         {
             /* chract<chr>: is it playing an animation, and which of the table's (test_anim_table_play.py) */
@@ -2009,6 +2048,14 @@ static void gevrCheatProbe(s32 inlevel)
             extern s32 g_gevrAnimTrace;
             g_gevrAnimTrace = word[9] ? atoi(word + 9) : 1;
             sysLogPrintf(LOG_NOTE, "cheathook: animtrace %d", g_gevrAnimTrace);
+            continue;
+        }
+        /* "jumptrace": every AI list switch and return a list makes, in the log (chrai.c); "jumptrace0" off */
+        if (strncasecmp(word, "jumptrace", 9) == 0)
+        {
+            extern s32 g_gevrListTrace;
+            g_gevrListTrace = word[9] ? atoi(word + 9) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: jumptrace %d", g_gevrListTrace);
             continue;
         }
         /* "cut<N>": CE skeleton part N (2 head, 3/4 upper arms, 5/6 forearms,
