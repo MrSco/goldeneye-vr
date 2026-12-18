@@ -48,6 +48,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
+extern "C" void gfx_opengl_set_painter_reach(float reach);   // GEVR_ZMODE_PAINTER's push
 extern "C" void gfx_opengl_set_portal(int mode);   // a house breach's slice kept to its hole
 extern "C" int gfx_opengl_env_depth_running(void);   // gfx_opengl.cpp: the house's room depth is on
 #include <menuimage.h>
@@ -73,6 +74,11 @@ static bool s_beanAlphaCore;   /* GEVR_NODE_CORE: a soft cut-out's core (gfx_bea
 static bool s_beanRoomFogRadial;   /* GEVR_ROOM_RADIAL: by the vertex's distance from the eye */
 static uint8_t s_depthPullArmed, s_depthPullList, s_depthPull;   /* VR_DEPTH_PULL_NEXT, see gfx_sp_set_other_mode */
 static const void *s_depthPullFirstPicture;
+/* VR_PAINTER_ALLOW and VR_PAINTER_* (gevr_model.h): a first-person model is being drawn
+ * (model.c subdraw), and its list is in a painter's section of this reach, in model units */
+static bool s_painterAllowed;
+static uint16_t s_painterReachUnits;
+static float s_painterReachSet = -1.0f;
 /* G_GEVR_BEAN_FADE: a fading chr's Bean draws (chrRenderProp's PropType 8). The
  * game's own lists fade through their render mode (modelApplyRenderModeType3:
  * env alpha, G_RM_AA_ZB_XLU_SURF2); Bean's set theirs, so the renderer applies
@@ -2321,15 +2327,6 @@ extern "C" void gevrTexpackStartEarly(void) {
     gevrtp::start(normal.c_str());
 }
 
-/* Issue #440: the pack serves the watch bezel's picture (its HD look, not one of Bean's
- * pictures, and one that decodes): the ring then takes the mapping it was painted for. */
-extern "C" void gevrBezelShowPack(int packPicture);   // port/src/gevr_bezel.c
-static int gevr_texpack_serves_bezel(void) {
-    if (!s_tpActive) return 0;
-    const int id = tp_find(0x5CF42670u, 4, 1);   // gevr_bezel.h GEVR_BEZEL_PACK_KEY, IA 8-bit
-    return id >= 0 && id == gevrtp::find(0x5CF42670u, 4, 1, false) && !gevrtp::failed(id);
-}
-
 /* Once a frame: start the pack, and swap in images as they finish decoding. */
 static void gevr_texpack_frame(void) {
     GevrProfileSection profile(GEVR_TIME_TEX_READY);
@@ -2367,8 +2364,6 @@ static void gevr_texpack_frame(void) {
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
         }
     }
-    // issue #440: the watch bezel takes the flat mapping the pack's picture was painted for (gevr_bezel.h)
-    gevrBezelShowPack(gevr_texpack_serves_bezel());
     if (!s_tpActive) return;
     int ids[32];
     int n;
@@ -4187,7 +4182,19 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
-    if (s_depthPull && zmode != ZMODE_DEC) zmode |= (uint16_t)(s_depthPull << GEVR_ZMODE_PULL_SHIFT);   /* VR_DEPTH_PULL_NEXT */
+    if (s_painterAllowed && s_painterReachUnits && depth_test && depth_update && depth_compare && zmode != ZMODE_DEC) {
+        /* a painter's section (gevr_model.h): its reach, from model units to the view's,
+         * by how fast the model's coordinates move w (the view distance the push is in) */
+        const float (*mp)[4] = rsp.MP_matrix;
+        const float reach = (float)s_painterReachUnits
+            * sqrtf(mp[0][3] * mp[0][3] + mp[1][3] * mp[1][3] + mp[2][3] * mp[2][3]);
+        zmode |= GEVR_ZMODE_PAINTER;   /* not pulled as well */
+        if (reach != s_painterReachSet) {
+            GEVR_FLUSH_BECAUSE(GEVR_FLUSH_DEPTH);
+            gfx_opengl_set_painter_reach(reach);
+            s_painterReachSet = reach;
+        }
+    } else if (s_depthPull && zmode != ZMODE_DEC) zmode |= (uint16_t)(s_depthPull << GEVR_ZMODE_PULL_SHIFT);   /* VR_DEPTH_PULL_NEXT */
     uint16_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
 
     if (depth_mode != rendering_state.depth_mode) {
@@ -6836,6 +6843,22 @@ static void gfx_run_dl(Gfx* cmd) {
                     gevrDlMask = 0;
                     break;
                 }
+                if ((tag_w1 & 0xFFFF0000u) == 0x566C0000u) {
+                    // VR_PAINTER_BEGIN / VR_PAINTER_END (gevr_model.h, written into a
+                    // model's list as tex.c expands it): the draws that follow are a
+                    // painter's section of this reach in model units (0 ends it)
+                    gfx_flush();
+                    s_painterReachUnits = (uint16_t)(tag_w1 & 0xFFFF);
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x566D0000u) {
+                    // VR_PAINTER_ALLOW (model.c subdraw): a first-person model, which
+                    // the N64 drew without depth, is drawn (1) or done (0)
+                    gfx_flush();
+                    s_painterAllowed = (tag_w1 & 1) != 0;
+                    s_painterReachUnits = 0;
+                    break;
+                }
                 if ((tag_w1 & 0xFFFF0000u) == 0x56630000u) {
                     // VR_DEPTH_PULL_NEXT (model.c): the render mode set next is a held
                     // model's first list (1) or second (2) (s_depthPull)
@@ -7429,6 +7452,8 @@ static void gfx_run_dl(Gfx* cmd) {
 
 static void gfx_sp_reset() {
     s_beanFadeAlpha = 255;
+    s_painterAllowed = false;
+    s_painterReachUnits = 0;
     gevrFadeDepthAlpha = 255;
     gevrDlSetId = -1;   // #386: no lights until a view stages its set
     gevrDlMask = 0;
