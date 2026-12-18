@@ -648,6 +648,15 @@ void chrlvPerformAnimationForActor(ChrRecord *self, s32 animID, s32 startframe, 
         phi_f0 = -0.5f;
     }
 
+#ifdef GEVR
+    if (!gevrAnimTable1Has(animID))
+    {
+        /* an id past the table, or a null row: the slot holds no animation to read (reports 3abf6bed/46430b0d) */
+        gevrAnimSkipped("chr", self->chrnum, animID);
+        return;
+    }
+#endif
+
     chrStopFiring(self);
     modelSetAnimation(self->model, (void *)animation_table_ptrs1[animID], (bitfield & ANIM_MIRROR) != 0, startframef, phi_f0, (f32)interpol_time60);
 

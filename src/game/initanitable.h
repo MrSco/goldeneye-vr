@@ -67,4 +67,12 @@ extern uintptr_t animation_table_ptrs1[];
 */
 extern struct ModelAnimation * animation_table_ptrs2[];
 
+#ifdef GEVR
+/* TRUE when the slot is inside the table and holds an animation (not the end marker, not a null row of 1). */
+s32 gevrAnimTable1Has(s32 id);
+s32 gevrAnimTable2Has(s32 id);
+/* logs (each id once, the first 16) that a script's animation id was skipped; who is "chr" or "aircraft" */
+void gevrAnimSkipped(const char *who, s32 num, s32 id);
+#endif
+
 #endif

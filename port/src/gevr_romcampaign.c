@@ -41,8 +41,6 @@ extern GunModelFileRecord gitem_structs[];
  */
 #define GEVR_ANIM_TABLE1_AT  0x80029d6cu
 #define GEVR_ANIM_TABLE2_AT  0x8002a04cu
-#define GEVR_ANIM_TABLE1_CAP 256
-#define GEVR_ANIM_TABLE2_CAP 8
 
 #define GEVR_CAST_AT 0x8002b600u
 #define GEVR_CAST_CAP 128
@@ -1365,6 +1363,15 @@ static int readAnimTable(uint32_t at, uint32_t *dst, int cap)
 			break;
 		}
 		dst[n++] = be32at(p);
+	}
+	if (n == cap) {
+		const uint8_t *p = atVram(at + 4u * (uint32_t)n, 4);
+
+		if (p && be32at(p) != 0) {
+			/* the scripts' ids past the cap find no animation: initanitable.c's guard skips them */
+			sysLogPrintf(LOG_ERROR, "rom: the animation table at 0x%08X runs past %d records; the rest are not bound",
+					at, cap);
+		}
 	}
 	return n;
 }

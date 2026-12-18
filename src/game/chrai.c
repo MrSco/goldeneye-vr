@@ -1233,6 +1233,13 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     {
                         check_if_able_to_then_perform_animation(ChrEntityp, anim_id, startframe, endframe, ai->BITFIELD, ai->INTERPOL_TIME60);
                     }
+#ifdef GEVR
+                    else if (AircraftEntityp && !gevrAnimTable2Has(anim_id))
+                    {
+                        /* the aircraft's table by the script's id, as chrlvPerformAnimationForActor reads the guards' */
+                        gevrAnimSkipped("aircraft", AircraftEntityp->obj, anim_id);
+                    }
+#endif
                     else if (AircraftEntityp)
                     {
                         zero = 0; // debug value maybe?

@@ -200,6 +200,15 @@ static inline int gevrRomRetailArt(void)
  * each animation's record is. 0 when no hack is bound.
  */
 int gevrRomAnimTables(const uint32_t **ptrs1, int *count1, const uint32_t **ptrs2, int *count2);
+/*
+ * The most records the binder reads from each; initanitable.c's tables have
+ * room for all of them and an end marker. A script's id is 16 bits, so no cap
+ * covers every id a cartridge could name: one past the table is logged when
+ * bound, and gevrAnimTable1Has/2Has turn it away when a script plays it.
+ * GoldenEye has 183 and 3; the most a hack is known to have is 210 (report 3abf6bed).
+ */
+#define GEVR_ANIM_TABLE1_CAP 1024
+#define GEVR_ANIM_TABLE2_CAP 16
 /* 1 when GexGuns was on but a hack campaign turned it off for this run; it is still saved as on. */
 extern int gevrGexCampaignOff;
 /* The campaign's row, or the "rom" mod pack's layout this run plays (gevrRomUsePackLayout). */
