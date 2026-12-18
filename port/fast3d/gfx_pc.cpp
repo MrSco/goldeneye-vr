@@ -1703,6 +1703,84 @@ static void gfx_unpack_tmem_rows(uint8_t* dst, const uint8_t* src,
     }
 }
 
+/*
+ * A format and size GoldenEye never draws, as a hack's display lists may ask
+ * (RickrollEye: RGBA at 4 bits, which 0.6.4 refused with a fatal error). A
+ * declared RGBA 4/8-bit or IA 32-bit tile is already redrawn by
+ * gfx_dp_set_tile's own rule (GoldenEye submits those), so what reaches here
+ * is a tile the list never declared: all zeros, RGBA at 4 bits. Each
+ * is drawn as the RDP reads TMEM for it, after angrylion-rdp-plus
+ * (n64video/rdp/tmem.c fetch_texel and fetch_texel_entlut, tex.c
+ * calculate_tile_derivs), and named once in the log:
+ *  - formats past I (5-7) are read as I;
+ *  - with the TLUT on, a 4-bit texel indexes the tile's 16-entry palette, an
+ *    8-bit one the whole TLUT, and a 16-bit one by its high byte;
+ *  - with it off, RGBA at 4 and 8 bits reads as I4 and I8 (the intensity in
+ *    all four channels), and every 16- or 32-bit texel that is not RGBA or
+ *    IA16 as one 16-bit word: red and blue its high byte, green and alpha
+ *    its low. A 32-bit load keeps each texel's first word in that TMEM half.
+ * YUV has no conversion stage here: it is drawn as its raw words.
+ */
+static void import_texture_word16(int tile, const LoadedTexture& loaded_texture, uint32_t stride, bool tlut) {
+    GevrProfileSection profile(GEVR_TIME_TEX_CONVERT);
+    const uint8_t* addr = loaded_texture.addr;
+    const uint32_t width = rdp.texture_tile[tile].width;
+    const uint32_t height = rdp.texture_tile[tile].height;
+
+    uint8_t *dest = tex_upload_buffer;
+    for (uint32_t i = 0; i < width * height; i++, dest += 4) {
+        const uint8_t hi = addr[stride * i];
+        const uint8_t lo = addr[stride * i + 1];
+        if (tlut) {
+            palette_to_rgba32(rdp.palette[hi], dest);
+        } else {
+            dest[0] = hi;
+            dest[1] = lo;
+            dest[2] = hi;
+            dest[3] = lo;
+        }
+    }
+
+    gevr_upload_native(width, height);
+}
+
+static void gevr_import_texture_odd(int tile, uint8_t fmt, uint8_t siz, const LoadedTexture& loadedtexture, bool isrect) {
+    static const char *const formats[8] = { "RGBA", "YUV", "CI", "IA", "I", "5", "6", "7" };
+    static uint8_t said[8][4][2];
+    const bool tlut = rdp.palette_fmt != G_TT_NONE;
+    const char *how;
+
+    fmt &= 7;
+    siz &= 3;
+    if (fmt > G_IM_FMT_I) {
+        fmt = G_IM_FMT_I;
+    }
+    if (tlut && siz == G_IM_SIZ_4b) {
+        import_texture_ci4(tile, loadedtexture, isrect);
+        how = "4-bit palette indices";
+    } else if (tlut && siz == G_IM_SIZ_8b) {
+        import_texture_ci8(tile, loadedtexture, isrect);
+        how = "8-bit palette indices";
+    } else if (tlut) {
+        import_texture_word16(tile, loadedtexture, siz == G_IM_SIZ_32b ? 4 : 2, true);
+        how = "palette indices in each texel's high byte";
+    } else if (siz == G_IM_SIZ_4b) {
+        import_texture_i4(tile, loadedtexture, isrect);
+        how = "I4";
+    } else if (siz == G_IM_SIZ_8b) {
+        import_texture_i8(tile, loadedtexture, isrect);
+        how = "I8";
+    } else {
+        import_texture_word16(tile, loadedtexture, siz == G_IM_SIZ_32b ? 4 : 2, false);
+        how = "16-bit words, red and blue the high byte, green and alpha the low";
+    }
+    if (!said[rdp.texture_tile[tile].fmt & 7][siz][tlut]) {
+        said[rdp.texture_tile[tile].fmt & 7][siz][tlut] = 1;
+        sysLogHackData("texture format %s at %d bits in tile %d (TLUT %s), which GoldenEye never draws; drawn as the RDP reads it, as %s",
+                       formats[rdp.texture_tile[tile].fmt & 7], 4 << siz, tile, tlut ? "on" : "off", how);
+    }
+}
+
 static void importTextureNative(int tile, const LoadedTexture &loadedtexturein, bool isrect)
 {
     // D161: with TLUT disabled CI texels feed the intensity path directly.
@@ -1795,26 +1873,16 @@ static void importTextureNative(int tile, const LoadedTexture &loadedtexturein, 
     s_dumpByTile = loadedtexturein.loaded_by_tile;
 #endif
 
-    if (fmt == G_IM_FMT_RGBA) {
-        if (siz == G_IM_SIZ_16b) import_texture_rgba16(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_32b) import_texture_rgba32(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_IA) {
-        if (siz == G_IM_SIZ_4b) import_texture_ia4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_ia8(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_16b) import_texture_ia16(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_CI) {
-        if (siz == G_IM_SIZ_4b) import_texture_ci4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_ci8(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_I) {
-        if (siz == G_IM_SIZ_4b) import_texture_i4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_i8(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
-    } else {
-        sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
-    }
+    if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b) import_texture_rgba16(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_32b) import_texture_rgba32(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_4b) import_texture_ia4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_8b) import_texture_ia8(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_16b) import_texture_ia16(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_4b) import_texture_ci4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_8b) import_texture_ci8(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_4b) import_texture_i4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_8b) import_texture_i8(tile, loadedtexture, isrect);
+    else gevr_import_texture_odd(tile, fmt, siz, loadedtexture, isrect);
 }
 
 
@@ -3252,6 +3320,22 @@ static void gevr_presentation_prepare(bool on) {
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices, const GevrWorldVertex* world = nullptr) {
     GevrProfileSection profile(GEVR_TIME_VERTEX);
     SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
+#ifdef GEVR
+    /* G_VTX's count comes from its byte length (up to 4095 vertices); a hack's list
+     * asking past the buffer loads what fits, as the RSP's DMA into its buffer would */
+    if (dest_index >= MAX_VERTICES || n_vertices > MAX_VERTICES - dest_index) {
+        static bool said;
+        if (!said) {
+            said = true;
+            sysLogHackData("a display list loads %u vertices at %u; the vertex buffer holds %d, the rest are dropped",
+                           (unsigned)n_vertices, (unsigned)dest_index, MAX_VERTICES);
+        }
+        if (dest_index >= MAX_VERTICES) {
+            return;
+        }
+        n_vertices = MAX_VERTICES - dest_index;
+    }
+#endif
     gevr_perf_verts += (uint32_t)n_vertices;
 
     const bool probe = s_surfaceSampleFrame && (rsp.geometry_mode & G_LIGHTING)
@@ -5000,6 +5084,23 @@ static void load_tlut(const uint16_t* base, uint8_t tile, uint32_t count) {
 
 	const uint32_t palofs = rdp.texture_tile[tile].tmem - 256;
 	SUPPORT_CHECK(palofs + count <= 256);
+#ifdef GEVR
+	/* a TLUT load the palette half of TMEM (256-511) does not hold, from a hack's
+	 * list: the RDP writes those words into texture memory, so the palette takes
+	 * only what lands in its half */
+	if (rdp.texture_tile[tile].tmem < 256 || palofs + count > 256) {
+		static bool said;
+		if (!said) {
+			said = true;
+			sysLogHackData("a TLUT load of %u colours at TMEM %u runs past the palette (256-511); the palette keeps what fits",
+						   count, (unsigned)rdp.texture_tile[tile].tmem);
+		}
+		if (rdp.texture_tile[tile].tmem < 256) {
+			return;
+		}
+		count = 256 - palofs;
+	}
+#endif
 
 #ifdef GEVR
 	{
@@ -6615,6 +6716,14 @@ static void gfx_run_dl(Gfx* cmd) {
             // RSP commands:
             case G_NOOP: {
                 uint32_t tag_w1 = cmd->words.w1;
+                if ((tag_w1 & 0xFFFFFFF8u) == 0x47540000u) {
+                    // test hook "rdppast" (bondview2.c): tile (tag & 7) back to its power-on
+                    // descriptor, all zeros (RGBA at 4 bits), as a hack's list draws a tile it
+                    // never declared (RickrollEye, test_texture_formats_play.py)
+                    memset(&rdp.texture_tile[tag_w1 & 7], 0, sizeof(rdp.texture_tile[0]));
+                    rdp.textures_changed[0] = rdp.textures_changed[1] = true;
+                    break;
+                }
                 if ((tag_w1 & 0xffff0000) == 0x47450000) {
                     if (tag_w1 == 0x4745ffff) {
                         if (gevrMenuTrace) {

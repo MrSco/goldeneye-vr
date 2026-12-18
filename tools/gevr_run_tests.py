@@ -156,6 +156,10 @@ ASSETS = {
     # Footsteps patch, its music row with no X track; its ending stopped 0.6.4 with "FATAL: music:
     # invalid sequence -1" (report a82c5c5d, #90; test_music_hack_play)
     "GEVR_STORE_PATCH": "GoldenEye Store.zip",
+    # RickRollEye 64 2.0 (n64vault.com/ge-for-fun:rickrolleye-64): four xdeltas in a zip, 2.0 the
+    # first; its boot screen draws with a tile it never declared, which stopped 0.6.4 with "Bad size
+    # for RGBA texture in tile 0: 00" (test_texture_formats_play)
+    "GEVR_RICKROLL_PATCH": "RickRollEye 64 2.0.zip",
 }
 
 

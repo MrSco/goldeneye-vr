@@ -2050,6 +2050,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: animtrace %d", g_gevrAnimTrace);
             continue;
         }
+        /* "texfmt<fmt>x<bits>[t]": a 16x16 rectangle in that texture format (gevrDrawTexFormatTests) */
+        if (strncasecmp(word, "texfmt", 6) == 0 && word[6] >= '0' && word[6] <= '9' && strchr(word + 6, 'x') != NULL)
+        {
+            extern void gevrTexFormatTestQueue(s32 fmt, s32 bits, s32 tlut);
+            const char *x = strchr(word + 6, 'x') + 1;   /* "texfmt" has an x of its own */
+            const s32 tlut = x[strlen(x) - 1] == 't';
+
+            gevrTexFormatTestQueue(atoi(word + 6), atoi(x), tlut);
+            sysLogPrintf(LOG_NOTE, "cheathook: texfmt %d at %d bits, TLUT %s", atoi(word + 6), atoi(x), tlut ? "on" : "off");
+            continue;
+        }
+        if (strcasecmp(word, "rdppast") == 0)
+        {
+            extern void gevrRdpPastTestQueue(void);
+
+            gevrRdpPastTestQueue();
+            sysLogPrintf(LOG_NOTE, "cheathook: rdppast");
+            continue;
+        }
         /* "tune<slot>": a level script's AI_MusicPlaySlot(slot, 30, 60) (mp_music.c): the stage's X track
          * plays from its music row as the next frame's slots are counted (test_music_hack_play.py) */
         if (strncasecmp(word, "tune", 4) == 0 && word[4] >= '0' && word[4] <= '9')
@@ -25521,8 +25540,147 @@ Gfx *gevrDrawWeaponPanel(Gfx *gdl)
     return gdl;
 }
 
+/*
+ * Test hook "texfmt<fmt>x<bits>[t]" (test_texture_formats_play.py): a 16x16
+ * rectangle drawn for 10 frames with a texture in that format and size (and
+ * the TLUT on with "t"), loaded and drawn as a level's display list would:
+ * the formats GoldenEye never draws reach gfx_pc.cpp's import as a hack's do
+ * (RickrollEye's RGBA at 4 bits).
+ */
+#define GEVR_TEXTESTS 16
+static struct { u8 fmt, siz, tlut, frames; } s_gevrTexTests[GEVR_TEXTESTS];
+static s32 s_gevrTexTestCount;
+static u64 s_gevrTexTestData[GEVR_TEXTESTS][16 * 16 * 4 / 8];   /* each test its own: no cached copy */
+static u16 s_gevrTexTestPal[256];
+static s32 s_gevrRdpPast;
+
+void gevrRdpPastTestQueue(void)
+{
+    s_gevrRdpPast = 1;
+}
+
+void gevrTexFormatTestQueue(s32 fmt, s32 bits, s32 tlut)
+{
+    s32 siz = bits == 4 ? G_IM_SIZ_4b : bits == 8 ? G_IM_SIZ_8b : bits == 16 ? G_IM_SIZ_16b : G_IM_SIZ_32b;
+    s32 i;
+
+    if (s_gevrTexTestCount >= GEVR_TEXTESTS)
+    {
+        return;
+    }
+    for (i = 0; i < (s32) sizeof(s_gevrTexTestData[0]); i++)
+    {
+        ((u8 *) s_gevrTexTestData[s_gevrTexTestCount])[i] = (u8) (i * 37 + s_gevrTexTestCount * 11);
+    }
+    for (i = 0; i < 256; i++)
+    {
+        s_gevrTexTestPal[i] = (u16) (i * 0x0101 | 1);
+    }
+    s_gevrTexTests[s_gevrTexTestCount].fmt = (u8) fmt;
+    s_gevrTexTests[s_gevrTexTestCount].siz = (u8) siz;
+    s_gevrTexTests[s_gevrTexTestCount].tlut = (u8) (tlut != 0);
+    s_gevrTexTests[s_gevrTexTestCount].frames = 10;
+    s_gevrTexTestCount++;
+}
+
+static Gfx *gevrDrawTexFormatTests(Gfx *gdl)
+{
+    s32 i, any = 0;
+
+    for (i = 0; i < s_gevrTexTestCount; i++)
+    {
+        const s32 fmt = s_gevrTexTests[i].fmt;
+        const s32 x = viGetViewLeft() + 8 + 20 * i, y = viGetViewTop() + 8;
+        void *data = s_gevrTexTestData[i];
+
+        if (!s_gevrTexTests[i].frames)
+        {
+            continue;
+        }
+        s_gevrTexTests[i].frames--;
+        any = 1;
+        gDPPipeSync(gdl++);
+        gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+        gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+        gDPSetCombineMode(gdl++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+        gDPSetTexturePersp(gdl++, G_TP_NONE);
+        gDPSetTextureFilter(gdl++, G_TF_POINT);
+        if (s_gevrTexTests[i].tlut)
+        {
+            gDPSetTextureLUT(gdl++, G_TT_RGBA16);
+            if (s_gevrTexTests[i].siz == G_IM_SIZ_4b)
+            {
+                gDPLoadTLUT_pal16(gdl++, 0, s_gevrTexTestPal);
+            }
+            else
+            {
+                gDPLoadTLUT_pal256(gdl++, s_gevrTexTestPal);
+            }
+        }
+        else
+        {
+            gDPSetTextureLUT(gdl++, G_TT_NONE);
+        }
+        switch (s_gevrTexTests[i].siz)
+        {
+            case G_IM_SIZ_4b:
+                gDPLoadTextureBlock_4b(gdl++, data, fmt, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                       G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            case G_IM_SIZ_8b:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            case G_IM_SIZ_16b:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_16b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            default:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_32b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+        }
+        gSPTextureRectangle(gdl++, x * 4, y * 4, (x + 16) * 4, (y + 16) * 4, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+    }
+    if (s_gevrRdpPast)
+    {
+        /* "rdppast": a TLUT load running past the palette half of TMEM, and a vertex load
+         * past the vertex buffer, as a hack's list may ask (gfx_pc.cpp load_tlut, gfx_sp_vertex) */
+        static Vtx verts[200];
+
+        s_gevrRdpPast = 0;
+        any = 1;
+        gDPPipeSync(gdl++);
+        gDPSetTextureLUT(gdl++, G_TT_RGBA16);
+        gDPLoadTLUT(gdl++, 256, 384, s_gevrTexTestPal);
+        gSPVertex(gdl++, verts, 200, 0);
+        /* ...and a rectangle drawn with a tile no list declared: tag 0x4754000t puts
+         * tile t back to its power-on descriptor, all zeros, RGBA at 4 bits
+         * (RickrollEye's "tile 0: 00"; GoldenEye's own mip chains declare all eight) */
+        gDPPipeSync(gdl++);
+        gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+        gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+        gDPSetCombineMode(gdl++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+        gDPSetTexturePersp(gdl++, G_TP_NONE);
+        gDPSetTextureFilter(gdl++, G_TF_POINT);
+        gDPSetTextureLUT(gdl++, G_TT_NONE);
+        gDPLoadTextureBlock(gdl++, s_gevrTexTestData[0], G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+        gDPNoOpTag(gdl++, 0x47540006);
+        gSPTextureRectangle(gdl++, (viGetViewLeft() + 8) * 4, (viGetViewTop() + 28) * 4, (viGetViewLeft() + 24) * 4,
+                            (viGetViewTop() + 44) * 4, 6, 0, 0, 1 << 10, 1 << 10);
+    }
+    if (any)
+    {
+        gDPPipeSync(gdl++);
+        gDPSetTextureLUT(gdl++, G_TT_NONE);
+    }
+    return gdl;
+}
+
 Gfx *gevrDrawReturnPrompt(Gfx *gdl)
 {
+    gdl = gevrDrawTexFormatTests(gdl);   /* test hook "texfmt" (above) */
     extern const char *gevrFriendsNotice(void);   /* vr_friends.cpp: a new invite */
     static char text[256];
     s32 x, y, w = 0, h = 0;
