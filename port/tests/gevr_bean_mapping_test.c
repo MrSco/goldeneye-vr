@@ -776,9 +776,15 @@ static struct armCutCount armCutLaidOut(const ModelFileHeader *header, const flo
  * way round. Through one a hand is hollow, its far wall culled. Every Bean hand first
  * person or Floating arms draws is checked closed: the gun glove, the watch items'
  * pressing hand and the watch arm's hand. */
-static int beanOpenEdges(const struct gevrBeanMesh *mesh, int tex)
+static int beanHandEdges(const struct gevrBeanMesh *mesh, int tex, int *pieces)
 {
 	int open = 0;
+	/* Join by shared edges. Three individually sealed shells still leave
+	 * two fingers floating clear of the hand. */
+	int *parent = malloc(mesh->ntris * sizeof(*parent));
+	assert(parent);
+	for (int a = 0; a < mesh->ntris; a++)
+		parent[a] = a;
 	for (int a = 0; a < mesh->ntris; a++) {
 		if (mesh->tris[a].tex != tex)
 			continue;
@@ -792,12 +798,31 @@ static int beanOpenEdges(const struct gevrBeanMesh *mesh, int tex)
 					const float *r = &mesh->tris[b].p[d * 3], *s = &mesh->tris[b].p[((d + 1) % 3) * 3];
 					shared = fabsf(p[0] - s[0]) + fabsf(p[1] - s[1]) + fabsf(p[2] - s[2]) < 0.02f &&
 					         fabsf(q[0] - r[0]) + fabsf(q[1] - r[1]) + fabsf(q[2] - r[2]) < 0.02f;
+					if (shared) {
+						int i = a, j = b;
+						while (parent[i] != i)
+							i = parent[i];
+						while (parent[j] != j)
+							j = parent[j];
+						parent[i] = j;
+					}
 				}
 			}
 			open += !shared;
 		}
 	}
+	if (pieces) {
+		*pieces = 0;
+		for (int a = 0; a < mesh->ntris; a++)
+			*pieces += mesh->tris[a].tex == tex && parent[a] == a;
+	}
+	free(parent);
 	return open;
+}
+
+static int beanOpenEdges(const struct gevrBeanMesh *mesh, int tex)
+{
+	return beanHandEdges(mesh, tex, NULL);
 }
 
 /* The picture the watch items' pressing hand is drawn with: the one skinned to SKEL_FINGER
@@ -901,10 +926,13 @@ int main(int argc, char **argv)
 		assert(gevrBeanLoad(argv[6], 1, &raw));
 		const int press = beanPressPicture(raw);
 		assert(press >= 0 && beanPressPicture(mesh) == press);
-		const int before = beanOpenEdges(raw, press), after = beanOpenEdges(mesh, press);
+		int shells, pieces;
+		const int before = beanHandEdges(raw, press, &shells), after = beanHandEdges(mesh, press, &pieces);
+		printf("PRESSHAND components %d before, %d after\n", shells, pieces);
+		assert(shells == 3 && pieces == 1);
 		printf("PRESSHAND %s picture %d: %d triangles added, open edges %d before, %d after\n", argv[2], press,
 		       mesh->ntris - raw->ntris, before, after);
-		assert(before > 0 && mesh->ntris - raw->ntris == 220);
+		assert(before == 116 && mesh->ntris > raw->ntris);
 		for (int t = raw->ntris; t < mesh->ntris; t++)
 			assert(mesh->tris[t].tex == press && mesh->tris[t].cuff == -1);
 		assert(after == 0);
