@@ -125,16 +125,18 @@ static void rotations(void) {
     }
 }
 static void protocol(void) {
-    uint8_t raw[256];struct netbuf b={.data=raw,.size=sizeof(raw)};
+    uint8_t raw[NET_PLAYER_STATE_BUF];struct netbuf b={.data=raw,.size=sizeof(raw)};
     struct netplayermove m={0},r={0};m.avatar=identity();m.tick=123;m.epoch=123456;m.life_id=8;
     m.avatar.flags|=GEVR_POSE_LEFT_HANDED;m.avatar.head.pos[1]=25;m.avatar.hand[0].q[2]=.6f;m.avatar.hand[0].q[3]=.8f;
     m.avatar.body_yaw=-179;m.aimdir.z=1;m.weaponnum=4;
     m.avatar.hand_gesture[0]=gevrPosePackGesture(1.0f,0.2f);
     m.avatar.hand_gesture[1]=gevrPosePackGesture(0.4f,0.8f);
-    /* The real 8-byte transport header plus the real serializer fits 256 bytes. */
+    /* The real 8-byte transport header plus the real serializer: NET_PLAYER_STATE_BYTES, which
+     * net_core.c's send buffer holds with headroom (_Static_assert there, checked below too). */
     netbufStartWrite(&b);netbufWriteU32(&b,GEVR_NET_MAGIC);netbufWriteU16(&b,GEVR_NET_VERSION);
     netbufWriteU8(&b,NET_MSG_PLAYER_STATE);netbufWriteU8(&b,3);netbufWritePlayerMove(&b,&m);
-    assert(!b.error && b.wp==255);unsigned total=b.wp;
+    assert(!b.error && b.wp==NET_PLAYER_STATE_BYTES);unsigned total=b.wp;
+    assert(NET_PLAYER_STATE_BYTES+128<=NET_PLAYER_STATE_BUF);
     netbufStartReadData(&b,raw+8,total-8);netbufReadPlayerMove(&b,&r);
     assert(!b.error && !netbufReadLeft(&b));assert(r.avatar.flags==15 && r.tick==123 && r.life_id==8);
     assert(r.avatar.hand_gesture[0]==m.avatar.hand_gesture[0] && r.avatar.hand_gesture[1]==m.avatar.hand_gesture[1]);

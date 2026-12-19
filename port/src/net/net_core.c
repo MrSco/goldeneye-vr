@@ -5887,6 +5887,7 @@ bool netLobbyHostLaunchMatch(void) {
 }
 
 /* An owned player's move: the local player's, or the host's bot's */
+_Static_assert(NET_PLAYER_STATE_BYTES + 128 <= NET_PLAYER_STATE_BUF, "a player state keeps headroom in its send buffer");
 void netSendOwnedMove(int slot, const struct netplayermove *input) {
     if(!netSlotOwned(slot) || !s_combat_epoch)return;
     struct netplayermove local=*input;local.epoch=s_combat_epoch;local.life_id=s_hit_life[slot];
@@ -5897,7 +5898,7 @@ void netSendOwnedMove(int slot, const struct netplayermove *input) {
     if (netIsHost()) netObserveHitMove(slot,move);
     if (s_state != NET_STATE_INGAME || netSlotIsSpectator(slot)) return;
     
-    u8 raw[256];
+    u8 raw[NET_PLAYER_STATE_BUF];
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);

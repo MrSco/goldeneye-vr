@@ -29,6 +29,12 @@ if __name__ == "__main__":
         sources = [ROOT / p for p in ("port/tests/avatar_math_native.c", "port/src/gevr_avatar_math.c", "port/src/net/netbuf.c")]
         subprocess.run(["gcc", *flags, *map(str, sources), "-lm", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+        # the player state's send buffer is the sized one, with headroom (net_core.c asserts it)
+        core = (ROOT / "port/src/net/net_core.c").read_text(encoding="utf-8")
+        send = core[core.index("void netSendOwnedMove("):]
+        send = send[:send.index("\n}\n")]
+        assert "u8 raw[NET_PLAYER_STATE_BUF];" in send, "netSendOwnedMove writes into NET_PLAYER_STATE_BUF"
+        assert "_Static_assert(NET_PLAYER_STATE_BYTES + 128 <= NET_PLAYER_STATE_BUF" in core
         maths = ["matrix_4x4_set_identity", "matrix_4x4_multiply", "matrix_4x4_multiply_homogeneous",
                  "matrix_4x4_set_position", "matrix_4x4_set_rotation_around_xyz", "matrix_4x4_get_rotation_around_xyz",
                  "matrix_4x4_set_position_and_rotation_around_xyz", "matrix_4x4_set_position_and_rotation_around_y",
