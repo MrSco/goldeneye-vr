@@ -935,8 +935,9 @@ static s32 gevrAiListAuditOne(u8 *list, s32 owner, bool global, s32 *missing, s3
             if (k == count && count < 32)
             {
                 missing[count++] = ref;
-                sysLogHackData("AI list %04x names AI list %04x (command %02x), which neither the stage nor the global table holds",
-                               owner, ref, list[at]);
+                /* an audit at load, a note: the list may never run; a jump that does is hack data (gevrAiListMissing) */
+                sysLogHackNote("AI list %04x names AI list %04x (command %02x), which neither the stage nor the global table holds; "
+                               "a jump to it would stop that AI", owner, ref, list[at]);
             }
         }
         if (list[at] == AI_EndList)

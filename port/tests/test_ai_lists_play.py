@@ -28,14 +28,14 @@ import time
 from pathlib import Path
 
 from test_split_playtest import find_build, find_rom
-from test_anim_table_play import TOWER_PACK, drive, import_pack
+from test_anim_table_play import TOWER_PACK, drive, hack_kept, import_pack
 
 ROOT = Path(__file__).resolve().parents[2]
 
 MISSING = (0x0300, 0x0301, 0x00fd)   # a jump, a return, and Tower's own list, all absent from GoldenEye
 JUMPED_RX = re.compile(r'hack data: chr (-?\d+) jumped to AI list (\w+), which neither the stage nor the global table holds; '
                        r'its AI stops')
-NAMES_RX = re.compile(r'hack data: AI list \w+ names AI list \w+')
+NAMES_RX = re.compile(r'hack note: AI list \w+ names AI list \w+')   # the load audit: a note (chrai.c)
 JUMP_RX = re.compile(r'jumptrace: (chr|object) (-?\d+) (switches to|returns to) AI list (\w+) \((found|missing)\)')
 
 
@@ -127,6 +127,7 @@ def main():
         check("3. the binder adds the hack's global AI list 00fd",
               "rom: global AI list 00fd is the hack's own" in log and "rom: 1 global AI lists added from the hack" in log)
         check("3. no list names one the tables lack", not NAMES_RX.search(log), str(NAMES_RX.findall(log)[:3]))
+        check("3. it plays as the imported hack throughout", *hack_kept(temp / "tower", pack))
         hits = JUMP_RX.findall(log)
         who = next((h[1] for h in hits if h[3] == "00fd"), None)
         seq = [h[2:] for h in hits if h[1] == who]

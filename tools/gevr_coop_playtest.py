@@ -1544,7 +1544,7 @@ def main():
 
     # the test hook "jumptrace" (chrai.c): each AI list switch and return a level's lists make
     JUMP_RX = r'jumptrace: (chr|object) (-?\d+) (switches to|returns to) AI list (\w+) \((found|missing)\)'
-    MISSING_RX = r'hack data: (AI list \w+ names AI list \w+|\w+ -?\d+ jumped to AI list \w+)'
+    MISSING_RX = r'hack (?:data|note): (AI list \w+ names AI list \w+|\w+ -?\d+ jumped to AI list \w+)'
 
     def hacklist():
         # report 4f291d40: GoldenEye Tower's Runway (stage 35) has a background list that waits
@@ -1565,6 +1565,9 @@ def main():
                f'{who}: ' + ', '.join(' '.join(j) for j in jumps[:4]))
         missing = [m.group(0) for c in copies for m in c.findall(MISSING_RX)]
         scheck('15. no list names one the tables lack, none jumps to one', not missing, '; '.join(missing[:4]))
+        # an imported hack's first "hack data:" line ends its run (gevr_modpack.h)
+        data = [m.group(0) for c in copies for m in c.findall(r'hack data: .*')]
+        scheck('15. no copy logs hack data: the hack plays on', not data, '; '.join(data[:3]))
         scheck('15. both play on 10 s after it', host.alive() and client.alive())
 
     CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '

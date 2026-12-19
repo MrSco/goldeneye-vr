@@ -1776,7 +1776,8 @@ static void gevr_import_texture_odd(int tile, uint8_t fmt, uint8_t siz, const Lo
     }
     if (!said[rdp.texture_tile[tile].fmt & 7][siz][tlut]) {
         said[rdp.texture_tile[tile].fmt & 7][siz][tlut] = 1;
-        sysLogHackData("texture format %s at %d bits in tile %d (TLUT %s), which GoldenEye never draws; drawn as the RDP reads it, as %s",
+        /* the RDP's own reading: a note, the hack plays on (system.h) */
+        sysLogHackNote("texture format %s at %d bits in tile %d (TLUT %s), which GoldenEye never draws; drawn as the RDP reads it, as %s",
                        formats[rdp.texture_tile[tile].fmt & 7], 4 << siz, tile, tlut ? "on" : "off", how);
     }
 }

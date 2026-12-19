@@ -372,8 +372,9 @@ static s32 gevrAnimLoadHackSegment(s32 hackSize)
         }
         else
         {
-            sysLogPrintf(LOG_WARNING, "anim: the hack's tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added",
-                         n1, n2, ge1, ge2, appended, appended2);
+            /* every record has a slot: the tables hold the whole hack, a note (system.h) */
+            sysLogHackNote("the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added",
+                           n1, n2, ge1, ge2, appended, appended2);
         }
     }
     bytes = malloc((size_t)hackSize);

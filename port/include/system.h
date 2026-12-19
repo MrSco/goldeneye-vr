@@ -28,12 +28,24 @@ void sysUserError(const char *fmt, ...) __attribute__((noreturn));
 s32 sysLogIsOpen(void);
 void sysLogPrintf(s32 level, const char *fmt, ...);
 /*
- * One line for something wrong in a ROM hack's data that the game survives,
- * doing what the N64 does with it: "hack data: " and what was wrong (a literal
- * format). The imported-hack notice keys on that prefix, so callers say each
- * problem once. Real bank or heap corruption stays sysFatalError.
+ * Two kinds of line for a ROM hack's data, each a literal format, said once:
+ *
+ * sysLogHackData, "hack data: ": data the port can't play as the N64 does, so
+ * it stands something in (an object left out, a stand-in body, an empty
+ * string, silence) or names the data just before a fatal. In an imported
+ * hack's run the first such line ends the session (gevr_modpack.h
+ * GEVR_HACK_DATA_PREFIX).
+ *
+ * sysLogHackNote, "hack note: ": data GoldenEye itself never has, which the
+ * port plays as the cartridge or the RDP does (a texture format read as the
+ * RDP reads it, the death sting for a track the bank lacks). The hack plays
+ * on; nothing keys on it. A line that can fire on retail says neither.
+ *
+ * test_hack_data.py lists every call with its kind. Real bank or heap
+ * corruption stays sysFatalError.
  */
 #define sysLogHackData(fmt, ...) sysLogPrintf(LOG_NOTE, "hack data: " fmt, ##__VA_ARGS__)
+#define sysLogHackNote(fmt, ...) sysLogPrintf(LOG_NOTE, "hack note: " fmt, ##__VA_ARGS__)
 
 void sysGetExecutablePath(char *outPath, const u32 outLen);
 void sysGetHomePath(char *outPath, const u32 outLen);
