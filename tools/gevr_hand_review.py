@@ -1,17 +1,20 @@
 """Eight matching views of a first-person hand before and after patching.
 
 python tools/gevr_hand_review.py ROM.z64 trigger sheet.png --files XBLA_FILES \
-    --reference GwatchlaserZ [--baseline OLD_PORT_SRC]
+    --reference GwatchlaserZ [--baseline OLD_PORT_SRC] [--blend local.blend]
 python tools/gevr_hand_review.py ROM.z64 GwppkZ sheet.png
 
 Use a cartridge model name or a Bean gun directory. Requires NumPy and
 Pillow, plus the patch generator's C compiler for Bean. The optional baseline
 directory holds an earlier pair of gevr_bean_handpatch*.inc.h files. Clay
 shading intentionally removes texture detail to expose the silhouette.
+The optional Blender scene contains decoded assets. Keep it local.
 """
 
 import argparse
 import json
+import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -139,6 +142,21 @@ def sheet(columns, path, size=320):
     image.save(path)
 
 
+def scene(columns, path):
+    """Send the same meshes to Blender without bundling ROM readers into Blender."""
+    with tempfile.TemporaryDirectory() as temp:
+        data = Path(temp) / "hands.npz"
+        np.savez(data, *[tris for _, tris in columns], names=[name for name, _ in columns])
+        subprocess.run(
+            [
+                os.environ.get("BLENDER", "blender"), "-b", "--factory-startup",
+                "--python-exit-code", "1", "-P", str(ROOT / "tools/blender/gevr_hand_review_scene.py"),
+                "--", str(data), str(path.resolve()),
+            ],
+            check=True,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rom", type=Path)
@@ -147,6 +165,7 @@ def main():
     parser.add_argument("--files", type=Path)
     parser.add_argument("--reference")
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--blend", type=Path, help="save editable copies side by side in a local Blender scene")
     parser.add_argument("--watch-arm", action="store_true", help="show the other hand of GwatchlaserZ")
     args = parser.parse_args()
     rom = probe.load_rom(args.rom)
@@ -159,6 +178,8 @@ def main():
     if args.reference:
         columns.append((args.reference, cartridge(rom, args.reference)[1]))
     sheet(columns, args.out)
+    if args.blend:
+        scene(columns, args.blend)
 
 
 if __name__ == "__main__":
