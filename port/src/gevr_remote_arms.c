@@ -210,6 +210,86 @@ void gevrRemoteArmsCapPalette(const Mtxf *posed, Mtxf *out, int count, const int
     }
 }
 
+/* ---- One frame for every floating hand (#423) ---- */
+
+void gevrRemoteArmsMul(const Mtxf *a, const Mtxf *b, Mtxf *out)
+{
+    Mtxf r;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            r.m[i][j] = a->m[i][0] * b->m[0][j] + a->m[i][1] * b->m[1][j]
+                      + a->m[i][2] * b->m[2][j] + a->m[i][3] * b->m[3][j];
+        }
+    }
+    *out = r;
+}
+
+float gevrRemoteArmsDet3(const Mtxf *m)
+{
+    return m->m[0][0] * (m->m[1][1] * m->m[2][2] - m->m[1][2] * m->m[2][1])
+         - m->m[0][1] * (m->m[1][0] * m->m[2][2] - m->m[1][2] * m->m[2][0])
+         + m->m[0][2] * (m->m[1][0] * m->m[2][1] - m->m[1][1] * m->m[2][0]);
+}
+
+void gevrRemoteArmsGripPoint(const float fitCm[3], float out[3])
+{
+    /* bondview2.c gevrStereoGunMatrix: the model's origin at the grip plus
+     * (fit right, fit up, 12 cm + fit back), its axes -right, up and -back at
+     * GEVR_VIEWMODEL_CM a tenth of a cm a unit: this is the point on the grip */
+    out[0] = fitCm[0] / GEVR_REMOTE_ARMS_VIEWMODEL_UNIT;
+    out[1] = -fitCm[1] / GEVR_REMOTE_ARMS_VIEWMODEL_UNIT;
+    out[2] = (GEVR_REMOTE_ARMS_GRIP_BACK_CM + fitCm[2]) / GEVR_REMOTE_ARMS_VIEWMODEL_UNIT;
+}
+
+void gevrRemoteArmsHandFrame(const float pos[3], const float right[3], const float up[3], const float back[3],
+                             int physicalLeft, float unit, const float grip[3], Mtxf *out)
+{
+    memset(out, 0, sizeof(*out));
+    for (int i = 0; i < 3; i++) {
+        out->m[0][i] = (physicalLeft ? right[i] : -right[i]) * unit;   /* first person's left-handed mirror */
+        out->m[1][i] = up[i] * unit;
+        out->m[2][i] = -back[i] * unit;
+    }
+    for (int i = 0; i < 3; i++)
+        out->m[3][i] = pos[i] - (grip[0] * out->m[0][i] + grip[1] * out->m[1][i] + grip[2] * out->m[2][i]);
+    out->m[3][3] = 1.0f;
+}
+
+void gevrRemoteArmsGunBase(const Mtxf *gunFit, float midY, const Mtxf *frame, float scale, Mtxf *out)
+{
+    Mtxf g;
+    float len;
+
+    gevrRemoteArmsMul(gunFit, frame, &g);
+    if (gevrRemoteArmsDet3(&g) < 0.0f) {
+        /* a left hand's frame is mirrored: the gun turned over across its own
+         * middle instead (a mirrored gun would read backwards) */
+        Mtxf flip;
+        memset(&flip, 0, sizeof(flip));
+        flip.m[0][0] = 1.0f;
+        flip.m[1][1] = -1.0f;
+        flip.m[2][2] = 1.0f;
+        flip.m[3][1] = 2.0f * midY;
+        flip.m[3][3] = 1.0f;
+        gevrRemoteArmsMul(&flip, &g, &g);
+    }
+    /* the gun at the character's own scale about its middle (y = midY on its root):
+     * only where and which way comes from the fit */
+    {
+        float pivot[3];
+        for (int c = 0; c < 3; c++)
+            pivot[c] = midY * g.m[1][c] + g.m[3][c];
+        for (int r = 0; r < 3; r++) {
+            len = sqrtf(g.m[r][0] * g.m[r][0] + g.m[r][1] * g.m[r][1] + g.m[r][2] * g.m[r][2]);
+            for (int c = 0; c < 3; c++)
+                g.m[r][c] = len > 1e-12f ? g.m[r][c] / len * scale : 0.0f;
+        }
+        for (int c = 0; c < 3; c++)
+            g.m[3][c] = pivot[c] - midY * g.m[1][c];
+    }
+    *out = g;
+}
+
 /* ---- Runtime rendering & model management ---- */
 #ifndef GEVR_REMOTE_ARMS_LOGIC_ONLY
 
@@ -233,6 +313,7 @@ void gevrRemoteArmsCapPalette(const Mtxf *posed, Mtxf *out, int count, const int
 #include "system.h"
 #include "image.h"
 #include "initanitable.h"
+#include "gevr_remote_hands_data.h"
 
 extern int VrRemoteArms;
 extern int VrGexGuns;
@@ -252,9 +333,6 @@ extern ModelFileHeader *get_ptr_weapon_model_header_line(ITEM_IDS weapon);
 #define RA_WATCHARM_MODELSIZE 0x18000
 #define RA_WATCHARM_BUFSIZE   0x30000
 #define RA_WATCHARM_FRAME     20.0f
-#define RA_FOREARM_CM         26.0f
-#define RA_WATCHARM_ELBOW     8
-#define RA_PALM_FROM_WRIST_CM 8.2f
 
 #define RA_FIST_MODELSIZE     0x10000
 #define RA_FIST_BUFSIZE       0x30000
@@ -283,8 +361,13 @@ extern ModelFileHeader *get_ptr_weapon_model_header_line(ITEM_IDS weapon);
 #define RA_GEX_FIST_ANIM      1055
 #define RA_GEX_PALM_Z         50.0f
 
-#define RA_VIEWMODEL_SCALE    0.085f /* GEVR_VIEWMODEL_CM (0.85) * 0.1 cm per model unit */
+#define RA_VIEWMODEL_SCALE    GEVR_REMOTE_ARMS_VIEWMODEL_UNIT
 #define RA_RW_WORDS           256
+
+/* first person's grip fit for the PP7 by look, the defaults (vr_settings_defaults.c,
+ * test_remote_hands_data.py checks): GoldenEye's VrGunOffX/Y/Z and Bean's VrGunOffPer[1][4],
+ * cm right, up, back. The viewer's own Gun fit trims are theirs, not the remote player's. */
+static const f32 s_raGripFit[2][3] = { { 2.74f, 1.94f, -12.35f }, { 2.9164f, -0.1001f, -13.1776f } };
 
 typedef struct RemoteHandSlot {
     int valid;
@@ -305,11 +388,15 @@ typedef struct RemoteChrSlot {
     GevrAvatarPose pose;
     float weight[3];
     RemoteHandSlot hand[2];
+    Mtxf frame[2];  /* each hand's frame this frame (gevrRemoteArmsHandFrame), for its gun too */
+    int framed[2];
+    float unit;     /* world units a PP7 model unit: the character's hand size (raRigHandUnit) */
     int hid;        /* the rig's arms were capped in this frame's draw (N64 joints or Bean skin) */
     Mtxf *capped;   /* this frame's capped palette (gevrRemoteArmsArmPalette), floats until the alpha pass */
     int cappedCount;
     int logged;     /* the last hand kinds logged + 1, 0 none (test_remote_arms_play.py) */
     int loggedDraw; /* the last drawn state logged + 1 */
+    int loggedGun;  /* the hands whose gun was logged in the hand (bit per hand) */
 } RemoteChrSlot;
 
 static RemoteChrSlot s_slots[GEVR_MAX_PLAYERS];
@@ -320,8 +407,6 @@ static struct texpool s_watchPool;
 static ModelFileHeader s_watchHdr;
 static s32 s_watchStage = -1;
 static s32 s_watchReady;
-static f32 s_watchScale;
-static ModelNode *s_watchHandDl;
 
 static u8 *s_fistBuf;
 static struct texpool s_fistPool;
@@ -457,26 +542,6 @@ static void raApplyCuff(Model *model, ModelFileHeader *header, s32 switchindex, 
 
 /* ---- Private model loaders (per stage) ---- */
 
-static ModelNode *raFindWatchHandDl(ModelFileHeader *hdr)
-{
-    ModelNode *n;
-    for (n = hdr->RootNode; n != NULL; n = raNextNode(n)) {
-        if ((n->Opcode & 0xff) != MODELNODE_OPCODE_DL || !n->Data)
-            continue;
-        ModelNode *up;
-        int underSwitch = 0;
-        for (up = n->Parent; up != NULL; up = up->Parent) {
-            if ((up->Opcode & 0xff) == MODELNODE_OPCODE_SWITCH) {
-                underSwitch = 1;
-                break;
-            }
-        }
-        if (!underSwitch && n->Data->DisplayList.Vertices && n->Data->DisplayList.numVertices > 0)
-            return n;
-    }
-    return NULL;
-}
-
 static s32 raLoadWatchArm(void)
 {
     ModelFileHeader *tmpl;
@@ -489,8 +554,6 @@ static s32 raLoadWatchArm(void)
         gevrBeanForgetModel(&s_watchHdr);
     s_watchReady = FALSE;
     s_watchStage = stage;
-    s_watchScale = 0.0f;
-    s_watchHandDl = NULL;
 
     tmpl = get_ptr_weapon_model_header_line(ITEM_SUIT_LF_HAND);
     name = get_ptr_item_text_call_line(ITEM_SUIT_LF_HAND);
@@ -507,7 +570,6 @@ static s32 raLoadWatchArm(void)
         || s_watchHdr.numSwitches < 4 || !s_watchHdr.Switches) {
         return FALSE;
     }
-    s_watchHandDl = raFindWatchHandDl(&s_watchHdr);
     s_watchReady = TRUE;
     return TRUE;
 }
@@ -913,7 +975,7 @@ static void raPoseGexWalk(ModelFileHeader *hdr, Mtxf *rwmtx, f32 gripAmt, f32 id
 
 static int raPrepareGexHand(RemoteHandSlot *hs, int physicalLeft, int hasWeapon, uint8_t gesture,
                             const f32 palmW[3], const f32 right[3], const f32 up[3], const f32 back[3],
-                            const Mtxf *w2v)
+                            f32 unit, const Mtxf *w2v)
 {
     Mtxf rest[64], worldM[64], base;
     Mtxf *viewM;
@@ -934,10 +996,11 @@ static int raPrepareGexHand(RemoteHandSlot *hs, int physicalLeft, int hasWeapon,
     n = s_gexHdr.numMatrices;
     raPoseGexWalk(&s_gexHdr, rest, gripAmt, trigAmt);
 
+    /* GE-X's hand is a first-person model too: at the character's hand size */
     for (i = 0; i < 3; i++) {
-        base.m[0][i] = -right[i] * RA_VIEWMODEL_SCALE;
-        base.m[1][i] = up[i] * RA_VIEWMODEL_SCALE;
-        base.m[2][i] = -back[i] * RA_VIEWMODEL_SCALE;
+        base.m[0][i] = -right[i] * unit;
+        base.m[1][i] = up[i] * unit;
+        base.m[2][i] = -back[i] * unit;
         base.m[3][i] = palmW[i];
     }
     base.m[0][3] = base.m[1][3] = base.m[2][3] = 0.0f;
@@ -998,19 +1061,70 @@ static int raPrepareGexHand(RemoteHandSlot *hs, int physicalLeft, int hasWeapon,
     return 1;
 }
 
-static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, int physicalLeft,
-                             const f32 palmW[3], const f32 right[3], const f32 up[3], const f32 back[3],
-                             const Mtxf *w2v)
+/* a table entry (gevr_remote_hands_data.h) as a matrix */
+static void raFitMtx(const float rows[4][3], Mtxf *out)
+{
+    memset(out, 0, sizeof(*out));
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 3; c++)
+            out->m[r][c] = rows[r][c];
+    out->m[3][3] = 1.0f;
+}
+
+/* A first-person model posed rigidly by A (its coordinates, every group's origin
+ * summed with the root's, as model.c poses it in first person, to world): each
+ * matrix at its group's place, then world to view. */
+static Mtxf *raPoseModel(const ModelFileHeader *hdr, const Mtxf *A, const Mtxf *w2v, Mtxf *viewA)
+{
+    const s32 n = hdr->numMatrices;
+    Mtxf *rwmtx = (Mtxf *)dynAllocate(n * (s32)sizeof(Mtxf));
+
+    if (!rwmtx)
+        return NULL;
+    matrix_4x4_multiply_homogeneous((Mtxf *)w2v, (Mtxf *)A, viewA);
+    for (s32 j = 0; j < n; j++)
+        matrix_4x4_copy(viewA, &rwmtx[j]);
+    for (ModelNode *node = hdr->RootNode; node != NULL; node = raNextNode(node)) {
+        if ((node->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+            continue;
+        s32 idx = node->Data->Group.MatrixID0;
+        f32 acc[3] = { 0.0f, 0.0f, 0.0f };
+        for (ModelNode *up = node; up != NULL; up = up->Parent) {
+            if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
+                acc[0] += up->Data->Group.Origin.x;
+                acc[1] += up->Data->Group.Origin.y;
+                acc[2] += up->Data->Group.Origin.z;
+            }
+        }
+        if (idx >= 0 && idx < n) {
+            for (s32 k = 0; k < 3; k++) {
+                rwmtx[idx].m[3][k] = acc[0] * viewA->m[0][k] + acc[1] * viewA->m[1][k]
+                                   + acc[2] * viewA->m[2][k] + viewA->m[3][k];
+            }
+        }
+    }
+    return rwmtx;
+}
+
+static void raFinishHand(RemoteHandSlot *hs, ModelFileHeader *hdr, Mtxf *rwmtx, const Mtxf *A,
+                         GevrRemoteHandModel kind)
+{
+    hs->model.render_pos = (RenderPosView *)rwmtx;
+    hs->mtx = rwmtx;
+    hs->numMatrices = hdr->numMatrices;
+    hs->mirror = gevrRemoteArmsDet3(A) < 0.0f;
+    hs->kind = kind;
+    hs->valid = 1;
+}
+
+static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, const Mtxf *frame, const Mtxf *w2v)
 {
     ModelRenderData rd;
-    Mtxf ident, want, inv, corr;
+    Mtxf ident, fit, A, inv, corr;
     Mtxf *matrices;
     Mtxf handM;
-    f32 x[3], y[3], z[3];
-    f32 frame, rs, s;
     s32 n, i;
-    const int mirror = !physicalLeft;
-    (void)up;
+    int mirror;
 
     if (!raLoadWatchArm())
         return 0;
@@ -1023,11 +1137,12 @@ static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, int physicalLeft,
     modelSetScale(&hs->model, g_gevrRetailChrRecords[41].scale * 0.10000001f);
     modelSetAnimation(&hs->model, (ModelAnimation *)&ptr_animation_table->data[(uintptr_t)&ANIM_DATA_bond_watch],
                       0, 0.0f, 0.0f, 0.0f);
-    frame = RA_WATCHARM_FRAME;
-    if (hs->model.anim != NULL && frame > (f32)(hs->model.anim->unk04 - 1))
-        frame = (f32)(hs->model.anim->unk04 - 1);
-    modelSetAnimFrame2(&hs->model, frame, 0.0f);
-
+    {
+        f32 frameNo = RA_WATCHARM_FRAME;
+        if (hs->model.anim != NULL && frameNo > (f32)(hs->model.anim->unk04 - 1))
+            frameNo = (f32)(hs->model.anim->unk04 - 1);
+        modelSetAnimFrame2(&hs->model, frameNo, 0.0f);
+    }
     matrix_4x4_set_identity(&ident);
     memset(&rd, 0, sizeof(rd));
     rd.basemtx = &ident;
@@ -1035,69 +1150,15 @@ static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, int physicalLeft,
     raApplyCuff(&hs->model, &s_watchHdr, 4, slot);
     subcalcmatrices(&rd, &hs->model);
 
-    if (s_watchScale == 0.0f) {
-        f32 dx = 0, dy = 0, dz = 0, len;
-        if (n > RA_WATCHARM_ELBOW) {
-            dx = matrices[RA_WATCHARM_ELBOW].m[3][0] - matrices[0].m[3][0];
-            dy = matrices[RA_WATCHARM_ELBOW].m[3][1] - matrices[0].m[3][1];
-            dz = matrices[RA_WATCHARM_ELBOW].m[3][2] - matrices[0].m[3][2];
-        }
-        len = sqrtf(dx * dx + dy * dy + dz * dz);
-        s_watchScale = (len > 1e-4f) ? (RA_FOREARM_CM / len) : 1.0f;
-    }
-
-    for (i = 0; i < 3; i++) {
-        x[i] = -back[i];
-        y[i] = -right[i];
-    }
-    z[0] = x[1] * y[2] - x[2] * y[1];
-    z[1] = x[2] * y[0] - x[0] * y[2];
-    z[2] = x[0] * y[1] - x[1] * y[0];
-    if (mirror) {
-        for (i = 0; i < 3; i++)
-            y[i] = right[i];
-    }
-
-    rs = sqrtf(matrices[0].m[0][0] * matrices[0].m[0][0]
-             + matrices[0].m[0][1] * matrices[0].m[0][1]
-             + matrices[0].m[0][2] * matrices[0].m[0][2]);
-    s = rs * s_watchScale;
-    for (i = 0; i < 3; i++) {
-        want.m[0][i] = x[i] * s;
-        want.m[1][i] = y[i] * s;
-        want.m[2][i] = z[i] * s;
-        want.m[3][i] = palmW[i] + RA_PALM_FROM_WRIST_CM * back[i];
-    }
-    want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
-    want.m[3][3] = 1.0f;
-
+    /* the hand (matrix 0) laid on the PP7 hand's frame, the arm with it; GoldenEye drew it as a left arm */
+    raFitMtx(s_raHandFit[RA_FIT_WATCHARM], &fit);
+    gevrRemoteArmsMul(&fit, frame, &A);
     if (!raMtxInvAffine(&matrices[0], &inv))
         return 0;
-    raMtxMul(&inv, &want, &corr);
+    raMtxMul(&inv, &A, &corr);
     for (i = 0; i < n; i++)
         raMtxMul(&matrices[i], &corr, &matrices[i]);
-
-    /* Pin the hand mesh's measured palm directly onto palmW */
-    if (s_watchHandDl != NULL) {
-        s32 handMtx = modelFindNodeMtxIndex(s_watchHandDl, 0);
-        ModelRoData_DisplayListRecord *dl = &s_watchHandDl->Data->DisplayList;
-        if (handMtx >= 0 && handMtx < n && dl->Vertices && dl->numVertices > 0) {
-            f32 sum[3] = { 0, 0, 0 }, avg[3], palmAt[3];
-            for (s32 v = 0; v < dl->numVertices; v++) {
-                sum[0] += dl->Vertices[v].coord.x;
-                sum[1] += dl->Vertices[v].coord.y;
-                sum[2] += dl->Vertices[v].coord.z;
-            }
-            for (i = 0; i < 3; i++)
-                avg[i] = sum[i] / (f32)dl->numVertices;
-            raMtxPoint(&matrices[handMtx], avg, palmAt);
-            for (i = 0; i < n; i++) {
-                matrices[i].m[3][0] += palmW[0] - palmAt[0];
-                matrices[i].m[3][1] += palmW[1] - palmAt[1];
-                matrices[i].m[3][2] += palmW[2] - palmAt[2];
-            }
-        }
-    }
+    mirror = gevrRemoteArmsDet3(&A) < 0.0f;
 
     /* Ticking Omega watch hands (mission time) */
     {
@@ -1109,7 +1170,7 @@ static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, int physicalLeft,
         f32 sAng = (-((f32)sec + frac) * M_TAU_F) / 60.0f;
         f32 mAng = ((-(f32)min) * M_TAU_F) / 60.0f + sAng / 60.0f;
         f32 hAng = ((-(f32)((total_s / 3600) % 12)) * M_TAU_F) / 12.0f + mAng / 12.0f + sAng / 720.0f;
-        if (mirror) { sAng = -sAng; mAng = -mAng; hAng = -hAng; }
+        if (mirror) { sAng = -sAng; mAng = -mAng; hAng = -hAng; }   /* drawn mirrored: a right hand */
         while (sAng < 0.0f) sAng += M_TAU_F;
         while (mAng < 0.0f) mAng += M_TAU_F;
         while (hAng < 0.0f) hAng += M_TAU_F;
@@ -1141,66 +1202,27 @@ static int raPrepareWatchArm(RemoteHandSlot *hs, s32 slot, int physicalLeft,
     return 1;
 }
 
-static int raPreparePointHand(RemoteHandSlot *hs, int physicalLeft, uint8_t gesture,
-                              const f32 palmW[3], const f32 right[3], const f32 up[3], const f32 back[3],
-                              const Mtxf *w2v)
+static int raPreparePointHand(RemoteHandSlot *hs, uint8_t gesture, const Mtxf *frame, const Mtxf *w2v)
 {
-    static const f32 s_palm[3] = { 1.0f, 79.5f, 57.5f };
-    Mtxf worldBase, viewBase;
+    Mtxf fit, A, viewA;
     Mtxf *rwmtx;
-    ModelNode *node, *finger;
-    s32 n, j;
+    ModelNode *finger;
     const f32 trig = gevrPoseGestureTrigger(gesture);
     const f32 maxAngle = 0.17453294f; /* 10 deg index press travel */
     const f32 angle = trig * maxAngle;
 
     if (!raLoadPointHand())
         return 0;
-    n = s_pointHdr.numMatrices;
-    rwmtx = (Mtxf *)dynAllocate(n * (s32)sizeof(Mtxf));
+    raFitMtx(s_raHandFit[RA_FIT_POINT], &fit);
+    gevrRemoteArmsMul(&fit, frame, &A);
+    rwmtx = raPoseModel(&s_pointHdr, &A, w2v, &viewA);
     if (!rwmtx)
         return 0;
-
-    for (j = 0; j < 3; j++) {
-        worldBase.m[0][j] = (physicalLeft ? right[j] : -right[j]) * RA_VIEWMODEL_SCALE;
-        worldBase.m[1][j] = up[j] * RA_VIEWMODEL_SCALE;
-        worldBase.m[2][j] = -back[j] * RA_VIEWMODEL_SCALE;
-        worldBase.m[3][j] = palmW[j] - (s_palm[0] * worldBase.m[0][j]
-                                      + s_palm[1] * worldBase.m[1][j]
-                                      + s_palm[2] * worldBase.m[2][j]);
-    }
-    worldBase.m[0][3] = worldBase.m[1][3] = worldBase.m[2][3] = 0.0f;
-    worldBase.m[3][3] = 1.0f;
-    matrix_4x4_multiply_homogeneous((Mtxf *)w2v, &worldBase, &viewBase);
-
-    for (j = 0; j < n; j++)
-        matrix_4x4_copy(&viewBase, &rwmtx[j]);
-
-    for (node = s_pointHdr.RootNode; node != NULL; node = raNextNode(node)) {
-        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_GROUP && node->Parent != NULL) {
-            s32 idx = node->Data->Group.MatrixID0;
-            coord3d acc = { 0.0f, 0.0f, 0.0f };
-            ModelNode *upNode;
-            for (upNode = node; upNode != NULL && upNode->Parent != NULL; upNode = upNode->Parent) {
-                if ((upNode->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
-                    acc.x += upNode->Data->Group.Origin.x;
-                    acc.y += upNode->Data->Group.Origin.y;
-                    acc.z += upNode->Data->Group.Origin.z;
-                }
-            }
-            if (idx >= 0 && idx < n) {
-                for (j = 0; j < 3; j++) {
-                    rwmtx[idx].m[3][j] = acc.x * viewBase.m[0][j] + acc.y * viewBase.m[1][j]
-                                       + acc.z * viewBase.m[2][j] + viewBase.m[3][j];
-                }
-            }
-        }
-    }
 
     /* Animate index finger hinge from networked trigger curl */
     if (s_pointHdr.numSwitches > 6 && (finger = s_pointHdr.Switches[6]) != NULL) {
         s32 idx = modelFindNodeMtxIndex(finger, 0);
-        if (idx >= 0 && idx < n) {
+        if (idx >= 0 && idx < s_pointHdr.numMatrices) {
             Mtxf local;
             if (s_pointHdr.numSwitches > 28 && s_pointHdr.Switches[28] != NULL) {
                 f32 *hinge = (f32 *)s_pointHdr.Switches[28]->Data;
@@ -1210,43 +1232,44 @@ static int raPreparePointHand(RemoteHandSlot *hs, int physicalLeft, uint8_t gest
             } else {
                 matrix_4x4_set_position_and_rotation_around_y((f32 *)&finger->Data->Group.Origin, angle, &local);
             }
-            matrix_4x4_multiply_homogeneous(&viewBase, &local, &rwmtx[idx]);
+            /* its parents' origins, the root's too (raPoseModel) */
+            for (ModelNode *up = finger->Parent; up != NULL; up = up->Parent) {
+                if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
+                    local.m[3][0] += up->Data->Group.Origin.x;
+                    local.m[3][1] += up->Data->Group.Origin.y;
+                    local.m[3][2] += up->Data->Group.Origin.z;
+                }
+            }
+            matrix_4x4_multiply_homogeneous(&viewA, &local, &rwmtx[idx]);
         }
     }
 
     modelInit(&hs->model, &s_pointHdr, (s32 *)hs->rw);
     sub_GAME_7F05E978(&hs->model, 1);
     sub_GAME_7F05EA94(&hs->model, 1);
-    hs->model.render_pos = (RenderPosView *)rwmtx;
-    hs->mtx = rwmtx;
-    hs->numMatrices = n;
-    hs->mirror = physicalLeft ? 1 : 0;
-    hs->kind = GEVR_RHAND_POINT;
-    hs->valid = 1;
+    raFinishHand(hs, &s_pointHdr, rwmtx, &A, GEVR_RHAND_POINT);
     return 1;
 }
 
-static int raPrepareViewmodelHand(RemoteHandSlot *hs, s32 slot, GevrRemoteHandModel kind,
-                                  GevrRemoteArmStyle style, int physicalLeft,
-                                  const f32 palmW[3], const f32 right[3], const f32 up[3], const f32 back[3],
-                                  const Mtxf *w2v)
+static int raPrepareViewmodelHand(RemoteHandSlot *hs, s32 slot, GevrRemoteHandModel kind, GevrRemoteArmStyle style,
+                                  const Mtxf *frame, const Mtxf *w2v)
 {
-    static const f32 s_palm[3] = { 1.0f, 79.5f, 57.5f };
     ModelFileHeader *hdr = NULL;
-    int isTaser = 0;
-    Mtxf worldBase, viewBase;
+    int isTaser = 0, fitIndex = RA_FIT_FIST;
+    Mtxf fit, A, viewA;
     Mtxf *rwmtx;
-    ModelNode *node;
-    s32 n, j;
 
     if (kind == GEVR_RHAND_GRIP) {
         if (style == GEVR_RSTYLE_BEAN && raLoadPpkHand()) {
             hdr = &s_ppkHdr;
+            fitIndex = RA_FIT_PPK;
         } else if (raLoadTaserHand()) {
             hdr = &s_taserHdr;
             isTaser = 1;
+            fitIndex = RA_FIT_TASER;
         } else if (raLoadPpkHand()) {
             hdr = &s_ppkHdr;
+            fitIndex = RA_FIT_PPK;
         }
     }
     if (!hdr) {
@@ -1254,48 +1277,14 @@ static int raPrepareViewmodelHand(RemoteHandSlot *hs, s32 slot, GevrRemoteHandMo
             return 0;
         hdr = &s_fistHdr;
         kind = GEVR_RHAND_FIST;
+        fitIndex = RA_FIT_FIST;
     }
 
-    n = hdr->numMatrices;
-    rwmtx = (Mtxf *)dynAllocate(n * (s32)sizeof(Mtxf));
+    raFitMtx(s_raHandFit[fitIndex], &fit);
+    gevrRemoteArmsMul(&fit, frame, &A);
+    rwmtx = raPoseModel(hdr, &A, w2v, &viewA);
     if (!rwmtx)
         return 0;
-
-    for (j = 0; j < 3; j++) {
-        worldBase.m[0][j] = (physicalLeft ? right[j] : -right[j]) * RA_VIEWMODEL_SCALE;
-        worldBase.m[1][j] = up[j] * RA_VIEWMODEL_SCALE;
-        worldBase.m[2][j] = -back[j] * RA_VIEWMODEL_SCALE;
-        worldBase.m[3][j] = palmW[j] - (s_palm[0] * worldBase.m[0][j]
-                                      + s_palm[1] * worldBase.m[1][j]
-                                      + s_palm[2] * worldBase.m[2][j]);
-    }
-    worldBase.m[0][3] = worldBase.m[1][3] = worldBase.m[2][3] = 0.0f;
-    worldBase.m[3][3] = 1.0f;
-    matrix_4x4_multiply_homogeneous((Mtxf *)w2v, &worldBase, &viewBase);
-
-    for (j = 0; j < n; j++)
-        matrix_4x4_copy(&viewBase, &rwmtx[j]);
-
-    for (node = hdr->RootNode; node != NULL; node = raNextNode(node)) {
-        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_GROUP && node->Parent != NULL) {
-            s32 idx = node->Data->Group.MatrixID0;
-            coord3d acc = { 0.0f, 0.0f, 0.0f };
-            ModelNode *upNode;
-            for (upNode = node; upNode != NULL && upNode->Parent != NULL; upNode = upNode->Parent) {
-                if ((upNode->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
-                    acc.x += upNode->Data->Group.Origin.x;
-                    acc.y += upNode->Data->Group.Origin.y;
-                    acc.z += upNode->Data->Group.Origin.z;
-                }
-            }
-            if (idx >= 0 && idx < n) {
-                for (j = 0; j < 3; j++) {
-                    rwmtx[idx].m[3][j] = acc.x * viewBase.m[0][j] + acc.y * viewBase.m[1][j]
-                                       + acc.z * viewBase.m[2][j] + viewBase.m[3][j];
-                }
-            }
-        }
-    }
 
     modelInit(&hs->model, hdr, (s32 *)hs->rw);
     sub_GAME_7F05E978(&hs->model, 1);
@@ -1306,14 +1295,68 @@ static int raPrepareViewmodelHand(RemoteHandSlot *hs, s32 slot, GevrRemoteHandMo
         && (hdr->Switches[16]->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION) {
         modelGetNodeRwData(&hs->model, hdr->Switches[16])->DisplayListCollisions.gdl = NULL;
     }
-
-    hs->model.render_pos = (RenderPosView *)rwmtx;
-    hs->mtx = rwmtx;
-    hs->numMatrices = n;
-    hs->mirror = physicalLeft ? 1 : 0;
-    hs->kind = kind;
-    hs->valid = 1;
+    raFinishHand(hs, hdr, rwmtx, &A, kind);
     return 1;
+}
+
+/* The character's hand size, in world units a PP7 model unit: the rig's wrist
+ * (joint 8 or 9) to its farthest hand vertex, against the PP7 hand's reach
+ * (tools/gevr_remote_hands.py). The rig's posed matrices hold its world scale
+ * (against the camera's own). 0: not found. */
+static f32 raRigHandUnit(const Model *model, const Mtxf *w2v)
+{
+    static struct { const ModelFileHeader *obj; f32 reach; s32 mtx; } s_cache[8];
+    static s32 s_next;
+    const ModelFileHeader *obj = model ? model->obj : NULL;
+    f32 reach = 0.0f, rs, cs;
+    s32 mtx = -1, i;
+
+    if (!obj || !obj->RootNode || !model->render_pos || !w2v)
+        return 0.0f;
+    for (i = 0; i < 8; i++) {
+        if (s_cache[i].obj == obj) {
+            reach = s_cache[i].reach;
+            mtx = s_cache[i].mtx;
+            break;
+        }
+    }
+    if (i == 8) {
+        for (ModelNode *n = obj->RootNode; n != NULL; n = raNextNode(n)) {
+            if ((n->Opcode & 0xff) != MODELNODE_OPCODE_GROUP || !n->Data)
+                continue;
+            if (n->Data->Group.JointID != 8 && n->Data->Group.JointID != 9)
+                continue;
+            s32 m = n->Data->Group.MatrixID0;
+            for (ModelNode *d = obj->RootNode; d != NULL; d = raNextNode(d)) {
+                if ((d->Opcode & 0xff) != MODELNODE_OPCODE_DL || !d->Data || !d->Data->DisplayList.Vertices
+                    || modelFindNodeMtxIndex(d, 0) != m)
+                    continue;
+                for (s32 v = 0; v < d->Data->DisplayList.numVertices; v++) {
+                    const Vertex *vx = &d->Data->DisplayList.Vertices[v];
+                    f32 r = sqrtf((f32)vx->coord.x * vx->coord.x + (f32)vx->coord.y * vx->coord.y
+                                  + (f32)vx->coord.z * vx->coord.z);
+                    if (r > reach) {
+                        reach = r;
+                        mtx = m;
+                    }
+                }
+            }
+        }
+        s_cache[s_next].obj = obj;
+        s_cache[s_next].reach = reach;
+        s_cache[s_next].mtx = mtx;
+        s_next = (s_next + 1) % 8;
+    }
+    if (reach <= 0.0f || mtx < 0 || mtx >= obj->numMatrices)
+        return 0.0f;
+    {
+        const Mtxf *pm = &model->render_pos[mtx].pos;
+        rs = sqrtf(pm->m[0][0] * pm->m[0][0] + pm->m[0][1] * pm->m[0][1] + pm->m[0][2] * pm->m[0][2]);
+        cs = sqrtf(w2v->m[0][0] * w2v->m[0][0] + w2v->m[0][1] * w2v->m[0][1] + w2v->m[0][2] * w2v->m[0][2]);
+    }
+    if (!isfinite(rs) || !isfinite(cs) || cs < 1e-12f || rs < 1e-12f)
+        return 0.0f;
+    return reach * (rs / cs) / RA_PPK_REACH;
 }
 
 /* ---- Runtime lifecycle hooks ---- */
@@ -1356,6 +1399,7 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     rc->slot = slot;
     rc->hand[0].valid = 0;
     rc->hand[1].valid = 0;
+    rc->framed[0] = rc->framed[1] = 0;
     rc->hid = 0;
     rc->capped = NULL;
     rc->cappedCount = 0;
@@ -1379,11 +1423,17 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     style = gevrRemoteArmsSelectStyle(VrGexGuns != 0, VrGexGuns && !gevrRomIsVariant() && raLoadGexHand(),
                                       gevrBeanIsEnabled() != 0);
 
+    /* every hand at the character's own hand size (first person's when it is unknown) */
+    rc->unit = raRigHandUnit(chr->model, w2v);
+    if (!(rc->unit > 0.0f) || !isfinite(rc->unit))
+        rc->unit = RA_VIEWMODEL_SCALE;
+
     for (int role = 0; role < 2; role++) {
-        float gripM[3][3], palmW[3], right[3], up[3], back[3];
+        float gripM[3][3], palmW[3], right[3], up[3], back[3], grip[3];
         int physicalLeft, hasWeapon, ok = 0;
         GevrRemoteHandModel want;
 
+        rc->framed[role] = 0;
         if (weight[role + 1] <= 0.0f)
             continue;
 
@@ -1395,25 +1445,27 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
             palmW[k] = pl->field_488.collision_position.f[k] + pose.head.pos[k] + pose.hand[role].pos[k];
         }
         physicalLeft = (role == GUNLEFT) ^ ((pose.flags & GEVR_POSE_LEFT_HANDED) ? 1 : 0);
+        /* the viewer's own look's grip fit for the PP7 (Bean's models sit differently) */
+        gevrRemoteArmsGripPoint(s_raGripFit[style == GEVR_RSTYLE_BEAN ? 1 : 0], grip);
+        gevrRemoteArmsHandFrame(palmW, right, up, back, physicalLeft, rc->unit, grip, &rc->frame[role]);
+        rc->framed[role] = 1;
         hasWeapon = (chrGetEquippedWeaponProp(chr, (GUNHAND)role) != NULL);
         want = gevrRemoteArmsSelectHandModel(style, role, hasWeapon, pose.hand_gesture[role]);
 
         if (want == GEVR_RHAND_GEX) {
             ok = raPrepareGexHand(&rc->hand[role], physicalLeft, hasWeapon, pose.hand_gesture[role],
-                                  palmW, right, up, back, w2v);
+                                  palmW, right, up, back, rc->unit, w2v);
         }
         if (!ok && want == GEVR_RHAND_WATCH_ARM) {
-            ok = raPrepareWatchArm(&rc->hand[role], slot, physicalLeft, palmW, right, up, back, w2v);
+            ok = raPrepareWatchArm(&rc->hand[role], slot, &rc->frame[role], w2v);
         }
         if (!ok && want == GEVR_RHAND_POINT) {
-            ok = raPreparePointHand(&rc->hand[role], physicalLeft, pose.hand_gesture[role],
-                                    palmW, right, up, back, w2v);
+            ok = raPreparePointHand(&rc->hand[role], pose.hand_gesture[role], &rc->frame[role], w2v);
         }
         if (!ok) {
             GevrRemoteHandModel fallback = (want == GEVR_RHAND_GRIP || want == GEVR_RHAND_POINT)
                 ? GEVR_RHAND_GRIP : GEVR_RHAND_FIST;
-            ok = raPrepareViewmodelHand(&rc->hand[role], slot, fallback, style, physicalLeft,
-                                        palmW, right, up, back, w2v);
+            ok = raPrepareViewmodelHand(&rc->hand[role], slot, fallback, style, &rc->frame[role], w2v);
         }
     }
 
@@ -1426,8 +1478,10 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         rc->posed = chr->model->render_pos;
         if (rc->logged != kinds + 1) {
             rc->logged = kinds + 1;
-            sysLogPrintf(LOG_NOTE, "remote arms: player %d floating, style %d, right hand %d, left hand %d", slot,
-                         style, rc->hand[0].valid ? rc->hand[0].kind : 0, rc->hand[1].valid ? rc->hand[1].kind : 0);
+            sysLogPrintf(LOG_NOTE, "remote arms: player %d floating, style %d, right hand %d, left hand %d, "
+                         "hands %.2f of first person's size", slot, style,
+                         rc->hand[0].valid ? rc->hand[0].kind : 0, rc->hand[1].valid ? rc->hand[1].kind : 0,
+                         rc->unit / RA_VIEWMODEL_SCALE);
         }
     }
 }
@@ -1463,12 +1517,12 @@ const Mtxf *gevrRemoteArmsArmPalette(const Model *model)
 
 int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft)
 {
-    int slot, side;
+    int slot;
     RemoteChrSlot *rc;
     struct player *pl;
     Mtxf *w2v;
     Mtxf worldM;
-    float gripM[3][3], scale;
+    float scale;
 
     if (!VrRemoteArms || !chr || !chr->prop || chr->prop->type != PROP_TYPE_VIEWER
         || !chr->model || !out || !physicalLeft || g_gevrExtraPass || (int)hand < 0 || (int)hand > 1) {
@@ -1485,23 +1539,24 @@ int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *ph
     if (!pl || !w2v)
         return 0;
 
-    *physicalLeft = ((int)hand == GUNLEFT) ^ ((rc->pose.flags & GEVR_POSE_LEFT_HANDED) ? 1 : 0);
-    side = *physicalLeft ? 0 : 1;
+    if (!rc->framed[(int)hand])
+        return 0;
     scale = (isfinite(chr->model->scale) && chr->model->scale > 0.01f) ? chr->model->scale : 1.0f;
-
-    gevrPoseQuatMatrix(rc->pose.hand[(int)hand].q, gripM);
-    /* Guard hand/Pchr frame: barrel -X, up +Z; wrist 4 cm behind tracked palm.
-     * propobj.c rotates physicalLeft by 180 deg about Z after this. */
-    for (int k = 0; k < 3; k++) {
-        worldM.m[0][k] = gripM[1][k] * (side == 0 ? -scale : scale);
-        worldM.m[1][k] = gripM[0][k] * (side == 0 ? -scale : scale);
-        worldM.m[2][k] = -gripM[2][k] * scale;
-        worldM.m[3][k] = pl->field_488.collision_position.f[k] + rc->pose.head.pos[k]
-                       + rc->pose.hand[(int)hand].pos[k] + gripM[1][k] * 4.0f;
+    /* the gun where first person holds it in the hand (the guard's PP7 laid on the
+     * first-person PP7, tools/gevr_remote_hands.py), at the character's own scale;
+     * never mirrored, so propobj.c turns no left hand's gun over again */
+    {
+        Mtxf gunFit;
+        raFitMtx(s_raGunFit, &gunFit);
+        gevrRemoteArmsGunBase(&gunFit, RA_GUN_MID_Y, &rc->frame[(int)hand], scale, &worldM);
     }
-    worldM.m[0][3] = worldM.m[1][3] = worldM.m[2][3] = 0.0f;
-    worldM.m[3][3] = 1.0f;
+    *physicalLeft = 0;
     matrix_4x4_multiply_homogeneous(w2v, &worldM, out);
+    if (!(rc->loggedGun & (1 << (int)hand))) {
+        rc->loggedGun |= 1 << (int)hand;
+        sysLogPrintf(LOG_NOTE, "remote arms: player %d holds a gun in the floating hand %d, as first person holds it",
+                     slot, (int)hand);
+    }
     return 1;
 }
 

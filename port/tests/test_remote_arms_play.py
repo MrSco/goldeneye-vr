@@ -10,13 +10,18 @@ A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
 
   a. A draws B's floating arms, both hands, with B's rig arms capped into the
      shoulders (no hole: test_remote_arms_caps.py)
-     ("remote arms: player 1 drawn, hands 3, rig arms capped 1");
+     ("remote arms: player 1 drawn, hands 3, rig arms capped 1"),
+     the hands at B's character's own hand size, near first person's (the
+     rig's hand against the PP7's: not the watch arm's eleven times);
   b. B's networked gestures pick every hand (gevrRemoteArmsSelectHandModel):
      the gun hand relaxed, pointing and gripping (2, 4, 3), the off hand the
      watch arm, gripping and pointing (1, 3, 4), so each model loaded;
   c. in the viewer's style: 0 Original N64, 1 Project Bean;
   d. B, flat, gets no floating arms of A's (A sends no VR pose);
-  e. both copies still running.
+  f. B armed (gevr_cheat.txt "hold4", a PP7): A draws the gun in B's floating
+     hand where first person holds it, and turns B's chest, which the armed
+     animations turn side-on, back to B's heading (gevr_avatar.c);
+  g. both copies still running.
 
 Twice: the cartridge's models (the joints' palette capped, objecthandler.c), and with
 Bean's files (the skinned body posed with the capped palette, gevr_bean_gpu.inc.h).
@@ -39,6 +44,9 @@ INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpBotMode=0\nMpBotCount=0\nM
        'MpLobby=1\nMpWarmup=0\nMpChr=0\nRemoteVrArms={}\n')
 FLOATING = re.compile(r'remote arms: player (\d+) floating, style (\d+), right hand (\d+), left hand (\d+)')
 DRAWN = 'remote arms: player 1 drawn, hands 3, rig arms capped 1'
+SIZE = re.compile(r"remote arms: player 1 floating, .* hands ([\d.]+) of first person's size")
+GUN = 'remote arms: player 1 holds a gun in the floating hand 0, as first person holds it'
+CHEST = re.compile(r'avatar: player 1 chest turned (-?\d+) degrees back to its heading')
 # gevr_remote_arms.h GevrRemoteHandModel
 WATCH_ARM, FIST, GRIP, POINT = 1, 2, 3, 4
 
@@ -91,7 +99,13 @@ def play(build, rom, root, bean, check):
             for n in range(6):
                 put(host, 'gevr_script.txt', f'0 shot arms{n}')
                 time.sleep(2)
-        check('e. both copies still running', host.alive() and player.alive())
+            put(player, 'gevr_cheat.txt', 'hold4')
+            check('f. the gun in the floating hand, as first person holds it', wait(lambda: host.has(GUN), 30, both))
+            check('f. the armed chest turned back to the heading',
+                  wait(lambda: CHEST.search(host.log()) is not None, 30, both))
+            put(host, 'gevr_script.txt', '0 shot armed')
+            time.sleep(2)
+        check('g. both copies still running', host.alive() and player.alive())
     finally:
         for c in both:
             c.stop()
@@ -106,6 +120,9 @@ def play(build, rom, root, bean, check):
     check('b. the off hand the watch arm, gripping and pointing', left >= {WATCH_ARM, GRIP, POINT}, f'left hands {sorted(left)}')
     check(f'c. in the viewer\'s style ({style})', styles == {style}, f'styles {sorted(styles)}')
     check('d. the flat host gets no floating arms on the player', not FLOATING.search(player.log()))
+    sizes = sorted({float(x) for x in SIZE.findall(host.log())})
+    check("a. the hands at the character's hand size, near first person's",
+          bool(sizes) and all(0.5 <= x <= 1.5 for x in sizes), f'sizes {sizes}')
 
 
 def main():
