@@ -3843,6 +3843,7 @@ static void vr_screen_uv_to_world(float u, float v, float out[3])
  * whose ray happened to land on the screen steal the pointer (on a curved
  * screen, which wraps round, the dot kept vanishing from the middle and left).
  */
+extern "C" void gevrMenuActivity(void);   // front.c: the attract timeout starts again
 struct VrPointerHand {
     bool hit;
     float u, v;                 // smoothed spot
@@ -3885,6 +3886,10 @@ static void vr_pointer_update(void)
         }
         p.hit = hit;
     }
+    // The pointing hand's laser moved over the screen (smoothed, and past a
+    // resting controller's jitter): the file select's attract timeout starts
+    // again (front.c gevrMenuActivity), as for a press.
+    if (g_ptr[g_ptrActive].moved) gevrMenuActivity();
     // any button on the other controller makes it the pointer
     {
         const int other = g_ptrActive ^ 1;
