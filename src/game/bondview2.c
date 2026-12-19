@@ -2166,6 +2166,16 @@ static void gevrCheatProbe(s32 inlevel)
                          get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
             continue;
         }
+        /* "candrop": whether the gun hand's weapon could be dropped now, read only (a test waits
+         * for a weapon switch to finish before it presses Drop weapon) */
+        if (strcasecmp(word, "candrop") == 0)
+        {
+            extern s32 gevrCanDropWeapon(struct player *pl, s32 hand);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: candrop: player %d may drop %d (item %d)", get_cur_playernum(),
+                         gevrCanDropWeapon(g_CurrentPlayer, GUNRIGHT), getCurrentPlayerWeaponId(GUNRIGHT));
+            continue;
+        }
         /* "dropgun": a press of Drop weapon (#409, input.c inputQueueDropWeapon): the gun hand's
          * weapon goes through the game's own path next tick (gevr_weapondrop.c) */
         if (strcasecmp(word, "dropgun") == 0)

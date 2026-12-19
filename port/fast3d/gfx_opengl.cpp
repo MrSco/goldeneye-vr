@@ -864,6 +864,16 @@ static void gevr_ring_replay_done(void)
 static bool s_depthArgs[4];
 static uint16_t s_depthZmode;
 static bool s_opaqueDepthWrite;
+/* GEVR_ZMODE_PAINTER (gfx_rendering_api.h): the draw is a painter's section's; its depth
+ * goes in after its colour, pushed back by s_painterReach view units (gevr_model.h) */
+static bool s_painter;
+static float s_painterReach;
+extern "C" void gfx_opengl_set_painter_reach(float reach) { s_painterReach = reach; }
+/* a replay sets each kept draw's reach; the live one (gfx_pc.cpp sets it only when it changes) comes back after */
+struct GevrPainterReachKeep {
+    float live = s_painterReach;
+    ~GevrPainterReachKeep() { s_painterReach = live; }
+};
 /*
  * VR_FADE_DEPTH (gfx_pc.cpp; chr.c, propobj.c): the fade of the prop being
  * drawn, 255 none. A guard or prop past the fog's start fades (chrobjFogVisRangeRelated)
@@ -2922,6 +2932,7 @@ static void gfx_opengl_set_sampler_parameters(int tile, bool linear_filter, uint
 static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool depth_compare, bool depth_source_prim, uint16_t zmode) {
     s_depthZmode = zmode;   /* with its GEVR_ZMODE_PULL level, so a recorded draw keeps it */
     const int pull = (zmode & GEVR_ZMODE_PULL_MASK) >> GEVR_ZMODE_PULL_SHIFT;
+    s_painter = (zmode & GEVR_ZMODE_PAINTER) != 0 && depth_test && depth_update && depth_compare;
     zmode &= ZMODE_DEC;
     // issue #72 test switch (gevr_zdebug.txt): the class of what follows, and mode 2's forced compare
     s_zDebugClass = !depth_test ? 0 : !depth_compare ? 1 : zmode == ZMODE_DEC ? 2 : zmode == ZMODE_XLU ? 3 : !depth_update ? 4 : 5;
@@ -2939,8 +2950,9 @@ static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool d
     s_decalZ = ((GEVR_DECAL_BAND && (s_decalMode == 0 || s_decalMode == 4)) || s_decalMode == 3) && s_isDecal;
     if (depth_test) {
         glEnable(GL_DEPTH_TEST);
-        glDepthMask(depth_update && !s_opaqueDepthWrite ? GL_TRUE : GL_FALSE);
-        current_depth_mask = depth_update && !s_opaqueDepthWrite;
+        /* a painter's draw writes its depth in a pass of its own (gevr_issue_draw) */
+        glDepthMask(depth_update && !s_opaqueDepthWrite && !s_painter ? GL_TRUE : GL_FALSE);
+        current_depth_mask = depth_update && !s_opaqueDepthWrite && !s_painter;
 
         if (depth_compare) {
             switch (zmode) {
@@ -2952,6 +2964,13 @@ static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool d
 
                 case ZMODE_OPA:
                 case ZMODE_XLU:
+                    if (s_painter) {
+                        /* GEVR_ZMODE_PAINTER: no offset; a tie with the push's depth passes */
+                        glDepthFunc(GL_LEQUAL);
+                        glDisable(GL_POLYGON_OFFSET_FILL);
+                        glPolygonOffset(0, 0);
+                        break;
+                    }
                     if (pull) {
                         /* GEVR_ZMODE_PULL: a held model's lists in painter's
                          * order, each level a slope and two depth steps further.
@@ -3065,6 +3084,7 @@ struct GevrScopeDraw {
     bool alpha[2];
     bool decalDepth;
     float decalPull;
+    float painterReach;   // GEVR_ZMODE_PAINTER's push (s_painterReach)
     uint8_t faded;  // 255 minus gevrFadeDepthAlpha: 0 a draw that does not fade
     uint32_t mesh; // 1 + scope mesh record, zero for the vertex ring
     uint32_t volumetric; // 1 + s_scopeVolBatches entry, zero for regular draws
@@ -3233,6 +3253,7 @@ static GevrScopeDraw gevr_scope_draw_state(uint8_t mask, GLint first, GLsizei co
     d.alpha[1] = s_alphaArgs[1];
     d.decalDepth = gevr_decal_writes_depth();
     d.decalPull = s_drawDecalPull;
+    d.painterReach = s_painterReach;
     d.portal = s_portalMode;
     d.faded = (uint8_t)(255 - gevrFadeDepthAlpha);
     d.dlGen = gevr_dl_live_gen();
@@ -3457,6 +3478,7 @@ void gfx_vr_scope_render(void)
     touched.clear();
     struct ShaderProgram* bound = prevPrg;
     unsigned drawn[2] = { 0, 0 };
+    GevrPainterReachKeep painterReachKeep;
     for (int hand = 0; hand < 2; hand++) {
         if (!taken[hand]) {
             continue;
@@ -3537,6 +3559,7 @@ void gfx_vr_scope_render(void)
             }
             gevrFadeDepthAlpha = (uint8_t)(255 - d.faded);
             s_portalMode = d.portal;   // the scope's own stencil, cleared above
+            s_painterReach = d.painterReach;
             gevr_issue_draw(d.first, d.count, false, d.decalDepth, d.decalPull, d.lineMode);
             last = &d;
         }
@@ -4213,6 +4236,28 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         return;
     }
 
+    if (s_painter) {
+        /*
+         * A painter's section (GEVR_ZMODE_PAINTER, gevr_model.h): the N64 drew
+         * these layers without depth, each over the last. The watch's dial goes
+         * over its raised bezel ring (#440); depth-tested, the ring hid the dial
+         * and showed its whole picture. The colour first, against what was there
+         * before and the earlier layers' pushed depth, writing none; then the
+         * depth alone, pushed back by the section's reach: a later layer up to
+         * that far behind an earlier one still lands on it, and what comes after
+         * the section is hidden by the watch.
+         */
+        gevr_draw_range(first, count);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_TRUE);
+        gevr_set_decal_bias(-gfx_decal_proj_z * s_painterReach);   // pushed away
+        gevr_draw_range(first, count);
+        gevr_set_decal_bias(0.0f);
+        s_uniCacheValid = false;   /* the pass wrote the bias */
+        glDepthMask(GL_FALSE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        return;
+    }
     gevr_draw_range(first, count);
     gevr_opaque_depth_after_blend(first, count);
 
@@ -4271,6 +4316,7 @@ struct GevrEyeDraw {
     bool gunDecal;
     bool decalDepth;
     float decalPull;
+    float painterReach;   // GEVR_ZMODE_PAINTER's push (s_painterReach)
     bool isMenu;
     bool mrRoom;
     bool isRoomGeom;
@@ -4537,7 +4583,7 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b, bool
     if (a.volumetric || b.volumetric || a.envWorld != b.envWorld || a.portal != b.portal || a.lineMode || b.lineMode || b.clearDepthBefore || a.first + a.count != b.first || a.prg != b.prg
         || a.prg->opaque_depth_pass_location >= 0
         || a.decalZ || b.decalZ || a.decalDepth || b.decalDepth
-        || a.gunDecal != b.gunDecal || a.decalPull != b.decalPull
+        || a.gunDecal != b.gunDecal || a.decalPull != b.decalPull || a.painterReach != b.painterReach
         || a.isMenu != b.isMenu || a.mrRoom != b.mrRoom || a.isRoomGeom != b.isRoomGeom || a.hand != b.hand || a.zmode != b.zmode
         || a.dlMask != b.dlMask || a.dlGen != b.dlGen
         || a.tex[0] != b.tex[0] || a.tex[1] != b.tex[1]
@@ -4602,6 +4648,7 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.gunDecal = gevrGunDl;  // a hand-held model's decals take the narrow band
     d.decalDepth = gevrRoomDl && s_isDecal;
     d.decalPull = 0.0f;
+    d.painterReach = s_painterReach;
     d.isMenu = vr_dl_is_pause_or_menu;
     d.mrRoom = s_mrRoomPass;
     d.isRoomGeom = gevrRoomDl;
@@ -5077,6 +5124,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             haveScissor = true;
         }
     };
+    GevrPainterReachKeep painterReachKeep;
     for (const GevrEyeDraw& d : s_eyeDraws) {
         if (d.volumetric) {
             if (last == NULL || memcmp(d.viewport, last->viewport, sizeof(d.viewport)) != 0) {
@@ -5209,6 +5257,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         s_portalMode = d.portal;
         gevrFadeDepthAlpha = (uint8_t)(255 - d.faded);
         if (d.clearDepthBefore) gevr_replay_clear_depth();
+        s_painterReach = d.painterReach;
         const size_t drawIndex = (size_t)(&d - s_eyeDraws.data());
         const GLint first = drawIndex < s_interpFirst.size() && s_interpFirst[drawIndex] >= 0 ? s_interpFirst[drawIndex] : d.first;
         gevr_issue_draw(first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);

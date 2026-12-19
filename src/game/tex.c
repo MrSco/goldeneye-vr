@@ -4,6 +4,9 @@
 #include "lv.h"
 #include "image.h"
 #include "tex.h"
+#ifdef GEVR
+#include "gevr_model.h"   /* painter's sections (#440) */
+#endif
 
 s32 g_TexLutMode;
 s32 dword_CODE_bss_8008D144; // unused/padding
@@ -828,6 +831,10 @@ s32 texLoadFromGdl(Gfx *src, s32 srcsize, Gfx *dst, void *texpool)
         switch ((u8)(in->words.w0 >> 24)) /* the opcode is the top byte of w0, not the first byte in memory */
         {
             case G_NOOP:
+#ifdef GEVR
+                /* a painter's section starting or ending here (gevr_model.h, #440) */
+                out = (Gfx *)gevrPainterMarker(out);
+#endif
                 if (!syncEmitted)
                 {
                     gDPPipeSync(out++);
@@ -1022,6 +1029,13 @@ s32 texLoadFromGdl(Gfx *src, s32 srcsize, Gfx *dst, void *texpool)
                 *(out++)     = *(in++);
                 break;
 
+#ifdef GEVR
+            case 0xb8:   /* G_ENDDL: a painter's section still open ends before it */
+                out = (Gfx *)gevrPainterListDone(out);
+                *(out++) = *(in++);
+                break;
+
+#endif
             case 0xba:
                 if (valid)
                 {

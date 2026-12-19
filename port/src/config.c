@@ -10,6 +10,7 @@
 #include "utils.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#include "gevr_fsreplace.h"
 
 #define CONFIG_MAX_SECNAME 128
 #define CONFIG_MAX_KEYNAME 256
@@ -304,7 +305,8 @@ void configInit(void)
 		char from[FS_MAXPATH + 1];
 		strncpy(from, fsFullPath(CONFIG_OLD_PATH), FS_MAXPATH);
 		from[FS_MAXPATH] = '\0';
-		if (rename(from, fsFullPath(CONFIG_PATH)) == 0) {
+		/* over an empty goldeneye-vr.ini, which Windows' rename() would refuse */
+		if (gevrFileReplace(from, fsFullPath(CONFIG_PATH))) {
 			sysLogPrintf(LOG_NOTE, "config: pd.ini renamed to " CONFIG_FNAME);
 		}
 	}

@@ -18,6 +18,7 @@
 #define GEVR_BEAN_CACHE_INC_H
 
 #include <stdint.h>
+#include "gevr_fsreplace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,8 +202,7 @@ static void beanCacheWrite(const char *source, const char *kind, uint64_t key, c
 		remove(tmp);
 		return;
 	}
-	remove(path);
-	if (rename(tmp, path) != 0) {
+	if (!gevrFileReplace(tmp, path)) {   /* gevr_fsreplace.h */
 		remove(tmp);
 		return;
 	}

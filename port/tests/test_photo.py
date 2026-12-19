@@ -46,7 +46,7 @@ def main():
         exe = tmp / 'photo_native.exe'
         args = [compiler, '-std=c11', '-O1', '-g', '-DPLATFORM_64BIT=1', '-D_LANGUAGE_C=1',
                 '-I' + str(ROOT / 'port/include'), '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'port/src'),
-                str(ROOT / 'port/tests/photo_native.c'), '-lz', '-lm', '-o', str(exe)]
+                str(ROOT / 'port/tests/photo_native.c'), str(ROOT / 'port/src/gevr_fsreplace.c'), '-lz', '-lm', '-o', str(exe)]
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode:
             print('FAIL: build\n' + result.stderr[-4000:])

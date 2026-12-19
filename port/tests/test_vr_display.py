@@ -79,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
                         "-I" + str(root / "port/include"),
                         "-I" + str(root / "port/src/net"), str(settings_fixture),
                         str(root / "port/vr/vr_settings.cpp"), str(defaults), str(registry), str(maps),
+                        "-x", "c", str(root / "port/src/gevr_fsreplace.c"), "-x", "none",
                         "-o", str(exe)], check=True)
         ini = temp / "goldeneye-vr.ini"
         ini.unlink(missing_ok=True)

@@ -60,4 +60,56 @@ extern u32 gevrModelKeepTexture;
  */
 u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numTextures, const char *name);
 
+/*
+ * Painter's sections (issue #440). The N64 drew the first-person models, the
+ * guns and the pause's watch arm, without depth: a list's later layers went
+ * over its earlier ones even where they lie a little behind them. The watch's
+ * dial is drawn after its bezel ring and sits under the ring's raised ridge; the
+ * N64 shows the dial with a thin rim of bezel round it. The port draws these
+ * models depth-tested (#238: the hand patches need it), so the ring won and its
+ * whole picture showed, which with an HD pack's bezel art read as doubled ticks
+ * and sideways numbers.
+ *
+ * gevrModelConvert finds such layering in each list from its geometry: a later
+ * triangle of another texture that lies behind an earlier one, inside it, by
+ * less than one unit (the cartridge's vertices are whole units, so that is one
+ * surface painted over, not a part of its own). The section runs from the first
+ * such earlier layer's texture marker to the last later layer's. Its reach is
+ * three times the furthest an earlier layer of the section rises over a later
+ * one (the ring's ridge over the dial), plus two units.
+ *
+ * As tex.c expands the list's markers (sub_GAME_7F0762E0) it writes
+ * VR_PAINTER_BEGIN with the reach before the section's first marker and
+ * VR_PAINTER_END after it. The renderer honours them while model.c's subdraw
+ * says a first-person model is drawn depth-tested (VR_PAINTER_ALLOW): each draw
+ * of the section puts its colour against the depth already there, writing
+ * none, and then its depth pushed back by the reach (GEVR_ZMODE_PAINTER).
+ */
+#define VR_PAINTER_BEGIN   0x566C0000u   /* | the reach, in model units */
+#define VR_PAINTER_END     0x566C0000u
+#define VR_PAINTER_ALLOW   0x566D0001u
+#define VR_PAINTER_DISALLOW 0x566D0000u
+#define GEVR_PAINTER_MAX   16            /* sections kept for the model just converted */
+
+struct gevrPainterSection {
+	u32 list;      /* the list's segment-5 offset in the converted file */
+	s16 first;     /* its texture markers, counted from 0, that the section spans */
+	s16 last;
+	u16 reach;     /* model units */
+};
+
+/* The sections of the model gevrModelConvert converted last. */
+s32 gevrPainterCount(void);
+const struct gevrPainterSection *gevrPainterGet(s32 i);
+
+/* sub_GAME_7F0762E0, around each list's texLoadFromGdl: the list at this offset
+ * of this model's file (nothing unless it is the model converted last) */
+void gevrPainterListBegin(const struct ModelFileHeader *header, u32 listOfs);
+void gevrPainterListEnd(void);
+/* texLoadFromGdl: before each texture marker is expanded, and before the list's
+ * G_ENDDL. Each writes a tag at out if the section starts or ends there; both
+ * return where the next command goes. */
+void *gevrPainterMarker(void *out);
+void *gevrPainterListDone(void *out);
+
 #endif

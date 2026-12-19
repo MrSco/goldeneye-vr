@@ -30,6 +30,7 @@ def build(temp):
                     "-include", "stdarg.h", "-I" + str(ROOT / "port/include"),
                     str(ROOT / "port/tests/gevr_bean_mag_dump.c"), str(ROOT / "port/src/gevr_beanmag.c"),
                     str(ROOT / "port/src/gevr_bean_logic.c"), str(ROOT / "port/src/gevr_bean_tex.c"),
+                    str(ROOT / "port/src/gevr_fsreplace.c"),
                     "-lm", "-o", str(exe)], check=True)
     return exe
 

@@ -2,6 +2,7 @@
 #include "gevr_romlayout.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#include "gevr_fsreplace.h"
 #ifdef GEVR_WEB
 #include "web_platform.h"
 #endif
@@ -248,22 +249,14 @@ static void vrSettingsWrite(const std::string &text)
     fclose(f);
 
     if (useTmp) {
-#ifdef _WIN32
-        gevrEnsureWritable(VR_INI_PATH);
-        remove(VR_INI_PATH);
-        if (rename(tmpPath, VR_INI_PATH) != 0) {
-            vr_log("vrSettingsSave: rename failed: %s", strerror(errno));
-        }
-#else
+        // one step over the old file (MoveFileEx on Windows): removing it first lost every
+        // setting whenever the move then failed
         gevrEnsureWritable(tmpPath);
-        if (rename(tmpPath, VR_INI_PATH) != 0) {
-            gevrEnsureWritable(VR_INI_PATH);
-            remove(VR_INI_PATH);
-            if (rename(tmpPath, VR_INI_PATH) != 0) {
-                vr_log("vrSettingsSave: rename failed: %s", strerror(errno));
-            }
+        gevrEnsureWritable(VR_INI_PATH);
+        if (!gevrFileReplace(tmpPath, VR_INI_PATH)) {
+            vr_log("vrSettingsSave: could not replace %s: %s", VR_INI_PATH, strerror(errno));
+            remove(tmpPath);
         }
-#endif
     }
     gevrCloudFileSaved(VR_INI_PATH);   // iCloud on the Apple builds (port/ios/ios_icloud.mm)
     gevrSyncFileSaved(VR_INI_PATH);    // the cross-platform sync (port/pc/gevr_sync.cpp)

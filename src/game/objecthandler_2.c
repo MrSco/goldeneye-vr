@@ -100,8 +100,11 @@ void sub_GAME_7F0762E0(ModelFileHeader *objheader, u8 *name, u8 *dst, struct tex
 
         modelNodeReplaceGdl(0, curnode, curgdl, (Gfx *)(uintptr_t)(0x05000000u | replacementofs));
 
+        /* PORT: the list's painter's section, if it has one, marked as it expands (#440) */
+        gevrPainterListBegin(objheader, (u32)((uintptr_t)curgdl & 0x00ffffff));
         replacementofs += texLoadFromGdl((Gfx *)(moved + (((uintptr_t)curgdl & 0x00ffffff) - firstofs)),
                 (s32)cursize, (Gfx *)(filedata + replacementofs), buffer);
+        gevrPainterListEnd();
     }
     while (node != NULL);
 

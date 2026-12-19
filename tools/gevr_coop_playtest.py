@@ -655,8 +655,8 @@ def main():
         """c walks onto what lies at `at`: it takes it, and the other copy's goes"""
         since = {k.name: len(k.lines) for k in copies}
         warp(c, at[0], y, at[2], ang)
-        wait(f'{c.name} takes {key}', lambda: c.find(taken_rx, since[c.name]), 10)
-        wait(f'{other.name} loses it', lambda: other.find(gone_rx, since[other.name]), 10)
+        wait(f'{c.name} takes {key}', lambda: c.find(taken_rx, since[c.name]), 20)
+        wait(f'{other.name} loses it', lambda: other.find(gone_rx, since[other.name]), 20)
         return since
 
     def surrender():
@@ -700,16 +700,38 @@ def main():
         if may.group(1) != '1':
             pause(1.5)
             return tuple(int(v) for v in may.groups()), None
-        wait(f'{c.name}: the drop', lambda: c.find(DROP_RX.format(p=p), since), 10)
+        wait(f'{c.name}: the drop', lambda: c.find(DROP_RX.format(p=p), since), 20)
         return tuple(int(v) for v in may.groups()), tuple(int(v) for v in c.find(DROP_RX.format(p=p), since).groups())
+
+    def ready_to_drop(c, p, item, secs=20):
+        """wait until c's player could drop item now (a hold cheat's weapon switch takes frames, many
+        on a loaded computer): asks the read-only candrop word, never presses Drop weapon"""
+        rx = rf'cheathook: candrop: player {p} may drop (\d+) \(item (-?\d+)\)'
+
+        def ready():
+            m = cheat(c, 'candrop', rx)
+            return m.group(1) == '1' and int(m.group(2)) == item
+        wait(f'{c.name}: ready to drop item {item}', ready, secs, step=lambda: pause(0.3))
+
+    def set_drop_rule(on):
+        """the host's Drop weapon rule, live (the hook's "drop N", the pause window's row), and its
+        arrival: the host's own log, then the client's from the host's round settings"""
+        since = {c.name: len(c.lines) for c in copies}
+        word = 'on' if on else 'off'
+        while not host.hook_free('gevr_net.txt'):
+            pause(0.2)
+        host.hook('gevr_net.txt', f'drop {1 if on else 0}')
+        wait(f'the host turns Drop weapon {word}', lambda: host.find(rf'net: drop weapon rule {word}, live', since['host']), 20)
+        wait(f'the client has the rule {word}', lambda: client.find(rf"net: drop weapon rule {word}, the host's",
+                                                                       since['client']), 20)
 
     def drop_spot(c, since, p, rounds):
         """the host's spawn of player p's drop and where it rests: (id, (x, y, z))"""
         spawn_rx = rf'drop: drop (\d+) of player {p} \(item \d+, {rounds} rounds\) spawned at'
-        wait(f'the host spawns player {p}\'s drop', lambda: host.find(spawn_rx, since['host']), 10)
+        wait(f'the host spawns player {p}\'s drop', lambda: host.find(spawn_rx, since['host']), 20)
         did = int(host.find(spawn_rx, since['host']).group(1))
         rest_rx = rf'drop: drop {did} rests at (\S+) (\S+) (\S+)'
-        wait(f'drop {did} rests on the host', lambda: host.find(rest_rx, since['host']), 15)
+        wait(f'drop {did} rests on the host', lambda: host.find(rest_rx, since['host']), 20)
         return did, tuple(float(v) for v in host.find(rest_rx, since['host']).groups())
 
     def playerdrop():
@@ -721,7 +743,7 @@ def main():
         warp(client, *back, hang)   # beside the host and behind it, on floor: the toss goes the other way
         # 1. the host drops a loaded KF7 (item 8, rifle rounds: ammo type 3)
         cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
-        pause(2.0)
+        ready_to_drop(host, 0, 8)
         since = {c.name: len(c.lines) for c in copies}
         may, d = dropgun(host, 0)
         scheck('1. the host may drop the KF7 it holds', may[0] == 1 and may[1] == 8, f'may {may[0]}, item {may[1]}')
@@ -734,8 +756,8 @@ def main():
         did, at = drop_spot(host, since, 0, rounds)
         here_rx = rf'drop: drop {did} of player 0 \(item 8, {rounds} rounds\) spawned here, as on the host'
         lies_rx = rf'drop: drop {did}: this copy now lies at (\S+) (\S+) (\S+)'
-        wait('the client sees the drop', lambda: client.find(here_rx, since['client']), 10)
-        wait('the client\'s copy settles', lambda: client.find(lies_rx, since['client']), 15)
+        wait('the client sees the drop', lambda: client.find(here_rx, since['client']), 20)
+        wait('the client\'s copy settles', lambda: client.find(lies_rx, since['client']), 20)
         lay = tuple(float(v) for v in client.find(lies_rx, since['client']).groups())
         scheck('1. the client\'s copy lies where the host\'s rests', math.dist(at, lay) <= 1.5,
                f'gap {math.dist(at, lay):.1f}')
@@ -752,7 +774,7 @@ def main():
         scheck('2. taken once: the host finds nothing there', not host.find(rf'drop: drop {did} (taken here|granted)', mark))
         # 3. the client drops it back: the host spawns it, the host takes it, gone on the client
         cheat(client, 'hold8', r'cheathook: hold item 8')
-        pause(2.0)
+        ready_to_drop(client, 1, 8)
         since = {c.name: len(c.lines) for c in copies}
         may, d = dropgun(client, 1)
         client.hook('gevr_warp.txt', f'at {back[0]:.0f} {back[1]:.0f} {back[2]:.0f} {hang:.1f}')   # away, before 1.5 s
@@ -765,7 +787,7 @@ def main():
                f'{rounds2} rounds, magazine {mag0} -> {mag1}, pool {pool0} -> {pool1}')
         did2, at2 = drop_spot(host, since, 1, rounds2)
         wait('the client sees its own drop', lambda: client.find(
-            rf'drop: drop {did2} of player 1 \(item 8, {rounds2} rounds\) spawned here, as on the host', since['client']), 10)
+            rf'drop: drop {did2} of player 1 \(item 8, {rounds2} rounds\) spawned here, as on the host', since['client']), 20)
         pause(1.0)
         scheck('3. the dropper does not take its own drop back at once',
                not client.find(rf'drop: drop {did2} granted', since['client']))
@@ -775,20 +797,20 @@ def main():
         pause(1.0)
         r1 = all_rounds(host, 3)
         scheck('3. the host gets exactly the dropped rounds', r1 - r0 == rounds2, f'rifle rounds {r0} -> {r1}')
-        # 4. the host turns the rule off (the pause window's DROP WEAPON row, the hook's "drop 0"): nobody drops
-        host.hook('gevr_net.txt', 'drop 0')
-        pause(3.0)
+        # 4. the host turns the rule off (the pause window's DROP WEAPON row, the hook's "drop 0"): nobody
+        # drops. Both hold a gun ready to drop first, so the rule is the only thing that says no; each
+        # check waits for the rule's arrival on that screen, never for time
         cheat(host, 'hold8', r'cheathook: hold item 8')
-        pause(1.0)
-        may_h, d_h = dropgun(host, 0)
         cheat(client, 'hold4 ammo1_20', r'cheathook: ammo type 1 -> \d+')
-        pause(1.0)
+        ready_to_drop(host, 0, 8)
+        ready_to_drop(client, 1, 4)
+        set_drop_rule(False)
+        may_h, d_h = dropgun(host, 0)
         may_c, d_c = dropgun(client, 1)
         scheck('4. with the rule off neither player may drop', may_h[0] == 0 and may_c[0] == 0 and d_h is None and d_c is None,
                f'host may {may_h[0]}, client may {may_c[0]}')
-        host.hook('gevr_net.txt', 'drop 1')
-        pause(3.0)
-        may_c, d_c = dropgun(client, 1)
+        set_drop_rule(True)
+        may_c, d_c = dropgun(client, 1)   # at once: no window after the rule arrives
         scheck('4. turned back on, the client drops again', may_c[0] == 1 and d_c is not None, f'client may {may_c[0]}')
         # 5. the dropper's own drop: never taken back standing still, taken walking away and back;
         # a teammate takes one at once. Facing 45 degrees left of the start, a wall stops the toss
@@ -803,7 +825,7 @@ def main():
             warp(other, *back, hang)
             warp(dropper, *wall)
             cheat(dropper, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
-            pause(1.0)
+            ready_to_drop(dropper, p, 8)
             since = {c.name: len(c.lines) for c in copies}
             may, d = dropgun(dropper, p)
             if d is None:
@@ -823,17 +845,17 @@ def main():
                    f'{off:.0f} units off')
             r0 = all_rounds(dropper, 3)
             warp(dropper, *away, hang)
-            wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 10)
+            wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 20)
             if dropper is client:
-                wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 10)
+                wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 20)
             warp(dropper, *wall)
             if dropper is host:
-                wait(f'{label} walks back onto it', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 10)
+                wait(f'{label} walks back onto it', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 20)
                 wait('the client\'s copy goes', lambda: client.find(rf'drop: drop {did} taken by player 0: this copy goes',
-                                                                       since['client']), 10)
+                                                                       since['client']), 20)
             else:
-                wait(f'{label} walks back onto it', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 10)
-                wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 10)
+                wait(f'{label} walks back onto it', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 20)
+                wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
             pause(1.0)
             r1 = all_rounds(dropper, 3)
             scheck(f'5. {label} walks away and back: its drop again, exactly its rounds', r1 - r0 == rounds5,
@@ -845,13 +867,13 @@ def main():
         warp(host, hx, hy, hz, hang)
         warp(client, hx + ahead[0] * 120, hy, hz + ahead[1] * 120, hang + 180)
         cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
-        pause(1.0)
+        ready_to_drop(host, 0, 8)
         since = {c.name: len(c.lines) for c in copies}
         may, d = dropgun(host, 0)
         spawn_rx = r'drop: drop (\d+) of player 0 \(item 8, \d+ rounds\) spawned at'
-        wait('the host spawns the drop', lambda: host.find(spawn_rx, since['host']), 10)
+        wait('the host spawns the drop', lambda: host.find(spawn_rx, since['host']), 20)
         did = int(host.find(spawn_rx, since['host']).group(1))
-        wait('the teammate takes it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 10)
+        wait('the teammate takes it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
         given = line_at(host, rf'drop: drop {did} given to player 1', since['host'])
         rests = line_at(host, rf'drop: drop {did} rests at', since['host'])
         scheck('5. a teammate takes a drop at once (in flight, before it rests)', rests is None or given < rests,
