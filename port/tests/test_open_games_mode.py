@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 from test_boot_straight import run
 from test_mpfolder_restored import TO_LIST, FakeLobby, QuietServer, game, start
-from test_online_folder import ROW, TO_FOLDER, kill_copies, script
+from test_online_folder import TO_HOST_PAGE, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 GAMES = [
@@ -95,8 +95,7 @@ def hosted(build, rom, folder, lobby):
     start([])
     ini = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=13\nMpStage=29\nMpWeaponSet=3\nMpLobby=1\nMpWarmup=0\n'
            'MpVisibility=0\nMpBotMode=0\n')
-    lines = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
-                         '23500 pad start 100', '45000 quit']
+    lines = TO_HOST_PAGE + ['23500 pad start 100', '45000 quit']
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': ini}, env_extra=lobby)
     beats = [b for p, b in FakeLobby.bodies.items() if p == '/v1/lobbies/HOSTCTF1' and 'scenario' in b]
     assert beats, f'no heartbeat said the match (exit {code}): {FakeLobby.seen[-8:]}'

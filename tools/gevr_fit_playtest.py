@@ -24,13 +24,20 @@ from pathlib import Path
 EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 
+# Each title START waits for its screen ("wait after menu=N", port/tests/test_boot_straight.py
+# title_starts): the intros go by frames, and on a busy computer a press went to the one before.
 # five STARTs past the intros, then the file, single player, Dam, Agent, the
 # objectives and the briefing (tools/gevr_split_playtest.py's SOLO)
 TO_DAM = """0 axis leftx 0 1
+4500 wait after menu=1 sched
 6000 pad start 100
+6500 wait after menu=2 sched
 8000 pad start 100
+8500 wait after menu=3 sched
 10000 pad start 100
+10500 wait after menu=4 sched
 12000 pad start 100
+12500 wait after menu=5 sched
 14000 pad start 100
 16000 pad a 100
 19000 pad a 100

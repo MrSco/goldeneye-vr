@@ -45,15 +45,22 @@ EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux buil
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 W, H = 1280, 720
 
+# Each title START waits for its screen ("wait after menu=N", port/tests/test_boot_straight.py
+# title_starts): the intros go by frames, and on a busy computer a press went to the one before.
 # the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
 # Multiplayer, Coop Campaign (Play: This Screen, as two devices are in), START, pad 2
 # joins, START, Dam, Agent, the objectives, the briefing
 TO_DAM = """0 axis leftx 0 1
 0 axis2 leftx 0 1
+4500 wait after menu=1 sched
 6000 pad start 100
+6500 wait after menu=2 sched
 8000 pad start 100
+8500 wait after menu=3 sched
 10000 pad start 100
+10500 wait after menu=4 sched
 12000 pad start 100
+12500 wait after menu=5 sched
 14000 pad start 100
 16000 pad dpdown 60
 17000 pad a 100
@@ -95,10 +102,15 @@ COUCH = TO_DAM + """60000 shot both_playing
 121000 quit
 """
 SOLO = """0 axis leftx 0 1
+4500 wait after menu=1 sched
 6000 pad start 100
+6500 wait after menu=2 sched
 8000 pad start 100
+8500 wait after menu=3 sched
 10000 pad start 100
+10500 wait after menu=4 sched
 12000 pad start 100
+12500 wait after menu=5 sched
 14000 pad start 100
 16000 pad a 100
 19000 pad a 100

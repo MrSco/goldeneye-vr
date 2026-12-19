@@ -43,12 +43,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from test_boot_straight import run
-from test_online_folder import LIFT, LROWS, ROW, TO_FACE, TO_FOLDER, kill_copies, script
+from test_online_folder import LIFT, LROWS, ROW, TO_FACE, TO_FOLDER, kill_copies, on_page, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
 # Open Games (the main sheet's third row), from Online's pages
-TO_LIST = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100']
+# Open Games (Online's third row), its page waited for (pc_testinput.c "wait"): a busy computer's comes late
+TO_LIST = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', on_page(22800, 'list')]
 
 
 class FakeLobby(http.server.BaseHTTPRequestHandler):
@@ -234,16 +235,20 @@ def favorites(build, rom, folder):
     """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
     host, seventh = ROW['host'], LROWS[6]   # Online's Host a Game; Favorites' seventh row (17 rows: lifted)
     # Host Options (docs/in-game-launcher.md step 9): the pointer that chose Host leaves the cursor on
-    # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites
-    lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100',
+    # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites.
+    # Each step waits for the page or mark it follows (pc_testinput.c "wait"; the full suite,
+    # 2026-12-18: nothing marked, the presses ahead of a busy computer's pages)
+    lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100', on_page(22300, 'host'),
                          '22600 mouse 30 960'] + [f'{23000 + 400 * k} pad dpup 100' for k in range(4)] + [
-                         '24800 pad a 100',
+                         '24800 pad a 100', on_page(25100, 'favorites'),
                          # the pointer on the Favorites page's seventh row (the seventh map): A marks it
-                         f'25300 mouse 300 {seventh}', f'25600 mouse 301 {seventh + 1}', '26000 pad a 100']
+                         f'25300 mouse 300 {seventh}', f'25600 mouse 301 {seventh + 1}', '26000 pad a 100',
+                         '26500 wait favorites: map ']
     # up seven: past the first map to the page's last row, More; A: page 2 on its first item;
     # up: More again, A: page 3 (the 33 maps' last, then the weapon sets); down: the first set, A
-    lines += [f'{27000 + 400 * k} pad dpup 100' for k in range(7)] + ['30000 pad a 100', '31000 pad dpup 100',
-                                                                       '31800 pad a 100', '32800 pad dpdown 100',
+    lines += [f'{27000 + 400 * k} pad dpup 100' for k in range(7)] + ['30000 pad a 100', '30500 wait online: page 2 of',
+                                                                       '31000 pad dpup 100', '31800 pad a 100',
+                                                                       '32300 wait online: page 3 of', '32800 pad dpdown 100',
                                                                        '33500 pad a 100', '35000 quit']
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpMode=0\n'})
     vr = own(folder, 'vr_debug.txt')

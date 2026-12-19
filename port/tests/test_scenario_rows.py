@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from test_boot_straight import run
-from test_online_folder import LROWS, ROW, TO_FOLDER, TO_PRACTICE, script
+from test_online_folder import LROWS, TO_HOST_PAGE, TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -132,8 +132,7 @@ def main():
     # b. Host Options, on Capture the flag: Players (the eighth row: down six from Scenario) right;
     # then up to Scenario, right through every scenario
     folder = root / 'host'
-    lines = (TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
-                          '22800 mouse 30 960']
+    lines = (TO_HOST_PAGE + ['22800 mouse 30 960']
              + presses(23500, 'dpdown', 6) + ['26800 pad dpright 100'] + presses(27800, 'dpup', 6)
              + presses(31000, 'dpright', 16) + ['40000 quit'])
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': INI.format(scenario=CTF)})

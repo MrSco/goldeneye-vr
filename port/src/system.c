@@ -255,6 +255,11 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
 
     /* a community ROM hack's "hack data: " line ends its session (gevr_modpack.h) */
     gevrModLogLine(logmsg);
+#if defined(GEVR_PC) && !defined(GEVR_WEB)
+    /* a test script's "wait" lines (port/pc/pc_testinput.c) */
+    extern void pcTestInputLogLine(const char *line);
+    pcTestInputLogLine(logmsg);
+#endif
 
 #ifdef ANDROID
     int android_level = ANDROID_LOG_INFO;

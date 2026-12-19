@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from test_boot_straight import run
-from test_online_folder import ROW, TO_FOLDER
+from test_online_folder import TO_HOST_PAGE
 from test_split_playtest import find_build, find_rom
 
 INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpStage=27\nMpWeaponSet=13\nMpLength=1\nMpLobby=0\nMpWarmup=0\n'
@@ -115,8 +115,7 @@ def main():
         if not ok:
             failed.append(label)
 
-    script = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
-                          '22800 mouse 30 960']
+    script = TO_HOST_PAGE + ['22800 mouse 30 960']   # the page waited for (test_online_folder)
     script += steps(23500)
     code, log = run(build, rom, root, '\n'.join(script) + '\n', {'goldeneye-vr.ini': INI})
     shots = root / 'shots'

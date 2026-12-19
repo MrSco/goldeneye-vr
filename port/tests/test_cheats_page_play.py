@@ -16,18 +16,15 @@ import re
 import tempfile
 from pathlib import Path
 
-from test_boot_straight import find_build, find_rom, run
+from test_boot_straight import TITLE, find_build, find_rom, run
 
 # window thousandths of the 640x360 window (a pillarboxed 4:3; y = 3.03 a game unit + 18,
 # x = 125 + 1.7 a unit). Mode select's third row (Cheat Options, y 275 on); the page's
 # rows from y 0x35: two rows 20 apart, 31 rows 16 apart (front.c gevrCheatPagePitch)
 UNLOCK = '330 204'           # row 0, either pitch
 FIRST_CHEAT = '330 299'      # row 2 of 31: Invincibility
-SCRIPT = """6000 pad start 100
-8000 pad start 100
-10000 pad start 100
-12000 pad start 100
-14000 pad start 100
+# the title's presses, each waiting for its screen (test_boot_straight.title_starts)
+SCRIPT = '\n'.join(TITLE) + """
 16000 mouse 490 866
 16300 mouse 491 867
 17000 pad a 100

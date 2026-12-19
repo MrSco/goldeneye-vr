@@ -28,11 +28,17 @@ from test_split_playtest import find_build, find_rom
 RESTART = (413, 893)
 # the page's OPTIONS, window thousandths (under the scores: shots/face.bmp)
 OPTIONS = (500, 694)
-PAUSE = TO_PRACTICE + ['22500 pad start 100', '30000 pad start 100', '31500 shot face', '32500 pad b 100',
-                       '33500 pad start 100', '34500 pad a 100', '35500 shot options',
+# Each step waits for what it acts on (pc_testinput.c "wait"): the round in play, the page up, the
+# window open; and quit waits for the shot before it (the full suite, 2026-12-18: options2 never
+# written, its frame and quit's run as one on a busy computer)
+PAUSE = TO_PRACTICE + ['22500 pad start 100', '23000 wait round: loaded, into play', '30000 pad start 100',
+                       '30500 wait pause: face up', '31500 shot face', '32500 pad b 100',
+                       '33500 pad start 100', '34000 wait pause: face up', '34500 pad a 100', '35000 wait pause face: options',
+                       '35500 shot options',
                        f'36000 point {RESTART[0]} {RESTART[1]}', f'36400 point {RESTART[0] + 7} {RESTART[1] + 3}', '37000 click 80',
-                       '45000 pad start 100', f'46000 mouse {OPTIONS[0]} {OPTIONS[1]}', f'46300 mouse {OPTIONS[0] + 1} {OPTIONS[1] + 1}',
-                       '46800 click 80', '47800 shot options2', '48500 quit']
+                       '37500 wait round: loaded, into play', '45000 pad start 100', '45500 wait pause: face up',
+                       f'46000 mouse {OPTIONS[0]} {OPTIONS[1]}', f'46300 mouse {OPTIONS[0] + 1} {OPTIONS[1] + 1}',
+                       '46800 click 80', '47000 wait pause face: options', '47800 shot options2', '48500 quit']
 
 
 def main():

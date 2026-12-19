@@ -21,7 +21,8 @@ fails the run unless --allow-skips (a machine without the assets).
 A test whose source has the line GAME_PORT_MARK hosts on the game's one port (27007,
 net_protocol.h GEVR_DEFAULT_PORT): those run one at a time, else two hosting at once
 fail by chance ("Failed to create ENet host"). The turn is a file lock in the system's
-temp folder (GamePort), so runs from other checkouts on this computer wait too.
+temp folder (GamePort), so runs from other checkouts on this computer wait too, in the
+order they asked (a ticket queue: one that takes it again at once can't starve the rest).
 
 A test that can only run on one platform has the line "# gevr_run_tests: only on windows"
 (or linux): elsewhere it is not run and is listed as not for this platform, neither a
@@ -105,42 +106,124 @@ def remove_run_folder(path):
     return left
 
 
+def try_lock(file):
+    """Lock a file's first byte without waiting: True if this handle now holds it. Another
+    handle's lock refuses, in this process too; the OS drops a lock when its process ends."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def unlock(file):
+    if os.name == "nt":
+        import msvcrt
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
 class GamePort:
     """The game's port, one hosting test at a time on this computer: this run's threads
-    (a lock) and other runs, other checkouts' too (a byte locked in a shared file)"""
+    (a lock) and other runs, other checkouts' too, served in the order they asked.
 
-    def __init__(self):
+    A bare file lock was not fair: on 2026-12-19 a stress loop that took it again the moment
+    it let go (and a second runner) kept another checkout's full run waiting over 70 minutes,
+    its 2 s polls never landing in the gap. So each waiter takes a numbered ticket in a queue
+    folder beside the lock, and goes when its ticket is the lowest one left: one that let go
+    and asks again queues behind everyone already waiting. A ticket's file stays locked by its
+    waiter, so a waiter that died (its lock gone) is dropped from the queue. The holder still
+    locks the old byte too, for runs whose runner predates the queue (test_run_tests_port_fair)."""
+
+    def __init__(self, path=None, poll=0.1):
         self.threads = threading.Lock()
-        self.path = Path(tempfile.gettempdir()) / "gevr-game-port.lock"
+        self.path = Path(path) if path else Path(tempfile.gettempdir()) / "gevr-game-port.lock"
+        self.queue = self.path.with_name(self.path.name + ".queue")
+        self.poll = poll
+
+    def _guarded(self, work):
+        """work() with the queue's own short lock held (taking or dropping a ticket)"""
+        self.queue.mkdir(parents=True, exist_ok=True)
+        with open(self.queue / "guard", "a+b") as guard:
+            while not try_lock(guard):
+                time.sleep(0.01)
+            try:
+                return work()
+            finally:
+                unlock(guard)
+
+    def _take_ticket(self):
+        counter = self.queue / "counter"
+        try:
+            number = int(counter.read_text() or 0)
+        except (OSError, ValueError):
+            number = 0
+        # never below a waiting ticket (a counter lost or cut short must not jump the queue)
+        number = max([number] + [int(t.name[1:13]) for t in self.queue.glob("t*") if t.name[1:13].isdigit()]) + 1
+        counter.write_text(str(number))
+        path = self.queue / f"t{number:012d}-{os.getpid()}"
+        file = open(path, "a+b")
+        try_lock(file)   # held while waiting: the sign this waiter is alive
+        return number, path, file
+
+    def _first(self, mine):
+        """True when no live ticket is before mine; a dead waiter's ticket is removed"""
+        for path in sorted(self.queue.glob("t*")):
+            if path == mine:
+                return True
+            try:
+                with open(path, "a+b") as other:
+                    if not try_lock(other):
+                        return False   # a live waiter before this one
+                    unlock(other)
+                os.remove(path)        # its waiter is gone
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False   # open elsewhere (Windows won't remove it): treat as live
+        return True
 
     def __enter__(self):
         self.threads.acquire()
-        self.file = open(self.path, "a+b")
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    self.file.seek(0)
-                    msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                time.sleep(2)   # another run's hosting test: its turn first
+        self.ticket = self.file = None
+        try:
+            self.number, ticket, self.ticket = self._guarded(self._take_ticket)
+            self.file = open(self.path, "a+b")
+            while not (self._guarded(lambda: self._first(ticket)) and try_lock(self.file)):
+                time.sleep(self.poll)   # another run's hosting test, or an earlier ticket: theirs first
+            self._guarded(lambda: self._drop(ticket))
+            return self
+        except BaseException:   # interrupted while waiting: leave the queue
+            for f in (self.ticket, self.file):
+                if f:
+                    f.close()
+            self.threads.release()
+            raise
+
+    def _drop(self, path):
+        self.ticket.close()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
     def __exit__(self, *exc):
         try:
-            if os.name == "nt":
-                import msvcrt
-                self.file.seek(0)
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
+            unlock(self.file)
         finally:
             self.file.close()
             self.threads.release()
+
+
 # the asset files, by the variable each test reads (port/tests)
 ASSETS = {
     "GEVR_GE_ROM": "007 - GoldenEye.z64",

@@ -36,21 +36,37 @@ from pathlib import Path
 from test_split_playtest import find_build, find_rom
 
 EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
-TO_FILES = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-                      '14000 pad start 100', '17000 quit']) + '\n'
+
+
+def title_starts(presses=5):
+    """The title's START presses, at 6000 ms and 2 s apart, each once its screen is up: menu 1
+    for the first (the intros' second, which comes by itself), then 2, 3 and 4 (the intros),
+    5 (the file select): five reach the mode select (menu 6). The intros go by frames and the
+    script's clock is the wall's: on a busy computer (the full suite, 2026-12-18) menu 0 was still
+    up at 6000 ms, the press went to it, and every later one landed a screen short, the file
+    select where the mode select was meant (test_online_folder n: 'not hosting'). Each press now
+    waits for its screen (pc_testinput.c "wait"; gevr_engine_shim.c logs every "menu-pump: after
+    menu=N sched=..."), and keeps 1.5 s after it as before."""
+    lines = []
+    for k in range(presses):
+        at = 6000 + 2000 * k
+        lines += [f'{at - 1500} wait after menu={k + 1} sched', f'{at} pad start 100']
+    return lines
+
+
+TITLE = title_starts()   # the title to the mode select
+TO_FILES = '\n'.join(TITLE + ['17000 quit']) + '\n'
 QUICK = '4000 quit\n'
 # the file select (menu 5), file 1 (A: the mode select), where gevr_level.txt jumps to
 # Dam's briefing (menu 10); START there, B, START again, B
-TO_BRIEFING = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-               '14000 pad start 100', '16000 pad a 100']
+TO_BRIEFING = TITLE + ['16000 pad a 100']
 UNRANKED = '\n'.join(TO_BRIEFING + ['21000 pad start 100', '23500 pad b 100', '25500 pad start 100',
                                     '28000 pad b 100', '30000 quit']) + '\n'
 RANKED = '\n'.join(TO_BRIEFING + ['21000 pad start 100', '26000 quit']) + '\n'
 INI_UNRANKED = '[VR]\nFrameRate=60\nGhostRace=1\nTeleport={}\n'
 # the file select, then the pointer on Options (its top right, gevr_folder_option_OPTIONS_bound,
 # in a 640x360 window's pillarboxed 4:3) and a click
-TO_OPTIONS = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-                        '15000 mouse 764 85', '15500 mouse 765 86', '16500 click 80', '18000 quit']) + '\n'
+TO_OPTIONS = '\n'.join(title_starts(4) + ['12500 wait after menu=5 sched', '15000 mouse 764 85', '15500 mouse 765 86', '16500 click 80', '18000 quit']) + '\n'
 
 
 def prepare(build, rom, folder, script, files=None, env_extra=None):

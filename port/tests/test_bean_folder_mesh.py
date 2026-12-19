@@ -33,14 +33,14 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_boot_straight import logs, prepare  # noqa: E402
+from test_boot_straight import logs, prepare, title_starts  # noqa: E402
 from test_death_texture_memory import link, unlink  # noqa: E402
 from test_house_holes import read_bmp  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
 # title -> file select (a) -> mode select (b) -> mission select (c), test_online_folder's presses
-SCRIPT = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-          '13500 shot files', '14000 pad start 100', '16500 shot mode', '18000 pad a 100', '20500 shot missions',
+SCRIPT = title_starts(4) + ['12500 wait after menu=5 sched', '13500 shot files', '14000 pad start 100',
+          '14500 wait after menu=6 sched', '16500 shot mode', '18000 pad a 100', '20500 shot missions',
           '21000 pad b 100', '23000 pad dpdown 100', '24000 pad dpdown 100', '25500 pad a 100', '28000 shot blank',
           '29000 quit']
 WIDTH, HEIGHT = 1280, 720
