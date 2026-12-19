@@ -23,6 +23,9 @@
  *   30400 mouse 500 250      the free mouse over the game's window, in
  *                            thousandths of its width and height (the front
  *                            end's pointer, input.c inputMenuPointer)
+ *   30400 touch down 300 300 a finger on the window, in thousandths of its
+ *   30500 touch move 400 300 width and height, as SDL's touch events (one
+ *   30600 touch up           finger: flat_touch.cpp's controls and pointer)
  *   31000 text ABCD1234      typed into whatever text box has the focus (one word;
  *                            on Vision Pro into its keyboard window, whose field
  *                            `key Return` ends while it is up)
@@ -142,7 +145,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH };
 
 struct ticmd {
 	u32 at;
@@ -181,6 +184,7 @@ static SDL_atomic_t s_waitTexts;
 static s32 s_waitsOff;         /* a wait timed out: the script is off its path, the rest don't wait */
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
+static s32 s_fingerDown;                   /* the script's finger is on the window (touch down .. up) */
 #define TI_PADS 4
 static s32 s_wantPads;                   /* the virtual gamepads the script drives, a bit each */
 static SDL_Joystick *s_pad[TI_PADS];
@@ -324,6 +328,15 @@ static void tiReadLines(FILE *f, u32 base)
 		}
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
+		else if (!strcmp(word, "touch")) {
+			/* a: 0 down, 1 move, 2 up; b, c: where, thousandths of the window */
+			c->kind = TI_TOUCH;
+			c->a = !strcmp(arg, "down") ? 0 : !strcmp(arg, "move") ? 1 : !strcmp(arg, "up") ? 2 : -1;
+			if (c->a < 0 || (c->a < 2 && n < 5)) {
+				sysLogPrintf(LOG_ERROR, "input script: touch needs down X Y, move X Y or up");
+				continue;
+			}
+		}
 		else if (tiPadWord(word, "pad") >= 0) {
 			c->kind = TI_PAD;
 			c->pad = tiPadWord(word, "pad");
@@ -583,6 +596,30 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
 		case TI_MOUSE: s_mouseX = c->a; s_mouseY = c->b; break;
+		case TI_TOUCH: {
+			/* as a touch screen sends it: the window's drain hands it to flat_touch.cpp,
+			 * input.c's event watch sees it */
+			static f32 fx = 0.5f, fy = 0.5f;
+			SDL_Event e;
+			memset(&e, 0, sizeof(e));
+			e.type = c->a == 0 ? SDL_FINGERDOWN : c->a == 1 ? SDL_FINGERMOTION : SDL_FINGERUP;
+			e.tfinger.timestamp = SDL_GetTicks();
+			e.tfinger.touchId = 1;
+			e.tfinger.fingerId = 1;
+			if (c->a < 2) {
+				const f32 x = (f32)c->b / 1000.0f, y = (f32)c->c / 1000.0f;
+				e.tfinger.dx = c->a == 1 ? x - fx : 0.0f;
+				e.tfinger.dy = c->a == 1 ? y - fy : 0.0f;
+				fx = x;
+				fy = y;
+			}
+			e.tfinger.x = fx;
+			e.tfinger.y = fy;
+			e.tfinger.pressure = c->a == 2 ? 0.0f : 1.0f;
+			s_fingerDown = c->a != 2;
+			SDL_PushEvent(&e);
+			break;
+		}
 		case TI_PICK: memcpy(s_pickPending, s_picks[c->a], sizeof(s_pickPending)); s_pickWaiting = 1; break;
 		case TI_TEXT: {
 			/* as a keyboard types it: SDL's text event (the launcher's keyboardWatch reads it) */
@@ -752,6 +789,13 @@ s32 pcTestInputMouse(f32 *fx, f32 *fy)
 	*fx = (f32)s_mouseX / 1000.0f;
 	*fy = (f32)s_mouseY / 1000.0f;
 	return 1;
+}
+
+/* The script's finger (touch 1, finger 1) is still down: SDL's own touch device
+ * has never heard of it, so flat_touch.cpp's sweep for lost fingers asks here. */
+s32 pcTestInputFingerDown(s64 touch, s64 finger)
+{
+	return s_fingerDown && touch == 1 && finger == 1;
 }
 
 /* The next file picker's scripted answer, once: 1 with the path in out ("-" is

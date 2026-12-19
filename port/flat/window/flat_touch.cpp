@@ -48,6 +48,12 @@
 #include <PR/ultratypes.h>
 #include "system.h"
 #include "gevr_drop.h"
+#ifdef GEVR_PC
+#include "../../pc/pc_testinput.h"   // a test script's finger (sweepLostFingers)
+#else
+static inline s32 pcTestInputActive(void) { return 0; }
+static inline s32 pcTestInputFingerDown(s64, s64) { return 0; }
+#endif
 
 extern SDL_Window *wnd;   // flat_window.cpp
 extern "C" int gevrNativePauseOpen(void);   // port/src/input.c: the in-game panel or the online pause is up
@@ -429,6 +435,8 @@ static void sweepLostFingers(void)
             const SDL_Finger *sf = SDL_GetTouchFinger(f.touch, k);
             down = sf && sf->id == f.id;
         }
+        // a test script's finger (pc_testinput.c "touch") is on no device SDL knows
+        if (!down && pcTestInputActive()) down = pcTestInputFingerDown((s64)f.touch, (s64)f.id) != 0;
 #ifdef GEVR_IOS
         // iOS can lose a lift before SDL hears of it (a finger slid off an
         // edge: user, AIM stuck held): UIKit's own list of the touches down
