@@ -63,6 +63,12 @@
  *                            "pick !" opens the real one, outside Windows (the
  *                            Apple TV's upload dialog, port/tvos/tvos_upload.mm).
  *
+ * The clock is the wall clock, and a busy computer's frames come far apart, so
+ * the player keeps a script's order and its presses whole (tiHold): commands
+ * due at different times never run in one frame, a press of a button (or the
+ * mouse's) waits until the game has had a frame with it up, a shot waits for
+ * the one before it to be written, and quit (restart, crash) for the shots.
+ *
  * '#' starts a comment. gevr_script.txt adds lines to a running script
  * (tiLiveProbe), their times counted from when it is read.
  */
@@ -148,12 +154,16 @@ static u32 s_ownPresses;                     /* key and click commands run (pcTe
 static char s_shotPending[48];
 static char s_burstPending[48];
 static s32 s_burstCount;
+static s32 s_burstBusy;        /* a burst taken and not yet written (pcTestInputBurstDone) */
+static u32 s_heldSince;        /* when the command at s_next first had to wait (tiHold), +1; 0: none */
+static s32 s_leftSent, s_rightSent;   /* the buttons the last frame gave the game */
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
 #define TI_PADS 4
 static s32 s_wantPads;                   /* the virtual gamepads the script drives, a bit each */
 static SDL_Joystick *s_pad[TI_PADS];
 static u32 s_padUntil[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];
+static u8 s_padSent[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];   /* the button as the last frame set it */
 static u32 s_axisUntil[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
 static f32 s_axisValue[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
 
@@ -380,6 +390,48 @@ s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes)
 	return 1;
 }
 
+/* flat_render.cpp: the burst taken (pcTestInputTakeBurst) is written, or given up */
+void pcTestInputBurstDone(void)
+{
+	s_burstBusy = 0;
+}
+
+/*
+ * Whether the command due next must wait for a later frame: the script's
+ * order and presses kept whole on a busy computer, where frames come far
+ * apart (the header). first is the time of the first command this frame
+ * ran, or -1.
+ */
+static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
+{
+	const u32 waited = s_heldSince ? now - (s_heldSince - 1) : 0;
+	const s32 capturing = s_shotPending[0] || s_burstPending[0] || s_burstBusy;
+
+	/* one script time a frame: a slow frame doesn't run commands meant to be apart together */
+	if (first >= 0 && (s64)c->at != first) return 1;
+	switch (c->kind) {
+	case TI_PAD:
+		/* a press of a button held into a slow frame: the game has a frame with it up first */
+		return s_padSent[c->pad][c->a] && now >= s_padUntil[c->pad][c->a];
+	case TI_CLICK:
+		return s_leftSent && now >= s_leftUntil;
+	case TI_RCLICK:
+		return s_rightSent && now >= s_rightUntil;
+	case TI_SHOT:
+	case TI_BURST:
+		/* the shot before it written first (one is kept at a time) */
+		return capturing && waited < 5000;
+	case TI_QUIT:
+	case TI_RESTART:
+	case TI_CRASH:
+		/* the shots asked for are written first: a frame shows (and writes) them */
+		if (capturing && waited < 10000) return 1;
+		if (capturing) sysLogPrintf(LOG_WARNING, "input script: %u ms: no frame wrote the shot in %u ms", now, waited);
+		return 0;
+	}
+	return 0;
+}
+
 /*
  * Once a frame from inputUpdate: this frame's scripted mouse motion and
  * buttons replace the real ones. *lock is set to 1 or 0 when the script
@@ -397,8 +449,16 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	now = (u32)(SDL_GetTicks64() - s_start);
 	tiLiveProbe(now);
 
-	while (s_next < s_count && s_cmds[s_next].at <= now) {
-		const struct ticmd *c = &s_cmds[s_next++];
+	for (s64 first = -1; s_next < s_count && s_cmds[s_next].at <= now; ) {
+		const struct ticmd *c = &s_cmds[s_next];
+		if (tiHold(c, first, now)) {
+			/* timed from the first frame it had to wait in, not from each new frame's check */
+			if (!s_heldSince && (first < 0 || (s64)c->at == first)) s_heldSince = now + 1;
+			break;
+		}
+		s_heldSince = 0;
+		s_next++;
+		if (first < 0) first = c->at;
 		switch (c->kind) {
 		case TI_CAPTURE: *lock = 1; break;
 		case TI_RELEASE: *lock = 0; break;
@@ -525,7 +585,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		}
 		if (!s_pad[k]) continue;
 		for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
-			SDL_JoystickSetVirtualButton(s_pad[k], i, now < s_padUntil[k][i]);
+			s_padSent[k][i] = now < s_padUntil[k][i];
+			SDL_JoystickSetVirtualButton(s_pad[k], i, s_padSent[k][i]);
 		}
 		for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
 			const f32 v = now < s_axisUntil[k][i] ? s_axisValue[k][i] : 0.0f;
@@ -545,8 +606,10 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		s_moveFrames--;
 	}
 	*buttons = 0;
-	if (now < s_leftUntil) *buttons |= SDL_BUTTON_LMASK;
-	if (now < s_rightUntil) *buttons |= SDL_BUTTON_RMASK;
+	s_leftSent = now < s_leftUntil;
+	s_rightSent = now < s_rightUntil;
+	if (s_leftSent) *buttons |= SDL_BUTTON_LMASK;
+	if (s_rightSent) *buttons |= SDL_BUTTON_RMASK;
 }
 
 /*
@@ -585,6 +648,7 @@ s32 pcTestInputTakeBurst(char *name, s32 len)
 	if (!s_burstPending[0] || count <= 0 || len <= 0) return 0;
 	snprintf(name, (size_t)len, "%s", s_burstPending);
 	s_burstPending[0] = '\0';
+	s_burstBusy = 1;   /* until written: a quit waits for it (tiHold) */
 	s_burstCount = 0;
 	return count;
 }
