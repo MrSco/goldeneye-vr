@@ -413,6 +413,7 @@ typedef struct RemoteChrSlot {
     Mtxf frame[2];  /* each hand's frame this frame (gevrRemoteArmsHandFrame), for its gun too */
     int framed[2];
     float unit;     /* world units a PP7 model unit: the character's hand size (raRigHandUnit) */
+    int unitMeasured; /* unit came from the rig, not first person's fallback */
     int hid;        /* the rig's arms were capped in this frame's draw (N64 joints or Bean skin) */
     Mtxf *capped;   /* this frame's capped palette (gevrRemoteArmsArmPalette), floats until the alpha pass */
     int cappedCount;
@@ -1461,6 +1462,33 @@ static int raPrepareSleeve(RemoteHandSlot *hs, s32 slot, int fitIndex, const Mtx
     return 1;
 }
 
+/* A mesh node's vertices: characters' bodies are collision display lists
+ * (opcode 24), guns and hands plain ones (4), some models primary-only (22) */
+static int raNodeVertices(const ModelNode *n, const Vertex **verts, s32 *count)
+{
+    *verts = NULL;
+    *count = 0;
+    if (!n || !n->Data)
+        return 0;
+    switch (n->Opcode & 0xff) {
+    case MODELNODE_OPCODE_DL:
+        *verts = n->Data->DisplayList.Vertices;
+        *count = n->Data->DisplayList.numVertices;
+        break;
+    case MODELNODE_OPCODE_DLPRIMARY:
+        *verts = n->Data->DisplayListPrimary.Vertices;
+        *count = n->Data->DisplayListPrimary.numVertices;
+        break;
+    case MODELNODE_OPCODE_DLCOLLISION:
+        *verts = n->Data->DisplayListCollisions.Vertices;
+        *count = n->Data->DisplayListCollisions.numVertices;
+        break;
+    default:
+        return 0;
+    }
+    return *verts != NULL && *count > 0;
+}
+
 /* The character's hand size, in world units a PP7 model unit: the rig's wrist
  * (joint 8 or 9) to its farthest hand vertex, against the PP7 hand's reach
  * (tools/gevr_remote_hands.py). The rig's posed matrices hold its world scale
@@ -1490,11 +1518,12 @@ static f32 raRigHandUnit(const Model *model, const Mtxf *w2v)
                 continue;
             s32 m = n->Data->Group.MatrixID0;
             for (ModelNode *d = obj->RootNode; d != NULL; d = raNextNode(d)) {
-                if ((d->Opcode & 0xff) != MODELNODE_OPCODE_DL || !d->Data || !d->Data->DisplayList.Vertices
-                    || modelFindNodeMtxIndex(d, 0) != m)
+                const Vertex *verts;
+                s32 count;
+                if (!raNodeVertices(d, &verts, &count) || modelFindNodeMtxIndex(d, 0) != m)
                     continue;
-                for (s32 v = 0; v < d->Data->DisplayList.numVertices; v++) {
-                    const Vertex *vx = &d->Data->DisplayList.Vertices[v];
+                for (s32 v = 0; v < count; v++) {
+                    const Vertex *vx = &verts[v];
                     f32 r = sqrtf((f32)vx->coord.x * vx->coord.x + (f32)vx->coord.y * vx->coord.y
                                   + (f32)vx->coord.z * vx->coord.z);
                     if (r > reach) {
@@ -1589,7 +1618,8 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
 
     /* every hand at the character's own hand size (first person's when it is unknown) */
     rc->unit = raRigHandUnit(chr->model, w2v);
-    if (!(rc->unit > 0.0f) || !isfinite(rc->unit))
+    rc->unitMeasured = rc->unit > 0.0f && isfinite(rc->unit);
+    if (!rc->unitMeasured)
         rc->unit = RA_VIEWMODEL_SCALE;
 
     for (int role = 0; role < 2; role++) {
@@ -1649,9 +1679,10 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         if (rc->logged != kinds + 1) {
             rc->logged = kinds + 1;
             sysLogPrintf(LOG_NOTE, "remote arms: player %d floating, style %d, right hand %d, left hand %d, "
-                         "sleeves %d, hands %.2f of first person's size", slot, style,
+                         "sleeves %d, hands %.2f of first person's size (%s)", slot, style,
                          rc->hand[0].valid ? rc->hand[0].kind : 0, rc->hand[1].valid ? rc->hand[1].kind : 0,
-                         rc->sleeve[0].valid + rc->sleeve[1].valid, rc->unit / RA_VIEWMODEL_SCALE);
+                         rc->sleeve[0].valid + rc->sleeve[1].valid, rc->unit / RA_VIEWMODEL_SCALE,
+                         rc->unitMeasured ? "the rig's hand" : "no rig hand found");
         }
     }
 }
@@ -1751,7 +1782,7 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
 
         if (rc->loggedDraw != drawn + 1) {
             rc->loggedDraw = drawn + 1;
-            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, sleeves %d, rig arms capped %d", slot,
+            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, sleeves %d, rig arms capped %d" /* hand and sleeve masks: 1 right, 2 left */, slot,
                          drawn & 3, (drawn >> 3) & 3, (drawn & 4) != 0);
         }
     }

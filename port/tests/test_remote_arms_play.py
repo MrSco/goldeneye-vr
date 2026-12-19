@@ -11,7 +11,7 @@ A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
   a. A draws B's floating arms, both hands, each in the one short sleeve
      (test_remote_hands_data.py), with B's rig arms capped into the
      shoulders (no hole: test_remote_arms_caps.py)
-     ("remote arms: player 1 drawn, hands 3, sleeves 2, rig arms capped 1"),
+     ("remote arms: player 1 drawn, hands 3, sleeves 3, rig arms capped 1"),
      the hands at B's character's own hand size, near first person's (the
      rig's hand against the PP7's: not the watch arm's eleven times);
   b. B's networked gestures pick every hand (gevrRemoteArmsSelectHandModel):
@@ -44,8 +44,8 @@ from test_split_playtest import find_build, find_rom
 INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpBotMode=0\nMpBotCount=0\nMpStage=27\nMpLength=1\n'
        'MpLobby=1\nMpWarmup=0\nMpChr=0\nRemoteVrArms={}\n')
 FLOATING = re.compile(r'remote arms: player (\d+) floating, style (\d+), right hand (\d+), left hand (\d+)')
-DRAWN = 'remote arms: player 1 drawn, hands 3, sleeves 2, rig arms capped 1'
-SIZE = re.compile(r"remote arms: player 1 floating, .* hands ([\d.]+) of first person's size")
+DRAWN = 'remote arms: player 1 drawn, hands 3, sleeves 3, rig arms capped 1'
+SIZE = re.compile(r"remote arms: player 1 floating, .* hands ([\d.]+) of first person's size \((.*?)\)")
 GUN = 'remote arms: player 1 holds a gun in the floating hand 0, as first person holds it'
 CHEST = re.compile(r'avatar: player 1 chest turned (-?\d+) degrees back to its heading')
 # gevr_remote_arms.h GevrRemoteHandModel
@@ -121,9 +121,12 @@ def play(build, rom, root, bean, check):
     check('b. the off hand the watch arm, gripping and pointing', left >= {WATCH_ARM, GRIP, POINT}, f'left hands {sorted(left)}')
     check(f'c. in the viewer\'s style ({style})', styles == {style}, f'styles {sorted(styles)}')
     check('d. the flat host gets no floating arms on the player', not FLOATING.search(player.log()))
-    sizes = sorted({float(x) for x in SIZE.findall(host.log())})
+    found = SIZE.findall(host.log())
+    sizes = sorted({float(x) for x, _ in found})
+    # measured from B's rig hand, never first person's fallback size
     check("a. the hands at the character's hand size, near first person's",
-          bool(sizes) and all(0.5 <= x <= 1.5 for x in sizes), f'sizes {sizes}')
+          bool(found) and all(how == "the rig's hand" for _, how in found)
+          and all(0.5 <= x <= 1.5 for x in sizes), f'sizes {sorted(set(found))}')
 
 
 def main():
