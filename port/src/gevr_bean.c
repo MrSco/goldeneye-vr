@@ -2300,11 +2300,12 @@ static int emitPress(const struct gevrBeanMesh *mesh, const struct beanPress *pr
 					float d = s_armCut[3];
 					for (int k = 0; k < 3; k++)
 						d -= p[k] * s_armCut[k];
-					/* The heel sits above the cuff centre. Taper the
-					 * correction out over one sleeve radius. */
-					const float reach = fmaxf(0, fminf(d - 1, RA_SLEEVE_RADIUS - d));
+					/* Seat the inside of the wrist too: its edge lies
+					 * about 0.6 radii from the cut. Fade the extension
+					 * over the remaining 0.4, clear of the knuckles. */
+					const float reach = fmaxf(0, fminf(d - 1, 1.5f * (RA_SLEEVE_RADIUS - d)));
 					for (int k = 0; k < 3; k++)
-						p[k] += reach * (s_armCut[k] - 0.7f * s_raHandFit[RA_FIT_POINT][k][1]);
+						p[k] += reach * (s_armCut[k] - 0.45f * s_raHandFit[RA_FIT_POINT][k][1]);
 				}
 				for (int k = 0; k < 3; k++) {
 					local[k] = p[k] - grp[dl[list].grp].o[k];
