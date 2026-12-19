@@ -21,6 +21,20 @@ notes. No game data is shipped; building publishes nothing.
 
 **Next numbers:** versionCode 153, TestFlight iOS 163 / visionOS 38 / tvOS 25.
 
+**Unreleased batch** (t3/review-discussion-suggestions, 2026-12-19, not
+pushed): #423 Character IK overhaul + optional Floating arms (RemoteVrArms,
+off) with networked grip/trigger; #409 GEVR MENU watch row, paused teammates
+play the watch animation, drop weapon (host rule, G/R3/touch/wheel/Grip+B);
+#440 bezel painter's order + gadget test vs GLideN64 (LOD off); community-hack
+"hack data" quits to vanilla once with a GitHub-issue modal and sends no crash
+report ("hack note" lines play on); Store/RickrollEye/Tower/Mario fixes;
+EEPROM save via MoveFileEx on Windows; script "wait <text>", fair port lock.
+Full suite 357/358 (the one timing failure since fixed); 73 targeted pass.
+Owed: protocol bump to 36 at release; headset checks of drop controls, bezel
+in VR, hack modal on Quest, Floating arms after the fixes. Follow-ups: Bean
+pointing hand (first-person-only model needs a hand patch), GE-X short sleeve
+in Floating arms (plan in raPrepareGexHand), N64 mip LOD decision (owner).
+
 **Owed on devices (not checked before release):** a signed iCloud build on two
 devices (a new device's first and second launch, the first-device claim); the
 new watch build on a real Apple Watch (theme at the menus, Settings screens);
