@@ -26,13 +26,12 @@ import time
 from pathlib import Path
 
 from test_split_playtest import find_build, find_rom
-from test_boot_straight import prepare, logs
+from test_boot_straight import TITLE, prepare, logs
 from test_mpfolder_restored import TO_ADDRESS
 
 ROOT = Path(__file__).resolve().parents[2]
 # START through the intros to the file select (menu 5), a picture there, then quit
-TO_FILES = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-                      '14000 pad start 100', '15500 shot files', '30000 quit']) + '\n'
+TO_FILES = '\n'.join(TITLE + ['15500 shot files', '30000 quit']) + '\n'
 # START as fast as the intros take it: the file select while the check still looks
 QUICKLY = '\n'.join([f'{t} pad start 80' for t in range(1500, 7600, 500)] + ['7700 shot checking', '25000 quit']) + '\n'
 
