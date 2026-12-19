@@ -706,14 +706,17 @@ static s32 raLoadTaserHand(void)
     return TRUE;
 }
 
-/* the PP7's hand: switches 8-13 (Bean's own cuff, switch 35, gives way to the shared sleeve) */
-static s32 raPpkHandNode(const ModelFileHeader *header, ModelNode *node)
+/* the PP7's hand: switches 8-13, and with Bean switch 35 too: GoldenEye shows
+ * them together (gun.c sub_GAME_7F05E978) and Bean draws its hand on them */
+static s32 raPpkHandNode(const ModelFileHeader *header, ModelNode *node, s32 bean)
 {
     for (; node != NULL; node = node->Parent) {
         for (s32 s = 8; s <= 13 && s < header->numSwitches; s++) {
             if (header->Switches[s] != NULL && node == header->Switches[s])
                 return TRUE;
         }
+        if (bean && header->numSwitches > 35 && header->Switches[35] != NULL && node == header->Switches[35])
+            return TRUE;
     }
     return FALSE;
 }
@@ -754,7 +757,7 @@ static s32 raLoadPpkHand(void)
     for (node = s_ppkHdr.RootNode; node != NULL; node = raNextNode(node)) {
         if ((node->Opcode & 0xff) != MODELNODE_OPCODE_DL)
             continue;
-        if (raPpkHandNode(&s_ppkHdr, node)) {
+        if (raPpkHandNode(&s_ppkHdr, node, bean)) {
             kept++;
         } else {
             node->Data->DisplayList.Primary = NULL;

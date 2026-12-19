@@ -32,6 +32,9 @@ the ROM:
      middle inside the hand's box, across and along);
   h. the grip fit gevr_remote_arms.c places the frame with is first person's
      default (vr_settings_defaults.c), for GoldenEye's look and Bean's.
+  i. the PP7 hand keeps every list first person shows with the hand (gun.c
+     sub_GAME_7F05E978: switches 8-13 and 35): Bean draws its hand on switch
+     35's list, and without it the floating Bean grip hand was gone.
 
 Needs the USA ROM (GEVR_GE_ROM, or the main checkout's).
 """
@@ -156,6 +159,18 @@ def main():
     fit = re.search(r's_raGripFit\[2\]\[3\] = \{ \{ ([^}]*) \}, \{ ([^}]*) \} \};', ra)
     mine = [[float(x.strip().rstrip('f')) for x in grp.split(',')] for grp in fit.groups()]
     check('h. the frame\'s grip fit is first person\'s default', mine == [ge, bean], f'{mine} against {[ge, bean]}')
+
+    # i
+    gun = (ROOT / 'src/game/gun.c').read_text(encoding='utf-8')
+    body = gun[gun.index('void sub_GAME_7F05E978('):]
+    body = body[:body.index('\n}\n')]
+    shown = sorted({int(x) for x in re.findall(r'Switches\[(\d+)\]', body)})
+    node = ra[ra.index('static s32 raPpkHandNode('):]
+    node = node[:node.index('\n}\n')]
+    rng = re.search(r's = (\d+); s <= (\d+)', node)
+    kept = sorted(set(range(int(rng.group(1)), int(rng.group(2)) + 1)) | {int(x) for x in re.findall(r'Switches\[(\d+)\]', node)})
+    check("i. the PP7 hand keeps the lists first person shows with it", kept == shown and shown,
+          f'kept {kept}, first person {shown}')
 
     print('PASS' if not failed else f'FAIL: {len(failed)} check(s)')
     return 1 if failed else 0
