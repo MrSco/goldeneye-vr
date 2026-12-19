@@ -802,6 +802,45 @@ static s32 gevrMusicPlayableTrack(s32 player, s32 track)
     }
     return -1;   /* nor the sting (the bank's line said so) */
 }
+
+/*
+ * A music player's sequence came back to its loop, or to its end (cseq.c, on
+ * the audio thread). Each of a sequence's MIDI tracks keeps its own loop, so
+ * one line a pass: the first track that loops is the one counted. A looping
+ * track (the menus' M_FOLDERS) says "loops" and never "ends", and the track
+ * it plays stays the same while the menu does (test_menu_music_loop.py).
+ */
+static s32 s_musicLoopTrack[4] = { -1, -1, -1, -1 };
+static u32 s_musicLoops[4];
+
+static void gevrMusicSeqStarted(s32 player)
+{
+    s_musicLoopTrack[player] = -1;
+    s_musicLoops[player] = 0;
+}
+
+void gevrMusicSeqLooped(ALCSeq *seq, u32 track, s32 ended)
+{
+    s32 player = seq == &g_musicXTrack1Seq ? 1 : seq == &g_musicXTrack2Seq ? 2 : seq == &g_musicXTrack3Seq ? 3 : 0;
+    s32 playing;
+
+    if (!player) {
+        return;   /* the watch music's own copy (gevr_watchmusic.c) */
+    }
+    playing = player == 1 ? g_musicXTrack1CurrentTrackNum
+            : player == 2 ? g_musicXTrack2CurrentTrackNum : g_musicXTrack3CurrentTrackNum;
+    if (ended) {
+        sysLogPrintf(LOG_NOTE, "music: track %d's sequence %d ends", player, playing);
+        return;
+    }
+    if (s_musicLoopTrack[player] < 0) {
+        s_musicLoopTrack[player] = (s32)track;
+    }
+    if ((s32)track == s_musicLoopTrack[player]) {
+        sysLogPrintf(LOG_NOTE, "music: track %d's sequence %d loops (pass %u)", player, playing,
+                     ++s_musicLoops[player] + 1);
+    }
+}
 #endif
 
 #ifdef GEVR
@@ -1177,6 +1216,9 @@ void musicTrack1Play(s32 track)
 
 #endif
 
+#ifdef GEVR
+    gevrMusicSeqStarted(1);
+#endif
     alCSeqNew(&g_musicXTrack1Seq, g_musicXTrack1SeqData);
     alCSPSetSeq(g_musicXTrack1SeqPlayer, &g_musicXTrack1Seq);
     musicTrack1ApplySeqpVol(musicTrack1GetVolume());
@@ -1395,6 +1437,9 @@ void musicTrack2Play(s32 track)
 
 #endif
 
+#ifdef GEVR
+    gevrMusicSeqStarted(2);
+#endif
     alCSeqNew(&g_musicXTrack2Seq, g_musicXTrack2SeqData);
     alCSPSetSeq(g_musicXTrack2SeqPlayer, &g_musicXTrack2Seq);
     musicTrack2ApplySeqpVol(musicTrack2GetVolume());
@@ -1613,6 +1658,9 @@ void musicTrack3Play(s32 track)
 
 #endif
 
+#ifdef GEVR
+    gevrMusicSeqStarted(3);
+#endif
     alCSeqNew(&g_musicXTrack3Seq, g_musicXTrack3SeqData);
     alCSPSetSeq(g_musicXTrack3SeqPlayer, &g_musicXTrack3Seq);
     musicTrack3ApplySeqpVol(musicTrack3GetVolume());
