@@ -16,6 +16,9 @@ struct beanHandVertex {
 	uint16_t point, u, v;  /* atlas coordinates in units of 1/32768, V down */
 	uint8_t shade;
 };
+struct beanPressUV {
+	uint16_t corner, u, v;
+};
 struct beanHandPatch {
 	int gloveTris;
 	uint32_t fingerprint;
@@ -75,6 +78,12 @@ static void beanPatchHandAtlas(struct gevrBeanMesh *mesh, int tex)
 		mesh->tricaps = total;
 	}
 	if (patch->pressing) {
+		/* Keep the outer knuckle and its stitches on skin, clear of
+		 * the adjacent non-skin island. The release stores V upward. */
+		const struct beanPressUV *fix = &s_beanPressKnuckle;
+		float *uv = mesh->tris[glove[fix->corner / 3]].uv + 2 * (fix->corner % 3);
+		uv[0] = fix->u / 32768.0f;
+		uv[1] = 1.0f - fix->v / 32768.0f;
 		for (size_t i = 0; i < sizeof(s_beanPressOffsets) / sizeof(s_beanPressOffsets[0]); i++) {
 			const struct beanHandPoint *move = &s_beanPressOffsets[i];
 			float *p = mesh->tris[glove[move->corner / 3]].p + 3 * (move->corner % 3);
