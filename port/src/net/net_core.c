@@ -648,6 +648,14 @@ static bool netReadRoundSettings(struct netbuf *buf, NetRoundSettings *r) {
     return !buf->error && netValidConfig(&r->config);
 }
 
+/* a client taking the host's round settings: the Drop Weapon rule's live change, in the log
+ * (#409; the host logs its own in netLobbySetConfig), so a test waits on its arrival */
+static void netNoteDropRule(const NetRoundSettings *r) {
+    if (netIsHost() || !netModePve(r->config.mode)) return;
+    if ((r->config.drop_weapon != 0) != (netModePve(s_round.config.mode) && s_round.config.drop_weapon != 0))
+        NET_LOG("drop weapon rule %s, the host's", r->config.drop_weapon ? "on" : "off");
+}
+
 int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield : 0; }
 /* Deathmatch's house rule, for a flat screen: picking up a second gun of a kind
  * makes the pair. Not in the missions (co-op, Horde): the original gives ammo
@@ -4552,8 +4560,11 @@ void netLobbySetConfig(const NetMatchConfig *config) {
     }
     s_round.config.friendly_fire = config->friendly_fire;
     s_round.config.movement_speed = config->movement_speed;
-    if (netModePve(s_round.config.mode) && netModePve(config->mode))
+    if (netModePve(s_round.config.mode) && netModePve(config->mode)) {
+        if ((s_round.config.drop_weapon != 0) != (config->drop_weapon != 0))
+            NET_LOG("drop weapon rule %s, live", config->drop_weapon ? "on" : "off");
         s_round.config.drop_weapon = config->drop_weapon;
+    }
     if (s_round.config.mode == NET_MODE_COOP && config->mode == NET_MODE_COOP)
         s_round.config.fun_flags = (s_round.config.fun_flags & ~NET_COOP_FAST_REINFORCEMENTS)
             | (config->fun_flags & NET_COOP_FAST_REINFORCEMENTS);
@@ -7257,6 +7268,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (voice_changed) for (int i=0;i<GEVR_MAX_PLAYERS;i++) netVoiceForgetSlot((uint8_t)i);
             s_lobby_received_us = sysGetMicroseconds();
             s_lobby_state = next;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             netSyncRoundHandicaps();   /* a guest dropped in here, or a seat changed hands mid-round */
             s_lobby_open = lobby_open;
@@ -7322,6 +7334,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t num_players = netbufReadU8(&buf);
             uint8_t phase = netbufReadU8(&buf);
             if (buf.error || netbufReadLeft(&buf) || phase > NET_PHASE_IN_PROGRESS) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             s_max_players = netConfigSlots(&round.config);
             s_rng_seed = seed;
@@ -7360,6 +7373,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) break;
             NetRoundSettings round;
             if (!netReadRoundSettings(&buf, &round) || netbufReadLeft(&buf)) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             s_phase = NET_PHASE_WARMUP;
             s_match_ended = false;
@@ -7596,6 +7610,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 special[i] = netbufReadU8(&buf);
             }
             if (buf.error || netbufReadLeft(&buf) != 0) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             netSyncRoundHandicaps();
             s_lobby_state.config = pending;
