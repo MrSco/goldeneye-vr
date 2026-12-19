@@ -601,6 +601,54 @@ static void gevrPadAsTouch(void)
 #endif
 }
 
+/*
+ * The player's hands on the controllers: a button, trigger or grip pressed, a
+ * stick pushed, or a tracked controller moved further than a resting one
+ * drifts (5 cm, or turned 10 degrees, since it last counted). The file
+ * select's attract timeout starts again (front.c gevrMenuActivity); the laser
+ * on the screen counts too (vr_openxr.cpp vr_pointer_update). The head's pose
+ * never counts, nor a controller lying still or untracked: a headset left on a
+ * desk still reaches the cartridge's attract loop after 30 seconds.
+ */
+extern "C" void gevrMenuActivity(void);
+static void gevrVrActivity(void)
+{
+    static bool held[2], anchored[2];
+    static XrPosef anchor[2];
+    bool active = false;
+
+    for (int hand = 0; hand < 2; hand++) {
+        const ControllerInputState &s = gControllerStates[hand];
+        const XrActionStateBoolean *const buttons[] = { &s.select, &s.menu, &s.button_a, &s.button_b, &s.button_x,
+                                                        &s.button_y, &s.thumbstick_click, &s.trackpad_click, &s.grip_click };
+        bool down = s.trigger_value.currentState > 0.5f || s.grip_value.currentState > 0.5f
+                 || fabsf(s.thumbstick.currentState.x) > 0.5f || fabsf(s.thumbstick.currentState.y) > 0.5f;
+        for (const XrActionStateBoolean *b : buttons) down = down || b->currentState;
+        if (down && !held[hand]) active = true;   // a press, not a hold: a weight on a grip is no player
+        held[hand] = down;
+
+        if (!s.is_tracked) {
+            anchored[hand] = false;   // found again: from where it is now, not a move
+            continue;
+        }
+        const XrPosef &p = gCtrlPosePlay[hand];
+        if (!anchored[hand]) {
+            anchor[hand] = p;
+            anchored[hand] = true;
+            continue;
+        }
+        const float dx = p.position.x - anchor[hand].position.x, dy = p.position.y - anchor[hand].position.y,
+                    dz = p.position.z - anchor[hand].position.z;
+        const XrQuaternionf &a = anchor[hand].orientation, &q = p.orientation;
+        const float dot = fabsf(a.x * q.x + a.y * q.y + a.z * q.z + a.w * q.w);
+        if (dx * dx + dy * dy + dz * dz > 0.05f * 0.05f || dot < 0.9962f) {   // cos(10 deg / 2)
+            active = true;
+            anchor[hand] = p;
+        }
+    }
+    if (active) gevrMenuActivity();
+}
+
 // === INPUT READING FUNCTION (called every frame) ===
 XrResult update_vr_controllers(XrTime predicted_time) {
     // 1. Sync the ActionSet
@@ -727,6 +775,7 @@ XrResult update_vr_controllers(XrTime predicted_time) {
     }
 
     gevrPadAsTouch();
+    gevrVrActivity();
     return XR_SUCCESS;
 }
 

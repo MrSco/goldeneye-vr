@@ -41,6 +41,8 @@
 #include <lv.h>
 #include "net/net_core.h"
 
+void gevrMenuActivity(void);   /* front.c: the player did something; the attract timeout starts again */
+
 #ifdef ANDROID
 #include <android/log.h>
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  "GoldenEye-VR", __VA_ARGS__)
@@ -2119,6 +2121,25 @@ void gevrIosDualSenseBuzz(int right, float start, float amp, float freq);   // p
 static int inputEventFilter(void *data, SDL_Event *event)
 {
     extern volatile int g_gevrAppBackgrounded;
+
+    switch (event->type) {
+        /* the player's hand on the mouse, a key, a finger or a pad: the file
+         * select's attract timeout starts again (front.c gevrMenuActivity) */
+        case SDL_MOUSEWHEEL:
+        case SDL_MOUSEMOTION:
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_KEYDOWN:
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_CONTROLLERBUTTONDOWN:
+            gevrMenuActivity();
+            break;
+        case SDL_CONTROLLERAXISMOTION:
+            if (event->caxis.value > 16000 || event->caxis.value < -16000) gevrMenuActivity();
+            break;
+        default:
+            break;
+    }
 
     switch (event->type) {
         /*
@@ -4821,6 +4842,7 @@ s32 inputTouchMenuPointer(f32 *u, f32 *v)
         had = 1;
         lastU = *u;
         lastV = *v;
+        gevrMenuActivity();   /* a finger pointing: the attract timeout starts again (front.c) */
         return 2;
     }
     return 1;
@@ -4932,6 +4954,7 @@ s32 inputMenuPointer(f32 *u, f32 *v)
     if (fx != lastU || fy != lastV) {
         lastU = fx;
         lastV = fy;
+        gevrMenuActivity();   /* the mouse moved: the attract timeout starts again (front.c) */
         return 2;
     }
     return 1;

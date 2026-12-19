@@ -353,6 +353,10 @@ u8 get_player_mp_char_gender(int player);
 s32 pull_and_display_text_for_folder_a0(s32 arg0);
 void set_players_team_or_scenario_item_flag(int player, s32 flag);
 #ifdef GEVR
+/* The player did something the cartridge's idle check can't see (a VR
+ * controller's laser, button or movement, the mouse, a key, a finger): the
+ * file select's 30-second attract timeout starts again (front.c). */
+void gevrMenuActivity(void);
 /* The Select Character panel for one match slot (online, mpmenu.c) */
 void frontCharSelectBegin(s32 slot, s32 chr, s32 count);
 s32 frontCharSelectTick(s32 slot, s32 count);

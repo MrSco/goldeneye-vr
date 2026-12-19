@@ -2687,6 +2687,33 @@ void toggle_deletion_menu_for_folder(int index)
  * Tick function for the file folder select screen. Rebuild's each folder model's render matrix
  * then handles input. Also keeps track of the 30 second idle timeout for going back to the legal screen.
  */
+#ifdef GEVR
+/*
+ * A player's input that the cartridge's idle check below cannot see: the VR
+ * controllers' laser, buttons and movement (port/vr), the mouse, the keys and
+ * touch (port/src/input.c, flat_touch.cpp's fingers). Each source calls
+ * gevrMenuActivity when the player does something; the file select takes it
+ * as a press, so a player using the menu by pointer is never sent to the
+ * attract loop and only an idle one is, after the cartridge's 30 seconds.
+ * The head's pose is not activity: a headset left on a desk drifts, and it
+ * must still reach the attract loop. test_menu_music_loop.py.
+ */
+static volatile s32 s_menuActivity;
+
+void gevrMenuActivity(void)
+{
+    s_menuActivity = 1;
+}
+
+static s32 gevrMenuActivityTake(void)
+{
+    const s32 seen = s_menuActivity;
+
+    s_menuActivity = 0;
+    return seen;
+}
+#endif
+
 void interface_menu05_fileselect(void)
 {
     s32 walletnum;
@@ -2707,6 +2734,12 @@ void interface_menu05_fileselect(void)
     {
         g_MenuTimer += g_ClockTimer;
     }
+#ifdef GEVR
+    if (gevrMenuActivityTake())
+    {
+        g_MenuTimer = 0;   /* the pointer, VR, mouse and touch: as a press */
+    }
+#endif
 
     viSetFovY(FOV_Y_F);
     viSetAspect(ASPECT_RATIO_SD);
@@ -2958,25 +2991,24 @@ void interface_menu05_fileselect(void)
         return;
     }
 
-#ifndef GEVR
     // Change to the legal screen if 30 seconds of no input have elapsed
+    /* GEVR: kept (owner, 2026-12-19): the attract loop is the cartridge's. Its
+     * intros play the title's theme (M_INTRO) after the folders' (M_FOLDERS),
+     * which a player heard as the menu music not looping, so any input the port
+     * has counts as a press above (gevrMenuActivity): only an idle player gets
+     * the intros. test_menu_music_loop.py. */
 #if defined(VERSION_EU)
     if (g_MenuTimer >= 1501) // PAL (50fps): 30 seconds + 1 frame
 #else
     if (g_MenuTimer >= 1801) // NTSC (60fps): 30 seconds + 1 frame
 #endif
+#ifdef GEVR
+    /* not with a co-op party waiting on this player's folder */
+    if (!gevrCoopSession())
+#endif
     {
         frontChangeMenu(MENU_LEGAL_SCREEN, TRUE);
     }
-#endif
-    /* GEVR: the cartridge's attract loop is not kept. Thirty seconds with no
-     * press or stick here went back to the legal screen and the intros, and
-     * the folders' theme (M_FOLDERS, which loops) gave way to the title's
-     * (M_INTRO): heard as the menu music not looping, in every art set (a
-     * Bean player, 2026-12-19). A headset's look, a pointer and the panels are
-     * no press either. The folder keeps its theme until the player leaves it,
-     * as DAB's GoldenEye folder does (gexfront.c); it already stayed for a
-     * co-op party waiting on this player's folder. test_menu_music_loop.py. */
 }
 
 
