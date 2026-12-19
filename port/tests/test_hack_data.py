@@ -144,7 +144,7 @@ V064 = {
     ('src/game/initanitable.c', "the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added, "): "v0.6.4 gave a hack's extra animations no slot",
     ('src/game/initanitable.c', "the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added"): "v0.6.4 gave a hack's extra animations no slot",
     ('src/game/initanitable.c', '%s %d asked for animation %d, which the table does not hold'): 'fatal',
-    ('src/game/language.c', 'text 0x%X (bank %d, entry %d)'): 'v0.6.4 returned NULL and played on',
+    ('src/game/language.c', 'text 0x%X (bank %d, entry %d)'): 'v0.6.4 returned NULL, which its callers test; GoldenEye still gets NULL',
     ('src/game/prop.c', 'setup object %d (type %d) is model %d'): 'fatal',
     ('src/music.c', 'music bank has %u sequences'): 'fatal',
     ('src/music.c', 'music sequence %d does not decompress'): 'fatal',

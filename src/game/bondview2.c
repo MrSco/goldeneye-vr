@@ -10635,7 +10635,12 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
 #endif
             }
 
+#ifdef GEVR
+            /* no second caption: v0.6.4's NULL, or a hack's empty stand-in (language.c) */
+            if (!langIsNone((u8 *) ptr_random06cam_entry->lang20.lang_ptr))
+#else
             if (ptr_random06cam_entry->lang20.lang_ptr != NULL)
+#endif
             {
                 if ((camera_transition_timer < 300.0f) && ((camera_transition_timer + g_GlobalTimerDelta) >= 300.0f))
                 {
@@ -27214,8 +27219,9 @@ void hudmsgBottomShow(char *mess)
         assert(strlen(mess)<=MAXMESSAGELEN);
     #endif
 #ifdef GEVR
-    /* langGet() returns NULL for a bank or slot that is not loaded (logged there) */
-    if (mess == NULL)
+    /* langGet() returns NULL for a bank or slot that is not loaded (logged there), and
+     * a hack's run an empty stand-in (language.c langIsNone) */
+    if (langIsNone((const u8 *) mess))
     {
         return;
     }
@@ -27650,7 +27656,7 @@ void hudmsgTopShow(char* mess)
         assert(strlen(mess)<=MAXTALKMESSLEN);
     #endif
 #ifdef GEVR
-    if (mess == NULL) { return; }   /* langGet(): bank or slot not loaded */
+    if (langIsNone((const u8 *) mess)) { return; }   /* langGet(): bank or slot not loaded */
 #endif
     if (display_upper_text_window >= 2) { return; }
 

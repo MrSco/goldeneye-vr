@@ -429,9 +429,13 @@ void langClearBank(s32 textBank) {
 /*
  * A text id no loaded bank holds (a hack's setup or script naming a string
  * GoldenEye's banks lack): the cartridge reads through a NULL bank or slot and
- * stops; every caller strcats or draws the result. An empty string stands in,
- * named once per id (the first 16).
+ * stops; every caller strcats or draws the result. In an imported hack's run
+ * (system.h gevrModHackDataFallback) an empty string stands in, named once per
+ * id (the first 16). GoldenEye and the built-in campaigns get v0.6.4's NULL, which
+ * the callers that ask test (str.c makes strcpy and strcat take it as "").
  */
+static u8 s_gevrLangMissingText[1];
+
 static u8 *gevrLangMissing(s32 slotID, const char *why)
 {
     static s32 said[16];
@@ -442,7 +446,7 @@ static u8 *gevrLangMissing(s32 slotID, const char *why)
     {
         if (said[i] == slotID)
         {
-            return (u8 *) "";
+            return s_gevrLangMissingText;
         }
     }
     if (count < (s32) ARRAYCOUNT(said))
@@ -451,7 +455,14 @@ static u8 *gevrLangMissing(s32 slotID, const char *why)
         sysLogHackData("text 0x%X (bank %d, entry %d) %s; an empty string stands in", slotID, slotID >> 10,
                        slotID & 0x3FF, why);
     }
-    return (u8 *) "";
+    return s_gevrLangMissingText;
+}
+
+/* 1 for no string: v0.6.4's NULL, or a hack's stand-in for one (a caller that tests
+ * langGet's answer for NULL tests it with this, and treats both the same) */
+s32 langIsNone(const u8 *text)
+{
+    return text == NULL || text == s_gevrLangMissingText;
 }
 #endif
 
@@ -472,26 +483,41 @@ u8 * langGet(s32 slotID)
      * string. */
     if ((u32)slotID >= (u32)(ARRAYCOUNT(g_LangBanks) << 10))
     {
-        return gevrLangMissing(slotID, "is past the text banks");
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "is past the text banks");
+        }
+        sysLogPrintf(LOG_ERROR, "text: slot 0x%X is outside the %d banks", slotID, (s32)ARRAYCOUNT(g_LangBanks));
+        return NULL;
     }
 #endif
     textbank_ptr = g_LangBanks[slotID >> 10]; /* get the text file bank ID index the text ptr table */
 
-#ifdef GEVR
     if (textbank_ptr == NULL)
     {
-        return gevrLangMissing(slotID, "asks for a bank that is not loaded");
-    }
+#ifdef GEVR
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "asks for a bank that is not loaded");
+        }
 #endif
+        sysLogPrintf(LOG_ERROR, "text: slot 0x%X asks for bank %d, which is not loaded", slotID, slotID >> 10);
+        return NULL;
+    }
 
     textslot_offset = textbank_ptr[slotID & 0x03FF]; /* load the textbank ptr table then get the slot's offset */
 
-#ifdef GEVR
     if (textslot_offset == 0)
     {
-        return gevrLangMissing(slotID, "is an empty entry");
-    }
+#ifdef GEVR
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "is an empty entry");
+        }
 #endif
+        sysLogPrintf(LOG_WARNING, "text: slot 0x%X (bank %d, entry %d) is empty; table starts %08X %08X %08X",
+                slotID, slotID >> 10, slotID & 0x3FF, textbank_ptr[0], textbank_ptr[1], textbank_ptr[2]);
+    }
 
     #ifdef DEBUG
     return (textslot_offset != 0) ? (u8 *)textbank_ptr + textslot_offset : "Sorry, string not loaded.";

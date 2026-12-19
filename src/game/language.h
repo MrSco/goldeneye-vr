@@ -20,6 +20,10 @@ extern s32 j_text_trigger;
 void langLoadToAddr(u32 id);
 void langTick(void);
 u8 * langGet(s32 slotID);
+#ifdef GEVR
+/* 1 for no string: langGet's NULL, or an imported hack's stand-in for one (language.c) */
+s32 langIsNone(const u8 *text);
+#endif
 void langLoadToBank(int id, u8 *target, int size);
 LEVELID langGetLangBankIndexFromStagenum(LEVELID level);
 struct jpncharpixels *langGetJpnCharPixels(s32 codepoint);

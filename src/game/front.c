@@ -3170,7 +3170,11 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
             {
                 langp = get_ptr_difficulty_name(highestdifficulty);
 
+#ifdef GEVR
+                if (!langIsNone((const u8 *) langp))   /* NULL, or a hack's stand-in (language.c) */
+#else
                 if (langp != NULL)
+#endif
                 {
                     strcpy((char *)&difficultytext, langp);
                     strcat((char *)&difficultytext, "\n");
@@ -14111,7 +14115,7 @@ const char *gevrCoopStageLabel(u8 stage)
             continue;
         }
         text = g_LangBanks[id >> 10] ? (const char *)langGet(id) : NULL;
-        if (text == NULL)
+        if (langIsNone((const u8 *) text))   /* NULL, or a hack's stand-in (language.c) */
         {
             break;
         }
