@@ -1494,12 +1494,13 @@ void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
 
     if (s_on < 0) {
         const char *env = getenv("GEVR_TEST_FAKE_AVATAR");
-        s_on = env != NULL && env[0] == '1';
+        /* 2: a left-handed player (GEVR_POSE_LEFT_HANDED, the gun hand on the left) */
+        s_on = env != NULL && (env[0] == '1' || env[0] == '2') ? env[0] - '0' : 0;
     }
     if (!s_on || !pose || !pl || !pl->prop || pl->bonddead)
         return;
     memset(pose, 0, sizeof(*pose));
-    pose->flags = GEVR_POSE_HEAD | GEVR_POSE_RIGHT | GEVR_POSE_LEFT;
+    pose->flags = GEVR_POSE_HEAD | GEVR_POSE_RIGHT | GEVR_POSE_LEFT | (s_on == 2 ? GEVR_POSE_LEFT_HANDED : 0);
     pose->body_yaw = pl->vv_theta;
     /* the camera's right, up and back at this heading (gevr_avatar.c gevrAvatarApply's level) */
     yaw = -pl->vv_theta * (M_PI_F / 180.0f);
@@ -1516,7 +1517,7 @@ void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
     }
     phase = (int)((sysGetMicroseconds() / 2000000u) % 4u);
     for (int role = 0; role < 2; role++) {
-        const float side = role == GUNRIGHT ? 20.0f : -20.0f;
+        const float side = (role == GUNRIGHT) != (s_on == 2) ? 20.0f : -20.0f;
 
         for (int k = 0; k < 3; k++)
             pose->hand[role].pos[k] = side * basis[0][k] - 30.0f * basis[1][k] - 35.0f * basis[2][k];
