@@ -1192,7 +1192,9 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
             if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
-            add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
+            /* a host rule, shown where the others are: not on This Screen (couch co-op plays the
+             * saved rule, set in Host Options or here online) */
+            if (!here) add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
             if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg

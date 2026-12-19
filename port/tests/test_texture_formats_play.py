@@ -17,7 +17,9 @@ R. The hack itself, as its players get it (GEVR_RICKROLL_PATCH, the zip from n64
    straight from the ROM: a note). Each line is a known note, said once, and both runs
    play as the imported hack: no "hack data:" line, the run not ended, the campaign kept.
 
-Then retail Dam, one hidden, silent copy. The test hook "texfmt<fmt>x<bits>[t]" draws a 16x16
+Then retail Dam, one hidden, silent copy, with an imported hack's fallbacks
+(GEVR_TEST_HACK_FALLBACK: GoldenEye and the built-in campaigns stop at these as v0.6.4 did,
+test_hack_reports.py f). The test hook "texfmt<fmt>x<bits>[t]" draws a 16x16
 rectangle for 10 frames with its own texture in that format (t: the TLUT on), loaded and
 drawn by gDPLoadTextureBlock and gSPTextureRectangle through the frame's display list;
 "rdppast" loads a TLUT past the palette half of TMEM and 200 vertices into the 128-vertex
@@ -129,7 +131,7 @@ def main():
             return True
         return False
 
-    code, done, _ = drive(build, rom, temp / "dam", 90, step)
+    code, done, _ = drive(build, rom, temp / "dam", 90, step, hack_fallback=True)   # plain GoldenEye stops (v0.6.4)
     log = (temp / "dam" / "gevr.log").read_text(errors="replace")
     queued = len(re.findall(r'cheathook: texfmt \d+ at \d+ bits', log))
     check("0. every rectangle was queued", queued == len(OWN + ODD), "%d of %d" % (queued, len(OWN + ODD)))

@@ -756,6 +756,16 @@ static inline u32 netbufReadPlayerMove(struct netbuf *buf, struct netplayermove 
     if(!buf->error && !gevrPoseValidate(&m->avatar))buf->error=1;
     return buf->error;
 }
+/*
+ * NET_MSG_PLAYER_STATE on the wire: the 8-byte header (magic, version, type, slot) and the
+ * move above. netSendOwnedMove writes it into NET_PLAYER_STATE_BUF bytes, which keeps room
+ * for the move to grow (#423's gestures took it to 255 of a 256-byte buffer); the tests pin
+ * the serializer to NET_PLAYER_MOVE_BYTES, so a new field changes the count here first and
+ * net_core.c's assert checks the buffer still holds it.
+ */
+#define NET_PLAYER_MOVE_BYTES 247
+#define NET_PLAYER_STATE_BYTES (8 + NET_PLAYER_MOVE_BYTES)
+#define NET_PLAYER_STATE_BUF 512
 
 #pragma pack(push, 1)
 

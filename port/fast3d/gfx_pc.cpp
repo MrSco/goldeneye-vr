@@ -1756,6 +1756,13 @@ static void gevr_import_texture_odd(int tile, uint8_t fmt, uint8_t siz, const Lo
     const bool tlut = rdp.palette_fmt != G_TT_NONE;
     const char *how;
 
+    /* GoldenEye and the built-in campaigns stop here as v0.6.4 did; an imported hack's
+     * run draws it as the RDP reads it (system.h sysFatalUnlessHack) */
+    if (fmt == G_IM_FMT_RGBA || fmt == G_IM_FMT_IA || fmt == G_IM_FMT_CI || fmt == G_IM_FMT_I) {
+        sysFatalUnlessHack("Bad size for %s texture in tile %d: %02x", formats[fmt], tile, siz);
+    } else {
+        sysFatalUnlessHack("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
+    }
     fmt &= 7;
     siz &= 3;
     if (fmt > G_IM_FMT_I) {
@@ -3331,6 +3338,9 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
     /* G_VTX's count comes from its byte length (up to 4095 vertices); a hack's list
      * asking past the buffer loads what fits, as the RSP's DMA into its buffer would */
     if (dest_index >= MAX_VERTICES || n_vertices > MAX_VERTICES - dest_index) {
+        /* GoldenEye and the built-in campaigns: v0.6.4 wrote past the buffer; a fatal now */
+        sysFatalUnlessHack("a display list loads %u vertices at %u; the vertex buffer holds %d",
+                           (unsigned)n_vertices, (unsigned)dest_index, MAX_VERTICES);
         static bool said;
         if (!said) {
             said = true;
@@ -5108,6 +5118,9 @@ static void load_tlut(const uint16_t* base, uint8_t tile, uint32_t count) {
 	 * list: the RDP writes those words into texture memory, so the palette takes
 	 * only what lands in its half */
 	if (rdp.texture_tile[tile].tmem < 256 || palofs + count > 256) {
+		/* GoldenEye and the built-in campaigns: v0.6.4 wrote past the palette; a fatal now */
+		sysFatalUnlessHack("a TLUT load of %u colours at TMEM %u runs past the palette (256-511)",
+						   count, (unsigned)rdp.texture_tile[tile].tmem);
 		static bool said;
 		if (!said) {
 			said = true;
@@ -6293,6 +6306,7 @@ static const void* volatile s_dlVtx;                    // the last vertex load'
 static volatile int s_gevrCrashTest;                    // gevr_crashtest.txt: the next top-level load faults
 static int s_gevrHangTest;                              // gevr_crashtest.txt "hang": a frame stops for 9 s
 static int s_gevrHackDataTest;                          // gevr_crashtest.txt "d": gevr_hackdata.txt's lines logged
+static int s_gevrVertexTest;                            // gevr_crashtest.txt "v": a vertex load past the buffer
 struct GevrDlTrack {
     const int depth;
     explicit GevrDlTrack(const Gfx* start) : depth(s_dlDepth) {
@@ -6433,7 +6447,11 @@ static void gevrMaybeCrashTest(void) {
         fclose(f);
         remove(marker);
         sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang"
-                     : first == 'd' ? ", hack data" : "");
+                     : first == 'd' ? ", hack data" : first == 'v' ? ", vertex load" : "");
+        if (first == 'v') {
+            s_gevrVertexTest = 1;   // gevrMaybeVertexTest: a real fallback site, no fault of its own
+            return;
+        }
         if (first == 'd') {
             s_gevrHackDataTest = 1;   // gevrMaybeHackDataTest: no fault, "hack data: " lines
             return;
@@ -6483,6 +6501,21 @@ static void gevrMaybeHackDataTest(void) {
     }
     fclose(f);
     remove(path);
+}
+
+/* The fallback test (test_hack_reports.py f): with gevr_crashtest.txt saying "v" at the
+ * start, the 120th frame loads 200 vertices into the 128-vertex buffer, as a hack's list
+ * may (gfx_sp_vertex). GoldenEye and the built-in campaigns stop there with a fatal and
+ * its crash report; an imported hack's run drops the rest with a "hack data:" line, which
+ * ends it (system.h sysFatalUnlessHack). */
+static void gevrMaybeVertexTest(void) {
+    static int frames;
+    if (s_gevrVertexTest && ++frames == 120) {
+        static Vtx verts[200];
+        s_gevrVertexTest = 0;
+        sysLogPrintf(LOG_NOTE, "crashdl: vertex test: 200 vertices into the %d-vertex buffer", MAX_VERTICES);
+        gfx_sp_vertex(200, 0, verts);
+    }
 }
 
 static void gevrMaybeHangTest(void) {
@@ -6756,6 +6789,7 @@ static void gfx_run_dl(Gfx* cmd) {
         gevrMaybeCrashTest();
         gevrMaybeHangTest();
         gevrMaybeHackDataTest();
+        gevrMaybeVertexTest();
     }
 
     for (;;) {

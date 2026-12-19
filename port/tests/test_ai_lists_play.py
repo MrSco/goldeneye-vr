@@ -8,7 +8,8 @@ global ids GoldenEye has, so the jump found no list and the co-op host read its 
 command at address 0.
 
 1. The player's import of the Tower zip (test_anim_table_play.import_pack).
-2. Retail Dam, one copy: a guard runs a list of its own that jumps to a list no table holds
+2. Retail Dam, one copy, with an imported hack's fallbacks (GEVR_TEST_HACK_FALLBACK; plain
+   GoldenEye stops there as v0.6.4 did): a guard runs a list of its own that jumps to a list no table holds
    (cheat hook "chrjump<chr>x<id>", 0300), returns to one (0301, "...r") and jumps to 00fd,
    which GoldenEye lacks: each is logged once, the guard's AI stops, and the game plays on.
    The stage's own lists name no list the tables lack (chrai.c gevrAiListAudit).
@@ -64,7 +65,7 @@ def retail_guard(build, rom, folder):
             return False
         return "cheathook: where:" in log
 
-    code, done, log = drive(build, rom, folder, 60, step)
+    code, done, log = drive(build, rom, folder, 60, step, hack_fallback=True)   # plain GoldenEye stops (v0.6.4)
     return code, done, log, state.get("chosen")
 
 

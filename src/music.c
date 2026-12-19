@@ -689,6 +689,7 @@ static void gevrMusicAllocSequenceBuffers(void)
     /* a hack's bank with fewer sequences than GoldenEye's tracks: the rest
      * play as a sequence the bank lacks does (gevrMusicPlayableTrack) */
     if (count < NUM_MUSIC_TRACKS) {
+        sysFatalUnlessHack("music: bank has only %u sequences", count);   /* v0.6.4's, but in a hack's run (system.h) */
         sysLogHackData("music bank has %u sequences, GoldenEye's tracks need %d; the rest play the short death sting",
                        count, NUM_MUSIC_TRACKS);
     } else {
@@ -740,6 +741,8 @@ static s32 gevrMusicLoadSequence(s32 track, u8 *dst)
         /* the cartridge would play what its decoder left; the player stays silent instead */
         static u8 said[NUM_MUSIC_TRACKS];
 
+        sysFatalUnlessHack("music: cannot decompress sequence %d (%u packed, %u expected, %u written, error %d)",
+                           track, entry->len, entry->uncompressed_len, written, result);   /* v0.6.4's (system.h) */
         if (!said[track]) {
             said[track] = 1;
             sysLogHackData("music sequence %d does not decompress (%u packed, %u expected, %u written, error %d); "
@@ -786,6 +789,12 @@ static s32 gevrMusicPlayableTrack(s32 player, s32 track)
 
     if (gevrMusicSequencePlayable(track)) {
         return track;
+    }
+    /* GoldenEye and the built-in campaigns stop as v0.6.4 did (system.h) */
+    if (!g_musicDataTable || track < 0 || track >= NUM_MUSIC_TRACKS || track >= g_musicDataTable->seqCount) {
+        sysFatalUnlessHack("music: invalid sequence %d", track);
+    } else {
+        sysFatalUnlessHack("music: sequence %d outside its bank or buffer", track);
     }
     for (i = 0; i < saidCount && said[i] != track; i++) {
     }

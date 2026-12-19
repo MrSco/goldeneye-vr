@@ -4288,7 +4288,8 @@ static void coopShowText(int top, int textid)
 {
     s32 prev = get_cur_playernum();
     char *text = (char *)langGet(textid);
-    if (!text) return;
+    extern s32 langIsNone(const u8 *text);
+    if (langIsNone((const u8 *)text)) return;   /* NULL, or a hack's stand-in (language.c) */
     for (int i = 0; i < 4; i++) {
         if (!netSlotIsLocalHuman(i) || !g_playerPointers[i]) continue;
         set_cur_player(i);

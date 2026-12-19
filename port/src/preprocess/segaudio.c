@@ -83,6 +83,8 @@ static int dstRoom(u32 dstpos, u32 bytes)
 	if (dstpos <= s_dstLen && bytes <= s_dstLen - dstpos) {
 		return 1;
 	}
+	/* GoldenEye and the built-in campaigns: v0.6.4 wrote past the buffer; a fatal now (system.h) */
+	sysFatalUnlessHack("a sound bank converts past its %u byte buffer", s_dstLen);
 	if (!s_dstSaid) {
 		s_dstSaid = 1;
 		sysLogHackData("a sound bank converts past its %u byte buffer; the rest is left out", s_dstLen);
@@ -111,6 +113,8 @@ static int bankHas(u32 srcpos, u32 bytes, const char *what)
 	if (srcpos <= s_srcLen && bytes <= s_srcLen - srcpos) {
 		return 1;
 	}
+	/* GoldenEye and the built-in campaigns: v0.6.4 read past the bank; a fatal now (system.h) */
+	sysFatalUnlessHack("a sound bank's %s at 0x%x runs past the bank's %u bytes", what, srcpos, s_srcLen);
 	if (!s_srcSaid) {
 		s_srcSaid = 1;
 		sysLogHackData("a sound bank's %s at 0x%x runs past the bank's %u bytes; it is left out", what, srcpos, s_srcLen);
@@ -212,6 +216,10 @@ static u32 convertAudioAdpcmBook(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 
 	const int bad = order < 1 || order > 8 || npredictors < 1 || npredictors > 16 || ncoeffs < 1 || ncoeffs > 1024;
 
+	if (bad) {
+		/* v0.6.4's, but in a hack's run (system.h) */
+		sysFatalUnlessHack("ALADPCMBook at src 0x%x: bad order=%d npredictors=%d", srcpos, order, npredictors);
+	}
 	if (bad || !bankHas(srcpos, 8 + (u32)ncoeffs * 2, "ADPCM book") || !dstRoom(dstpos, 8 + (u32)ncoeffs * 2)) {
 		/* a hack's sound bank: the RSP would predict from whatever the book holds;
 		 * a zero book (order 2, one predictor) decodes the samples' residuals alone */

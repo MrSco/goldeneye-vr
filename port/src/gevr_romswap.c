@@ -68,8 +68,10 @@ struct font *gevrRomSwapFont(const u8 *src, u32 srclen, u8 bank)
 	u8 *padded = NULL;
 
 	if (srclen < cartPixelsOfs) {
-		/* a hack's font segment shorter than its own tables: what is missing reads as
-		 * zeros, so those characters draw nothing */
+		/* GoldenEye and the built-in campaigns stop as v0.6.4 did (system.h); a hack's
+		 * font segment shorter than its own tables: what is missing reads as zeros, so
+		 * those characters draw nothing */
+		sysFatalUnlessHack("gevrRomSwapFont: segment is %u bytes, smaller than its tables (%u)", srclen, cartPixelsOfs);
 		sysLogHackData("font segment is %u bytes, smaller than its tables (%u); the rest read as zeros", srclen, cartPixelsOfs);
 		padded = (u8 *)calloc(1, cartPixelsOfs);
 		if (!padded) {

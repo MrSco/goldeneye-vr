@@ -3946,7 +3946,7 @@ void mpCalculateAwards(bool gameoverdelay)
         {
             const char *harmless = (const char *) langGet(g_AwardNames[7]);   /* MOSTLYHARMLESS */
             gevrAchGameMatchEnd(i, metrics[i].num_kills,
-                                harmless != NULL && (g_playerPointers[i]->ptr_text_first_mp_award == harmless
+                                !langIsNone((const u8 *) harmless) && (g_playerPointers[i]->ptr_text_first_mp_award == harmless
                                                      || g_playerPointers[i]->ptr_text_second_mp_award == harmless));
         }
     }

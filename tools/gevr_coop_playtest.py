@@ -772,6 +772,9 @@ def main():
         warp(host, at[0], hy, at[2], hang)
         pause(3.0)
         scheck('2. taken once: the host finds nothing there', not host.find(rf'drop: drop {did} (taken here|granted)', mark))
+        # the host goes back to its start: standing on the client's spot, it took the client's
+        # next drop as it landed, before it ever rested (a race on a loaded computer)
+        warp(host, hx, hy, hz, hang)
         # 3. the client drops it back: the host spawns it, the host takes it, gone on the client
         cheat(client, 'hold8', r'cheathook: hold item 8')
         ready_to_drop(client, 1, 8)

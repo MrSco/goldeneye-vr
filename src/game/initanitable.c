@@ -433,6 +433,9 @@ void gevrAnimSkipped(const char *who, s32 num, s32 id)
     static s32 count;
     s32 i;
 
+    /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+    sysFatalUnlessHack("%s %d asked for animation %d, which the table does not hold", who, num, id);
+
     for (i = 0; i < count; i++)
     {
         if (logged[i] == id)

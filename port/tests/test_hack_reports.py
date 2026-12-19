@@ -17,7 +17,12 @@ nothing, and the player is asked for a GitHub issue instead.
   d. a "hack data: " line in GoldenEye and in a built-in campaign: nothing happens;
   e. online co-op on the host's imported hack: the host's line ends the party's session
      and each copy says why once; a guest's own line takes only the guest out
-     (tools/gevr_coop_playtest.py --scenario hackhost / hackguest).
+     (tools/gevr_coop_playtest.py --scenario hackhost / hackguest);
+  f. one real fallback site (gfx_sp_vertex: 200 vertices into the 128-vertex buffer,
+     gevr_crashtest.txt "v"; owner 2026-12-19, system.h sysFatalUnlessHack): GoldenEye and
+     a built-in campaign (Mario Characters) stop with v0.6.4's fatal, and the next start
+     offers the crash report and Send posts it; the imported hack's run logs a "hack data:"
+     line instead, ends once and goes back to GoldenEye, with nothing offered or sent.
 
 The hack is Enemy Xenias (GEVR_XENIAS_PATCH, else the shared test assets' zip), imported by
 the game's own importer (romimport_pack_native.c, as test_romimport_pack.py). Reports go to
@@ -212,10 +217,12 @@ def main():
     build, rom = find_build(), find_rom()
     xenias = find_asset('GEVR_XENIAS_PATCH', 'GE_Enemy_Xenias[johnnythunder].zip')
     mirror = find_asset('GEVR_MIRROR_ROM', 'mirror.z64')
+    mario = find_asset('GEVR_MARIO_ROM', 'mario.z64')
     missing = [n for n, v in (('a PC build', build), ('the ROM', rom), ('Enemy Xenias', xenias),
-                              ('the Mirror cartridge', mirror)) if not v]
+                              ('the Mirror cartridge', mirror), ('the Mario cartridge', mario)) if not v]
     if missing:
-        print('FAIL: needs ' + ', '.join(missing) + ' (GEVR_PC_BUILD, GEVR_GE_ROM, GEVR_XENIAS_PATCH, GEVR_MIRROR_ROM)')
+        print('FAIL: needs ' + ', '.join(missing)
+              + ' (GEVR_PC_BUILD, GEVR_GE_ROM, GEVR_XENIAS_PATCH, GEVR_MIRROR_ROM, GEVR_MARIO_ROM)')
         return 1
     temp = Path(tempfile.mkdtemp(prefix='gevr-hackrep-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Reports)
@@ -339,6 +346,48 @@ def main():
                 print(f'   {scenario}: {line}')
         check(f'e. co-op, {scenario}: every check passed', r.returncode == 0, f'exit {r.returncode}')
 
+    # f. a real fallback site: fatal and reported in GoldenEye and a built-in campaign,
+    # the hack-data quit (no report) in an imported hack's run
+    vertex_fatal = 'FATAL: a display list loads 200 vertices at 0; the vertex buffer holds 128'
+    for name, kwargs in (('GoldenEye', {}), ('Mario', {'hack_rom': ('mario.z64', mario),
+                                                       'ini': '[VR]\nFrameRate=60\nCampaign=4\n'})):
+        if not want('f'):
+            continue
+        g = Game(build, rom, temp / ('vertex-' + name), url, **kwargs)
+        g.write('gevr_crashtest.txt', 'v')
+        code = g.run('20000 quit\n')
+        first = g.read('gevr.log')
+        check(f'f. {name}: the vertex load stops the game with the v0.6.4 fatal',
+              code not in (0, 'timeout') and 'crashdl: vertex test' in first and vertex_fatal in first
+              and 'hack data: a display list loads' not in first, f'exit {code}')
+        check(f'f. {name}: not a hack run, the campaign kept', 'community ROM hack run' not in first
+              and not (g.dir / 'gevr_run_hack.txt').exists()
+              and g.campaign()[0] == ('4' if name == 'Mario' else g.campaign()[0]), str(g.campaign()))
+        if name == 'Mario':
+            check('f. Mario: the campaign was playing', 'rom: loaded mario.z64' in first and 'not installed' not in first)
+        g.vr_log()
+        posts = len(Reports.posts)
+        g.run(SEND_SCRIPT.format(name='vertex_offer_' + name))
+        vr = g.vr_log()
+        sent = Reports.posts[posts:]
+        check(f'f. {name}: the crash report offered', vr.count(OFFER) == 1 and NOTICE not in vr)
+        check(f'f. {name}: Send posts it, as no community hack', len(sent) == 1 and sent[0][1].get('kind') == 'crash'
+              and sent[0][1].get('community_hack') == '', f'{len(sent)} posts'
+              + (f", kind {sent[0][1].get('kind')}, community_hack {sent[0][1].get('community_hack')!r}" if sent else ''))
+    if want('f'):
+        g = Game(build, rom, temp / 'vertex-hack', url, pack=pack)
+        g.write('gevr_crashtest.txt', 'v')
+        posts = len(Reports.posts)
+        g.run(QUIET.replace('6000', '12000'))
+        first, vr = g.read('gevr.prev.log'), g.vr_log()
+        check('f. the hack: the same load logs hack data, no fatal', 'crashdl: vertex test' in first
+              and 'hack data: a display list loads 200 vertices at 0' in first and 'FATAL:' not in first)
+        check('f. the hack: the run ended once, back to GoldenEye',
+              len(re.findall(r'hack stop: .*unsupported hack data; ending the run', vr)) == 1
+              and g.campaign() == ('0', ''), f"{len(re.findall(r'hack stop: ', vr))} stops, {g.campaign()}")
+        check('f. the hack: nothing offered or sent, no crash record', OFFER not in vr and len(Reports.posts) == posts
+              and not (g.dir / 'gevr_crash.txt').exists(), f'{len(Reports.posts) - posts} posts')
+
     server.shutdown()
     keep = os.environ.get('GEVR_HACKREP_SHOTS')   # the messages' screenshots, kept for a review
     if keep:
@@ -349,7 +398,8 @@ def main():
         print(f'run folders kept: {temp}')
     else:
         shutil.rmtree(temp, ignore_errors=True)
-    print('FAIL' if failed else 'PASS: imported hacks send nothing and go back to GoldenEye; built-in campaigns report as before')
+    print('FAIL' if failed else 'PASS: imported hacks send nothing and go back to GoldenEye; GoldenEye and built-in '
+          'campaigns stop and report as before')
     return 1 if failed else 0
 
 

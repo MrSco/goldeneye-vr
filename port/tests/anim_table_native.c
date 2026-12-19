@@ -47,6 +47,15 @@ void sysFatalError(const char *fmt, ...)
 	exit(2);
 }
 
+/* system.h sysFatalUnlessHack: "hack" plays an imported hack's tables (an id they do
+ * not hold is hack data); "retail" is GoldenEye, where it would be v0.6.4's fatal */
+static int s_hackRun;
+
+int gevrModHackDataFallback(void)
+{
+	return s_hackRun;
+}
+
 /* --- the binder's reader, over a fake data window ------------------------- */
 
 struct gevrDataWindow g_Window;
@@ -207,6 +216,7 @@ int main(int argc, char **argv)
 	}
 	want1 = atoi(argv[2]);
 	want2 = atoi(argv[3]);
+	s_hackRun = 1;
 
 	/* the hack's segment: every record moved, as TND64's are, then its own after GoldenEye's */
 	segLen = (u32)(want1 + want2) * RECORD_SIZE;
