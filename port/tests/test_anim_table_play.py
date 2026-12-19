@@ -9,10 +9,11 @@ crashed, on the host and then on the co-op client that took the match over.
 1. The player's import: the zip goes through the game's own picker code
    (gevrRomHackImport, as test_romimport_pack builds it) and makes the pack the
    reports played (rom-f38f3435efed5339a70329efef3b).
-2. Retail Dam, one copy: a guard runs a list of PlayAnimation, Yield and EndList (cheat
-   hook "chranim<chr>x<id>") through chrai.c. id 1 plays; a null row (50), the end
-   marker (183), past the table (300, 1025) and 65535 are each skipped and logged,
-   the guard keeps the animation it had, and the game plays on.
+2. Retail Dam, one copy, with an imported hack's fallbacks (GEVR_TEST_HACK_FALLBACK; plain
+   GoldenEye stops there as v0.6.4 did, test_hack_reports.py f): a guard runs a list of
+   PlayAnimation, Yield and EndList (cheat hook "chranim<chr>x<id>") through chrai.c. id 1
+   plays; a null row (50), the end marker (183), past the table (300, 1025) and 65535 are
+   each skipped and logged, the guard keeps the animation it had, and the game plays on.
 3. Tower's stage 33, one copy: the binder's 210 records all get a slot (no "have no
    slot"), the cutscene's list plays 189-192 from the table (cheat hook "animtrace"),
    nothing is skipped, and the game plays on 15 s past it.
@@ -88,11 +89,15 @@ def hack_kept(folder, pack):
     return not wrong, "; ".join(wrong)
 
 
-def drive(build, rom, folder, secs, step, pack=None, stage="33"):
-    """one hidden, silent copy on stage, step(log, cheat) called twice a second until it returns True"""
+def drive(build, rom, folder, secs, step, pack=None, stage="33", hack_fallback=False):
+    """one hidden, silent copy on stage, step(log, cheat) called twice a second until it returns True.
+    hack_fallback: retail data plays the fallbacks an imported hack's run gets (system.h
+    GEVR_TEST_HACK_FALLBACK); without it GoldenEye stops where v0.6.4 did"""
     folder = Path(folder)
     cmd, env, flags = prepare(build, rom, folder, "%d quit\n" % int(secs * 1000))
     env["SDL_AUDIODRIVER"] = "dummy"
+    if hack_fallback:
+        env["GEVR_TEST_HACK_FALLBACK"] = "1"
     if pack:
         shutil.copytree(pack, folder / "texture-packs/mods" / pack.name)
         (folder / "goldeneye-vr.ini").write_text("[VR]\nFrameRate=60\nCampaign=0\nCampaignMod=%s\n" % pack.name)
@@ -143,7 +148,7 @@ def retail_guard(build, rom, folder):
             return False
         return "cheathook: where:" in log
 
-    code, done, log = drive(build, rom, folder, 75, step)
+    code, done, log = drive(build, rom, folder, 75, step, hack_fallback=True)
     return code, done, log, state.get("chosen")
 
 

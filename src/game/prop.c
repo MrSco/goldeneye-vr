@@ -93,6 +93,9 @@ static s32 gevrSetupObjectBad(PropDefHeaderRecord *phead, s32 pdefIndex)
     {
         return 0;
     }
+    /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+    sysFatalUnlessHack("setup object %d (type %d) is model %d, past the %d props",
+                       pdefIndex, phead->type, model, g_GevrPropCount);
     sysLogHackData("setup object %d (type %d) is model %d, past the %d props; it is left out",
                    pdefIndex, phead->type, model, g_GevrPropCount);
     return 1;

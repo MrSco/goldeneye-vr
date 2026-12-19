@@ -220,6 +220,7 @@ void aLoadADPCMImpl(int num_entries_times_16, const int16_t *book_source_addr) {
   * missing one leaves the last book in place */
  if (!book_source_addr || num_entries_times_16 <= 0 ||
      (size_t)num_entries_times_16 > sizeof(rspa.adpcm_table)) {
+  sysFatalUnlessHack("invalid ADPCM book size %d", num_entries_times_16);   /* v0.6.4's, but in a hack's run (system.h) */
   static int said;
   if (!said) {
    said = 1;

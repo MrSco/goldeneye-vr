@@ -2168,6 +2168,17 @@ static void oneLine(char *s)
     }
 }
 
+int gevrModHackDataFallback(void)
+{
+    static int test = -1;   /* GEVR_TEST_HACK_FALLBACK=1: a test plays a fallback on retail data */
+
+    if (test < 0) {
+        const char *e = getenv("GEVR_TEST_HACK_FALLBACK");
+        test = e != NULL && e[0] == '1';
+    }
+    return test || (s_hasActive && s_active.m.kind == GEVR_MOD_ROM);
+}
+
 int gevrModHackRun(gevrHackRun *out)
 {
     size_t i;

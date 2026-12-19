@@ -25,6 +25,10 @@ void sysFatalError(const char *fmt, ...)
     longjmp(failure, 1);
 }
 s32 stageMusicID;   /* mp_music.c: the stage a fallback line names */
+/* system.h sysFatalUnlessHack: an imported hack's run plays on (the default here);
+ * GoldenEye and the built-in campaigns take v0.6.4's fatal (the last section) */
+static int hackRun = 1;
+int gevrModHackDataFallback(void) { return hackRun; }
 static int hackLines, noteLines;   /* "hack data: " and "hack note: " lines (system.h) */
 static char logged[256];
 void sysLogPrintf(s32 level, const char *fmt, ...)
@@ -210,6 +214,36 @@ int main(int argc, char **argv)
         table->seqArray[1] = saved;
     }
     puts("music buffers: bounded failures passed");
+
+    /* GoldenEye and the built-in campaigns (owner 2026-12-19): the same faults stop
+     * with v0.6.4's fatal, before anything is parsed, played or logged as hack data */
+    hackRun = 0;
+    static const char *const fatals[7] = {
+        "music: sequence 1 outside its bank or buffer", "music: sequence 1 outside its bank or buffer",
+        "music: cannot decompress sequence 1", "music: cannot decompress sequence 1",
+        "music: invalid sequence -1", "music: invalid sequence ", "music: cannot decompress sequence ",
+    };
+    for (int bad = 0; bad < 7; bad++) {
+        int track = bad == 4 ? -1 : bad == 5 ? NUM_MUSIC_TRACKS : bad == 6 ? count - 1 : 1;
+        RareALSeqData saved = table->seqArray[track < 0 || track >= count ? 1 : track];
+        reset();
+        hackLines = noteLines = 0;
+        diagnostic[0] = 0;
+        if (bad == 0) table->seqArray[1].address = _musicsampletblSegmentRomEnd;
+        if (bad == 1) table->seqArray[1].address = (u8 *)((uintptr_t)_musicsampletblSegmentRomStart - 1);
+        if (bad == 2) table->seqArray[1].len = 2;
+        if (bad == 3) table->seqArray[1].uncompressed_len++;
+        if (bad == 6) table->seqArray[track].uncompressed_len = 32;
+        int fatal = setjmp(failure);
+        if (!fatal) play(0, track);
+        if (!fatal || strncmp(diagnostic, fatals[bad], strlen(fatals[bad])) != 0)
+            fprintf(stderr, "vanilla case %d: %s \"%s\"\n", bad, fatal ? "fatal" : "no fatal", diagnostic);
+        assert(fatal && strncmp(diagnostic, fatals[bad], strlen(fatals[bad])) == 0);
+        assert(!parsed && !played && !hackLines && !noteLines);
+        check_guard();
+        table->seqArray[track < 0 || track >= count ? 1 : track] = saved;
+    }
+    puts("music buffers: GoldenEye's faults are v0.6.4's fatals");
     free(table);
     free(_musicsampletblSegmentRomStart);
     return 0;

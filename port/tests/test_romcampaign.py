@@ -190,6 +190,12 @@ def build(harness="port/tests/romcampaign_native.c", extra=(), defines=(), archi
     args += [str(ROOT / p) for p in (harness,) + tuple(extra) + ("port/src/gevr_romcampaign.c",
                                       "port/src/gevr_romlayout.c", "port/src/gevr_romcheck.c", "src/random.c",
                                       "port/src/gevr_rom_manifest.c", "port/src/gevr_romswap.c")]
+    if "port/src/gevr_modpack.c" not in extra:
+        # gevr_romswap.c's font check asks it (system.h sysFatalUnlessHack); no pack
+        # loaded is GoldenEye's answer, and no harness here reaches that check
+        stub = out.parent / "hack_fallback_stub.c"
+        stub.write_text("int gevrModHackDataFallback(void) { return 0; }\n", encoding="utf-8")
+        args.append(str(stub))
     if archive_flags:
         args.remove("-static")
         args += ["-DGEVR_ARCHIVE=1", *archive_flags]

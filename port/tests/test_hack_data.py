@@ -1,16 +1,20 @@
-"""A hack's broken data never stops the game, by the port's own converters and by the source.
+"""An imported hack's broken data never stops the game, and GoldenEye's stops as in v0.6.4,
+by the port's own converters and by the source.
 
-Hacks now play on with the N64's fallback where their data names what the tables lack, and
-log one line with the prefix "hack data: " (system.h sysLogHackData), which the player's
-imported-hack notice keys on. test_hack_data_play.py plays the in-game sites; this covers
-the rest and the class:
+An imported community ROM hack (a GEVR_MOD_ROM pack) plays on with the N64's fallback where
+its data names what the tables lack, and logs one line with the prefix "hack data: "
+(system.h sysLogHackData), which the player's imported-hack notice keys on. GoldenEye and
+the built-in campaigns stop where v0.6.4 stopped (owner, 2026-12-19: sysFatalUnlessHack,
+system.h gevrModHackDataFallback). test_hack_data_play.py plays the in-game sites;
+test_hack_reports.py part f a forced site's crash report; this covers the rest and the class:
 
 1. hack_data_native.c runs the port's sound-bank converter (preprocess/segaudio.c) on
    cartridge banks with an instrument past the bank's end, an ADPCM book of a bad order or
    predictor count, and an instrument count past the end, and the font converter
    (gevr_romswap.c) on a font segment shorter than its tables: each converts (under
    AddressSanitizer where the compiler has it) with one "hack data:" line, and a
-   retail-shaped bank with none.
+   retail-shaped bank with none. Run as GoldenEye's ("vanilla <case>"), each broken case
+   stops with its v0.6.4 fatal and the retail-shaped bank converts.
 2. Class guard: every sysFatalError in the game and port sources is either named as the
    hack's by a "hack data:" line just before it (the data has no fallback: no stage without
    its geometry) or listed in FATALS with why it is not ROM data (the host, the heap, the
@@ -20,6 +24,11 @@ the rest and the class:
    stands something in or names the data before a fatal, and the first such line ends an
    imported hack's session (gevr_modpack.h). "note": the port does what the cartridge or the
    RDP does, and the hack plays on. A new site, or one that changes kind, fails until listed.
+4. Class guard: every listed site is in V064 with what v0.6.4 did there. "fatal": v0.6.4
+   stopped (a fatal error, or a read or write past a table that crashed), so a
+   sysFatalUnlessHack comes before the site's line in the same function: GoldenEye and the
+   built-in campaigns stop there again. Otherwise why v0.6.4 played on too. Every
+   sysFatalUnlessHack belongs to a listed "fatal" site.
 """
 import re
 import shutil
@@ -120,6 +129,49 @@ SITES = {
 }
 
 
+# (file, start of the site's format): what v0.6.4 did with that data. "fatal": it stopped, so
+# GoldenEye and the built-in campaigns stop there again (sysFatalUnlessHack, system.h); else why
+# it played on, which they still do. Sites that name the data just before a fatal are not here.
+V064 = {
+    ('src/audi.c', 'a sound reads %d bytes in one go'): 'v0.6.4 gave such a read silence (amDma: reject)',
+    ('src/audi.c', 'a sound asks for %d bytes at ROM offset'): 'v0.6.4 gave it silence (amDma: reject)',
+    ('src/game/chraction.c', 'guard %d (setup object %d) stands at pad'): 'v0.6.4 skipped the guard (setup: guard PadID out of range)',
+    ('src/game/chraction.c', 'guard %d (setup object %d) has body'): 'fatal',
+    ('src/game/chraction.c', 'guard %d (setup object %d) has head'): 'fatal',
+    ('src/game/chrai.c', '%s %d jumped to AI list'): 'fatal',
+    ('src/game/chrai.c', 'AI list %04x names AI list'): "a load audit's line, nothing played",
+    ('src/game/gevr_footsteps.c', 'global AI list %04x at %08x is not a list'): "v0.6.4 bound none of a hack's global AI lists",
+    ('src/game/initanitable.c', "the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added, "): "v0.6.4 gave a hack's extra animations no slot",
+    ('src/game/initanitable.c', "the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added"): "v0.6.4 gave a hack's extra animations no slot",
+    ('src/game/initanitable.c', '%s %d asked for animation %d, which the table does not hold'): 'fatal',
+    ('src/game/language.c', 'text 0x%X (bank %d, entry %d)'): 'v0.6.4 returned NULL and played on',
+    ('src/game/prop.c', 'setup object %d (type %d) is model %d'): 'fatal',
+    ('src/music.c', 'music bank has %u sequences'): 'fatal',
+    ('src/music.c', 'music sequence %d does not decompress'): 'fatal',
+    ('src/music.c', 'music track %d for stage %d (player %d), which the bank does not hold'): 'fatal',
+    ('port/src/gevr_romcampaign.c', ''): 'v0.6.4 logged "rom:" and kept GoldenEye\'s table',
+    ('port/src/gevr_romswap.c', 'font segment is %u bytes'): 'fatal',
+    ('port/src/gevr_romswap.c', 'font char %d pixel offset'): 'v0.6.4 logged it and drew nothing',
+    ('port/src/mixer.c', "a sound's ADPCM book is %d bytes"): 'fatal',
+    ('port/src/preprocess/segaudio.c', 'a sound bank converts past its'): 'fatal',
+    ('port/src/preprocess/segaudio.c', "a sound bank's %s at 0x%x runs past"): 'fatal',
+    ('port/src/preprocess/segaudio.c', "a sound bank's ADPCM book at 0x%x"): 'fatal',
+    ('port/fast3d/gfx_pc.cpp', 'texture format %s at %d bits in tile %d'): 'fatal',
+    ('port/fast3d/gfx_pc.cpp', 'a display list loads %u vertices at %u'): 'fatal',
+    ('port/fast3d/gfx_pc.cpp', 'a TLUT load of %u colours at TMEM %u'): 'fatal',
+    ('port/fast3d/gfx_pc.cpp', 'hack data: %s'): 'the test hook\'s own lines',
+}
+
+# hack_data_native.c's cases run as GoldenEye's: the v0.6.4 fatal each must reach (None: converts)
+VANILLA = {
+    'bank_retail_shaped': None,
+    'bank_instrument_past_end': "a sound bank's %s at 0x%x runs past the bank's %u bytes",
+    'bank_book_bad_order': 'ALADPCMBook at src 0x%x: bad order=%d npredictors=%d',
+    'bank_book_bad_predictors': 'ALADPCMBook at src 0x%x: bad order=%d npredictors=%d',
+    'font_short_segment': 'gevrRomSwapFont: segment is %u bytes, smaller than its tables (%u)',
+}
+
+
 def build(folder):
     exe = folder / "hack_data_native.exe"
     cc = shutil.which("gcc") or "gcc"
@@ -197,6 +249,15 @@ def main():
           "exit %d, %d checks%s" % (r.returncode, len(checks), ("; " + r.stderr.strip()[-300:]) if r.returncode else ""))
     for line in re.findall(r"^log hack (.*)$", r.stdout, re.M):
         print("   hack data: " + line)
+    for case, fatal in VANILLA.items():
+        v = subprocess.run([str(exe), "vanilla", case], capture_output=True, text=True)
+        got = re.findall(r"^fatal (.*)$", v.stdout, re.M)
+        if fatal is None:
+            check("1. GoldenEye's %s converts" % case, v.returncode == 0 and not got and "check %s ok" % case in v.stdout,
+                  "exit %d %s" % (v.returncode, got))
+        else:
+            check("1. GoldenEye's %s stops with v0.6.4's fatal" % case, v.returncode == 2 and got == [fatal]
+                  and "log hack" not in v.stdout, "exit %d, %s" % (v.returncode, got))
 
     sites = fatal_sites()
     unlisted, used = [], set()
@@ -213,7 +274,8 @@ def main():
     check("2. the sites with no fallback are named as the hack's", len(named) >= 8,
           "%d named: %s" % (len(named), ", ".join("%s:%d" % s[:2] for s in named)))
     gfx = (ROOT / "port/fast3d/gfx_pc.cpp").read_text(encoding="utf-8", errors="replace")
-    check("2. gfx_pc.cpp has no fatal error", "sysFatalError(" not in gfx)
+    check("2. gfx_pc.cpp stops only where v0.6.4 did, and only outside an imported hack (sysFatalUnlessHack)",
+          "sysFatalError(" not in gfx)
 
     unlisted, wrong, used = [], [], set()
     for rel, line, kind, fmt in log_sites():
@@ -232,6 +294,49 @@ def main():
     check("3. every listed site is still in the source", not stale, "; ".join(stale))
     notes = sorted(k[1] for k, v in SITES.items() if v[0] == "note")
     print("   notes (play on): " + "; ".join(notes))
+
+    # 4. what v0.6.4 did at each site: where it stopped, GoldenEye stops again
+    def v064(rel, fmt):
+        keys = [k for k in V064 if k[0] == rel and fmt is not None and fmt.startswith(k[1])]
+        return V064[max(keys, key=lambda k: len(k[1]))] if keys else None
+    texts = {}
+    unlisted, unguarded, guarded = [], [], set()
+    for rel, line, kind, fmt in log_sites():
+        key = max((k for k in SITES if k[0] == rel and fmt is not None and fmt.startswith(k[1])),
+                  key=lambda k: len(k[1]), default=None)
+        if key is None or "just before a fatal" in SITES[key][1]:
+            continue
+        said = v064(rel, fmt)
+        if said is None:
+            unlisted.append("%s:%d %r" % (rel, line, fmt))
+            continue
+        if said != "fatal":
+            continue
+        lines = texts.setdefault(rel, (ROOT / rel).read_text(encoding="utf-8", errors="replace").splitlines())
+        before = []
+        for i in range(line - 2, max(-1, line - 60), -1):   # back to the function's start
+            if re.match(r"(static |void |s32 |u32 |u8 |int |bool |extern )", lines[i]) and lines[i].rstrip().endswith((")", "{")):
+                break
+            before.append((i + 1, lines[i]))
+        hits = [n for n, l in before if "sysFatalUnlessHack(" in l]
+        if hits:
+            guarded.update((rel, n) for n in hits)
+        else:
+            unguarded.append("%s:%d %r" % (rel, line, fmt))
+    check("4. every site says what v0.6.4 did there", not unlisted, "; ".join(unlisted))
+    check("4. where v0.6.4 stopped, GoldenEye and the built-in campaigns stop again (sysFatalUnlessHack first)",
+          not unguarded, "; ".join(unguarded))
+    stray = []
+    for base in ("src", "port/src", "port/fast3d"):
+        for path in sorted((ROOT / base).rglob("*")):
+            if path.suffix not in (".c", ".cpp"):
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            for i, l in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
+                if "sysFatalUnlessHack(" in l and not re.match(r"\s*#\s*define", l) and (rel, i + 1) not in guarded:
+                    stray.append("%s:%d" % (rel, i + 1))
+    check("4. every sysFatalUnlessHack belongs to a listed site v0.6.4 stopped at", not stray, "; ".join(stray))
+    print("   fatal outside an imported hack: %d calls at %d sites" % (len(guarded), sum(1 for v in V064.values() if v == "fatal")))
 
     if failed:
         print("build folder kept: %s" % folder)

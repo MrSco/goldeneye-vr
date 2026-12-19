@@ -4,6 +4,9 @@
  *
  * Each case prints "check <name> ok|FAIL <detail>" and the log lines it made
  * ("log hack <text>" for a "hack data: " line); a fatal error prints "fatal" and exits 2.
+ * The cases run as an imported hack's (system.h gevrModHackDataFallback 1); with
+ * "vanilla <case>" one case runs as GoldenEye or a built-in campaign does, whose
+ * v0.6.4 fatal it must reach.
  */
 #include <ultra64.h>
 #include <PR/libaudio.h>
@@ -38,6 +41,10 @@ void sysFatalError(const char *fmt, ...)
 	printf("fatal %s\n", fmt);
 	exit(2);
 }
+
+static int s_fallback = 1;   /* an imported hack's run; "vanilla": GoldenEye's */
+
+int gevrModHackDataFallback(void) { return s_fallback; }
 
 void *sysMemZeroAlloc(u32 size) { return calloc(size, 1); }
 void *sysMemRealloc(void *ptr, u32 size) { return realloc(ptr, size); }
@@ -135,28 +142,35 @@ static int bankCase(const char *name, s32 instCount, const u32 *inst, s32 order,
 	return 0;
 }
 
-int main(void)
+static void fontCase(void)
+{
+	/* a font segment shorter than its own kerning and character tables */
+	u8 *seg = calloc(100, 1);
+	int before = s_hack;
+	struct font *f = gevrRomSwapFont(seg, 100, 0);
+
+	check("font_short_segment", f != NULL && s_hack - before == 1, "%d hack data lines", s_hack - before);
+	free(seg);
+}
+
+int main(int argc, char **argv)
 {
 	static const u32 good[1] = { 0x40 };
 	static const u32 past[2] = { 0x40, 0x00ffff00 };
 	static const u32 many[8] = { 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40 };
+	const char *only = argc >= 3 && strcmp(argv[1], "vanilla") == 0 ? argv[2] : NULL;
 
 	setvbuf(stdout, NULL, _IONBF, 0);   /* every line out before a stop */
-
-	bankCase("bank_retail_shaped", 1, good, 2, 1, 0, 1, 2);
-	bankCase("bank_instrument_past_end", 2, past, 2, 1, 1, 1, 2);
-	bankCase("bank_book_bad_order", 1, good, 9, 1, 1, 1, 2);
-	bankCase("bank_book_bad_predictors", 1, good, 2, 40, 1, 1, 2);
-	bankCase("bank_instrument_count_past_end", 30000, many, 2, 1, -1, -1, 2);
-
-	{
-		/* a font segment shorter than its own kerning and character tables */
-		u8 *seg = calloc(100, 1);
-		int before = s_hack;
-		struct font *f = gevrRomSwapFont(seg, 100, 0);
-
-		check("font_short_segment", f != NULL && s_hack - before == 1, "%d hack data lines", s_hack - before);
-		free(seg);
+	if (only) {
+		s_fallback = 0;
 	}
+#define CASE(name) (!only || strcmp(only, name) == 0)
+	if (CASE("bank_retail_shaped")) bankCase("bank_retail_shaped", 1, good, 2, 1, 0, 1, 2);
+	if (CASE("bank_instrument_past_end")) bankCase("bank_instrument_past_end", 2, past, 2, 1, 1, 1, 2);
+	if (CASE("bank_book_bad_order")) bankCase("bank_book_bad_order", 1, good, 9, 1, 1, 1, 2);
+	if (CASE("bank_book_bad_predictors")) bankCase("bank_book_bad_predictors", 1, good, 2, 40, 1, 1, 2);
+	if (CASE("bank_instrument_count_past_end")) bankCase("bank_instrument_count_past_end", 30000, many, 2, 1, -1, -1, 2);
+	if (CASE("font_short_segment")) fontCase();
+#undef CASE
 	return s_failed;
 }

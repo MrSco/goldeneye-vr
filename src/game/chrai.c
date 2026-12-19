@@ -871,6 +871,10 @@ static void gevrAiListMissing(ChrRecord *chr, VehichleRecord *veh, AircraftRecor
     for (i = 0; i < saidCount && said[i] != ID; i++)
     {
     }
+    /* GoldenEye and the built-in campaigns: v0.6.4 read the next command at address 0; a
+     * fatal now (system.h) */
+    sysFatalUnlessHack("%s %d jumped to AI list %04x, which neither the stage nor the global table holds",
+                       chr ? "chr" : veh ? "vehicle" : "aircraft", chr ? chr->chrnum : -1, ID & 0xffff);
     if (i == saidCount && saidCount < 16)
     {
         said[saidCount++] = ID;

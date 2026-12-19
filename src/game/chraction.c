@@ -330,6 +330,10 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
         {
             const s32 asked = bodyid;
 
+            /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+            sysFatalUnlessHack("guard %d (setup object %d) has body %d, past the %d characters",
+                               (s32)arg1->chrnum, arg2, asked, g_GevrChrCount);
+
             bodyid = get_current_random_body();
             if (bodyid < 0 || bodyid >= g_GevrChrCount)
             {
@@ -353,6 +357,9 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
             if (headid >= g_GevrChrCount)
             {
                 const s32 asked = headid;
+
+                sysFatalUnlessHack("guard %d (setup object %d) has head %d, past the %d characters",
+                                   (s32)arg1->chrnum, arg2, asked, g_GevrChrCount);   /* as the body's */
 
                 headid = gevrBodyChooseHead(bodyid, -1);
                 if (headid < 0 || headid >= g_GevrChrCount)

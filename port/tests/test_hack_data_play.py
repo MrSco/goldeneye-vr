@@ -10,7 +10,9 @@ N64's fallback (or a stand-in where the cartridge has none) and logs one line (s
 format read as the RDP reads it), which plays on; and plain "music: " for a script's music
 slot past the four, which a retail script could ask for too.
 
-Retail Dam, one hidden, silent copy, with GEVR_TEST_BAD_SETUP set (prop.c gevrTestBadSetup):
+Retail Dam, one hidden, silent copy, with an imported hack's fallbacks (GEVR_TEST_HACK_FALLBACK:
+GoldenEye and the built-in campaigns stop where v0.6.4 did, test_hack_reports.py f) and
+GEVR_TEST_BAD_SETUP set (prop.c gevrTestBadSetup):
 the first prop's model is past the prop table, the first guard's body and the second's head
 are past the character table, and the third guard's pad is past the pads. Then the cheat
 hooks ask, as a hack's scripts and display lists would, for a text id past the banks and
@@ -22,7 +24,9 @@ vertex and tile loads GoldenEye never makes ("rdppast").
 2. The game keeps ticking after them all (the "where" hook answers) and quits cleanly.
 3. The same spoiled setup in an imported hack's run (Store, GEVR_STORE_PATCH): its first
    "hack data:" line ends the run once, the game restarts to GoldenEye, and the saved
-   campaign is GoldenEye's.
+   campaign is GoldenEye's. The restart inherits GEVR_TEST_BAD_SETUP, so GoldenEye loads
+   the same spoiled setup: it stops with v0.6.4's fatal, no "hack data:" line (owner
+   2026-12-19: only an imported hack plays on; system.h sysFatalUnlessHack).
 """
 import os
 import re
@@ -96,7 +100,7 @@ def main():
 
     os.environ["GEVR_TEST_BAD_SETUP"] = "1"
     try:
-        code, done, _ = drive(build, rom, temp / "dam", 120, step)
+        code, done, _ = drive(build, rom, temp / "dam", 120, step, hack_fallback=True)
     finally:
         os.environ.pop("GEVR_TEST_BAD_SETUP", None)
     log = (temp / "dam" / "gevr.log").read_text(errors="replace")
@@ -150,7 +154,11 @@ def main():
               len(starts) == 2 and "mods: community ROM hack run" not in later and "mods: playing rom-" not in later
               and not re.search(r'^CampaignMod=\S', ini, re.M), "%d starts; ini CampaignMod %s" % (
                   len(starts), (re.findall(r'^CampaignMod=.*', ini, re.M) or ["none"])[0]))
-        check("3. it quits cleanly", code == 0 and "FATAL" not in first + later, "exit %s" % code)
+        check("3. the hack's run ends cleanly", code == 0 and "FATAL" not in first, "exit %s" % code)
+        check("3. the restart, GoldenEye on the same spoiled setup, stops with v0.6.4's fatal",
+              re.search(r'FATAL: guard 0 \(setup object \d+\) has body \d+, past the \d+ characters', later)
+              is not None and "hack data:" not in later,
+              (re.findall(r'FATAL: .*', later) or ["no fatal"])[0])
 
     if failed:
         print("run folder kept: %s" % temp)
