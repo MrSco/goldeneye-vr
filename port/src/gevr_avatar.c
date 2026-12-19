@@ -174,6 +174,7 @@ typedef struct ArmHistory {
     Model *model;
     uint64_t time;
     int lefty;
+    int turned; /* the chest's twist last logged as turned back (> 10 degrees) */
     GevrArmState arm[2];
 } ArmHistory;
 static ArmHistory s_arms[GEVR_MAX_PLAYERS];
@@ -227,6 +228,26 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     void (*jointCallback)(s32,Mtxf *)=g_ModelJointPositionedFunc;
     g_ModelJointPositionedFunc=NULL;
     modelUpdateMatrices(data,m); /* base walking rig at the independent torso yaw */
+    /* An armed player's firing animations (bondview2.c firing_animation_groups)
+     * turn the chest side-on, GE's shooting stance: a VR player's body then faced
+     * away from their head and tracked hands (#423). The chest faces the body's
+     * heading: the whole rig turned back by the twist its shoulder line shows.
+     * Past 120 degrees it is no stance but a rig whose shoulders sit the other
+     * way round: left as it is. */
+    {
+        Mtxf ls,rs;worldMatrix(m,nodes[4],&ls);worldMatrix(m,nodes[5],&rs);
+        float twist=gevrAvatarChestTwist(ls.m[3],rs.m[3],pose.body_yaw);
+        if(fabsf(twist)>120)twist=0;
+        int turned=fabsf(twist)>10;
+        if(twist!=0) {
+            root->unk14+=twist*(3.14159265358979323846f/180)*weight[0];
+            modelUpdateMatrices(data,m);
+        }
+        if(turned!=history->turned) {
+            history->turned=turned;
+            sysLogPrintf(LOG_NOTE,"avatar: player %d chest turned %.0f degrees back to its heading",slot,twist);
+        }
+    }
     memset(&s_build,0,sizeof(s_build));memcpy(s_build.node,nodes,sizeof(nodes));
     /* Translate the shoulder girdle and neck together. Bound lateral lean
      * radially so a diagonal lean cannot separate the chest from the hips. */

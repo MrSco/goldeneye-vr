@@ -294,3 +294,9 @@ uint8_t gevrPosePackGesture(float grip,float trigger) {
 }
 float gevrPoseGestureGrip(uint8_t packed) { return (float)(packed&0x0Fu)/15.0f; }
 float gevrPoseGestureTrigger(uint8_t packed) { return (float)((packed>>4)&0x0Fu)/15.0f; }
+float gevrAvatarChestTwist(const float left[3],const float right[3],float bodyYaw) {
+    /* a body at yaw y has its right at (-cos y, 0, -sin y) (gevr_avatar.c's level frame) */
+    float x=right[0]-left[0],z=right[2]-left[2];
+    if(!isfinite(x) || !isfinite(z) || x*x+z*z<1e-6f)return 0;
+    return angle(atan2f(-z,-x)*(180.0f/3.14159265358979323846f)-bodyYaw);
+}
