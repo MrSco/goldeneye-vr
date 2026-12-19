@@ -62,6 +62,18 @@
  *                            with no pick waiting, a picker is cancelled.
  *                            "pick !" opens the real one, outside Windows (the
  *                            Apple TV's upload dialog, port/tvos/tvos_upload.mm).
+ *   21000 wait online: folder open
+ *                            the script's clock stops here until the game logs a
+ *                            line with the rest of this line in it (sysLogPrintf or
+ *                            vr_log, counted from the script's start: the second
+ *                            wait on a text takes its second line), and the
+ *                            commands after it keep their spacing from it. A test
+ *                            waits for the game, not for time: a busy computer's
+ *                            menus come up late. 30 s at most, then it goes on
+ *                            ("input script: wait ... timed out") and the waits
+ *                            after it no longer wait: the game is not where the
+ *                            script thinks (a restarted copy plays its script
+ *                            again from the start, from wherever it is).
  *
  * The clock is the wall clock, and a busy computer's frames come far apart, so
  * the player keeps a script's order and its presses whole (tiHold): commands
@@ -130,7 +142,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT };
 
 struct ticmd {
 	u32 at;
@@ -157,6 +169,16 @@ static s32 s_burstCount;
 static s32 s_burstBusy;        /* a burst taken and not yet written (pcTestInputBurstDone) */
 static u32 s_heldSince;        /* when the command at s_next first had to wait (tiHold), +1; 0: none */
 static s32 s_leftSent, s_rightSent;   /* the buttons the last frame gave the game */
+/* "wait" texts: the lines seen with each since the script was read, and its waits so far */
+#define TI_MAXWAITS 32
+static struct {
+	char text[96];
+	SDL_atomic_t seen;
+	s32 waits;
+} s_waitText[TI_MAXWAITS];
+static SDL_atomic_t s_waitTexts;
+#define TI_WAIT_MS 30000
+static s32 s_waitsOff;         /* a wait timed out: the script is off its path, the rest don't wait */
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
 #define TI_PADS 4
@@ -271,6 +293,34 @@ static void tiReadLines(FILE *f, u32 base)
 			c->kind = TI_WHOLE;
 			c->a = s_wholeCount;
 			memcpy(s_whole[s_wholeCount++], rest, len + 1);
+		}
+		else if (!strcmp(word, "wait")) {
+			/* the rest of the line, as pick's: the text a log line must have */
+			char *rest = strstr(line, "wait") + 4;
+			const s32 texts = SDL_AtomicGet(&s_waitTexts);
+			size_t len;
+			s32 i;
+			while (*rest == ' ' || *rest == '\t') rest++;
+			len = strlen(rest);
+			while (len > 0 && (rest[len - 1] == '\n' || rest[len - 1] == '\r' || rest[len - 1] == ' ')) rest[--len] = '\0';
+			if (len == 0 || len >= sizeof(s_waitText[0].text)) {
+				sysLogPrintf(LOG_ERROR, "input script: a wait needs a text of at most %d characters",
+						(s32)sizeof(s_waitText[0].text) - 1);
+				continue;
+			}
+			for (i = 0; i < texts && strcmp(s_waitText[i].text, rest) != 0; i++) { }
+			if (i == texts) {
+				if (texts >= TI_MAXWAITS) {
+					sysLogPrintf(LOG_ERROR, "input script: at most %d texts to wait for", TI_MAXWAITS);
+					continue;
+				}
+				memcpy(s_waitText[i].text, rest, len + 1);
+				SDL_AtomicSet(&s_waitText[i].seen, 0);
+				SDL_AtomicSet(&s_waitTexts, texts + 1);   /* after the text: pcTestInputLogLine may be reading */
+			}
+			c->kind = TI_WAIT;
+			c->a = i;
+			c->b = ++s_waitText[i].waits;   /* the k-th wait on it takes its k-th line */
 		}
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
@@ -390,6 +440,20 @@ s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes)
 	return 1;
 }
 
+/*
+ * A line the game logged (system.c sysLogPrintf, vr_log.c vr_log): counted for
+ * each "wait" text it has. Any thread may log. The player's own lines are not
+ * the game's ("input script: ...").
+ */
+void pcTestInputLogLine(const char *line)
+{
+	const s32 texts = s_active > 0 && line && strncmp(line, "input script:", 13) != 0 ? SDL_AtomicGet(&s_waitTexts) : 0;
+
+	for (s32 i = 0; i < texts; i++) {
+		if (strstr(line, s_waitText[i].text)) SDL_AtomicAdd(&s_waitText[i].seen, 1);
+	}
+}
+
 /* flat_render.cpp: the burst taken (pcTestInputTakeBurst) is written, or given up */
 void pcTestInputBurstDone(void)
 {
@@ -400,7 +464,7 @@ void pcTestInputBurstDone(void)
  * Whether the command due next must wait for a later frame: the script's
  * order and presses kept whole on a busy computer, where frames come far
  * apart (the header). first is the time of the first command this frame
- * ran, or -1.
+ * ran, or -1. A wait's shift moves the commands after it.
  */
 static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
 {
@@ -428,6 +492,23 @@ static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
 		if (capturing && waited < 10000) return 1;
 		if (capturing) sysLogPrintf(LOG_WARNING, "input script: %u ms: no frame wrote the shot in %u ms", now, waited);
 		return 0;
+	case TI_WAIT: {
+		const s32 seen = SDL_AtomicGet(&s_waitText[c->a].seen);
+		u32 late;
+		if (seen < c->b && !s_waitsOff && waited < TI_WAIT_MS) return 1;
+		/* the logs name a wait by its text's number (its order of first use in the script), never
+		 * the text: a test counting the game's lines would count these too */
+		if (seen < c->b && !s_waitsOff) {
+			sysLogPrintf(LOG_WARNING, "input script: %u ms: wait for text %d's line %d timed out after %u ms (%d seen); "
+					"the waits after it don't wait", now, c->a + 1, c->b, waited, seen);
+			s_waitsOff = 1;
+		}
+		/* the clock went on while it waited: the commands after it keep their spacing from now */
+		late = now > c->at ? now - c->at : 0;
+		for (s32 i = s_next; i < s_count; i++) s_cmds[i].at += late;
+		sysLogPrintf(LOG_NOTE, "input script: %u ms: waited %u ms for text %d's line %d", now, late, c->a + 1, c->b);
+		return 0;
+	}
 	}
 	return 0;
 }
@@ -498,6 +579,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
 		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
+		case TI_WAIT: break;   /* tiHold waited for its line */
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
 		case TI_MOUSE: s_mouseX = c->a; s_mouseY = c->b; break;
