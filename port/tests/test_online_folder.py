@@ -68,13 +68,14 @@ import threading
 import time
 from pathlib import Path
 
-from test_boot_straight import logs, prepare, run
+from test_boot_straight import TITLE, logs, prepare, run
 from test_split_playtest import find_build, find_rom
 
 # the title's START presses to Multiplayer (the mode select's second row): the folder's first
-# page (Coop Campaign, Online Multiplayer, Local Multiplayer)
-TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-                  '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
+# page (Coop Campaign, Online Multiplayer, Local Multiplayer). Each step waits for the screen it
+# acts on (TITLE; pc_testinput.c "wait"): the mode select, then the folder's page
+TO_MULTIPLAYER = TITLE + ['14500 wait after menu=6 sched', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100',
+                          '17500 wait multiplayer: folder open']
 # Bean's folder puts the mode select's rows where the release does (front.c MODESEL_ROW: 125, 27
 # apart, of 330), so Multiplayer is higher up: its row's middle, 158, is 479 thousandths. The last
 # row (Achievements) takes every point below its own, GoldenEye's 780 among them.
@@ -115,28 +116,32 @@ def park(at, y=PARK):
 
 
 TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["online"]}', f'18800 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
-                              '19500 pad a 100'] + park(19800)
+                              '19500 pad a 100', '19700 wait online: folder open'] + park(19800)
 
 
-def to_online_row(y, parked):
+def to_online_row(y, parked, page):
     """Online's row at y (thousandths) chosen, the pad's A at 19500 as TO_FOLDER's; the pointer
     then parked at parked (the first page's old row's place: the next page's row there as before).
-    The park waits 900 ms after the A, not 300: parked at once, a slow frame (a busy computer,
-    Linux, 2026-12-15) took the A after the pointer had moved, on the row under the park (Join
-    with a Code, not Practice). 20400 is still before any test's next step (20500 at the earliest)."""
+    Online's page is waited for before the pointer goes to the row, and the row's page (the sheet
+    numbered page, gevr_online.c's enum) before the park: parked before it was up, a slow frame (a
+    busy computer, Linux, 2026-12-15) took the A after the pointer had moved, on the row under the
+    park (Join with a Code, not Practice). 20400 is still before any test's next step (20500 at
+    the earliest)."""
     return TO_MULTIPLAYER + [f'17800 mouse {FIRST_X} {FIRST["online"]}', f'18000 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
-                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(20400, parked)
+                             '18300 pad a 100', '18800 wait online: folder open', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}',
+                             '19500 pad a 100', f'20300 wait folder: rows on page {page}:'] + park(20400, parked)
 
 
-# Practice's, Names' and FACE's pages, through Online
-TO_PRACTICE = to_online_row(MAIN['practice'], 548 - LIFT)   # Practice is lifted too
-TO_NAMES = to_online_row(MAIN['name'], 492)
-TO_FACE = to_online_row(MAIN['face'], 606)
+# Practice's, Names' and FACE's pages, through Online (gevr_online.c's sheets 12, 9 and 13)
+TO_PRACTICE = to_online_row(MAIN['practice'], 548 - LIFT, 12)   # Practice is lifted too
+TO_NAMES = to_online_row(MAIN['name'], 492, 9)
+TO_FACE = to_online_row(MAIN['face'], 606, 13)
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
+# the Host page (sheet 1) waited for before its START; the code's page (3) before its box
 HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
-                    '23500 pad start 100', '30000 quit']
+                    '22500 wait folder: rows on page 1:', '23500 pad start 100', '30000 quit']
 CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["code"] + 1}', '22000 pad a 100',
-                    f'23500 mouse 300 {ROW["box"]}', f'23800 mouse 301 {ROW["box"] + 1}', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
+                    '22500 wait folder: rows on page 3:', f'23500 mouse 300 {ROW["box"]}', f'23800 mouse 301 {ROW["box"] + 1}', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
                     '26500 key Return 100', '28000 quit']
 # B: Multiplayer's first page, B again: out to the mode select
 BACK = TO_FOLDER + ['21500 pad b 100', '22500 pad b 100', '24000 quit']
@@ -146,7 +151,7 @@ COUCH = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mous
                           '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
 # Coop Campaign, Play stepped to Online, START (HOST): hosting co-op
 COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-                              '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
+                              '20000 wait coop: folder open', '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
@@ -162,7 +167,7 @@ NAMES = (['0 axis2 leftx 0 1'] + TO_NAMES
 # Coop Campaign, Play: Online, HOST: the Hosting page (Code, Players, Voice, Choose the
 # Mission, Stop Hosting); A copies the code; Players and back; START: the mission select;
 # its PREVIOUS (B): Hosting again; down to Stop Hosting, A
-HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot copied',
+HOSTING = COOP_HOST[:-1] + ['22000 wait coop: hosting: folder open', '27000 shot hosting', '28000 pad a 100', '29000 shot copied',
                             '30000 pad dpdown 100', '30600 pad a 100', '32000 shot players', '33000 pad b 100',
                             '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
@@ -176,9 +181,11 @@ PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f
                              f'26500 mouse 300 {ROW["turbo"]}', f'26800 mouse 301 {ROW["turbo"] + 1}', '27500 pad a 100',
                              f'28000 mouse 300 {ROW["noradar"]}', f'28300 mouse 301 {ROW["noradar"] + 1}', '29000 pad a 100',
                              '30000 shot cheats', '31000 pad b 100', '32000 shot cheatsback',
-                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40000 pad a 100',
+                             '33000 pad start 100', '33500 wait round: loaded, into play', '38500 shot match', '39500 pad start 100',
+                             '40000 pad a 100', '40300 wait pause face: options',
                              '40500 shot pause', '41000 point 400 880', '41500 point 432 912', '42000 click 80',
-                             '48500 pad start 100', '49200 pad a 100', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
+                             '42500 wait round: loaded, into play', '48500 pad start 100', '49200 pad a 100',
+                             '49500 wait pause face: options', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
                              '52900 point 966 520', '53500 click 80', '68500 quit']
 # Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face).
 # From 22000, 400 ms apart: from 20700, 300 apart, a busy computer (the full suite, 2026-12-15) had the
@@ -199,7 +206,7 @@ CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
 # the hosted lobby's Leave match... clicked, then the question's Leave: the pause window's
 # canvas units (1707 x 960 in the 640 x 360 window, the Friends panel open), the pointer
 # moved there first as a hand would; the button is at 397,335 of the window's shot
-LEAVE = HOST[:-1] + ['26000 point 1000 850', '26500 point 1059 893', '27000 click 80', '28500 shot asked',
+LEAVE = HOST[:-1] + ['24000 wait after menu=26 sched', '26000 point 1000 850', '26500 point 1059 893', '27000 click 80', '28500 shot asked',
                      '29000 point 960 515', '29400 point 966 520', '30000 click 80', '45000 quit']
 
 
@@ -282,7 +289,7 @@ def find_gf():
 
 
 # Open Games (the main sheet's third row), then the first game (below Servers and Hide Button Reload) and A
-OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
+OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '22800 wait folder: rows on page 2:', '25000 pad dpdown 100',
                      '25500 pad dpdown 100', '26000 pad a 100', '27000 pad a 100', '45000 quit']   # A; Play
 
 
@@ -440,7 +447,8 @@ def other_campaign(build, rom, gf, folder, lobby):
 
 # Open Games, the first game (as OTHER), A; again A, START and A while its join waits 4 s;
 # the Joining page shot; B cancels; the folder shot again
-TWICE = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
+TWICE = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '22800 wait folder: rows on page 2:',
+                     '25000 pad dpdown 100',
                      '25500 pad dpdown 100', '26000 pad a 100', '27000 pad a 100', '27600 pad start 100',
                      '28200 pad a 100', '29500 shot joining', '30500 pad b 100', '32000 shot cancelled', '34000 quit']
 
