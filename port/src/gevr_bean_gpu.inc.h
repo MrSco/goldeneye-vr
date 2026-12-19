@@ -234,135 +234,14 @@ void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4])
 
 #define beanAnchorAsDrawn gevrBeanAnchorAsDrawn
 
-/* Cached armless GPU skin for remote VR players with floating arms (#423):
- * collapses triangles driven by arm joints (4..9) to degenerate 0-area points
- * and strips partial arm weights from kept shoulder-border torso vertices. */
-static int beanSkinArmlessMesh(struct beanSkin *skin, Model *model)
-{
-    if (skin->armlessTried)
-        return skin->armlessMesh != NULL;
-    skin->armlessTried = 1;
-    if (!s_armHider.collect || !beanSkinMesh(skin) || !skin->mesh)
-        return 0;
-    if (s_nalloc > MAX_ALLOC - 6 || s_nskinMeshes >= MAX_ALLOC)
-        return 0;
-
-    u8 isArmMtx[128];
-    int count = model->obj->numMatrices;
-    if (count <= 0)
-        return 0;
-    if (count > (int)sizeof(isArmMtx))
-        count = (int)sizeof(isArmMtx);
-    if (s_armHider.collect(model, isArmMtx, count) <= 0)
-        return 0;
-
-    u8 armBone[GEVR_SKIN_BONES];
-    memset(armBone, 0, sizeof(armBone));
-    int anyArmBone = 0;
-    int safeBone = 0;
-    for (int b = 0; b < skin->nbones && b < GEVR_SKIN_BONES; b++) {
-        int matrix = skin->bones[b];
-        if (matrix >= 0 && matrix < count && isArmMtx[matrix]) {
-            armBone[b] = 1;
-            anyArmBone = 1;
-        }
-    }
-    if (!anyArmBone)
-        return 0;
-    for (int b = 0; b < skin->nbones && b < GEVR_SKIN_BONES; b++) {
-        if (!armBone[b]) {
-            safeBone = b;
-            break;
-        }
-    }
-
-    GevrStaticMesh *m = malloc(sizeof(*m));
-    GevrSkinVertex *v = calloc((size_t)skin->nverts, sizeof(*v));
-    if (!m || !v) {
-        free(m);
-        free(v);
-        return 0;
-    }
-    memcpy(v, skin->mesh->vertices, (size_t)skin->nverts * sizeof(*v));
-
-    for (int t = 0; t + 2 < skin->nverts; t += 3) {
-        int drop = 0;
-        for (int c = 0; c < 3; c++) {
-            const GevrSkinVertex *sv = &v[t + c];
-            int armW = 0, bodyW = 0;
-            for (int w = 0; w < 4; w++) {
-                if (!sv->weight[w]) continue;
-                unsigned b = sv->bone[w];
-                if (b < GEVR_SKIN_BONES && armBone[b]) armW += sv->weight[w];
-                else bodyW += sv->weight[w];
-            }
-            if (armW > 0 && armW >= bodyW) {
-                drop = 1;
-                break;
-            }
-        }
-        if (drop) {
-            for (int c = 0; c < 3; c++) {
-                memset(v[t + c].p, 0, sizeof(v[t + c].p));
-                memset(v[t + c].weight, 0, sizeof(v[t + c].weight));
-                memset(v[t + c].bone, 0, sizeof(v[t + c].bone));
-                v[t + c].bone[0] = (uint8_t)safeBone;
-                v[t + c].weight[0] = 255;
-            }
-        } else {
-            for (int c = 0; c < 3; c++) {
-                GevrSkinVertex *sv = &v[t + c];
-                int kept = 0, hadArm = 0;
-                for (int w = 0; w < 4; w++) {
-                    if (!sv->weight[w]) continue;
-                    unsigned b = sv->bone[w];
-                    if (b < GEVR_SKIN_BONES && armBone[b]) {
-                        sv->weight[w] = 0;
-                        hadArm = 1;
-                    } else {
-                        kept += sv->weight[w];
-                    }
-                }
-                if (hadArm && kept > 0) {
-                    for (int w = 0; w < 4; w++) {
-                        if (sv->weight[w]) {
-                            int scaled = (sv->weight[w] * 255 + kept / 2) / kept;
-                            sv->weight[w] = (uint8_t)(scaled < 1 ? 1 : scaled > 255 ? 255 : scaled);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    *m = *skin->mesh;
-    m->gpu = NULL;
-    m->vertices = v;
-    m->gpuVertices = NULL;
-    m->gpuIndices = NULL;
-    m->numGpuVertices = 0;
-    if (beanSkinShare(m)) {
-        keepAlloc((void *)m->gpuVertices);
-        keepAlloc((void *)m->gpuIndices);
-    }
-    keepAlloc(m);
-    keepAlloc(v);
-    s_skinMeshes[s_nskinMeshes++] = m;
-    skin->armlessMesh = m;
-    return 1;
-}
-
 static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex,
-                           int backIndex, ModelNode *neck, const float inverse[9], int hideArms)
+                           int backIndex, ModelNode *neck, const float inverse[9], const RenderPosView *pose)
 {
     if (!beanSkinMesh(skin))
         return NULL;
     GevrStaticMesh *mesh = skin->mesh;
-    int twoSided = 0;
-    if (hideArms && !skin->head && beanSkinArmlessMesh(skin, model)) {
-        mesh = skin->armlessMesh;
-        twoSided = 1;
-    }
+    /* floating arms (#423): the arms closed into the shoulders, their cones seen from either side */
+    const int twoSided = pose != model->render_pos;
     GevrSkinDraw *draw = beanFrameAllocate(sizeof(*draw));
     Gfx *commands = beanFrameAllocate(3 * sizeof(Gfx));
     if (!draw || !commands)
@@ -382,7 +261,7 @@ static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex
             matrix = backIndex >= 0 ? backIndex : anchorIndex;
         if (matrix < 0 || matrix >= model->obj->numMatrices)
             continue;
-        const float (*m)[4] = model->render_pos[matrix].pos.m;
+        const float (*m)[4] = pose[matrix].pos.m;
         float origin[3];
         for (int k = 0; k < 3; k++) {
             origin[k] = m[3][k] - anchor[3][k];

@@ -62,10 +62,11 @@ Mtxf *modelFindNodeMtx(Model *m,ModelNode *n,s32 which) {
 union ModelRwData *modelGetNodeRwData(Model *m,ModelNode *n) {(void)m;(void)n;return (union ModelRwData *)&rootRw;}
 void (*g_ModelJointPositionedFunc)(s32,Mtxf *);
 coord3d D_80036094,D_800360A0,D_800360AC,D_800360B8;
-static float animationTwist;
+static float animationTwist,chestYaw;
 void sub_GAME_7F06DEC0(s32 j,s32 flip,ModelSkeleton *s,ModelAnimation *a,uintptr_t bits,coord3d *rot)
 {(void)flip;(void)s;(void)a;(void)bits;memset(rot,0,sizeof(*rot));
-    if(j>=4 && j<=7)rot->x=animationTwist;}
+    if(j>=4 && j<=7)rot->x=animationTwist;
+    if(j==2)rot->y=chestYaw;}   /* a firing animation's side-on chest (#423) */
 void sub_GAME_7F06D160(coord3d *a,coord3d *b,f32 t) {for(int k=0;k<3;k++)a->f[k]+=(b->f[k]-a->f[k])*t;}
 /* PRODUCTION_BUILDERS */
 
@@ -202,6 +203,33 @@ static void leanAndTwist(void) {
     }
     animationTwist=0;clearFrame();
 }
+/* #423: an armed player's firing animation turns the chest side-on; a VR
+ * player's chest faces their body's heading all the same, at any heading. */
+static void chestFacesHeading(void) {
+    const float headings[]={0,90,-135,350};
+    for(int h=0;h<4;h++) for(int t=-1;t<=1;t++) {
+        Model m={0};ModelFileHeader header={0};ChrRecord chr={0};PropRecord prop={0};ModelRenderData data={0};
+        fixture(&m,&header,&chr,&prop,&data,1);
+        for(int side=0;side<2;side++)ro[4+side].Group.Origin.x=side?-20:20;   /* GE's: anatomical left at +X */
+        received.body_yaw=headings[h];
+        chestYaw=t*0.8f;now+=500000;
+        m.render_pos=dynAllocate(30*sizeof(*m.render_pos));modelUpdateMatrices(&data,&m);
+        gevrAvatarApply(&chr,&data);
+        RenderPosView *base=gevrAvatarCollisionPose(&m);assert(base);
+        Mtxf l,r,bl,br;
+        matrix_4x4_multiply(&world,modelFindNodeMtx(&m,&nodes[4],0),&l);
+        matrix_4x4_multiply(&world,modelFindNodeMtx(&m,&nodes[5],0),&r);
+        RenderPosView *posed=m.render_pos;m.render_pos=base;
+        matrix_4x4_multiply(&world,modelFindNodeMtx(&m,&nodes[4],0),&bl);
+        matrix_4x4_multiply(&world,modelFindNodeMtx(&m,&nodes[5],0),&br);
+        m.render_pos=posed;
+        /* the animation alone (the hit boxes' pose, its root at yaw 0): side-on by its own turn */
+        near(fabsf(gevrAvatarChestTwist(bl.m[3],br.m[3],0)),t?0.8f*180/3.14159265358979323846f:0);
+        near(gevrAvatarChestTwist(l.m[3],r.m[3],headings[h]),0);   /* drawn: square to the heading */
+        clearFrame();
+    }
+    chestYaw=0;
+}
 static void capture(void) {
     Model m={0};ModelFileHeader header={0};ChrRecord chr={0};PropRecord prop={0};ModelRenderData data={0};
     fixture(&m,&header,&chr,&prop,&data,.2f);
@@ -232,4 +260,4 @@ static void capture(void) {
     assert(fabsf(remainderf(pl.vv_theta-p.body_yaw,360))<=35.5f); /* a physical turn brings it round */
     baseYaw=0;pl.vv_theta=0;clearFrame();
 }
-int main(void) {rig(1,0,0,-10);rig(.2f,0,0,-40);rig(1,1,0,20);rig(1,0,90,-10);rig(.2f,1,350,20);leanAndTwist();capture();puts("avatar: production rig builders, both wrists, left-handed attachments, scale, collision pose and capture passed");return 0;}
+int main(void) {rig(1,0,0,-10);rig(.2f,0,0,-40);rig(1,1,0,20);rig(1,0,90,-10);rig(.2f,1,350,20);leanAndTwist();chestFacesHeading();capture();puts("avatar: production rig builders, both wrists, left-handed attachments, scale, collision pose and capture passed");return 0;}

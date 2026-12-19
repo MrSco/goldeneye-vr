@@ -55,6 +55,10 @@ int gevrArmSolve(const float shoulder[3], const float target[3], float upper, fl
 uint8_t gevrPosePackGesture(float grip, float trigger);
 float gevrPoseGestureGrip(uint8_t packed);
 float gevrPoseGestureTrigger(uint8_t packed);
+/* #423: how far the animation turns a body's chest from its heading, degrees
+ * (-180..180): the anatomical shoulder line, left to right in the world, against
+ * the right a body at bodyYaw has. 0 when the line is vertical. */
+float gevrAvatarChestTwist(const float left[3], const float right[3], float bodyYaw);
 #ifdef __cplusplus
 }
 #endif

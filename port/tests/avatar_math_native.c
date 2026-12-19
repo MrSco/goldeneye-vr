@@ -180,4 +180,14 @@ static void history(void) {
     p=identity();p.body_yaw=90;gevrPosePush(&fresh,&p,anchor,3,1,2040000);
     assert(gevrPoseSample(&fresh,2070000,&out,w));near(out.body_yaw,90);
 }
-int main(void) {arms();gestures();rollLimits();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}
+static void chestTwist(void) {
+    /* a body at yaw y has its right at (-cos y, 0, -sin y): yaw 0 faces +Z, right is -X */
+    const float l0[3]={20,0,0},r0[3]={-20,5,0},l90[3]={0,0,20},r90[3]={0,0,-20},up[3]={0,40,0};
+    assert(fabsf(gevrAvatarChestTwist(l0,r0,0))<1e-4f);
+    assert(fabsf(gevrAvatarChestTwist(l90,r90,90))<1e-4f);
+    assert(fabsf(gevrAvatarChestTwist(l90,r90,0)-90)<1e-3f);
+    assert(fabsf(gevrAvatarChestTwist(l0,r0,350)-10)<1e-3f);
+    assert(fabsf(fabsf(gevrAvatarChestTwist(r0,l0,0))-180)<1e-3f);
+    assert(gevrAvatarChestTwist(l0,l0,0)==0 && gevrAvatarChestTwist(l0,(float[3]){20,40,0},0)==0 && up[1]>0);
+}
+int main(void) {chestTwist();arms();gestures();rollLimits();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}

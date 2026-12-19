@@ -28,10 +28,10 @@ typedef struct GevrBeanCuts {
     int (*from)(const struct Model *model, int piece, int *own);
 } GevrBeanCuts;
 void gevrBeanSetCuts(const GevrBeanCuts *cuts);
-/* Optional remote-arm hiding provider (#423): returns 1 when a living remote
- * VR player's skinned body should hide its arm triangles (joints 4..9). */
-void gevrBeanSetArmHider(int (*hides)(const struct Model *model),
-                         int (*collectArms)(const struct Model *model, u8 *isArm, int maxMatrices));
+/* Optional floating-arms palette (#423): for a living remote VR player's body,
+ * the matrices its skin is posed with, the arms closed into the shoulders
+ * (gevr_remote_arms.c gevrRemoteArmsArmPalette); NULL for any other model. */
+void gevrBeanSetArmPalette(const void *(*palette)(const struct Model *model));   /* Mtxf[numMatrices] */
 /* A cut body's anchor matrix (render_pos, floats) as the GPU gets it: the
  * game's fixed point, the level's scale taken out again. A cut skin's rims
  * are in this matrix's space (gevr_bean_gpu.inc.h); the ragdoll puts a cap's
@@ -84,6 +84,10 @@ void gevrBeanForgetModelStorage(const void *base, u32 size);
 void gevrBeanForgetWounds(struct Model *model);
 void gevrBeanCopyWounds(const struct Model *from, struct Model *to, size_t bytes);
 void gevrBeanModelApply(struct ModelFileHeader *header, const char *name);
+/* The floating hands' private loads (gevr_remote_arms.c): triangles with a corner
+ * past the plane (p . plane[0..2] > plane[3], the model's own coordinates) are left
+ * out of the models laid out until it is cleared (NULL) */
+void gevrBeanSetArmCut(const float *plane);
 /* Load a model's Bean mesh now, ahead of its first use (the watch arm at level load) */
 void gevrBeanPrewarm(const char *name);
 /* A level's front-load (#269): the loading screen's hook (flat screens) and
