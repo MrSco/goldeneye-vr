@@ -1,0 +1,134 @@
+"""Drop weapon's bindings (#409), played from input.c's own code (regression audit, 2026-12-19).
+
+1. A headset build (the Quest, PC VR) reads its pad as the Touch pair (inputPadVrState):
+   R3 is the right stick's click, held 1 s it switches stereo/flat. Drop weapon (like
+   Talk) skips a pad button there; the flat games (PC, mobile) keep R3 -> drop.
+   GEVR_PCVR builds define GEVR_PC too, so the flat table's R3 bind reaches them.
+
+The helpers are cut out of port/src/input.c and built with a small harness for each
+build's defines. Mutation: read the drop with inputBindPressed again and it fails.
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+failed = []
+
+
+def check(name, ok, detail=''):
+    print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
+    if not ok:
+        failed.append(name)
+
+
+def func(text, signature):
+    """the function starting at signature, to its closing brace in column 0"""
+    i = text.index(signature)
+    return text[i:text.index('\n}\n', i) + 3]
+
+
+inputc = (ROOT / 'port/src/input.c').read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')
+
+# the play reads: Drop weapon and Talk skip a headset's pad buttons
+read_ctrl = inputc[inputc.index('if (inputBindPressed(k, CK_PREV_WEAPON))'):]
+read_ctrl = read_ctrl[:read_ctrl.index('if (inputBindPressed(k, CK_RESTART))')]
+check('1. the drop read skips a headset pad', 'inputBindPressedOffHeadsetPad(k, CK_DROP_WEAPON)' in read_ctrl)
+check('1. no other read of Drop weapon by inputBindPressed', 'inputBindPressed(k, CK_DROP_WEAPON)' not in inputc)
+talk = func(inputc, 'static void inputTalkTick(void)')
+check('1. Talk skips a headset pad the same way', 'inputBindIsHeadsetPad(vk)' in talk)
+
+code = '\n'.join(func(inputc, s) for s in (
+    'static inline s32 inputBindIsHeadsetPad(const u32 vk)',
+    'static inline s32 inputBindPressedOffHeadsetPad(const s32 idx, const u32 ck)'))
+
+HARNESS = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+typedef int s32; typedef unsigned int u32;
+#define MAXCONTROLLERS 4
+#define INPUT_MAX_CONTROLLERS 4
+#define INPUT_MAX_BINDS 4
+#define MAX_BIND_STR 256
+enum { CK_A, CK_B, CK_ZTRIG, CK_SPEC_HUD, CK_TALK, CK_DROP_WEAPON, CK_TOTAL_COUNT };
+enum { KEY_E = 8, KEY_G = 10, KEY_H = 11, KEY_T = 23, VK_JOY_BEGIN = 300, VK_VR_BEGIN = VK_JOY_BEGIN + 4 * 32 };
+#define PAD_R3 (VK_JOY_BEGIN + 8)
+#define PAD_L3 (VK_JOY_BEGIN + 7)
+static u32 binds[MAXCONTROLLERS][CK_TOTAL_COUNT][INPUT_MAX_BINDS];
+static char bindStrs[MAXCONTROLLERS][CK_TOTAL_COUNT][MAX_BIND_STR];
+static u32 s_down;
+static s32 inputKeyPressed(u32 vk) { return vk == s_down; }
+static s32 inputGetKeyByName(const char *n)
+{
+    if (!strcmp(n, "E")) return KEY_E;
+    if (!strcmp(n, "G")) return KEY_G;
+    if (!strcmp(n, "H")) return KEY_H;
+    if (!strcmp(n, "T")) return KEY_T;
+    if (!strcmp(n, "R-Stick")) return PAD_R3;
+    if (!strcmp(n, "L-Stick")) return PAD_L3;
+    return 0;
+}
+void inputKeyBind(s32 idx, u32 ck, s32 bind, u32 vk);
+@CODE@
+static int failures;
+static void check(int ok, const char *what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
+/* inputSetDefaultKeyBinds' flat table, for the actions here */
+static void defaults(void)
+{
+    memset(binds, 0, sizeof(binds));
+    memset(bindStrs, 0, sizeof(bindStrs));
+    binds[0][CK_B][0] = KEY_E;
+    binds[0][CK_TALK][0] = KEY_T; binds[0][CK_TALK][1] = PAD_L3;
+    binds[0][CK_DROP_WEAPON][0] = KEY_G; binds[0][CK_DROP_WEAPON][1] = PAD_R3;
+}
+static int dropHas(u32 a, u32 b) { const u32 *d = binds[0][CK_DROP_WEAPON]; return d[0] == a && d[1] == b && !d[2] && !d[3]; }
+int main(void)
+{
+    defaults();
+    s_down = PAD_R3;
+#ifdef HEADSET
+    check(!inputBindPressedOffHeadsetPad(0, CK_DROP_WEAPON), CONFIG ": R3 (the Touch stick click) does not drop");
+#else
+    check(inputBindPressedOffHeadsetPad(0, CK_DROP_WEAPON), CONFIG ": R3 drops");
+#endif
+    s_down = KEY_G;
+    check(inputBindPressedOffHeadsetPad(0, CK_DROP_WEAPON), CONFIG ": G drops");
+    s_down = KEY_H;
+    check(!inputBindPressedOffHeadsetPad(0, CK_DROP_WEAPON), CONFIG ": H does not drop");
+
+    return failures != 0;
+}
+'''
+
+CONFIGS = [
+    ('PC flat', ['-DGEVR_PC'], False),
+    ('mobile', ['-DANDROID', '-DGEVR_MOBILE'], False),
+    ('PC VR', ['-DGEVR_PC', '-DGEVR_PCVR'], True),
+    ('Quest', ['-DANDROID'], True),
+]
+
+cc = shutil.which('gcc') or shutil.which('cc') or 'cc'
+with tempfile.TemporaryDirectory(prefix='gevr-drop-binds-') as tmp:
+    src = Path(tmp) / 'drop_binds.c'
+    src.write_text(HARNESS.replace('@CODE@', code), encoding='utf-8')
+    for name, defs, headset in CONFIGS:
+        exe = Path(tmp) / ('drop_binds_' + re.sub(r'\W', '', name) + ('.exe' if sys.platform == 'win32' else ''))
+        cmd = [cc, '-std=gnu11', '-O1', '-Wall', '-Wno-unused-function', *defs, f'-DCONFIG="{name}"',
+               *(['-DHEADSET'] if headset else []), str(src), '-o', str(exe)]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode:
+            check(f'{name}: builds', False, res.stderr.strip()[:2000])
+            continue
+        run = subprocess.run([str(exe)], capture_output=True, text=True)
+        print(run.stdout, end='', flush=True)
+        check(f'{name}: harness', run.returncode == 0, run.stderr.strip())
+
+if failed:
+    print(f'{len(failed)} failed: ' + ', '.join(failed))
+    sys.exit(1)
+print('all passed')

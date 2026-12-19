@@ -2622,6 +2622,33 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
 }
 
 /*
+ * A headset build's pad is the Touch pair (inputPadVrState: R3 is the right
+ * stick's click, held 1 s it switches stereo/flat), so the actions read by
+ * name during play (Talk, Drop weapon) skip a pad button there. The flat
+ * games keep theirs (R3 drops, L3 talks).
+ */
+static inline s32 inputBindIsHeadsetPad(const u32 vk)
+{
+#if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: the Quest, PC VR */
+    return vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;
+#else
+    (void)vk;
+    return 0;
+#endif
+}
+
+static inline s32 inputBindPressedOffHeadsetPad(const s32 idx, const u32 ck)
+{
+    for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+        const u32 vk = binds[idx][ck][i];
+        if (vk && !inputBindIsHeadsetPad(vk) && inputKeyPressed(vk)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
  * Talk (net_voice.c, Options > Voice): the binding held this frame, on any of this
  * machine's devices (one mic for the couch): a key or pad button bound to Talk, the
  * touch screen's TALK, a headset's hand at the mouth (s_talkVr, inputReadController).
@@ -2637,10 +2664,7 @@ static void inputTalkTick(void)
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS && !held; ++k) {
             for (s32 b = 0; b < INPUT_MAX_BINDS && !held; ++b) {
                 const u32 vk = binds[k][CK_TALK][b];
-                if (!vk) continue;
-#if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: a pad there is the Touch pair (inputPadVrState) */
-                if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN) continue;
-#endif
+                if (!vk || inputBindIsHeadsetPad(vk)) continue;
                 held = inputKeyPressed(vk);
             }
         }
@@ -2915,7 +2939,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (inputBindPressed(k, CK_PREV_WEAPON)) {
                 prevWeapDown = 1;
             }
-            if (inputBindPressed(k, CK_DROP_WEAPON)) {
+            if (inputBindPressedOffHeadsetPad(k, CK_DROP_WEAPON)) {   /* R3 is the Touch stick click there */
                 dropWeapDown = 1;
             }
             if (inputBindPressed(k, CK_RESTART)) {
