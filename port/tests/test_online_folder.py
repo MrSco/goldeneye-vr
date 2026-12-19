@@ -111,6 +111,17 @@ ROWS = [387 + 61 * k for k in range(8)]
 LROWS = [387 - LIFT + 61 * k for k in range(10)]
 
 
+# gevr_online.c's sheets (its enum), for a step that waits for its page: the folder logs "folder:
+# rows on page N: ..." as a page comes up (and again when its rows change: the first is the page)
+SHEET = {'main': 0, 'host': 1, 'list': 2, 'code': 3, 'pick': 7, 'coop': 8, 'names': 9, 'hosting': 10,
+         'practice': 12, 'face': 13, 'favorites': 17}
+
+
+def on_page(at, sheet):
+    """a script line: at `at`, wait for the sheet's page (pc_testinput.c "wait")"""
+    return f'{at} wait folder: rows on page {SHEET[sheet]}:'
+
+
 def park(at, y=PARK):
     return [f'{at} mouse 290 {y}', f'{at + 200} mouse 291 {y + 1}']
 
@@ -137,9 +148,11 @@ TO_PRACTICE = to_online_row(MAIN['practice'], 548 - LIFT, 12)   # Practice is li
 TO_NAMES = to_online_row(MAIN['name'], 492, 9)
 TO_FACE = to_online_row(MAIN['face'], 606, 13)
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
-# the Host page (sheet 1) waited for before its START; the code's page (3) before its box
-HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
-                    '22500 wait folder: rows on page 1:', '23500 pad start 100', '30000 quit']
+# Host a Game's page (Host Options, sheet 1), up; HOST: its START. The code's page (3) is waited
+# for before its box
+TO_HOST_PAGE = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
+                            on_page(22500, 'host')]
+HOST = TO_HOST_PAGE + ['23500 pad start 100', '30000 quit']
 CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["code"] + 1}', '22000 pad a 100',
                     '22500 wait folder: rows on page 3:', f'23500 mouse 300 {ROW["box"]}', f'23800 mouse 301 {ROW["box"] + 1}', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
                     '26500 key Return 100', '28000 quit']
