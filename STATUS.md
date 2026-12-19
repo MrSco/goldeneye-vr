@@ -29,8 +29,8 @@ play the watch animation, drop weapon (host rule, G/R3/touch/wheel/Grip+B);
 "hack data" quits to vanilla once with a GitHub-issue modal and sends no crash
 report ("hack note" lines play on); Store/RickrollEye/Tower/Mario fixes;
 EEPROM save via MoveFileEx on Windows; script "wait <text>", fair port lock;
-Bean watch laser/detonator pressing hand patched (116 open edges to 0; also
-Floating arms' Bean point). Full suite 357/358 (the one timing failure since
+Bean watch laser/detonator pressing hand rebuilt in Blender (three loose
+pieces joined, knuckles, release skin; also Floating arms' Bean point). Full suite 357/358 (the one timing failure since
 fixed); 73 targeted pass, 44 after the hand patch. Owed: protocol bump to 36
 at release; headset checks of drop controls, bezel in VR, hack modal on
 Quest, Floating arms and the Bean pressing hand. Follow-ups: GE-X short
