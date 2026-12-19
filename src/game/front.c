@@ -504,6 +504,7 @@ struct rectbbox folder_option_ERASE_bound = { 0 };
 #define GEVR_OPTIONS_Y 0x16
 static struct rectbbox gevr_folder_option_OPTIONS_bound = { 0 };
 extern void gevrNativePauseOpenPanel(void);   /* port/src/input.c */
+extern int gevrNativePauseOpen(void);         /* port/src/input.c: the in-game panel is up */
 static s32 gevrOnOptions(void)
 {
     return folder_selection_screen_option_icon == 0
@@ -2735,9 +2736,12 @@ void interface_menu05_fileselect(void)
         g_MenuTimer += g_ClockTimer;
     }
 #ifdef GEVR
-    if (gevrMenuActivityTake())
+    /* the pointer, VR, mouse and touch: as a press. And the file select waits
+     * while the in-game panel (its Options) is up over it: the player is in a
+     * menu, and the attract loop came up behind the open panel. */
+    if (gevrMenuActivityTake() || gevrNativePauseOpen())
     {
-        g_MenuTimer = 0;   /* the pointer, VR, mouse and touch: as a press */
+        g_MenuTimer = 0;
     }
 #endif
 

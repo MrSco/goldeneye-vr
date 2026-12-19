@@ -19,8 +19,10 @@ gevrMusicSeqLooped); the game logs its menu at least once a second ("menu-pump: 
           every 4 s for 38 s (pc_testinput.c "mouse", "touch"): 78 s at the file select, past the
           30 s timeout twice over, with no press and no stick. Each source alone holds the
           menu past 30 s.
-  menus   title -> file select, A at once -> the mode select for 35 s -> A -> the mission select
-          for 35 s, no input.
+  menus   title -> file select, A at once -> the mode select for 45 s -> A -> the mission select
+          for 35 s, no input (the theme's first pass is ~38 s, then ~30 s a pass: one in each).
+  options title -> file select, the pointer on its Options and A: the in-game panel open over the
+          file select for 45 s, no input.
 
 For each art set:
 
@@ -30,10 +32,12 @@ For each art set:
   c. active: the menu stays the file select (menu 5) to the end; the theme loops at least twice
      and never ends, and track 1 starts nothing after it;
   d. menus: the menus go 5 -> 6 -> 7 only; the theme loops in each of the mode and mission selects
-     and never ends, and track 1 starts nothing after the file select's theme.
+     and never ends, and track 1 starts nothing after the file select's theme;
+  e. options: the panel opens, and the file select waits under it: the menu stays 5, its theme
+     loops and never ends, and track 1 starts nothing after it.
 
-On the cartridge's timeout alone (the pointer and touch not counted) c fails in both art sets: the
-menus go 5, 0, 1, ... and track 1 plays M_INTRO.
+On the cartridge's timeout alone (the pointer and touch not counted, the panel not waited for) c
+and e fail in both art sets: the menus go 5, 0, 1, ... and track 1 plays the intros' music.
 
 Needs a PC build (GEVR_PC_BUILD, tools/build_pc.py's default, or build/pc-*), the retail ROM
 (GEVR_GE_ROM) and the extracted XBLA files (GEVR_BEAN_FILES); gevr_run_tests.py gives them.
@@ -71,11 +75,20 @@ def active_script():
     return lines + ['91500 quit']
 
 
+def options_script(bean):
+    """the file select's Options (front.c GEVR_OPTIONS_X/Y, its top right) under the free mouse: the
+    4:3 screen pillarboxed in the 640x360 window, or Bean's stretched across it"""
+    x = 841 if bean else 756
+    return title_starts(4) + [AT_FILES, f'13500 mouse {x} 85', f'13800 mouse {x + 1} 86', '14500 pad a 100',
+                              '60000 quit']
+
+
 SCRIPTS = {
-    'idle': title_starts(4) + [AT_FILES, '57500 quit'],
-    'active': active_script(),
-    'menus': title_starts(4) + [AT_FILES, '13500 pad a 100', '15000 wait after menu=6 sched', '50000 pad a 100',
-                                '51500 wait after menu=7 sched', '86500 quit'],
+    'idle': lambda bean: title_starts(4) + [AT_FILES, '57500 quit'],
+    'active': lambda bean: active_script(),
+    'menus': lambda bean: title_starts(4) + [AT_FILES, '13500 pad a 100', '15000 wait after menu=6 sched',
+                                             '60000 pad a 100', '61500 wait after menu=7 sched', '96500 quit'],
+    'options': options_script,
 }
 
 STAMP = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ')
@@ -91,7 +104,7 @@ def play(build, rom, xbla, bean, kind, out):
     ini = '[VR]\nFrameRate=60\n' + ('XblaVisualsMode=1\nActiveTexturePack=ge007-bean\n' if bean
                                     else 'XblaVisualsMode=0\n')
     try:
-        cmd, env, flags = prepare(build, rom, folder, '\n'.join(SCRIPTS[kind]) + '\n', {'goldeneye-vr.ini': ini})
+        cmd, env, flags = prepare(build, rom, folder, '\n'.join(SCRIPTS[kind](bean)) + '\n', {'goldeneye-vr.ini': ini})
         env['SDL_AUDIODRIVER'] = 'dummy'
         if bean:
             link(xbla, at)
@@ -170,6 +183,15 @@ def judge(out, bean, check):
           and loops.get(MISSIONS, 0) >= 1 and not ends,
           f'menus {menus}, track 1 after it {plays}, passes {loops}, ends {ends}')
 
+    log = out[(bean, 'options')][1]
+    seen, plays, loops, ends, theme = walk(log)
+    menus = [m for m, _ in seen]
+    check(f'e. {name} options: the file select waits under the open Options panel, its theme looping',
+          'panel: open (Options)' in log and theme and menus == [FILES] and not plays
+          and loops.get(FILES, 0) >= 1 and not ends,
+          f'panel {"open" if "panel: open (Options)" in log else "not opened"}, menus {menus}, '
+          f'track 1 after it {plays}, passes {loops}, ends {ends}')
+
 
 def main():
     build, rom, xbla = find_build(), find_rom(), bean_files()
@@ -184,8 +206,9 @@ def main():
             failed.append(name)
 
     out = {}
-    for kind in SCRIPTS:   # an art set's pair at a time: six copies at once slow every frame
-        runs = [threading.Thread(target=play, args=(build, rom, xbla, bean, kind, out)) for bean in (False, True)]
+    jobs = [(bean, kind) for kind in SCRIPTS for bean in (False, True)]
+    for first in range(0, len(jobs), 4):   # four copies at a time: eight at once slow every frame
+        runs = [threading.Thread(target=play, args=(build, rom, xbla, bean, kind, out)) for bean, kind in jobs[first:first + 4]]
         for t in runs:
             t.start()
         for t in runs:
