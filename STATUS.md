@@ -30,8 +30,10 @@ play the watch animation, drop weapon (host rule, G/R3/touch/wheel/Grip+B);
 report ("hack note" lines play on); Store/RickrollEye/Tower/Mario fixes;
 EEPROM save via MoveFileEx on Windows; script "wait <text>", fair port lock;
 Bean watch laser/detonator pressing hand rebuilt in Blender (three loose
-pieces joined, knuckles, release skin; also Floating arms' Bean point); file select has no 30 s attract timeout (pawps:
-folder theme cut to the intro music; DAB has none). Full suite 357/358 (the one timing failure since
+pieces joined, knuckles, release skin; also Floating arms' Bean point); file select keeps the cartridge's 30 s
+attract timeout, but pointer, VR controller (laser, buttons, movement), mouse, keys and touch count as activity, and it
+waits under its open Options panel (pawps: folder theme cut to the intro music; head pose doesn't count; every menu
+idled 70 s in both art sets, the theme never falls through). Full suite 357/358 (the one timing failure since
 fixed); 73 targeted pass, 44 after the hand patch. Owed: protocol bump to 36
 at release; headset checks of drop controls, bezel in VR, hack modal on
 Quest, Floating arms and the Bean pressing hand. Follow-ups: GE-X short
