@@ -330,6 +330,7 @@ void gevrRemoteArmsGunBase(const Mtxf *gunFit, float midY, const Mtxf *frame, fl
 #include "image.h"
 #include "initanitable.h"
 #include "gevr_remote_hands_data.h"
+#include "gevr_remote_arms_cut.h"
 
 extern int VrRemoteArms;
 extern int VrGexGuns;
@@ -571,6 +572,18 @@ static void raApplyCuff(Model *model, ModelFileHeader *header, s32 switchindex, 
 
 /* ---- Private model loaders (per stage) ---- */
 
+/* A floating hand's private load: Bean lays the release's hand out without the
+ * forearm it carries past the shared sleeve's start (gevrBeanSetArmCut) */
+static void raLoadHand(ModelFileHeader *hdr, s8 *name, u8 *buf, s32 size, struct texpool *pool, int fit)
+{
+    float plane[4];
+
+    gevrRemoteArmsCutPlane(fit, plane);
+    gevrBeanSetArmCut(plane);
+    load_object_fill_header(hdr, (u8 *)name, buf, size, pool);
+    gevrBeanSetArmCut(NULL);
+}
+
 /* a model's own lists that would stick out of the shared sleeve (the fist's sleeve:
  * tools/gevr_remote_hands.py measures them, by their vertex counts) */
 static void raHideOwnSleeve(ModelFileHeader *hdr, int fit)
@@ -609,7 +622,7 @@ static s32 raLoadWatchArm(void)
 
     s_watchHdr = *tmpl;
     texInitPool(&s_watchPool, s_watchBuf + RA_WATCHARM_MODELSIZE, RA_WATCHARM_BUFSIZE - RA_WATCHARM_MODELSIZE);
-    load_object_fill_header(&s_watchHdr, (u8 *)name, s_watchBuf, RA_WATCHARM_MODELSIZE, &s_watchPool);
+    raLoadHand(&s_watchHdr, name, s_watchBuf, RA_WATCHARM_MODELSIZE, &s_watchPool, RA_FIT_WATCHARM);
     modelCalculateRwDataLen(&s_watchHdr);
     if (!s_watchHdr.RootNode || (u32)s_watchHdr.numRecords > RA_RW_WORDS || s_watchHdr.numMatrices < 4
         || s_watchHdr.numSwitches < 4 || !s_watchHdr.Switches) {
@@ -642,7 +655,7 @@ static s32 raLoadFist(void)
 
     s_fistHdr = *tmpl;
     texInitPool(&s_fistPool, s_fistBuf + RA_FIST_MODELSIZE, RA_FIST_BUFSIZE - RA_FIST_MODELSIZE);
-    load_object_fill_header(&s_fistHdr, (u8 *)name, s_fistBuf, RA_FIST_MODELSIZE, &s_fistPool);
+    raLoadHand(&s_fistHdr, name, s_fistBuf, RA_FIST_MODELSIZE, &s_fistPool, RA_FIT_FIST);
     modelCalculateRwDataLen(&s_fistHdr);
     if (!s_fistHdr.RootNode || s_fistHdr.numMatrices <= 0 || (u32)s_fistHdr.numRecords > RA_RW_WORDS)
         return FALSE;
@@ -695,7 +708,7 @@ static s32 raLoadTaserHand(void)
 
     s_taserHdr = *tmpl;
     texInitPool(&s_taserPool, s_taserBuf + RA_TASER_MODELSIZE, RA_TASER_BUFSIZE - RA_TASER_MODELSIZE);
-    load_object_fill_header(&s_taserHdr, (u8 *)name, s_taserBuf, RA_TASER_MODELSIZE, &s_taserPool);
+    raLoadHand(&s_taserHdr, name, s_taserBuf, RA_TASER_MODELSIZE, &s_taserPool, RA_FIT_TASER);
     modelCalculateRwDataLen(&s_taserHdr);
     if (!s_taserHdr.RootNode || s_taserHdr.numMatrices <= 0 || (u32)s_taserHdr.numRecords > RA_RW_WORDS)
         return FALSE;
@@ -749,7 +762,7 @@ static s32 raLoadPpkHand(void)
 
     s_ppkHdr = *tmpl;
     texInitPool(&s_ppkPool, s_ppkBuf + RA_PPK_MODELSIZE, RA_PPK_BUFSIZE - RA_PPK_MODELSIZE);
-    load_object_fill_header(&s_ppkHdr, (u8 *)name, s_ppkBuf, RA_PPK_MODELSIZE, &s_ppkPool);
+    raLoadHand(&s_ppkHdr, name, s_ppkBuf, RA_PPK_MODELSIZE, &s_ppkPool, RA_FIT_PPK);
     modelCalculateRwDataLen(&s_ppkHdr);
     if (!s_ppkHdr.RootNode || s_ppkHdr.numMatrices <= 0 || (u32)s_ppkHdr.numRecords > RA_RW_WORDS)
         return FALSE;
@@ -802,7 +815,7 @@ static s32 raLoadPointHand(void)
     texInitPool(&s_pointPool, s_pointBuf + RA_POINT_MODELSIZE, RA_POINT_BUFSIZE - RA_POINT_MODELSIZE);
     prevGripHdr = gevrModelWatchGripHeader;
     gevrModelWatchGripHeader = &s_pointHdr;
-    load_object_fill_header(&s_pointHdr, (u8 *)name, s_pointBuf, RA_POINT_MODELSIZE, &s_pointPool);
+    raLoadHand(&s_pointHdr, name, s_pointBuf, RA_POINT_MODELSIZE, &s_pointPool, RA_FIT_POINT);
     gevrModelWatchGripHeader = prevGripHdr;
     modelCalculateRwDataLen(&s_pointHdr);
     if (!s_pointHdr.RootNode || s_pointHdr.numMatrices <= 0 || (u32)s_pointHdr.numRecords > RA_RW_WORDS)

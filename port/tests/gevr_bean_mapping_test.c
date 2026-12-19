@@ -6,6 +6,7 @@ int gevrRomCampaign(void) { return GEVR_CAMPAIGN_GE; }
 const struct gevrRomLayout *gevrRomPackLayout(void) { return 0; }   /* no "rom" mod pack */
 f32 D_80032310[2] = {65536.0f, 65536.0f}; /* matrixmath.c: the fixed-point scale (gevrBeanAnchorAsDrawn) */
 #include "../src/gevr_mirror.c"
+#include "../src/gevr_remote_arms_cut.h"
 #include <assert.h>
 #undef assert
 #define assert(test)                                                                                         \
@@ -679,6 +680,120 @@ static void checkScreens(ModelFileHeader *h, const struct gevrBeanMesh *mesh, in
 	assert(fitted == counts.screenfit && recess == counts.screenrecess);
 }
 
+/*
+ * The floating hands (gevr_remote_arms.c, Discussion #423): a remote VR
+ * player's hands wear one shared sleeve in the outfit, from the wrist. The
+ * release's hands carry their own forearm past it (the fist its own grey-blue
+ * sleeve, the watch arm and the PP7 hand bare skin to the elbow), thicker than
+ * the sleeve, so it stood over the sleeve and hid it. Laid out with the
+ * sleeve's cut (gevrBeanSetArmCut, gevr_remote_arms_cut.h) no corner of the
+ * hand may reach past it, and most of the hand must stay.
+ */
+static int floatingHandFit(const char *name)
+{
+	static const struct { const char *name; int fit; } hands[] = {
+		{ "GfistZ", RA_FIT_FIST }, { "GwppkZ", RA_FIT_PPK }, { "GwatchlaserZ", RA_FIT_POINT },
+		{ "Csuit_lf_handZ", RA_FIT_WATCHARM },
+	};
+	for (size_t i = 0; i < sizeof(hands) / sizeof(hands[0]); i++)
+		if (!strcmp(name, hands[i].name))
+			return hands[i].fit;
+	return -1;
+}
+
+struct armCutCount { int corners, past, hand; float worst; };
+
+static void armCutCorner(struct armCutCount *count, const float *plane, const float *p)
+{
+	const float over = p[0] * plane[0] + p[1] * plane[1] + p[2] * plane[2] - plane[3];
+	count->corners++;
+	/* the emitted vertex is rounded to a whole unit */
+	count->past += over > 2.0f;
+	/* the hand itself: before the sleeve's start */
+	count->hand += over < -RA_ARM_CUT_INTO;
+	if (over > count->worst)
+		count->worst = over;
+}
+
+/* a rigid list's corners in the model's own coordinates: its vertices and its rest */
+static void armCutList(struct armCutCount *count, const float *plane, Gfx *g, const float *rest, int depth)
+{
+	static Vtx *loaded[64];
+	for (int k = 0; k < 100000 && depth < 8; k++, g++) {
+		const unsigned op = (unsigned)(g->words.w0 >> 24) & 255;
+		if (op == (G_ENDDL & 255))
+			return;
+		if (op == (G_DL & 255)) {
+			armCutList(count, plane, (Gfx *)g->words.w1, rest, depth + 1);
+			if ((g->words.w0 >> 16) & 255)
+				return;
+		} else if (op == (G_VTX & 255)) {
+			const unsigned n = (g->words.w0 & 0xffff) / sizeof(Vtx), first = (g->words.w0 >> 16) & 15;
+			for (unsigned j = 0; j < n && first + j < 64; j++)
+				loaded[first + j] = (Vtx *)g->words.w1 + j;
+		} else if (op == (G_TRI1 & 255)) {
+			const unsigned w = (unsigned)g->words.w1;
+			const int corner[3] = { ((w >> 16) & 255) / 10, ((w >> 8) & 255) / 10, (w & 255) / 10 };
+			for (int c = 0; c < 3; c++) {
+				float p[3];
+				for (int a = 0; a < 3; a++)
+					p[a] = loaded[corner[c]]->v.ob[a] + rest[a];
+				armCutCorner(count, plane, p);
+			}
+		}
+	}
+}
+
+static struct armCutCount armCutLaidOut(const ModelFileHeader *header, const float *plane)
+{
+	struct armCutCount count = { 0, 0, 0, -1e9f };
+	for (int i = 0; i < s_nswap; i++) {
+		if (s_swap[i].ours == s_blank)
+			continue;
+		if (s_swap[i].skin) {
+			/* a skin's corner on matrix 0, the hand's */
+			const struct beanSkin *skin = s_swap[i].skin;
+			for (int v = 0; v < skin->nverts; v++)
+				for (int w = 0; w < 4; w++)
+					if (skin->verts[v].weight[w] && skin->verts[v].matrix[w] == 0) {
+						armCutCorner(&count, plane, skin->verts[v].p[w]);
+						break;
+					}
+			continue;
+		}
+		float rest[3] = { 0 };
+		for (ModelNode *up = s_swap[i].node; up; up = up->Parent)
+			if (nodeOp(up) == MODELNODE_OPCODE_GROUP && up->Data)
+				for (int a = 0; a < 3; a++)
+					rest[a] += up->Data->Group.Origin.f[a];
+		armCutList(&count, plane, s_swap[i].ours, rest, 0);
+	}
+	(void)header;
+	return count;
+}
+
+static void floatingHandCheck(ModelFileHeader *header, struct gevrBeanMesh *mesh, int kind, const char *name)
+{
+	const int fit = floatingHandFit(name);
+	float plane[4];
+	if (fit < 0)
+		return;
+	gevrRemoteArmsCutPlane(fit, plane);
+	const struct armCutCount whole = armCutLaidOut(header, plane);
+	gevrBeanForgetModel(header);
+	gevrBeanSetArmCut(plane);
+	applyMesh(header, mesh, kind, fitForName(name));
+	gevrBeanSetArmCut(NULL);
+	const struct armCutCount cut = armCutLaidOut(header, plane);
+	printf("FLOATINGHAND %s: %d of %d corners past the shared sleeve's start before the cut, %d of %d after "
+	       "(worst %.1f), %d of the hand's %d kept\n", name, whole.past, whole.corners, cut.past, cut.corners,
+	       cut.worst, cut.hand, whole.hand);
+	/* the release's own forearm was there, the cut took it, and the hand stayed */
+	assert(whole.past > 0);
+	assert(cut.past == 0);
+	assert(cut.hand * 10 >= whole.hand * 9);
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 9);
@@ -1153,6 +1268,7 @@ int main(int argc, char **argv)
 		fflush(stdout);
 	}
 	combinedBodyCheck(&header,mesh,kind,fitForName(argv[2]));
+	floatingHandCheck(&header, mesh, kind, argv[2]);
 	/* the batched layout leaves the same triangles out */
 	free(s_ownNeckOff);
 	s_ownNeckOff = NULL;
