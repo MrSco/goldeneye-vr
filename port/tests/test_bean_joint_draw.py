@@ -35,8 +35,9 @@ float getjointsize(Model *m,ModelNode *n){return 1;}
 void sub_GAME_7F074534(ModelRenderData *d,Model *m,ModelNode *n){nativeCalls++;}
 int gevrPullHeldGlow(Model *m,unsigned *fog){return 0;}
 static int s_gevrPullNode;   /* model.c: VR_DEPTH_PULL_NEXT's node rule */
-static const ModelNode *hiddenRoot;   /* gevr_remote_arms.c: a remote VR player's arm joint, floating arms (#423) */
-int gevrRemoteArmsHidesNode(const Model *m,const ModelNode *n){return n!=NULL && n==hiddenRoot;}
+static const Mtxf *cappedPalette;   /* gevr_remote_arms.c: a remote VR player's body, floating arms (#423) */
+static Mtxf capped[4];
+const Mtxf *gevrRemoteArmsArmPalette(const Model *m){return m==models ? cappedPalette : NULL;}
 '''
 main='''int main(void){
  ModelFileHeader header={0};
@@ -87,13 +88,21 @@ main='''int main(void){
   assert(data.gdl-commands==4+4+2+4);
   nodeMode=0;
  }
- /* floating arms (#423): the hidden arm joint's entry draws no native node; the
-    Bean body (the arm triangles are its own business) and the other joints still draw */
+ /* floating arms (#423): every joint of the remote player's body still draws, its
+    segment 3 the capped palette (arms closed into the shoulders, never cut off);
+    the other model's joints keep their own matrices */
  {
   ModelRenderData data={0};data.gdl=commands;data.flags=1;
-  hiddenRoot=nodes+2;bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
-  assert(nativeCalls==3 && bodyCalls[0]==1 && bodyCalls[1]==1);
-  hiddenRoot=NULL;
+  cappedPalette=capped;bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
+  assert(nativeCalls==4 && bodyCalls[0]==1 && bodyCalls[1]==1);
+  int segments=0,cappedSegments=0;
+  for(Gfx *g=commands;g<data.gdl;g++){
+   if((g->words.w1&0xFFFFE000u)!=(GEVR_INTERP_TAG_PREFIX|0x2000u))continue;
+   Gfx *s=g+1;assert(s->words.w0>>24==(uint8_t)G_MOVEWORD);
+   segments++;cappedSegments+=s->words.w1==(uintptr_t)capped;
+  }
+  assert(segments==4 && cappedSegments==3);
+  cappedPalette=NULL;
  }
  ModelRenderData data={0};data.gdl=commands;data.flags=1;data.unk18=1;
  bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);

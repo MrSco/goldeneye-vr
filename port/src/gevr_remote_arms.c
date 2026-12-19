@@ -144,6 +144,72 @@ int gevrRemoteArmsCollectArmMatrices(const Model *model, uint8_t *isArm, int max
     return marked;
 }
 
+int gevrRemoteArmsCollectArmHubs(const Model *model, int16_t *hubOf, int maxMatrices)
+{
+    ModelNode *n;
+    int visits = 0;
+    int marked = 0;
+
+    if (!hubOf || maxMatrices <= 0)
+        return 0;
+    for (int i = 0; i < maxMatrices; i++)
+        hubOf[i] = -1;
+    if (!model || !model->obj || !model->obj->RootNode)
+        return 0;
+
+    for (n = model->obj->RootNode; n != NULL && visits < 1024; n = raNextNode(n), visits++) {
+        const ModelNode *root = NULL;
+        int hub;
+
+        if ((n->Opcode & 0xff) != MODELNODE_OPCODE_GROUP || n->Data == NULL || !gevrRemoteArmsNodeInArm(n))
+            continue;
+        /* the topmost arm joint above it: the shoulder its arm hangs from */
+        for (const ModelNode *up = n; up != NULL; up = up->Parent) {
+            if ((up->Opcode & 0xff) != MODELNODE_OPCODE_GROUP || up->Data == NULL)
+                continue;
+            if (!gevrRemoteArmsIsArmJoint(up->Data->Group.JointID))
+                break;
+            root = up;
+        }
+        if (!root)
+            continue;
+        hub = root->Data->Group.MatrixIDs[0];
+        if (hub < 0 || hub >= maxMatrices)
+            continue;
+        for (int j = 0; j < 3; j++) {
+            int idx;
+            if (j == 1 && !(n->Opcode & 0x100))
+                continue;
+            if (j == 2 && !(n->Opcode & 0x200))
+                continue;
+            idx = n->Data->Group.MatrixIDs[j];
+            if (idx >= 0 && idx < maxMatrices && hubOf[idx] < 0) {
+                hubOf[idx] = (int16_t)hub;
+                marked++;
+            }
+        }
+    }
+    return marked;
+}
+
+void gevrRemoteArmsCapPalette(const Mtxf *posed, Mtxf *out, int count, const int16_t *hubOf)
+{
+    if (!posed || !out || count <= 0)
+        return;
+    for (int i = 0; i < count; i++) {
+        const int hub = hubOf ? hubOf[i] : -1;
+
+        out[i] = posed[i];
+        if (hub < 0 || hub >= count)
+            continue;
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                out[i].m[r][c] = posed[i].m[r][c] * GEVR_REMOTE_ARMS_CAP_SCALE;
+        for (int c = 0; c < 3; c++)
+            out[i].m[3][c] = posed[hub].m[3][c];
+    }
+}
+
 /* ---- Runtime rendering & model management ---- */
 #ifndef GEVR_REMOTE_ARMS_LOGIC_ONLY
 
@@ -239,7 +305,9 @@ typedef struct RemoteChrSlot {
     GevrAvatarPose pose;
     float weight[3];
     RemoteHandSlot hand[2];
-    int hid;        /* the rig's arms were hidden in this frame's draw (N64 nodes or Bean skin) */
+    int hid;        /* the rig's arms were capped in this frame's draw (N64 joints or Bean skin) */
+    Mtxf *capped;   /* this frame's capped palette (gevrRemoteArmsArmPalette), floats until the alpha pass */
+    int cappedCount;
     int logged;     /* the last hand kinds logged + 1, 0 none (test_remote_arms_play.py) */
     int loggedDraw; /* the last drawn state logged + 1 */
 } RemoteChrSlot;
@@ -1250,6 +1318,11 @@ static int raPrepareViewmodelHand(RemoteHandSlot *hs, s32 slot, GevrRemoteHandMo
 
 /* ---- Runtime lifecycle hooks ---- */
 
+static const void *raBeanArmPalette(const struct Model *model)
+{
+    return gevrRemoteArmsArmPalette(model);
+}
+
 void gevrRemoteArmsPrepare(ChrRecord *chr)
 {
     static int s_beanHooked;
@@ -1263,7 +1336,7 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     GevrRemoteArmStyle style;
 
     if (!s_beanHooked) {
-        gevrBeanSetArmHider(gevrRemoteArmsHidesModel, gevrRemoteArmsCollectArmMatrices);
+        gevrBeanSetArmPalette(raBeanArmPalette);
         s_beanHooked = 1;
     }
 
@@ -1284,6 +1357,8 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     rc->hand[0].valid = 0;
     rc->hand[1].valid = 0;
     rc->hid = 0;
+    rc->capped = NULL;
+    rc->cappedCount = 0;
 
     pl = g_playerPointers[slot];
     isRemoteLiving = (pl != NULL && !pl->bonddead && chr->actiontype != ACT_DIE && chr->actiontype != ACT_DEAD
@@ -1357,24 +1432,33 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     }
 }
 
-int gevrRemoteArmsHidesModel(const Model *model)
+const Mtxf *gevrRemoteArmsArmPalette(const Model *model)
 {
-    if (!VrRemoteArms || !model || g_gevrExtraPass)
-        return 0;
+    if (!VrRemoteArms || !model || !model->obj || g_gevrExtraPass)
+        return NULL;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
-        if (s_slots[i].active && s_slots[i].model == model && s_slots[i].posed == model->render_pos) {
-            s_slots[i].hid = 1;
-            return 1;
-        }
-    }
-    return 0;
-}
+        RemoteChrSlot *rc = &s_slots[i];
+        int16_t hubOf[256];
+        int count;
 
-int gevrRemoteArmsHidesNode(const Model *model, const ModelNode *node)
-{
-    if (!node || !gevrRemoteArmsHidesModel(model))
-        return 0;
-    return gevrRemoteArmsNodeInArm(node);
+        if (!rc->active || rc->model != model || rc->posed != model->render_pos)
+            continue;
+        if (!rc->capped) {
+            /* built once a frame, from the posed floats (the body converts after its alpha pass) */
+            count = model->obj->numMatrices;
+            if (count <= 0 || count > (int)(sizeof(hubOf) / sizeof(hubOf[0]))
+                || gevrRemoteArmsCollectArmHubs(model, hubOf, count) <= 0)
+                return NULL;
+            rc->capped = (Mtxf *)dynAllocate(count * (s32)sizeof(Mtxf));
+            if (!rc->capped)
+                return NULL;
+            gevrRemoteArmsCapPalette(&model->render_pos->pos, rc->capped, count, hubOf);
+            rc->cappedCount = count;
+        }
+        rc->hid = 1;
+        return rc->capped;
+    }
+    return NULL;
 }
 
 int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft)
@@ -1441,7 +1525,7 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
 
         if (rc->loggedDraw != drawn + 1) {
             rc->loggedDraw = drawn + 1;
-            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, rig arms hidden %d", slot, drawn & 3,
+            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, rig arms capped %d", slot, drawn & 3,
                          (drawn & 4) != 0);
         }
     }
@@ -1472,6 +1556,13 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
             bondviewTransformManyPosToViewMatrix(hs->model.render_pos, hs->numMatrices);
             hs->valid = 0;
         }
+    }
+    /* the capped palette the body drew with, converted as the body is (chr.c, after this) */
+    if (withalpha && rc->capped) {
+        bondviewTransformManyPosToViewMatrix((RenderPosView *)rc->capped, rc->cappedCount);
+        rc->capped = NULL;
+        rc->cappedCount = 0;
+        rc->posed = NULL;   /* the body's are fixed point now: never capped from them again */
     }
 
     return gdl;

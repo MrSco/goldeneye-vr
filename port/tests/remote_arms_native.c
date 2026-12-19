@@ -218,6 +218,43 @@ static void testRigArmHiding(void)
         int expect = (joint >= 4 && joint <= 9);
         assert(isArm[m] == expect);
     }
+
+    /* Capped arms (shoulder holes): every arm matrix hangs from its own shoulder,
+     * the left arm's (joints 4, 6, 8) from joint 4's matrix, the right's from 5's */
+    int16_t hubOf[40];
+    assert(gevrRemoteArmsCollectArmHubs(&model, hubOf, 40) == marked);
+    for (int m = 0; m < 40; m++) {
+        int joint = m / 3;
+        int expect = (joint >= 4 && joint <= 9) ? ((joint & 1) == 0 ? 4 * 3 : 5 * 3) : -1;
+        assert(hubOf[m] == expect);
+    }
+    /* The palette: the rest untouched, each arm matrix shrunk onto its shoulder's origin */
+    Mtxf posed[40], capped[40];
+    for (int m = 0; m < 40; m++) {
+        float a = 0.3f * m, c = cosf(a), s = sinf(a), k = 1.0f + 0.01f * m;
+        memset(&posed[m], 0, sizeof(posed[m]));
+        posed[m].m[0][0] = c * k; posed[m].m[0][1] = s * k;
+        posed[m].m[1][0] = -s * k; posed[m].m[1][1] = c * k;
+        posed[m].m[2][2] = k;
+        posed[m].m[3][0] = 10.0f * m; posed[m].m[3][1] = 100.0f - m; posed[m].m[3][2] = 3.0f * m;
+        posed[m].m[3][3] = 1.0f;
+    }
+    gevrRemoteArmsCapPalette(posed, capped, 40, hubOf);
+    for (int m = 0; m < 40; m++) {
+        if (hubOf[m] < 0) {
+            assert(memcmp(&capped[m], &posed[m], sizeof(Mtxf)) == 0);
+            continue;
+        }
+        /* a vertex 600 units out on the arm (a whole GE arm) lands within a unit of the shoulder */
+        for (int r = 0; r < 3; r++) {
+            float len = sqrtf(capped[m].m[r][0] * capped[m].m[r][0] + capped[m].m[r][1] * capped[m].m[r][1]
+                              + capped[m].m[r][2] * capped[m].m[r][2]);
+            assert(len * 600.0f < 1.0f && len > 0.0f);
+        }
+        for (int c = 0; c < 3; c++)
+            assert(capped[m].m[3][c] == posed[hubOf[m]].m[3][c]);
+        assert(capped[m].m[3][3] == 1.0f);
+    }
 }
 
 int main(void)
@@ -227,6 +264,6 @@ int main(void)
     testStyleAndHands();
     testCuffResolution();
     testRigArmHiding();
-    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, style/hand selection, cuff resolution, rig arm hiding");
+    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, style/hand selection, cuff resolution, rig arm hiding, capped shoulders");
     return 0;
 }

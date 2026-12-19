@@ -8,8 +8,9 @@ gevr_remote_arms.c gevrRemoteArmsTestPose): head and both hands, its grips and
 triggers cycling every 2 s through relaxed, grip only, trigger only and both.
 A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
 
-  a. A draws B's floating arms, both hands, with B's rig arms hidden
-     ("remote arms: player 1 drawn, hands 3, rig arms hidden 1");
+  a. A draws B's floating arms, both hands, with B's rig arms capped into the
+     shoulders (no hole: test_remote_arms_caps.py)
+     ("remote arms: player 1 drawn, hands 3, rig arms capped 1");
   b. B's networked gestures pick every hand (gevrRemoteArmsSelectHandModel):
      the gun hand relaxed, pointing and gripping (2, 4, 3), the off hand the
      watch arm, gripping and pointing (1, 3, 4), so each model loaded;
@@ -17,8 +18,8 @@ A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
   d. B, flat, gets no floating arms of A's (A sends no VR pose);
   e. both copies still running.
 
-Twice: the cartridge's models (the N64 nodes hidden, objecthandler.c), and with
-Bean's files (the skinned body's arm triangles hidden, gevr_bean_gpu.inc.h).
+Twice: the cartridge's models (the joints' palette capped, objecthandler.c), and with
+Bean's files (the skinned body posed with the capped palette, gevr_bean_gpu.inc.h).
 The windows stay hidden and nothing goes online (GEVR_TEST_LOOPBACK=1, the
 services' URLs at 127.0.0.1:9). Needs a PC build, the ROM and Bean's files.
 """
@@ -37,7 +38,7 @@ from test_split_playtest import find_build, find_rom
 INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpBotMode=0\nMpBotCount=0\nMpStage=27\nMpLength=1\n'
        'MpLobby=1\nMpWarmup=0\nMpChr=0\nRemoteVrArms={}\n')
 FLOATING = re.compile(r'remote arms: player (\d+) floating, style (\d+), right hand (\d+), left hand (\d+)')
-DRAWN = 'remote arms: player 1 drawn, hands 3, rig arms hidden 1'
+DRAWN = 'remote arms: player 1 drawn, hands 3, rig arms capped 1'
 # gevr_remote_arms.h GevrRemoteHandModel
 WATCH_ARM, FIST, GRIP, POINT = 1, 2, 3, 4
 
@@ -84,7 +85,7 @@ def play(build, rom, root, bean, check):
             time.sleep(3)
             put(host, 'gevr_warp.txt', 'front 1 120')
             check('the host stands in front of the player', wait(lambda: host.has('warphook: front of slot 1 at'), 20, both))
-            check('a. the host draws both floating hands, the rig arms hidden', wait(lambda: host.has(DRAWN), 30, both))
+            check('a. the host draws both floating hands, the rig arms capped', wait(lambda: host.has(DRAWN), 30, both))
             # every gesture phase at least once (2 s each, four of them), a shot of each for
             # whoever reads the logs (shots/, kept with them when a check fails): not checked
             for n in range(6):

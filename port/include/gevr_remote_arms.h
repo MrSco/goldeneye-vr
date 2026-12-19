@@ -36,11 +36,25 @@ int gevrRemoteArmsResolveCuff(int handsChoice, int bodyCuff, int isCoop, int mis
 int gevrRemoteArmsIsArmJoint(int jointId);
 int gevrRemoteArmsNodeInArm(const ModelNode *node);
 int gevrRemoteArmsCollectArmMatrices(const Model *model, uint8_t *isArm, int maxMatrices);
+/* The rig's arms closed into the shoulders, not cut off (#423): each arm matrix's
+ * hub, the primary matrix of the arm joint its arm hangs from (the shoulder,
+ * joint 4 or 5), else -1. Returns the arm matrices found. */
+int gevrRemoteArmsCollectArmHubs(const Model *model, int16_t *hubOf, int maxMatrices);
+/* The capped palette: posed, every arm matrix shrunk (GEVR_REMOTE_ARMS_CAP_SCALE)
+ * onto its hub's origin, the shoulder joint. An arm triangle then has no area, and
+ * one that joins the torso (the sleeve's top on the torso's rim, Bean's shoulder
+ * weights) becomes a fan from the rim to the shoulder: PD VR's HideArms seam rule
+ * (keep a triangle unless all of it is on hidden matrices), closed as CE's cut caps
+ * close a cut (a fan from the rim to a point just outside it). */
+#define GEVR_REMOTE_ARMS_CAP_SCALE 1e-3f
+void gevrRemoteArmsCapPalette(const Mtxf *posed, Mtxf *out, int count, const int16_t *hubOf);
 
 /* Runtime hooks (chr.c, propobj.c, objecthandler.c, gevr_bean.c). */
 void gevrRemoteArmsPrepare(ChrRecord *chr);
-int gevrRemoteArmsHidesModel(const Model *model);
-int gevrRemoteArmsHidesNode(const Model *model, const ModelNode *node);
+/* A living remote VR player's body this frame (floating arms): the palette its
+ * joints draw with, the arms capped (objecthandler.c segment 3, Bean's skin);
+ * NULL for every other model. Floats until gevrRemoteArmsDraw's alpha pass. */
+const Mtxf *gevrRemoteArmsArmPalette(const Model *model);
 int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft);
 Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
 void gevrRemoteArmsReset(void);
