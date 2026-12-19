@@ -4,9 +4,14 @@
    R3 is the right stick's click, held 1 s it switches stereo/flat. Drop weapon (like
    Talk) skips a pad button there; the flat games (PC, mobile) keep R3 -> drop.
    GEVR_PCVR builds define GEVR_PC too, so the flat table's R3 bind reaches them.
+2. Drop weapon's defaults (G, R3) came after players saved their binds. The defaults
+   load first and the ini's binds by name on top, so a player whose ini binds G (or R3)
+   to another action got both; the default gives such a key up, and a player whose ini
+   says nothing about the key, or names Drop weapon's own line, keeps theirs.
 
 The helpers are cut out of port/src/input.c and built with a small harness for each
-build's defines. Mutation: read the drop with inputBindPressed again and it fails.
+build's defines. Mutation: read the drop with inputBindPressed again, or drop the
+yield from inputLoadBinds, and it fails.
 """
 import re
 import shutil
@@ -40,10 +45,16 @@ check('1. the drop read skips a headset pad', 'inputBindPressedOffHeadsetPad(k, 
 check('1. no other read of Drop weapon by inputBindPressed', 'inputBindPressed(k, CK_DROP_WEAPON)' not in inputc)
 talk = func(inputc, 'static void inputTalkTick(void)')
 check('1. Talk skips a headset pad the same way', 'inputBindIsHeadsetPad(vk)' in talk)
+check('2. inputLoadBinds yields Drop weapon\'s defaults',
+      'inputDefaultBindsYield(i, CK_DROP_WEAPON);' in func(inputc, 'static inline void inputLoadBinds(void)'))
 
 code = '\n'.join(func(inputc, s) for s in (
     'static inline s32 inputBindIsHeadsetPad(const u32 vk)',
-    'static inline s32 inputBindPressedOffHeadsetPad(const s32 idx, const u32 ck)'))
+    'static inline s32 inputBindPressedOffHeadsetPad(const s32 idx, const u32 ck)',
+    'void inputKeyBind(s32 idx, u32 ck, s32 bind, u32 vk)',
+    'static inline void inputParseBindString(const s32 ctrl, const u32 ck, char *bindstr)',
+    'static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)',
+    'static inline void inputLoadBinds(void)'))
 
 HARNESS = r'''
 #include <stdio.h>
@@ -101,6 +112,20 @@ int main(void)
     s_down = KEY_H;
     check(!inputBindPressedOffHeadsetPad(0, CK_DROP_WEAPON), CONFIG ": H does not drop");
 
+    defaults(); inputLoadBinds();
+    check(dropHas(KEY_G, PAD_R3), CONFIG ": no ini: G and R3 drop");
+    defaults(); strcpy(bindStrs[0][CK_B], "G"); inputLoadBinds();
+    check(dropHas(PAD_R3, 0) && binds[0][CK_B][0] == KEY_G, CONFIG ": ini binds G to B: G is B's alone, R3 still drops");
+    defaults(); strcpy(bindStrs[0][CK_B], "E, G"); strcpy(bindStrs[0][CK_SPEC_HUD], "R-Stick"); inputLoadBinds();
+    check(dropHas(0, 0), CONFIG ": ini binds G and R3 elsewhere: no drop default left");
+    defaults(); strcpy(bindStrs[0][CK_SPEC_HUD], "R-Stick"); inputLoadBinds();
+    check(dropHas(KEY_G, 0), CONFIG ": ini binds R3 elsewhere: G still drops");
+    defaults(); strcpy(bindStrs[0][CK_B], "E"); strcpy(bindStrs[0][CK_ZTRIG], "NONE"); inputLoadBinds();
+    check(dropHas(KEY_G, PAD_R3), CONFIG ": ini binds other keys: G and R3 drop");
+    defaults(); strcpy(bindStrs[0][CK_B], "G"); strcpy(bindStrs[0][CK_DROP_WEAPON], "G, R-Stick"); inputLoadBinds();
+    check(dropHas(KEY_G, PAD_R3), CONFIG ": the ini's own Drop weapon line stands");
+    defaults(); strcpy(bindStrs[0][CK_DROP_WEAPON], "NONE"); inputLoadBinds();
+    check(dropHas(0, 0), CONFIG ": the ini's Drop weapon NONE stands");
     return failures != 0;
 }
 '''

@@ -2439,12 +2439,42 @@ static inline void inputParseBindString(const s32 ctrl, const u32 ck, char *bind
     }
 }
 
+/*
+ * An action whose defaults came after players saved their binds (Drop weapon's
+ * G and R3, #409): an ini without its line keeps the defaults, which are applied
+ * first, so a key the player's ini binds to another action would do both. The
+ * default gives that key up; keys the player's binds leave free keep it.
+ */
+static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)
+{
+    if (bindStrs[ctrl][newck][0]) {
+        return;   /* the ini says what this action has */
+    }
+    u32 kept[INPUT_MAX_BINDS] = { 0 };
+    s32 n = 0;
+    for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) {
+        const u32 vk = binds[ctrl][newck][b];
+        s32 taken = 0;
+        for (u32 ck = 0; vk && ck < CK_TOTAL_COUNT && !taken; ++ck) {
+            if (ck == newck || !bindStrs[ctrl][ck][0]) continue;
+            for (s32 o = 0; o < INPUT_MAX_BINDS; ++o) {
+                taken = taken || binds[ctrl][ck][o] == vk;
+            }
+        }
+        if (vk && !taken) {
+            kept[n++] = vk;
+        }
+    }
+    memcpy(binds[ctrl][newck], kept, sizeof(kept));
+}
+
 static inline void inputLoadBinds(void)
 {
     for (s32 i = 0; i < MAXCONTROLLERS; ++i) {
         for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
             inputParseBindString(i, ck, bindStrs[i][ck]);
         }
+        inputDefaultBindsYield(i, CK_DROP_WEAPON);
     }
 }
 
