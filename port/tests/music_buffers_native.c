@@ -25,14 +25,15 @@ void sysFatalError(const char *fmt, ...)
     longjmp(failure, 1);
 }
 s32 stageMusicID;   /* mp_music.c: the stage a fallback line names */
-static int hackLines;
+static int hackLines, noteLines;   /* "hack data: " and "hack note: " lines (system.h) */
 static char logged[256];
 void sysLogPrintf(s32 level, const char *fmt, ...)
 {
     va_list args;
     (void)level;
-    if (strncmp(fmt, "hack data: ", 11) != 0) return;
-    hackLines++;
+    if (strncmp(fmt, "hack note: ", 11) == 0) noteLines++;
+    else if (strncmp(fmt, "hack data: ", 11) == 0) hackLines++;
+    else return;
     va_start(args, fmt);
     vsnprintf(logged, sizeof(logged), fmt, args);
     va_end(args);
@@ -186,12 +187,13 @@ int main(int argc, char **argv)
      * does not hold falls back to the short death sting (track 1), as on the
      * cartridge, and a row that does not decompress stays silent. Track 1 is
      * the one spoiled here, so cases 0-3 play nothing; 4-5 play the sting.
-     * One line per track and kind: 0 (track 1 outside the bank), 2 (track 1
-     * does not decompress; 3 is the same track), 4 (-1), 5 (past the table). */
-    static const int lines[6] = { 1, 0, 1, 0, 1, 1 };
+     * One line per track and kind: notes for the cartridge's own fallback, 0
+     * (track 1 outside the bank), 4 (-1) and 5 (past the table); hack data
+     * for the silence, 2 (track 1 does not decompress; 3 is the same track). */
+    static const int lines[6] = { 0, 0, 1, 0, 0, 0 }, notes[6] = { 1, 0, 0, 0, 1, 1 };
     for (int bad = 0; bad < 6; bad++) {
         reset();
-        hackLines = 0;
+        hackLines = noteLines = 0;
         RareALSeqData saved = table->seqArray[1];
         if (bad == 0) table->seqArray[1].address = _musicsampletblSegmentRomEnd;
         if (bad == 1) table->seqArray[1].address = (u8 *)((uintptr_t)_musicsampletblSegmentRomStart - 1);
@@ -201,8 +203,9 @@ int main(int argc, char **argv)
         else assert(!"a bad sequence is fatal");
         if (bad < 4) assert(!parsed && !played);
         else assert(parsed == 1 && played == 1);
-        if (hackLines != lines[bad]) fprintf(stderr, "case %d: %d lines, last \"%s\"\n", bad, hackLines, logged);
-        assert(hackLines == lines[bad]);
+        if (hackLines != lines[bad] || noteLines != notes[bad])
+            fprintf(stderr, "case %d: %d data, %d notes, last \"%s\"\n", bad, hackLines, noteLines, logged);
+        assert(hackLines == lines[bad] && noteLines == notes[bad]);
         check_guard();
         table->seqArray[1] = saved;
     }

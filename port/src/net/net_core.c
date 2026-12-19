@@ -1398,6 +1398,20 @@ static int netHostBindError(const ENetAddress *address, char *text, size_t size)
     return bindFailed;
 }
 
+/* The game's one port used, said in the log and, under tools/gevr_run_tests.py, appended to
+ * GEVR_TEST_PORT_FILE: the runner fails a test without its port mark whose copies host on
+ * the port or join a host on it (tests delete their game folders, so not from the log) */
+static void netGamePortUsed(const char *what, const char *addr, unsigned port) {
+    const char *path = getenv("GEVR_TEST_PORT_FILE");
+    FILE *f;
+
+    NET_LOG("game port: %s %s:%u", what, addr, port);
+    if (path && path[0] && (f = fopen(path, "a")) != NULL) {
+        fprintf(f, "%s %s:%u\n", what, addr, port);
+        fclose(f);
+    }
+}
+
 /* An ENet host on ip:port; NET_PORT_GAME is GEVR_DEFAULT_PORT, else the next free
  * fallback port. NULL with s_host_error set when none opens. */
 static ENetHost *netCreateHost(const char *ip, uint16_t port) {
@@ -1409,6 +1423,10 @@ static ENetHost *netCreateHost(const char *ip, uint16_t port) {
     for (int i = 0;; i++) {
         ENetHost *host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
         if (host) {
+            /* tools/gevr_run_tests.py: a test whose game logs this hosts on the game's one
+             * port, and carries the mark that runs such tests one at a time */
+            if (fallback)
+                netGamePortUsed("hosting on", netTestLoopback() ? "127.0.0.1" : ip, (unsigned)address.port);
             if (i > 0)
                 NET_LOG("Hosting on UDP port %u instead of %u: %s. Direct IP players add :%u to the address; LAN and internet players find it as usual",
                         (unsigned)address.port, (unsigned)GEVR_DEFAULT_PORT, s_host_error, (unsigned)address.port);
@@ -1728,6 +1746,8 @@ bool netConnect(const char *host_addr, uint16_t port) {
     ENetAddress address;
     enet_address_set_ip(&address, host_addr ? host_addr : "127.0.0.1");
     address.port = port ? port : GEVR_DEFAULT_PORT;
+    if (address.port == GEVR_DEFAULT_PORT)   /* as a host on it (netCreateHost) */
+        netGamePortUsed("joining", host_addr ? host_addr : "127.0.0.1", (unsigned)address.port);
     
     s_server_peer = enet_host_connect(s_host, &address, NET_CHAN_MAX, 0);
     if (!s_server_peer) {

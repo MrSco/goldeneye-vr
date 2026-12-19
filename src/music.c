@@ -793,7 +793,8 @@ static s32 gevrMusicPlayableTrack(s32 player, s32 track)
         extern s32 stageMusicID;
 
         said[saidCount++] = track;
-        sysLogHackData("music track %d for stage %d (player %d), which the bank does not hold; "
+        /* the cartridge's own fallback: a note, the hack plays on (system.h) */
+        sysLogHackNote("music track %d for stage %d (player %d), which the bank does not hold; "
                        "the short death sting plays, as on the cartridge", track, stageMusicID, player);
     }
     if (gevrMusicSequencePlayable(M_SHORT_SOLO_DEATH)) {

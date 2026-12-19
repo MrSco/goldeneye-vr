@@ -69,6 +69,25 @@ def import_pack(work, env="GEVR_TOWER_PATCH", choice=None):
     return r, packs[0] if len(packs) == 1 else mods / "(no single pack)"
 
 
+def hack_kept(folder, pack):
+    """an imported hack's run that played on as the hack: no "hack data: " line (whose first
+    ends an imported hack's session, gevr_modpack.h), no restart, no stop record or notice, and
+    the saved campaign still the pack: (ok, what went wrong)"""
+    folder = Path(folder)
+    read = lambda name: (folder / name).read_text(errors="replace") if (folder / name).is_file() else ""
+    log, vr = read("gevr.log"), read("vr_debug.txt")
+    mod = re.search(r'^CampaignMod=(.*)$', read("goldeneye-vr.ini"), re.M)
+    wrong = [w for w, bad in (
+        ("not run as an imported hack", "mods: community ROM hack run: " not in log),
+        ("a hack data line: " + "; ".join(re.findall(r'hack data: .*', log)[:2]), "hack data: " in log),
+        ("restarted (gevr.prev.log)", (folder / "gevr.prev.log").exists()),
+        ("the run was stopped", "hack stop:" in vr or (folder / "gevr_hack_stopped.txt").exists()),
+        ("a stopped-hack notice", "notice: a community ROM hack stopped" in vr),
+        ("the campaign is %s" % (mod.group(1).strip() if mod else "none"),
+         not mod or mod.group(1).strip() != Path(pack).name)) if bad]
+    return not wrong, "; ".join(wrong)
+
+
 def drive(build, rom, folder, secs, step, pack=None, stage="33"):
     """one hidden, silent copy on stage, step(log, cheat) called twice a second until it returns True"""
     folder = Path(folder)
@@ -183,7 +202,7 @@ def main():
         code, done, log = tower_solo(build, rom, temp / "tower", pack)
         check("3. the pack plays", "rom: 210 guard and 3 aircraft animation records from the hack" in log
               and "mods: built %s's cartridge" % TOWER_PACK in log)
-        m = re.search(r'anim: the hack\'s tables hold (\d+) and (\d+) records, GoldenEye\'s (\d+) and (\d+); '
+        m = re.search(r'hack note: the hack\'s animation tables hold (\d+) and (\d+) records, GoldenEye\'s (\d+) and (\d+); '
                       r'(\d+) and (\d+) added(.*)', log)
         check("3. all 210 guard animations get a slot, none dropped",
               m is not None and m.groups()[:6] == ("210", "3", "183", "3", "27", "0") and not m.group(7).strip()
@@ -195,6 +214,8 @@ def main():
         check("3. nothing is skipped", not SKIP_RX.search(log), str(SKIP_RX.findall(log)))
         check("3. it plays on 15 s past them and quits cleanly", done and code == 0 and "FATAL" not in log,
               "exit %s" % code)
+        check("3. it plays as the imported hack throughout: no hack data line, the run not ended, the campaign kept",
+              *hack_kept(temp / "tower", pack))
 
         # 4. co-op: both play it; then the host leaves at the hack's first own animation
         for scenario in ("cutscene", "cutscenehostleave"):

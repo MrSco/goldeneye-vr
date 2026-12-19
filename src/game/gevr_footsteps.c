@@ -507,7 +507,9 @@ void gevrFootstepsStageStart(s32 stage)
     vmWrite(0x80700110u, vol, 2);
     vmWrite(0x80700114u, fov, 4);
     vmWrite(0x807000a0u, zero, sizeof(zero));
-    for (i = 0; levelinfotable[i].levelID != LEVELID_MAX && i < 64; i++) {
+    /* the table's 38 rows (bg.c STAGES_MAX): a hack may give its last row another level
+     * than LEVELID_MAX (gevr_romcampaign.c installLevelTables), and the walk stays in it */
+    for (i = 0; i < 38 && levelinfotable[i].levelID != LEVELID_MAX; i++) {
         if (levelinfotable[i].levelID == stage) {
             if (levelinfotable[i].unknownfloat == 0.0f) {
                 mTrack2Vol = 0;
