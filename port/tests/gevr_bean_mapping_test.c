@@ -772,6 +772,52 @@ static struct armCutCount armCutLaidOut(const ModelFileHeader *header, const flo
 	return count;
 }
 
+/* A picture's open edges: each edge one of its triangles has and no other has the other
+ * way round. Through one a hand is hollow, its far wall culled. Every Bean hand first
+ * person or Floating arms draws is checked closed: the gun glove, the watch items'
+ * pressing hand and the watch arm's hand. */
+static int beanOpenEdges(const struct gevrBeanMesh *mesh, int tex)
+{
+	int open = 0;
+	for (int a = 0; a < mesh->ntris; a++) {
+		if (mesh->tris[a].tex != tex)
+			continue;
+		for (int c = 0; c < 3; c++) {
+			const float *p = &mesh->tris[a].p[c * 3], *q = &mesh->tris[a].p[((c + 1) % 3) * 3];
+			int shared = 0;
+			for (int b = 0; b < mesh->ntris && !shared; b++) {
+				if (b == a || mesh->tris[b].tex != tex)
+					continue;
+				for (int d = 0; d < 3 && !shared; d++) {
+					const float *r = &mesh->tris[b].p[d * 3], *s = &mesh->tris[b].p[((d + 1) % 3) * 3];
+					shared = fabsf(p[0] - s[0]) + fabsf(p[1] - s[1]) + fabsf(p[2] - s[2]) < 0.02f &&
+					         fabsf(q[0] - r[0]) + fabsf(q[1] - r[1]) + fabsf(q[2] - r[2]) < 0.02f;
+				}
+			}
+			open += !shared;
+		}
+	}
+	return open;
+}
+
+/* The picture the watch items' pressing hand is drawn with: the one skinned to SKEL_FINGER
+ * (gevr_bean.c pressHand()), -1 when there is none or more than one. */
+static int beanPressPicture(const struct gevrBeanMesh *mesh)
+{
+	int finger = -1, tex = -1;
+	for (int b = 0; b < mesh->nbones && b < 64; b++)
+		if (!strcmp(mesh->boneName[b], "SKEL_FINGER"))
+			finger = b;
+	for (int t = 0; t < mesh->ntris && finger >= 0; t++)
+		for (int c = 0; c < 12; c++)
+			if (mesh->tris[t].bone[c] == finger && mesh->tris[t].weight[c] && mesh->tris[t].tex >= 0) {
+				if (tex >= 0 && tex != mesh->tris[t].tex)
+					return -1;
+				tex = mesh->tris[t].tex;
+			}
+	return tex;
+}
+
 static void floatingHandCheck(ModelFileHeader *header, struct gevrBeanMesh *mesh, int kind, const char *name)
 {
 	const int fit = floatingHandFit(name);
@@ -842,30 +888,38 @@ int main(int argc, char **argv)
 		assert(raw->ntris == rawCount);
 		gevrBeanMeshFree(raw);
 		/* dressed and closed, the glove has no open edge left: every edge two triangles' */
-		{
-			int open = 0;
-			for (int a = 0; a < mesh->ntris; a++) {
-				if (mesh->tris[a].tex != tex)
-					continue;
-				for (int c = 0; c < 3; c++) {
-					const float *p = &mesh->tris[a].p[c * 3], *q = &mesh->tris[a].p[((c + 1) % 3) * 3];
-					int shared = 0;
-					for (int b = 0; b < mesh->ntris && !shared; b++) {
-						if (b == a || mesh->tris[b].tex != tex)
-							continue;
-						for (int d = 0; d < 3 && !shared; d++) {
-							const float *r = &mesh->tris[b].p[d * 3], *s = &mesh->tris[b].p[((d + 1) % 3) * 3];
-							shared = fabsf(p[0] - s[0]) + fabsf(p[1] - s[1]) + fabsf(p[2] - s[2]) < 0.02f &&
-							         fabsf(q[0] - r[0]) + fabsf(q[1] - r[1]) + fabsf(q[2] - r[2]) < 0.02f;
-						}
-					}
-					open += !shared;
-				}
-			}
-			assert(open == 0);
-		}
+		assert(beanOpenEdges(mesh, tex) == 0);
 		printf("HANDPATCH %s 297 triangles and 43 closing it, existing atlas %d\n", argv[2], tex);
 		break;
+	}
+	/* The watch laser's and the detonator's pressing hand, which the headset's grip and
+	 * Floating arms' pointing hand draw alone, from every side: closed by the patch made
+	 * from GwatchlaserZ's fills (gevr_bean_handpatch.inc.h). The release's is a back
+	 * shell, its palm and finger undersides open. */
+	if (!strcmp(argv[2], "GtriggerZ") || !strcmp(argv[2], "GwatchlaserZ")) {
+		struct gevrBeanMesh *raw = NULL;
+		assert(gevrBeanLoad(argv[6], 1, &raw));
+		const int press = beanPressPicture(raw);
+		assert(press >= 0 && beanPressPicture(mesh) == press);
+		const int before = beanOpenEdges(raw, press), after = beanOpenEdges(mesh, press);
+		printf("PRESSHAND %s picture %d: %d triangles added, open edges %d before, %d after\n", argv[2], press,
+		       mesh->ntris - raw->ntris, before, after);
+		assert(before > 0 && mesh->ntris - raw->ntris == 220);
+		for (int t = raw->ntris; t < mesh->ntris; t++)
+			assert(mesh->tris[t].tex == press && mesh->tris[t].cuff == -1);
+		assert(after == 0);
+		gevrBeanMeshFree(raw);
+	}
+	/* the watch arm's hand (its picture 3), as cachedLoad() seals it */
+	if (!strcmp(argv[2], "Csuit_lf_handZ")) {
+		struct gevrBeanMesh *arm = NULL;
+		assert(gevrBeanLoad(argv[6], 1, &arm) && arm->watchArm);
+		const int before = beanOpenEdges(arm, ARMSEAL_FIRST_TEX);
+		beanSealWatchArm(arm);
+		const int after = beanOpenEdges(arm, ARMSEAL_FIRST_TEX);
+		printf("WATCHARM %s hand picture: open edges %d before the seal, %d after\n", argv[2], before, after);
+		assert(after == 0);
+		gevrBeanMeshFree(arm);
 	}
 	s_want = s_available = 1;
     FILE *legacy=fopen("gevr_body_batch.txt","w");assert(legacy);fputs("0",legacy);fclose(legacy);

@@ -1,6 +1,14 @@
 /* The first-person Bean glove uses the N64 hand's open shell. Its denser
  * rim needs its own stitches, and its added faces use the existing atlas.
- * The generator transfers the sculpted N64 fingers to the Bean rim. */
+ * The generator transfers the sculpted N64 fingers to the Bean rim.
+ *
+ * The watch laser's and the detonator's pressing hand (new/gun/trigger, the
+ * one picture skinned to SKEL_FINGER: gevr_bean.c pressHand(), and Floating
+ * arms' pointing hand) is a back shell too: palm, thumb and index undersides
+ * and both curled fingers open. The generator closes it with the N64 watch
+ * laser's fills. Its faces take their bones from their own first corner's
+ * triangle (material 1), so the faces under the index finger go on
+ * GoldenEye's finger list and press with it. */
 struct beanHandPoint {
 	uint16_t corner;       /* triangle/corner ordinal within the glove atlas */
 	int16_t offset[3];     /* 1/16 Bean unit, zero on the original rim */
@@ -16,6 +24,7 @@ struct beanHandPatch {
 	const struct beanHandVertex *vertices;
 	const uint16_t (*faces)[3];
 	int nfaces;
+	int material;          /* 0: the atlas's first triangle's; 1: each face's first corner's */
 };
 
 #include "gevr_bean_handpatch_data.inc.h"
@@ -32,19 +41,8 @@ static uint32_t beanHandHash(uint32_t hash, const float *values, int count, floa
 	return hash;
 }
 
-static void beanPatchGunHand(struct gevrBeanMesh *mesh)
+static void beanPatchHandAtlas(struct gevrBeanMesh *mesh, int tex)
 {
-	int tex = -1;
-	for (int i = 0; i < mesh->ntex; i++) {
-		if (!beanGunHandTexture(mesh, i))
-			continue;
-		if (tex >= 0 || !mesh->standin[i])
-			return;
-		tex = i;
-	}
-	if (tex < 0)
-		return;
-
 	/* Check the decoded vertex order and UV layout before following any
 	 * corner reference. A different CAFF can use the same size atlas. */
 	int glove[BEAN_HAND_MAX_TRIS], count = 0;
@@ -77,10 +75,10 @@ static void beanPatchGunHand(struct gevrBeanMesh *mesh)
 		mesh->tris = grown;
 		mesh->tricaps = total;
 	}
-	const struct gevrBeanTri *material = &mesh->tris[glove[0]];
 	for (int i = 0; i < patch->nfaces; i++) {
 		struct gevrBeanTri *t = &mesh->tris[mesh->ntris++];
-		*t = *material;
+		const int first = patch->vertices[patch->faces[i][0]].point;
+		*t = mesh->tris[glove[patch->material ? patch->points[first].corner / 3 : 0]];
 		for (int c = 0; c < 3; c++) {
 			const struct beanHandVertex *v = &patch->vertices[patch->faces[i][c]];
 			const struct beanHandPoint *point = &patch->points[v->point];
@@ -96,5 +94,31 @@ static void beanPatchGunHand(struct gevrBeanMesh *mesh)
 			t->uv[c * 2] = v->u / 32768.0f;
 			t->uv[c * 2 + 1] = -v->v / 32768.0f;
 		}
+	}
+}
+
+/* Every patched atlas: the gun glove (the gun's one 512x511 picture) and the
+ * pressing hand. A picture is a candidate when its triangle count is a patch's;
+ * the fingerprint decides. */
+static void beanPatchGunHand(struct gevrBeanMesh *mesh)
+{
+	int glove = -1;
+	for (int i = 0; i < mesh->ntex; i++) {
+		if (!beanGunHandTexture(mesh, i))
+			continue;
+		if (glove >= 0)
+			return;   /* two gloves: neither is the one the patch was made on */
+		glove = i;
+	}
+	for (int i = 0; i < mesh->ntex && i < 256; i++) {
+		int count = 0, wanted = 0;
+		if (!mesh->standin[i])
+			continue;
+		for (int t = 0; t < mesh->ntris; t++)
+			count += mesh->tris[t].tex == i;
+		for (size_t p = 0; p < sizeof(s_beanHandPatches) / sizeof(s_beanHandPatches[0]); p++)
+			wanted |= s_beanHandPatches[p].gloveTris == count;
+		if (wanted)
+			beanPatchHandAtlas(mesh, i);
 	}
 }

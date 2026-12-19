@@ -202,6 +202,11 @@ def main():
                 result = run.stdout.strip()
                 if name == 'CcamguardZ':
                     assert 'COMBINED ' in result, 'guard whole-body proof was not exercised'
+                # the closed-hand guards (gevr_bean_mapping_test.c beanOpenEdges)
+                if name in ('GtriggerZ', 'GwatchlaserZ'):
+                    assert 'PRESSHAND ' in result, 'pressing-hand closure was not checked'
+                if name == 'Csuit_lf_handZ':
+                    assert 'WATCHARM ' in result, 'watch-arm closure was not checked'
                 results.append(result)
                 print(result, flush=True)
         room_exe = directory / "rooms.exe"
