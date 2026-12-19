@@ -161,6 +161,10 @@ char __alCSeqNextDelta(ALCSeq *seq, s32 *pDeltaTicks)
  * the event's tick is seq->lastTicks + seq->evtDeltaTicks[track] (the watch
  * music finds its loop with it: gevr_watchmusic.c); NULL: nobody asks */
 void (*gevrCSeqLoopHook)(ALCSeq *seq, u32 track, int jump) = NULL;
+
+/* music.c: one of the game's three music players' sequences came back to its
+ * loop (ended 0) or to its end (1); others are not its (the watch music's) */
+void gevrMusicSeqLooped(ALCSeq *seq, u32 track, s32 ended);
 #endif
 
 /* only call alCSeqGetTrackEvent with a valid track !! */
@@ -200,7 +204,12 @@ static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event)
             if(seq->validTracks) /* there is music left don't end */
                 event->type = AL_TRACK_END;
             else         /* no more music send AL_SEQ_END_EVT msg */
+            {
                 event->type = AL_SEQ_END_EVT;
+#ifdef GEVR
+                gevrMusicSeqLooped(seq, track, TRUE);
+#endif
+            }
         }
         else if (type == AL_CMIDI_LOOPSTART_CODE)
         {
@@ -232,8 +241,12 @@ static u32 __alCSeqGetTrackEvent(ALCSeq *seq, u32 track, ALEvent *event)
                 if(curLpCt != 0xFF) /* not a loop forever */
                     *tmpPtr = curLpCt - 1;   /* decrement current loop count */
 #ifdef GEVR
-                else if (gevrCSeqLoopHook) /* the watch music's loop (gevr_watchmusic.c) */
-                    gevrCSeqLoopHook(seq, track, 1);
+                else
+                {
+                    if (gevrCSeqLoopHook) /* the watch music's loop (gevr_watchmusic.c) */
+                        gevrCSeqLoopHook(seq, track, 1);
+                    gevrMusicSeqLooped(seq, track, FALSE);
+                }
 #endif
                 tmpPtr++;                    /* get offset from end of event */
                 offset = (*tmpPtr++) << 24;
