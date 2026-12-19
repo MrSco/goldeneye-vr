@@ -1,0 +1,53 @@
+{
+"title": "The Gang\u2019s Back",
+"slug": "the_gangs_back",
+"status": "published cut 2026-12-11; spec transcribed from the cut's own script. Wants real Quest-to-PC crossplay and a Discord invite take (the cut used two PC clients and archive headset footage)",
+"hook": "We used to share a telly. Now we barely share a time zone.",
+"duration": 24.5,
+"sources": {
+  "four": "captures:four.mp4",
+  "slate": "captures:net_spawn-Slate.mp4",
+  "ember": "captures:net_spawn-Ember.mp4",
+  "lobby": "captures:net_spawn-ready.bmp",
+  "tunnel": "captures:net_dam-Ember.mp4",
+  "snow": "captures:net_bunker-Ember.mp4",
+  "original": "captures:original.mp4",
+  "vr": "marketing:com.gevr.port-20261016-131429-0.mp4",
+  "roster": "assets:goldeneyevr.com/public/img/field/roster.webp"
+},
+"beats": [
+  {"at": 0, "src": "four", "in": 10.8, "layout": "boxed", "kicker": "1997   /   SPLIT SCREEN", "title": "ONE TELLY"},
+  {"at": 3, "layout": "panels", "in": 0.32, "speed": 0.43, "crop": [48, 48, 0, 0], "name_y": [116, 210], "kicker": "ONLINE MULTIPLAYER", "title": "TWO TIME ZONES", "panels": [{"src": "slate", "name": "SLATE"}, {"src": "ember", "name": "EMBER"}]},
+  {"at": 6.5, "src": "lobby", "layout": "boxed", "rect": [155, 403, 10, 895], "kicker": "ONLINE LOBBY", "title": "FIND YOUR FRIENDS"},
+  {"at": 7.776, "src": "lobby", "layout": "boxed", "rect": [173, 381, 925, 1275], "kicker": "ONLINE LOBBY", "title": "FIND YOUR FRIENDS", "flash": false, "drop": false},
+  {"at": 9.4, "src": "tunnel", "in": 0, "speed": 0.48, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "focus": 0.815, "kicker": "DISCORD", "title": "SEND AN INVITE"},
+  {"at": 12.5, "src": "original", "in": 1.32, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "CROSSPLAY", "title": "FLATSCREEN"},
+  {"at": 14.15, "src": "vr", "in": 83.6, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.03, 3], "kicker": "CROSSPLAY", "title": "MEETS VR"},
+  {"at": 16.2, "src": "roster", "layout": "boxed", "rect_frac": [0.30, 0.84, 0.18, 0.82], "title": "WHO PICKED ODDJOB?"},
+  {"at": 17.375, "src": "roster", "layout": "boxed", "rect_frac": [0.65, 0.84, 0.27, 0.46], "title": "WHO PICKED ODDJOB?", "flash": false, "drop": false},
+  {"at": 18.7, "src": "snow", "in": 4.9, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "BUNKER II", "title": "GAME ON"}
+],
+"end": {"at": 20.8, "src": "slate", "in": 0.7, "crop": [48, 48, 0, 0], "feature": "THE GANG\u2019S BACK", "sub": "ONLINE MULTIPLAYER"},
+"proof": [0.5, 2.7, 3.8, 5.2, 6.85, 8.6, 9.6, 10.9, 11.9, 13, 14.7, 15.9, 17.5, 18.9, 20.4, 22],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "duck": 0.39,
+  "lines": [
+    {"at": 0.08, "text": "We used to share a telly."},
+    {"at": 3.1, "text": "Now we barely share a time zone."},
+    {"at": 6.6, "text": "Find your friends."},
+    {"at": 9.45, "text": "Send the invite on Discord."},
+    {"at": 12.6, "text": "Flat screen meets VR.", "say": "Flat screen meets V R."},
+    {"at": 16.25, "text": "And somebody still picks Oddjob."},
+    {"at": 21, "text": "GoldenEye VR.", "say": "GoldenEye V R."}
+  ],
+  "effects": {
+    "impact": {"sub": [51, 0.31, 5, 1.9], "tone": [0.105, 15], "fifth": [660, 0.06, 19, 0.075], "snap": [1600, 0.11, 90, 0.55], "riser": [0.037, 9600]},
+    "impacts": [[0, 220], [3, 294], [6.5, 330], [9.4, 440], [12.5, 220], [16.2, 294], [18.7, 330], [20.8, 440]]
+  },
+  "music": [
+    {"at": 0, "offset": 244.3, "seconds": 16.15, "env": [[0, 0], [0.065, 0.45], [15.97, 0.45], [16.15, 0]]},
+    {"at": 18.7, "offset": 330.1, "seconds": 5.8, "env": [[0, 0], [0.03, 0.48], [5.2, 0.48], [5.8, 0]]}
+  ]
+}
+}

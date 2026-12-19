@@ -1,0 +1,69 @@
+{
+"title": "Whose door is that? (Switch 0.6.0 field kit)",
+"slug": "field_kit_060",
+"about": "The 96 s 0.6.0 'Switch' trailer's field kit, written 2026-12-10 (marketing: GEVR Switch 060/GEVR-060-Field-Kit.zip). Recovered verbatim from the thread's kit.py.",
+"template": "assets:goldeneye-vr-tools/notes/trailer-docs/trailer-capture-kit.html",
+"edit_rows": [
+  ["00", "A01", "Quest 3 MR", "Whose door is that?", "Frame a real closed doorway dead center in Your House. Let a guard cross it into a recognizable living room. Hold perfectly still through the reveal. Save a separate longer take for A05. No addresses, mirrors or bystanders."],
+  ["03", "B01", "PC", "Back to Dam", "Start moving immediately on Dam. Center the road, pass the concrete edge on the right. Cut on that edge. No menu or intro."],
+  ["06", "A02", "Quest", "The screen has edges", "Play Dam on the virtual screen. Start close so it fills the recording, then slowly look past the right edge to reveal the floating screen. No menus. Match B01."],
+  ["09", "A03", "Quest VR", "Step inside", "Same Dam corner in stereo VR. Peek past the edge, hand in foreground, then lean back. Keep horizon level. Match the direction of A02; capture as a separate take."],
+  ["13", "B02", "PC solo", "Follow me", "Third person. Track the same run from behind. Keep the silhouette clear of the wall; cut on a footfall."],
+  ["16", "A04", "Quest VR", "Steal a player", "Diorama spectator. Start wide on the live board. Shift it once, pluck a running figure, let it keep running in your hand for two seconds. Bring it to the lens. Get this all in one clean 18 s take."],
+  ["22", "C01", "Online", "Other side of the hand", "Record the actual player from A04 at the same time. Run through a doorway, turn once, look back. Match to the plucked figure; include session ID in notes, never the lobby code."],
+  ["25", "C02", "Online", "Got a minute?", "Friends list → invite → friend appears in lobby. Capture separate clean inserts for Friends and optional Discord invite. Use consented aliases and hide codes, notifications and other chats."],
+  ["28", "C03", "Online co-op", "Hold the door", "Two campaign co-op views. One player opens the door, the other crosses and turns to wave. Record both ends; one unforced laugh is worth keeping on a separate track."],
+  ["33", "B03", "PC couch", "Same couch", "Split screen co-op. Have both views advance, then look opposite ways. Keep the divider intact. Bonus: each opens their own in-game watch in sequence."],
+  ["37", "A06", "Apple Watch", "That is my actual wrist", "Frame the in-game watch square on, then separately record the real companion on a wrist at the same size and angle. Swipe to radar. Supply clean screen recording too. Avoid health data and notifications."],
+  ["42", "C04", "Online Horde", "Save my spot", "Show Play or Watch, spectate an active wave, then return at wave end. Separate take: one guest leaves and the host keeps playing. Mark each event. Do not imply instant respawn."],
+  ["47", "C05", "Online", "Three rounds in three cuts", "Get three isolated payoffs: a flag crossing home, a ridiculous Oddjob Hats silhouette and Gun Game progression. If time, add Capture the Flag from the rival view. No setup menus."],
+  ["51", "A07", "Quest VR", "Out of reach", "Force pull: show the clear gap, the item traveling and the catch in one locked shot. Follow with a separate body slot stow and draw. Keep the hand and endpoint inside frame."],
+  ["55", "A08", "Quest VR", "Muscle memory", "Gesture reload in profile, against a light wall. Record a slow take and a natural take. Separate pickup: open weapon wheel, pause on selection, close on the new item. Clean game sound."],
+  ["60", "D01", "Quest VR", "One hallway three ways", "At the same intersection, record three separate passes: teleport to the corner, smooth movement to it, snap turn to the exit. Start from the same floor seam. Label each take."],
+  ["64", "D02", "PC or Quest", "Gravity wins", "Optional ragdoll tumble down steps, wide angle, end before gore. Dismemberment only as a separate clearly tagged opt-in alternate, never in the public master by default."],
+  ["67", "D03", "PC or Quest", "Find the seam", "Original → HD textures → Project Bean XBLA visuals. Three separate locked shots from one save and position. Center a distinct prop and wall detail. Same FOV, no menu. Use own Bean files; label each pack."],
+  ["72", "D04", "Mods", "Wrong way", "Mirror Mode. Cut from the same original landmark to its reversed layout. Confirm with readable geometry, not a flipped video. Own patched ROM only."],
+  ["74", "D05", "Mods", "New assignment", "Tomorrow Never Dies 64. Choose an unmistakable location and track right past a foreground post. Use own patched ROM."],
+  ["76", "D06", "Mods", "Another era", "Goldfinger 64. Continue that rightward move into its most distinctive set. Use own patched ROM."],
+  ["78", "D07", "Mods", "The double take", "GoldenEye with Mario Characters. Hold a clean recognizable gameplay moment for two seconds. Verify release compatibility and permissions before use; otherwise extend D06. Own patched ROM only."],
+  ["80", "C06", "Crossplay", "Different screens, same lobby", "Record one private match on Quest, PC and phone browser. Same player crosses all views. Capture native phone touch controls. Match by event, not three unrelated clips. One wide physical shot if available."],
+  ["85", "A05", "Quest 3 MR", "He brought friends", "Return to the exact A01 doorway. This time let two guards enter in Horde. Pan only enough to reveal the couch and a second entrance. Record 20 s. Hold on the empty doorway for a loop plate."],
+  ["92", "END", "Edit", "GoldenEye VR", "Hold final action under the title. GoldenEyeVR.com • v0.6.0 • Requires your own GoldenEye 007 (USA) ROM. Cut back to the opening door sound at 95.5."],
+  ["96", "OUT", "Edit", "End", "Hard out."]
+],
+"crossplay_ids": ["A04"],
+"crossplay": "Use v0.6.0 on every device, private lobby, music off. Agree on a session nickname and a visual sync cue: host opens a door twice, then all roll for 20 seconds. Each person records locally. Put nickname, role, map and device in notes. No personal info, codes or unapproved voices.",
+"replace_before": [
+  ["gevr-capture-0.6.0", "gevr-switch-060"],
+  ["GoldenEye VR YouTube trailer", "GoldenEye VR Switch trailer"],
+  ["public YouTube trailer", "public trailer and social cutdowns"],
+  ["permissionForPublicTrailer:true", "permissionForPublicTrailer:true, permissionForSocialCutdowns:true"],
+  [">GoldenEye VR</p>", ">GOLDENEYE VR &nbsp; / &nbsp; 0.6.0 &nbsp; / &nbsp; FIELD UNIT</p>"],
+  ["<h1>Trailer Capture Kit</h1>", "<h1>Whose door is that?</h1>"],
+  ["Pick any shot you can capture. Add the original video here, then send us the ZIP. One clip is enough to help.", "One impossible moment. One clean take. Start with the doorway or the moving figure."]
+],
+"notice": "<strong>Record on the released v0.6.0.</strong> 12–20 s per take, including 2 s still at both ends. Native landscape 60 fps if stable; one clean eye in VR. Game audio on, music off. Keep the action near center. Edit times are for the editor, not recording lengths.",
+"style": [
+  " :root{--base:#101012;--panel:#19191c;--deep:#101012;--line:#414147;--ink:#fff8e9;--muted:#c1bcb4;--gold:#ffb852}",
+  " header{background:linear-gradient(110deg,#101012 54%,transparent),repeating-radial-gradient(circle at 89% 60%,#ffb85266 0 1px,transparent 2px 22px);padding-block:24px}",
+  " header p{max-width:68ch;text-shadow:0 1px 3px black}.brand{letter-spacing:.14em;font-weight:bold}",
+  " h1,h2{font-family:Impact,'Arial Narrow',sans-serif;font-weight:500;letter-spacing:.01em;text-transform:uppercase}",
+  " .notice,.shot[aria-pressed=true]{background:#35281c}.instructions{white-space:pre-line;border-color:var(--gold)}.instructions::first-line{font:bold .92rem/2 Consolas,monospace;color:var(--gold)}",
+  " #shot-title{font-size:1.25rem;font-weight:bold;margin:0}.shot{grid-template-columns:2.6rem 1fr auto}.shot small{font-size:.72rem}"
+],
+"replace": [
+  ["All shots</option>", "All shots</option><option value=\"A\">Hero takes</option><option value=\"B\">PC</option><option value=\"C\">Online</option><option value=\"D\">Extras</option>"],
+  ["filter === 'all' ||", "filter === 'all' || shot.id[0] === filter ||"],
+  ["title.textContent = shot.title;", "title.textContent = shot.title + ' · ' + shot.rig;"]
+],
+"start_here": [
+  "GOLDENEYE VR 0.6.0   /   WHOSE DOOR IS THAT?",
+  "Extract this folder. Open OPEN CAPTURE KIT.html locally on a computer. No upload service or login.",
+  "One take? A01. Two? Add A04. Already in Your House? Do A05 before moving anything.",
+  "Other rigs: A06 Watch, B03 couch, C03 online co-op. Search by ID or feature.",
+  "Keep MR areas clear. Review for black passthrough, private objects and names before sending.",
+  "Do not send game files, ROMs or mod assets. Only submit your own approved footage.",
+  "Add originals, best timestamp and settings. Download and share the submission ZIP privately with the organizer. For very large clips use separate batches; keep originals until confirmed."
+],
+"zip": {"name": "GEVR-060-Field-Kit.zip", "files": ["OPEN CAPTURE KIT.html", "START HERE.txt"]}
+}

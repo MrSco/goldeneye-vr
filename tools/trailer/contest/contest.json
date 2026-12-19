@@ -1,0 +1,38 @@
+{
+"about": "The Community Trailer Challenge kit (2026-12-11): tools/trailer/contest_kit.py builds both editions from this list and the text files beside it. One clip per line: id, name, source (trailer_paths reference), start and seconds in the source, the note shown on the page.",
+"editions": {
+  "Full": {"fps": 60, "video": ["-crf", "16", "-preset", "veryfast"], "audio": "wav", "about": "FULL  /  60 fps editing files. 1080p except 09 at 720p. Headset footage converted to constant frame rate."},
+  "Discord": {"fps": 24, "scale": "640:360", "video": ["-b:v", "520k", "-maxrate", "660k", "-bufsize", "850k", "-preset", "fast"], "audio": "mp3", "about": "DISCORD  /  360p previews at 24 fps. Get the Full pack before final export. Replace by matching clip ID and check edit points."}
+},
+"banner_clips": ["01", "07", "03"],
+"clips": [
+  {"id": "01", "name": "Dam • original", "src": "captures:original.mp4", "start": 0.35, "seconds": 4, "note": "Original visuals. Match the concrete barrier with 02 and 03."},
+  {"id": "02", "name": "Dam • HD", "src": "captures:hd.mp4", "start": 0.35, "seconds": 4, "note": "Optional HD texture pack. Same opening route."},
+  {"id": "03", "name": "Dam • Project Bean", "src": "captures:bean.mp4", "start": 0.35, "seconds": 4, "note": "Optional XBLA visuals. Cut on the change to snow."},
+  {"id": "04", "name": "Surface • original", "src": "captures:original_36.mp4", "start": 0.1, "seconds": 4, "note": "Use the trees as a reference for the pan."},
+  {"id": "05", "name": "Surface • HD", "src": "captures:hd_36.mp4", "start": 0.1, "seconds": 4, "note": "Optional texture pack. Try a vertical wipe."},
+  {"id": "06", "name": "Surface • Project Bean", "src": "captures:bean_36.mp4", "start": 0.1, "seconds": 4, "note": "Optional XBLA visuals. Match the fence to 04."},
+  {"id": "07", "name": "Third person", "src": "captures:follow.mp4", "start": 0, "seconds": 4.8, "note": "Follow camera. Match a turn to first person."},
+  {"id": "08", "name": "Four on the couch", "src": "captures:four.mp4", "start": 10.5, "seconds": 4.8, "note": "Local split screen, not online. Keep all four panes visible."},
+  {"id": "09", "name": "Bunker II • player view", "src": "captures:net_bunker-Ember.mp4", "start": 3.6, "seconds": 4.3, "note": "Two PC instances on one machine with bots. Not crossplay."},
+  {"id": "10", "name": "Screen to full VR", "src": "marketing:com.gevr.port-20261016-131429-0.mp4", "start": 42.85, "seconds": 5, "note": "Archive headset take. Preserve the real transition."},
+  {"id": "11", "name": "Tunnel • full VR", "src": "marketing:com.gevr.port-20261016-131429-0.mp4", "start": 81.8, "seconds": 5, "note": "Archive headset take. Flashing explosion. Avoid looping it."},
+  {"id": "12", "name": "The watch menu", "src": "captures:watch.mp4", "start": 0, "seconds": 4.5, "note": "In-game pause watch, not the Apple Watch app."},
+  {"id": "13", "name": "Mirror", "src": "captures:mirror.mp4", "start": 0.35, "seconds": 4, "note": "Optional campaign. Match to 01; do not flip the title."},
+  {"id": "14", "name": "Mario", "src": "captures:mario_33.mp4", "start": 2.4, "seconds": 4.7, "note": "Optional campaign. Watch the left edge."},
+  {"id": "15", "name": "Tomorrow Never Dies 64", "src": "captures:tnd64_33.mp4", "start": 3, "seconds": 4, "note": "Optional campaign. Cut on the containers."},
+  {"id": "16", "name": "Goldfinger 64", "src": "captures:goldfinger64_34.mp4", "start": 0.2, "seconds": 4.6, "note": "Optional campaign. Match the interior doorway."}
+],
+"groups": [
+  {"family": "01 / Ways to play", "name": "Flat to full VR • 12 s", "idea": "On Dam, start with the curved screen edges clearly visible. Hold right-stick click without either grip, then lean gently after the view opens up. Keep the switch uncut. Capture a matching flat pass too. Kit 01 + 10."},
+  {"family": "02 / Perspective", "name": "Change the camera • 10 s", "idea": "Repeat one route in first person and third person. Hold a landmark near center and change view on a footstep. Kit 01 + 07."},
+  {"family": "03 / Together", "name": "Share the couch • 12 s", "idea": "Start alone. Bring a second player into the same room in-game and show both panes moving independently. Keep the full frame. Kit 08 is four local players."},
+  {"family": "03 / Together", "name": "Meet online • 20 s", "idea": "In a consenting private lobby, record each device locally. Have both players turn twice and cross a recognizable doorway. Show a real invite or drop-in if possible. Blur account details. Kit 09 alone does not prove crossplay."},
+  {"family": "04 / Spectating", "name": "Little world • 18 s", "idea": "Spectate a private match. Orbit the table, grip a moving miniature, raise the copy, then draw it gently toward you to enter the player view. Press X to return. Keep the original runner visible during the lift."},
+  {"family": "05 / Mixed reality", "name": "Your house • 15 s", "idea": "Use a clear, safe play space. Check that passthrough records. Hold on a plain doorway, let a Horde enemy enter, then show the room again. No bystanders, family photos or visible addresses."},
+  {"family": "06 / Interaction", "name": "A moment only hands can sell • 10 s", "idea": "Show a single in-game interaction such as a force pull, body slot or gesture reload. Keep both virtual hands and the result visible. Capture the same beat twice at different distances."},
+  {"family": "07 / Companion", "name": "Two wrists • 12 s", "idea": "Record a real paired Apple Watch and the game at once. Show the same timer and a health or armor change. Hide personal data. Kit 12 shows only the in-game watch."},
+  {"family": "08 / Visuals", "name": "Same road, three looks • 3 × 8 s", "idea": "Keep stage, aspect ratio, camera path and starting mark fixed. Cut original → HD → Project Bean on the same landmark. Label the optional packs. Kit 01–06."},
+  {"family": "09 / Campaigns", "name": "Wrong turn • 3 × 8 s", "idea": "Start on a familiar scene. Repeat a camera move in an optional patched campaign. Let the difference register before naming it. Kit 13–16; never distribute game data."}
+]
+}

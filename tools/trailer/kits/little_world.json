@@ -1,0 +1,40 @@
+{
+"title": "Little World",
+"slug": "little_world",
+"about": "Diorama Mode headset takes for the Little World short (marketing: GEVR - Little World), written 2026-12-11. Recovered verbatim from the thread's kit.py.",
+"template": "kit:field_kit_060",
+"ascii_data": true,
+"shots": [
+  ["A01", "The whole world", "Quest", "12 sec", "Start in the spectator Diorama with the whole arena visible. Slowly orbit a quarter turn with the right stick. Let the moving player cross the center. Settle with the player facing you. Do not open menus."],
+  ["A02", "The impossible shot", "Quest", "15 sec", "Point at the moving player or touch the figure. Hold grip. Lift UP, not toward your face yet. Frame the moving copy in your palm and the original still running below. Turn your wrist a little, hold three seconds. Keep the stats card clear of the face."],
+  ["A03", "Dive into their eyes", "Quest", "18 sec", "Repeat A02 without stopping. Hold the moving copy still, then gently draw it about 15 cm toward your face, stopping well short of the headset. Keep recording their first-person view as they round a corner. Press X to return to the table. If the transition misses, capture X separately while following them."],
+  ["D01", "No partner? Solo version", "Quest", "15 sec", "In a solo mission with Tabletop Diorama active, frame the whole level. Grip a nearby guard, raise the figure and turn it slowly. Record a separate wide pass. Label SOLO. This is not the spectator transition."],
+  ["B01", "Virtual screen reveal", "Quest", "15 sec", "No Headset Required • Dam, original visuals. In virtual-screen mode frame the game nearly edge to edge. Slowly turn to reveal the edge and curvature, then center it again. Keep the opening road in view."],
+  ["B02", "Step inside", "Quest", "18 sec", "Same position on Dam. Hold the right stick click with neither grip held to switch from the virtual screen to full VR. Pause, then gently lean to reveal depth. Keep the switch uncut. If needed record both sides separately."],
+  ["C01", "One match, two devices", "Quest + PC", "20 sec", "The Gang’s Back • With permission, record Quest and PC in the same private match. Use aliases. Have one player turn twice on a shared count then cross a distinctive doorway. Keep both originals. Note the map, timestamp and device on each."],
+  ["C02", "Invitation to lobby", "Quest + PC", "12 sec", "Optional • Use consenting test accounts only. Show the Friends panel, an invite and arrival in the same lobby. Discord is optional. Hide codes, personal chats, real names and notifications. Skip this if you cannot keep it private."]
+],
+"crossplay": "",
+"notice": "Quest • Online → Join → Spectate a consenting friend’s match. Use a bright, open arena. Ask them to jog a short loop, pause, then turn. Hide notifications, names where possible and voice chat. Record one clean eye in landscape, game effects on, music off. Keep the subject in the middle third for vertical. Hold still two seconds before and after each action.",
+"replace": [
+  ["Whose door is that?", "Little World"],
+  ["One impossible moment. One clean take. Start with the doorway or the moving figure.", "Start with A01–A03. If you only get one take, make it A03. No partner? Try D01."],
+  ["0.6.0 &nbsp;", "DIORAMA &nbsp;"],
+  ["gevr-switch-060", "gevr-little-world-1"],
+  ["Hero takes", "Diorama"],
+  [">PC</option>", ">Screen → VR</option>"],
+  [">Extras</option>", ">Solo</option>"],
+  ["Bean or Quest", "grip or Dam"],
+  ["GoldenEye VR Switch trailer", "GoldenEye VR Little World"],
+  ["const version = '0.6.0';", "const version = 'Little-World';"],
+  ["All clips in this ZIP were recorded on v0.6.0.", "I included the build number with the device name."],
+  ["Device or browser <input", "Device + build <input"],
+  ["Quest 3 or Chrome", "Quest 3 + build number"],
+  ["build:`v${version}`", "build:clip.device"],
+  ["build:clip.device, credit", "build:\"see individual clips\", credit"],
+  ["GEVR-v${version}", "GEVR-${version}"]
+],
+"absent": ["0.6.0"],
+"card": {"head": "LITTLE WORLD   /   A01–A03 FIRST   /   A03 IF ONLY ONE", "foot": "Send original MP4s named A01, A02, A03 etc. or use the offline HTML kit. Tell us your build. No need to edit or compress."},
+"zip": {"name": "Little World.zip", "files": ["OPEN CAPTURE KIT.html", "Shot card.txt"]}
+}
