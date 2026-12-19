@@ -112,16 +112,21 @@ def coords(d, v, key):
     return v["local"] if key == "local" else v["pos"]
 
 
-def tris_of(d, want, key, skin=True):
+def tris_of(d, want, key, skin=True, labels=False):
+    """The wanted lists' triangles (skin textures only unless skin=False); with
+    labels, their textures too."""
     parts = {p["node"] for p in d["parts"] if want(p)}
     V = d["verts"]
-    out = [[coords(d, V[i], key) for i in t["v"]] for t in d["tris"]
-           if t["node"] in parts and (not skin or t["tex"] in SKIN)]
-    return np.array(out, float)
+    picked = [t for t in d["tris"] if t["node"] in parts and (not skin or t["tex"] in SKIN)]
+    out = np.array([[coords(d, V[i], key) for i in t["v"]] for t in picked], float)
+    if labels:
+        return out, np.array([t["tex"] for t in picked])
+    return out
 
 
-def surface(tris, n=SAMPLES):
-    """Area-proportional samples on the triangles, the same every run."""
+def surface(tris, n=SAMPLES, labels=None):
+    """Area-proportional samples on the triangles, the same every run (with
+    labels, each sample's triangle's label too)."""
     area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
     cum = np.cumsum(area)
     idx = np.minimum(np.searchsorted(cum, (np.arange(n) + 0.5) * cum[-1] / n), len(tris) - 1)
@@ -132,7 +137,8 @@ def surface(tris, n=SAMPLES):
     u[flip] = 1 - u[flip]
     v[flip] = 1 - v[flip]
     t = tris[idx]
-    return t[:, 0] + u[:, None] * (t[:, 1] - t[:, 0]) + v[:, None] * (t[:, 2] - t[:, 0])
+    pts = t[:, 0] + u[:, None] * (t[:, 1] - t[:, 0]) + v[:, None] * (t[:, 2] - t[:, 0])
+    return pts if labels is None else (pts, labels[idx])
 
 
 def umeyama(src, dst, mirror, scaled):
@@ -147,16 +153,28 @@ def umeyama(src, dst, mirror, scaled):
     return s, R, md - s * R @ ms
 
 
-def nearest(a, b):
+def nearest(a, b, la=None, lb=None):
+    """Each point of a's nearest in b; with labels, the nearest of the same
+    label where b has that label (a label b lacks pairs with any point)"""
     d = ((a[:, None, :] - b[None, :, :]) ** 2).sum(2)
+    if la is not None:
+        same = la[:, None] == lb[None, :]
+        has = same.any(1)
+        d = np.where(same | ~has[:, None], d, np.inf)
     i = d.argmin(1)
     return i, np.sqrt(d[np.arange(len(a)), i])
 
 
-def fit(src, dst, mirror, scaled):
+def fit(src, dst, mirror, scaled, ls=None, ld=None):
     """Trimmed ICP from every axis-aligned start of the wanted handedness: the
     hands are posed differently (fist, grip, point), so the worst tenth of the
-    pairs is left out of each step."""
+    pairs is left out of each step. With labels (the hands' skin textures, the
+    same surfaces in every first-person hand: the back of the hand, the palm, the
+    knuckles), a sample pairs only with the same surface, so a hand cannot lie on
+    the PP7's turned over: the pointing hand did, half a turn round its wrist,
+    palm where the PP7 has its back, when any surface could pair with any. Each
+    start is refined both ways (any pairs, then same-surface pairs only) and the
+    fit kept is the one whose same surfaces lie closest."""
     ms, md = src.mean(0), dst.mean(0)
     ss = np.sqrt(((src - ms) ** 2).sum(1).mean())
     sd = np.sqrt(((dst - md) ** 2).sum(1).mean())
@@ -168,33 +186,52 @@ def fit(src, dst, mirror, scaled):
                 R[r, perm[r]] = signs[r]
             if (np.linalg.det(R) < 0) != mirror:
                 continue
-            s = sd / ss if scaled else 1.0
-            t = md - s * R @ ms
-            for _ in range(40):
-                i, dist = nearest((s * (R @ src.T)).T + t, dst)
-                keep = dist <= np.percentile(dist, 90)
-                s, R, t = umeyama(src[keep], dst[i[keep]], mirror, scaled)
-            moved = (s * (R @ src.T)).T + t
-            _, there = nearest(moved, dst)
-            _, back = nearest(dst, moved)
-            err = (np.sqrt((there ** 2).mean()) + np.sqrt((back ** 2).mean())) / 2 / sd
-            if best is None or err < best[0] - 1e-9:
-                best = (err, s, R, t)
-    return best
+            R0 = R
+            for labelled in ((False, True) if ls is not None else (False,)):
+                R = R0
+                s = sd / ss if scaled else 1.0
+                t = md - s * R @ ms
+                for _ in range(40):
+                    if labelled:
+                        i, dist = nearest((s * (R @ src.T)).T + t, dst, ls, ld)
+                    else:
+                        i, dist = nearest((s * (R @ src.T)).T + t, dst)
+                    keep = dist <= np.percentile(dist, 90)
+                    s, R, t = umeyama(src[keep], dst[i[keep]], mirror, scaled)
+                moved = (s * (R @ src.T)).T + t
+                _, there = nearest(moved, dst, ls, ld)
+                _, back = nearest(dst, moved, ld, ls)
+                err = (np.sqrt((there ** 2).mean()) + np.sqrt((back ** 2).mean())) / 2 / sd
+                if best is None or err < best[0] - 1e-9:
+                    best = (err, s, R, t)
+    if ls is None:
+        return best
+    # the closeness reported: any surface to any, as for the unlabelled fits
+    _, s, R, t = best
+    moved = (s * (R @ src.T)).T + t
+    _, there = nearest(moved, dst)
+    _, back = nearest(dst, moved)
+    return ((np.sqrt((there ** 2).mean()) + np.sqrt((back ** 2).mean())) / 2 / sd, s, R, t)
 
 
 def derive(rom):
     out = {"hands": {}}
     ppk = load(rom, "GwppkZ")
-    ref = surface(tris_of(ppk, HANDS[0][2], "model"))
+    tri, lab = tris_of(ppk, HANDS[0][2], "model", labels=True)
+    ref, rlab = surface(tri, labels=lab)
     # the sleeve's arm is laid on the PP7 hand with both forearms (0x701): a
     # hand open on the watch fits a gripping one too loosely to say which way
     # its forearm runs, and the sleeve follows the forearm
     armref = surface(tris_of(ppk, HANDS[0][2], "model", skin=False))
     for key, model, want, ck, mirror, scaled in HANDS:
         whole = key == "SLEEVEARM"
-        src = surface(tris_of(load(rom, model), want, ck, skin=not whole))
-        err, s, R, t = fit(src, armref if whole else ref, mirror, scaled)
+        if whole:
+            src = surface(tris_of(load(rom, model), want, ck, skin=False))
+            err, s, R, t = fit(src, armref, mirror, scaled)
+        else:
+            tri, lab = tris_of(load(rom, model), want, ck, labels=True)
+            src, slab = surface(tri, labels=lab)
+            err, s, R, t = fit(src, ref, mirror, scaled, slab, rlab)
         out["hands"][key] = {"s": s, "R": R, "t": t, "err": err, "mirror": mirror}
 
     # the sleeves, carried onto the PP7 hand with the arm they were made for

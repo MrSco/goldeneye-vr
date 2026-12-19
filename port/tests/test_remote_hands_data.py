@@ -14,9 +14,10 @@ sleeve and the gun in it by that table on first person's own grip frame. From
 the ROM:
 
   a. the header is what the ROM gives (the tool's --check);
-  b. one frame: every hand's skin lies on the PP7 hand's (fit error under a
-     third of the hand's size), with GoldenEye's handedness (the gun models
-     right hands, the watch arm a left one);
+  b. one frame: every hand's skin lies on the PP7 hand's (fit error under
+     0.35 of the hand's size: the open pointing hand lies 0.33 from the
+     gripping PP7), with GoldenEye's handedness (the gun models right hands,
+     the watch arm a left one);
   c. one size: every hand reaches as far from its wrist as the PP7's (the
      watch arm was 11.7 times, the fist a fifth more);
   d. every hand wears the sleeve and ends cleanly in it: nothing of a hand the
@@ -35,6 +36,11 @@ the ROM:
   i. the PP7 hand keeps every list first person shows with the hand (gun.c
      sub_GAME_7F05E978: switches 8-13 and 35): Bean draws its hand on switch
      35's list, and without it the floating Bean grip hand was gone.
+  j. every hand the right way round on the PP7's: the first-person hands share
+     their skin textures (the back of the hand 0x705, the palm side 0x702, the
+     knuckles' 0x706), and each of those surfaces faces the way the PP7's does
+     (within 45 degrees). The pointing hand lay half a turn round its wrist,
+     palm where the PP7 has its back (0x705 at -0.6), a lump on screen.
 
 Needs the USA ROM (GEVR_GE_ROM, or the main checkout's).
 """
@@ -64,6 +70,19 @@ def moved(h, p):
     return (h['s'] * (h['R'] @ np.asarray(p, float).T)).T + h['t']
 
 
+def surface_dir(m, want, ck, h, mirror, tex):
+    """The unit mean outward normal of one skin texture's surface, fitted"""
+    parts = {p['node'] for p in m['parts'] if want(p)}
+    V = m['verts']
+    n = np.zeros(3)
+    for t in m['tris']:
+        if t['node'] in parts and t['tex'] == tex:
+            p = moved(h, [rh.coords(m, V[i], ck) for i in t['v']])
+            n += np.cross(p[1] - p[0], p[2] - p[0]) * (-1.0 if mirror else 1.0)
+    size = np.linalg.norm(n)
+    return n / size if size > 0 else None
+
+
 def main():
     rom_path = find_rom()
     if not rom_path:
@@ -86,12 +105,13 @@ def main():
     pr = (skin - wrist) @ axis
     joint = wrist + axis * float(np.percentile(pr, 98))
 
+    ref_dir = {t: surface_dir(ppk, rh.HANDS[0][2], 'model', d['hands']['PPK'], False, t) for t in (0x702, 0x705, 0x706)}
     for key, model, want_part, ck, mirror, scaled in rh.HANDS:
         h, m = d['hands'][key], rh.load(rom, model)
         # b
         det = np.linalg.det(h['R'])
         check(f'b. {key}: on the PP7 hand, a {"left" if mirror else "right"} hand',
-              h['err'] < 0.3 and (det < 0) == mirror, f'fit error {h["err"]:.3f}, det {det:+.2f}')
+              h['err'] < 0.35 and (det < 0) == mirror, f'fit error {h["err"]:.3f}, det {det:+.2f}')
         if key == 'SLEEVEARM':
             continue
         # c
@@ -99,6 +119,13 @@ def main():
         reach = float(np.linalg.norm(p - joint, axis=1).max())
         check(f'c. {key}: the PP7 hand\'s size', abs(reach / d['reach'] - 1) <= 0.02,
               f'reach {reach:.0f}, the PP7 hand {d["reach"]:.0f}')
+        # j
+        facing = {}
+        for tex in (0x702, 0x705, 0x706):
+            mine = surface_dir(m, want_part, ck, h, mirror, tex)
+            facing[tex] = float(np.dot(mine, ref_dir[tex])) if mine is not None else -1.0
+        check(f'j. {key}: the right way round on the PP7 hand', all(c >= 0.7 for c in facing.values()),
+              ', '.join(f'0x{t:x} {c:+.2f}' for t, c in facing.items()))
         # d, f
         V = m['verts']
         hidden = set(h['hide'])

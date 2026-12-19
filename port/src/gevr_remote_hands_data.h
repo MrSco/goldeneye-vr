@@ -23,12 +23,12 @@ static const float s_raHandFit[RA_FIT_COUNT][4][3] = {
         { -0.000000f, 0.000000f, 1.000000f },
         { -0.000000f, -0.000000f, 0.000000f },
     },
-    /* TASER: fit error 0.142 of the hand's size, a right hand, scaled 0.893 to the PP7 hand's reach */
+    /* TASER: fit error 0.143 of the hand's size, a right hand, scaled 0.878 to the PP7 hand's reach */
     {
-        { 0.889608f, -0.050143f, 0.064667f },
-        { 0.015684f, 0.797382f, 0.402536f },
-        { -0.080313f, -0.399708f, 0.794910f },
-        { 9.827908f, -235.254324f, 118.273609f },
+        { 0.876398f, -0.021606f, 0.050148f },
+        { -0.003563f, 0.782091f, 0.399220f },
+        { -0.054488f, -0.398651f, 0.780490f },
+        { 17.160035f, -232.094558f, 115.358788f },
     },
     /* FIST: fit error 0.195 of the hand's size, a right hand, scaled 0.814 to the PP7 hand's reach */
     {
@@ -37,12 +37,12 @@ static const float s_raHandFit[RA_FIT_COUNT][4][3] = {
         { -0.015856f, 0.136685f, 0.802454f },
         { 218.395839f, -4.834580f, -144.923638f },
     },
-    /* POINT: fit error 0.264 of the hand's size, a right hand, scaled 1.128 to the PP7 hand's reach */
+    /* POINT: fit error 0.334 of the hand's size, a right hand, scaled 0.915 to the PP7 hand's reach */
     {
-        { -0.770555f, 0.260187f, -0.781327f },
-        { 0.820895f, 0.157476f, -0.757137f },
-        { -0.065577f, -1.086015f, -0.296978f },
-        { -32.682759f, -748.330763f, -414.759339f },
+        { 0.680593f, 0.475209f, 0.385056f },
+        { -0.589169f, 0.664052f, 0.221840f },
+        { -0.164230f, -0.412928f, 0.799886f },
+        { -116.636296f, -232.139533f, 517.258379f },
     },
     /* WATCHARM: fit error 0.253 of the hand's size, mirrored (a left hand), scaled 1.138 to the PP7 hand's reach */
     {
@@ -67,7 +67,7 @@ static const float s_raSleeveWrist[3] = { -22.378737f, -91.951527f, -190.321745f
 #define RA_SLEEVE_RADIUS 63.525482f
 /* where each hand's sleeve starts on that axis (the rest of the hand ends there),
  * where every sleeve ends, and the size of the hand's lists that would stick out */
-static const float s_raSleeveStart[RA_FIT_COUNT] = { -6.352548f, -6.352548f, -51.893506f, -37.012579f, -6.352548f, 0.000000f };
+static const float s_raSleeveStart[RA_FIT_COUNT] = { -6.352548f, -6.352548f, -51.893506f, -73.227143f, -6.352548f, 0.000000f };
 #define RA_SLEEVE_END 72.483748f
 static const short s_raHandHide[RA_FIT_COUNT][2] = { { 0, 0 }, { 0, 0 }, { 112, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
 /* the PP7 hand's reach from that wrist end */
