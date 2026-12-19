@@ -1,32 +1,22 @@
 #!/usr/bin/env python3
 """Transfer the N64 gripping hand's sculpted fingers onto the Bean glove, and
-close the watch items' pressing hand the way the N64 watch laser's is closed.
+complete the watch items' pressing hand in Blender.
 
 Usage: python tools/gevr_bean_handpatch.py ROM.z64 XBLA_FILES
-Requires NumPy and a C compiler. Exports only added faces, references to
-Bean triangle corners, offsets from those corners, UVs, and fingerprints.
+Requires NumPy, a C compiler and Blender 5.3 (BLENDER or PATH). Exports
+corner references, relative offsets, added faces, UVs and fingerprints.
 The cartridge and decoded Bean geometry stay local.
-
-The pressing hand (new/gun/trigger, the watch laser's and the detonator's:
-gevr_bean.c pressHand(), and Floating arms' pointing hand) is the release's
-right hand modelled as a back shell: its palm, the undersides of its thumb and
-index finger and its two curled fingers are open. It has no sculpted N64 piece
-to carry over (GwatchlaserZ's patch is fills), so the same ops close it, ported
-from tools/blender/gevr_hands_patch.py: fill (Liepa), refine, fair and dome,
-with GwatchlaserZ.recipe.json's settings where they fit (palm fair 1, dome
-0.2; finger openings fair 1), and the glove's cap triangulation for the palm.
 """
 import argparse
-from collections import defaultdict
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
-
 from gevr_model_export import Model, header_counts, probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,25 +35,25 @@ SKIN = {
 # The pressing hand's file, and skin insets within its 512x512 picture.
 PRESS = "trigger"
 PRESS_ATLAS = (512, 512)
-PRESS_SKIN = {"palm": (110, 395, 190, 445), "finger": (40, 205, 110, 260)}
-# The palm's open rim (the first of boundary_rings()) runs round the thumb, the index finger
-# and the curled middle finger as channels: each from one side's base round its tip to the
-# other side's, by index round that rim.
-PRESS_CHANNELS = ((60, 3), (11, 22), (37, 46))
-# What is left of it is cut across from 34 to 60: the palm and the forearm's cut end, flat
-# enough to triangulate in its plane, and the folds round the middle finger's root, filled
-# as they are (refined and faired they turn no better).
-PRESS_CUT = (34, 60)
+PRESS_SKIN = {"palm": (83, 352, 145, 421)}
 DUMP = r"""
 #include "gevr_bean_int.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef REVIEW_PATCH
+#include "gevr_bean_handpatch.inc.h"
+#endif
 void videoFreeCachedTexture(const void *p) { (void)p; }
 int main(int argc, char **argv)
 {
     struct gevrBeanMesh *mesh;
     int want = -2, finger = -1;
     if (argc < 2 || !gevrBeanLoad(argv[1], 1, &mesh)) return 1;
+#ifdef REVIEW_PATCH
+    beanPatchGunHand(mesh);
+#endif
     if (argc > 2) {
         /* the pressing hand: the one picture skinned to SKEL_FINGER (pressHand()) */
         for (int b = 0; b < mesh->nbones && b < 64; b++)
@@ -83,14 +73,6 @@ int main(int argc, char **argv)
             continue;
         for (int j = 0; j < 9; j++) printf("%.9g ", t->p[j]);
         for (int j = 0; j < 6; j++) printf("%.9g ", t->uv[j]);
-        if (want >= 0) {
-            int on = 0, total = 0;
-            for (int c = 0; c < 12; c++) {
-                total += t->weight[c];
-                on += t->bone[c] == finger ? t->weight[c] : 0;
-            }
-            printf("%d", on * 2 > total);   /* drawn on GoldenEye's finger */
-        }
         puts("");
     }
     gevrBeanMeshFree(mesh);
@@ -99,11 +81,12 @@ int main(int argc, char **argv)
 """
 
 
-def dump_tool(temp):
+def dump_tool(temp, review=None):
     src, exe = Path(temp) / "dump.c", Path(temp) / "dump.exe"
     src.write_text(DUMP, encoding="utf8")
     subprocess.run([os.environ.get("CC", "cc" if os.name != "nt" else "gcc"),
                     "-std=c11", "-O2", "-include", "stdarg.h", "-Iport/include",
+                    *(["-DREVIEW_PATCH", "-I" + str(review)] if review else []),
                     str(src), "port/src/gevr_bean_load.c", "port/src/gevr_bean_logic.c",
                     "port/src/gevr_bean_tex.c", "port/src/gevr_fsreplace.c", "-lm", "-o", str(exe)],
                    cwd=ROOT, check=True)
@@ -124,11 +107,9 @@ def read_gloves(files):
 
 
 def read_press(files):
-    """The pressing hand's picture: its corners, UVs and, per triangle, 1 when it is drawn on
-    GoldenEye's finger (pressHand())."""
     with tempfile.TemporaryDirectory() as temp:
         data = read_dump(dump_tool(temp), files / "new" / "gun" / PRESS / "default.bin", "press")
-    return data[:, :9].reshape(-1, 3), data[:, 9:15], data[:, 15].astype(int)
+    return data[:, :9].reshape(-1, 3), data[:, 9:15]
 
 
 def edges_of(xyz):
@@ -361,252 +342,34 @@ def verify(xyz, patch):
                 assert edge[0][:2] == edge[1][:2][::-1]
 
 
-# ---- the pressing hand: tools/blender/gevr_hands_patch.py's ops on a welded shell ----
-
-class Shell:
-    """The picture's triangles welded by position (as edges_of welds them), and the faces
-    each op adds. A point keeps a live corner (ref) when it is one of the release's."""
-
-    def __init__(self, xyz):
-        _, first, weld = np.unique(np.round(xyz * 1000).astype(int), axis=0,
-                                   return_index=True, return_inverse=True)
-        self.weld = weld.reshape(-1)
-        self.points = [np.array(xyz[i], dtype=float) for i in first]
-        self.refs = [int(i) for i in first]
-        self.faces, self.op, self.edges = [], [], defaultdict(list)
-        for face in self.weld.reshape(-1, 3):
-            if len(set(face)) == 3:
-                self.add(tuple(int(v) for v in face), 0)
-
-    def add(self, face, op):
-        a, b, c = face
-        if any(set(face) == set(self.faces[f]) for f in self.edges[tuple(sorted((a, b)))]):
-            return None
-        index = len(self.faces)
-        self.faces.append(face)
-        self.op.append(op)
-        for i in range(3):
-            self.edges[tuple(sorted((face[i], face[(i + 1) % 3])))].append(index)
-        return index
-
-    def remove(self, index):
-        face = self.faces[index]
-        for i in range(3):
-            self.edges[tuple(sorted((face[i], face[(i + 1) % 3])))].remove(index)
-        self.faces[index] = None
-
-    def point(self, p):
-        self.points.append(np.array(p, dtype=float))
-        self.refs.append(None)
-        return len(self.points) - 1
-
-    def normal(self, face):
-        a, b, c = (self.points[v] for v in face)
-        return np.cross(b - a, c - a)
-
-    def unit(self, face):
-        n = self.normal(face)
-        length = np.linalg.norm(n)
-        return n / length if length > 1e-9 else None
-
-    def outside(self, a, b):
-        """The normal of the face across edge a-b, turned for a fill walking a -> b."""
-        for f in self.edges[tuple(sorted((a, b)))]:
-            face = self.faces[f]
-            n = self.unit(face)
-            walks = any(face[i] == a and face[(i + 1) % 3] == b for i in range(3))
-            return -n if walks else n
-        return None
-
-
-def fill(shell, ring, op):
-    """fill_loop: Liepa's triangulation, the one whose worst fold (to the faces round the loop
-    and between its own triangles) is least, then the least area."""
-    n = len(ring)
-    P = [shell.points[v] for v in ring]
-    edge_normal = [shell.outside(ring[i], ring[(i + 1) % n]) for i in range(n)]
-    W, O = {(i, i + 1): (0.0, 0.0) for i in range(n - 1)}, {}
-
-    def tri(i, m, j):
-        t = np.cross(P[m] - P[i], P[j] - P[i])
-        length = np.linalg.norm(t)
-        return t / length if length > 1e-9 else None
-
-    def angle(a, b):
-        return math.pi if a is None or b is None else math.acos(max(-1.0, min(1.0, float(a @ b))))
-
-    def beyond(i, j):
-        return edge_normal[i] if j == i + 1 else (tri(i, O[i, j], j) if (i, j) in O else None)
-
-    for span in range(2, n):
-        for i in range(n - span):
-            j = i + span
-            best = None
-            for m in range(i + 1, j):
-                if (i, m) not in W or (m, j) not in W or len({ring[i], ring[m], ring[j]}) < 3:
-                    continue
-                t = tri(i, m, j)
-                if t is None:
-                    continue
-                d = max(W[i, m][0], W[m, j][0], angle(t, beyond(i, m)), angle(t, beyond(m, j)))
-                if span == n - 1:
-                    d = max(d, angle(t, edge_normal[n - 1]))
-                area = W[i, m][1] + W[m, j][1] + .5 * np.linalg.norm(np.cross(P[m] - P[i], P[j] - P[i]))
-                if best is None or d < best[0][0] - 1e-3 or (abs(d - best[0][0]) <= 1e-3 and area < best[0][1]):
-                    best = ((d, area), m)
-            if best is not None:
-                W[i, j], O[i, j] = best
-    stack = [(0, n - 1)]
-    while stack:
-        i, j = stack.pop()
-        if j - i < 2:
-            continue
-        m = O[i, j]
-        shell.add((ring[i], ring[m], ring[j]), op)
-        stack += [(i, m), (m, j)]
-
-
-def refine(shell, op):
-    """Split every edge inside op's faces once (edges on its rim stay whole), then triangulate."""
-    mid = {}
-    for e, fs in list(shell.edges.items()):
-        if len(fs) == 2 and all(shell.op[f] == op for f in fs):
-            mid[e] = shell.point((shell.points[e[0]] + shell.points[e[1]]) / 2)
-    for f in [f for f, face in enumerate(shell.faces) if face is not None and shell.op[f] == op]:
-        face = shell.faces[f]
-        cut = [mid.get(tuple(sorted((face[i], face[(i + 1) % 3])))) for i in range(3)]
-        if not any(c is not None for c in cut):
-            continue
-        shell.remove(f)
-        # walk the corners and the cuts round the face, then fan from corner to cut
-        a, b, c = face
-        ab, bc, ca = cut
-        if ab is not None and bc is not None and ca is not None:
-            new = [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
-        else:
-            # one cut: turned to edge a-b; two: turned so c-a is the whole edge
-            whole = [i for i in range(3) if cut[i] is None]
-            r = [i for i in range(3) if cut[i] is not None][0] if len(whole) == 2 else (whole[0] + 1) % 3
-            a, b, c = face[r:] + face[:r]
-            ab, bc, ca = cut[r:] + cut[:r]
-            if bc is None and ca is None:
-                new = [(a, ab, c), (ab, b, c)]
-            else:  # ab and bc cut, ca whole
-                new = [(ab, b, bc), (a, ab, bc), (a, bc, c)]
-        for t in new:
-            shell.add(t, op)
-
-
-def fair(shell, free):
-    """fair_positions: the bi-Laplacian (uniform weights) zero at each free point."""
-    if not free:
-        return
-    n = len(shell.points)
-    L = np.eye(n)
-    neighbours = defaultdict(set)
-    for (a, b), fs in shell.edges.items():
-        if fs:
-            neighbours[a].add(b)
-            neighbours[b].add(a)
-    for v, nb in neighbours.items():
-        for w in nb:
-            L[v, w] -= 1.0 / len(nb)
-    M = L @ L
-    U = np.array(sorted(free))
-    F = np.array([i for i in range(n) if i not in set(free)])
-    X = np.array([shell.points[i] for i in F])
-    XU = -np.linalg.solve(M[np.ix_(U, U)], M[np.ix_(U, F)] @ X)
-    for r, u in enumerate(U):
-        shell.points[u] = XU[r]
-
-
-def dome(shell, free, loop, op, amount):
-    """Raise the new points by amount x the loop's radius in the middle, nothing at the rim."""
-    c = np.mean([shell.points[v] for v in loop], axis=0)
-    n = sum((shell.unit(face) for f, face in enumerate(shell.faces)
-             if face is not None and shell.op[f] == op and shell.unit(face) is not None), np.zeros(3))
-    if np.linalg.norm(n) < 1e-9:
-        return
-    n /= np.linalg.norm(n)
-    flat = lambda p: (p - c) - n * float((p - c) @ n)
-    radius = np.mean([np.linalg.norm(flat(shell.points[v])) for v in loop])
-    for v in free:
-        rho = np.linalg.norm(flat(shell.points[v]))
-        shell.points[v] = shell.points[v] + n * amount * radius * max(0.0, 1 - (rho / max(radius, 1e-6)) ** 2)
-
-
-def press_groups(shell, skins):
-    """One group per op: its faces' points (each with its live corner, if any), the faces,
-    a planar projection into the op's skin inset, full shade."""
-    for op, skin in skins.items():
-        faces = [face for f, face in enumerate(shell.faces) if face is not None and shell.op[f] == op]
-        if not faces:
-            continue
-        used = sorted({v for face in faces for v in face})
-        local = {v: i for i, v in enumerate(used)}
-        points = np.array([shell.points[v] for v in used])
-        _, _, axes = np.linalg.svd(points - points.mean(0))
-        yield (points, [shell.refs[v] for v in used], [tuple(local[v] for v in face) for face in faces],
-               atlas_uv(points @ axes[:2].T, skin, PRESS_SKIN, PRESS_ATLAS), [255] * len(used))
-
-
-def press_patch(xyz, finger):
-    """Close the pressing hand: GwatchlaserZ.recipe.json's ops for the right hand and its
-    pressing finger, on the release's three openings."""
-    shell = Shell(xyz)
+def press_patch(xyz):
+    """The release has three shells before skinning. Join them on their own
+    rims and export the fairing of the original edges as corner offsets."""
     rings = boundary_rings(xyz)
-    assert [len(r) for r in rings] == [75, 22, 19], [len(r) for r in rings]
-    rims = [[int(shell.weld[ref]) for _, ref in r] for r in rings]
-    # The palm: its finger channels closed (fill, no fair: Liepa's least fold zips a channel
-    # from its tip without turning any face over, as earclip's reflex test cannot promise on a
-    # channel that opens sideways), each ending on the edge across its base; then what is left, a palm and the forearm's cut end, triangulated in
-    # its best-fit plane as the glove's caps are (ears(): the notch between the thumb and
-    # the index finger stays open), refined, faired and domed.
-    inside = set()
-    for a, b in PRESS_CHANNELS:
-        span = list(range(a, b + 1)) if a <= b else list(range(a, 75)) + list(range(b + 1))
-        fill(shell, [rims[0][i] for i in reversed(span)], 1)   # a fill walks a rim backwards
-        inside.update(span[1:-1])
-    left = [i for i in range(75) if i not in inside]
-    cut = left.index(PRESS_CUT[0]), left.index(PRESS_CUT[1])
-    folds = [rims[0][i] for i in reversed(left[cut[0]:cut[1] + 1])]
-    palm = [rims[0][i] for i in reversed(left[cut[1]:] + left[:cut[0] + 1])]
-    xy = np.array([shell.points[v] for v in palm])
-    _, _, axes = np.linalg.svd(xy - xy.mean(0))
-    faces = ears(xy @ axes[:2].T)
-    assert faces is not None
-    before = len(shell.points)
-    for face in faces:
-        shell.add(tuple(palm[i] for i in face), 2)
-    refine(shell, 2)
-    free = list(range(before, len(shell.points)))
-    fair(shell, free)
-    dome(shell, free, palm, 2, .2)
-    fill(shell, folds, 5)
-    # The curled fingers' undersides: fill, fair 1 (the N64 finger holes'). Not their dome
-    # 0.3: on a rim as long as a finger it raises the middle through the finger's sides.
-    for k, rim in enumerate(rims[1:]):
-        before = len(shell.points)
-        fill(shell, rim[::-1], 3 + k)
-        refine(shell, 3 + k)
-        fair(shell, list(range(before, len(shell.points))))
-    skins = {1: "finger", 2: "palm", 3: "finger", 4: "finger", 5: "palm"}
-    patch = encode(xyz, list(press_groups(shell, skins)))
-    return seat_materials(patch, finger)
-
-
-def seat_materials(patch, finger):
-    """Each face's first corner names the release triangle whose bones it takes
-    (gevr_bean_handpatch.inc.h, material 1): the class most of its corners' anchors have,
-    so the faces under the index finger press with it and the palm's stay."""
-    points, vertices, faces = patch
-    seated = []
-    for face in faces:
-        cls = [finger[points[vertices[v][0]][0] // 3] for v in face]
-        want = int(sum(cls) * 2 > len(cls))
-        r = cls.index(want)
-        seated.append(face[r:] + face[:r])
-    return points, vertices, tuple(seated)
+    assert [len(r) for r in rings] == [75, 22, 19]
+    with tempfile.TemporaryDirectory() as temp:
+        src, out = Path(temp) / "shell.npz", Path(temp) / "patch.npz"
+        np.savez(src, xyz=xyz, **{f"rim{i}": [k for _, k in r] for i, r in enumerate(rings)})
+        subprocess.run([os.environ.get("BLENDER", "blender"), "-b", "--factory-startup",
+                        "--python-exit-code", "1", "-P", str(ROOT / "tools/blender/gevr_bean_press.py"),
+                        "--", str(src), str(out)], check=True)
+        with np.load(out) as result:
+            delta = np.rint((result["moved"] - xyz) * 16).astype(int)
+            moved = xyz + delta / 16
+            points, refs, faces = result["points"], result["refs"], result["faces"]
+            shades = result["shade"]
+    offsets = [(i, tuple(d)) for i, d in enumerate(delta) if d.any()]
+    assert np.max(np.abs(delta)) <= 32767
+    # Use the same live corner on both sides of a stitch, even after rounding.
+    points[refs >= 0] = moved[refs[refs >= 0]]
+    # A continuous patch of skin below the thumbnail. Bias the projection
+    # across the palm so the folds, too, get some texture variation.
+    coords = points @ np.array([[.62, -.35], [.25, -.91], [.74, .24]])
+    uv = atlas_uv(coords, "palm", PRESS_SKIN, PRESS_ATLAS)
+    group = points, [int(k) if k >= 0 else None for k in refs], faces, uv, shades
+    patch = encode(moved, [group])
+    verify_closed(moved, patch)
+    return patch, offsets
 
 
 def verify_closed(xyz, patch):
@@ -623,32 +386,41 @@ def verify_closed(xyz, patch):
         assert len(edge) == 2 and edge[0][:2] == edge[1][:2][::-1], edge
 
 
-def write_data(models, templates):
-    out = ["/* Generated by tools/gevr_bean_handpatch.py. Contains added faces only. */",
+def write_data(models, templates, offsets):
+    out = ["/* Generated by tools/gevr_bean_handpatch.py. Relative edits and added faces. */",
            f"#define BEAN_HAND_MAX_TRIS {max(count for _, count, _, _, _ in models)}", ""]
     point_sets, vertex_sets, face_sets = [list(dict.fromkeys(items)) for items in zip(*templates)]
+    def write_points(points):
+        for ref, (x, y, z) in points:
+            out.append(f"    {{ {ref}, {{ {x}, {y}, {z} }} }},")
+
     for i, points in enumerate(point_sets):
         out.append(f"static const struct beanHandPoint s_beanHandPoints{i}[] = {{")
-        out.extend("    { %d, { %d, %d, %d } }," % (ref, *delta) for ref, delta in points)
+        write_points(points)
         out.extend(("};", ""))
     for i, vertices in enumerate(vertex_sets):
         out.append(f"static const struct beanHandVertex s_beanHandVertices{i}[] = {{")
-        out.extend("    { %d, %d, %d, %d }," % v for v in vertices)
+        out.extend(f"    {{ {i}, {u}, {v}, {shade} }}," for i, u, v, shade in vertices)
         out.extend(("};", ""))
     for i, faces in enumerate(face_sets):
         out.append(f"static const uint16_t s_beanHandFaces{i}[][3] = {{")
-        for start in range(0, len(faces), 4):
-            out.append("    " + " ".join("{ %d, %d, %d }," % f for f in faces[start:start + 4]))
+        # Preserve the existing glove tables when regenerating the pressing hand.
+        step = 1 if faces == templates[-1][2] else 4
+        for start in range(0, len(faces), step):
+            out.append("    " + " ".join(f"{{ {a}, {b}, {c} }}," for a, b, c in faces[start:start + step]))
         out.extend(("};", ""))
+    out.append("static const struct beanHandPoint s_beanPressOffsets[] = {")
+    write_points(offsets)
+    out.extend(("};", ""))
     out.append("static const struct beanHandPatch s_beanHandPatches[] = {")
     by_mesh = defaultdict(list)
-    for name, count, sig, i, material in models:
-        by_mesh[count, sig, i, material].append(name)
-    for (count, sig, i, material), names in by_mesh.items():
+    for name, count, sig, i, pressing in models:
+        by_mesh[count, sig, i, pressing].append(name)
+    for (count, sig, i, pressing), names in by_mesh.items():
         points, vertices, faces = templates[i]
         out.append(f"    {{ {count}, 0x{sig:08x}u, s_beanHandPoints{point_sets.index(points)}, "
                    f"s_beanHandVertices{vertex_sets.index(vertices)}, s_beanHandFaces{face_sets.index(faces)}, "
-                   f"{len(faces)}, {material} }}, /* {', '.join(names)} */")
+                   f"{len(faces)}, {pressing} }}, /* {', '.join(names)} */")
     out.extend(("};", ""))
     (ROOT / "port/src/gevr_bean_handpatch_data.inc.h").write_text("\n".join(out), encoding="utf8", newline="\n")
 
@@ -676,15 +448,14 @@ def main():
         sig = fingerprint(xyz, uv)
         models.append((name, len(uv), sig, templates.index(patch), 0))
         print(f"{name}: {len(patch[2])} triangles, {sig:08x}")
-    xyz, uv, finger = read_press(args.files.resolve())
-    patch = press_patch(xyz, finger)
-    verify_closed(xyz, patch)
+    xyz, uv = read_press(args.files.resolve())
+    patch, offsets = press_patch(xyz)
     templates.append(patch)
     sig = fingerprint(xyz, uv)
     models.append((f"{PRESS} (the watch laser's and detonator's pressing hand)", len(uv), sig,
                    len(templates) - 1, 1))
     print(f"{PRESS}: {len(patch[2])} triangles, {sig:08x}")
-    write_data(models, templates)
+    write_data(models, templates, offsets)
 
 
 if __name__ == "__main__":

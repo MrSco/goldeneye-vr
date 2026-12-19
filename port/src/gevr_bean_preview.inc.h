@@ -22,7 +22,7 @@ int gevrBeanPreviewPose(Model *model, const float root[4][4])
     previewRest(model->obj->RootNode, origin);
     for (int i = 0; i < s_nswap; i++) {
         const struct beanSwap *s = &s_swap[i];
-        if (s->owner != model->obj || s->skin || s->ours == s_blank || activeSwap(s->node) != s) continue;
+        if (s->owner != model->obj || (s->skin && !s->skin->pressing) || s->ours == s_blank || activeSwap(s->node) != s) continue;
         int matrix = nodeMatrix(s->node);
         if (matrix < 0 || matrix >= model->obj->numMatrices) continue;
         float rest[3];

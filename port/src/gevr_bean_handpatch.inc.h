@@ -4,11 +4,10 @@
  *
  * The watch laser's and the detonator's pressing hand (new/gun/trigger, the
  * one picture skinned to SKEL_FINGER: gevr_bean.c pressHand(), and Floating
- * arms' pointing hand) is a back shell too: palm, thumb and index undersides
- * and both curled fingers open. The generator closes it with the N64 watch
- * laser's fills. Its faces take their bones from their own first corner's
- * triangle (material 1), so the faces under the index finger go on
- * GoldenEye's finger list and press with it. */
+ * arms' pointing hand) arrives in three pieces. Draws 71-80 supply all 594
+ * triangles. Two curled fingers have no connection to the palm, even in
+ * bind pose. Join them and fair the three rims before attaching the new
+ * faces. Each corner inherits its own anchor's skin weights. */
 struct beanHandPoint {
 	uint16_t corner;       /* triangle/corner ordinal within the glove atlas */
 	int16_t offset[3];     /* 1/16 Bean unit, zero on the original rim */
@@ -24,7 +23,7 @@ struct beanHandPatch {
 	const struct beanHandVertex *vertices;
 	const uint16_t (*faces)[3];
 	int nfaces;
-	int material;          /* 0: the atlas's first triangle's; 1: each face's first corner's */
+	int pressing;
 };
 
 #include "gevr_bean_handpatch_data.inc.h"
@@ -75,16 +74,28 @@ static void beanPatchHandAtlas(struct gevrBeanMesh *mesh, int tex)
 		mesh->tris = grown;
 		mesh->tricaps = total;
 	}
+	if (patch->pressing) {
+		for (size_t i = 0; i < sizeof(s_beanPressOffsets) / sizeof(s_beanPressOffsets[0]); i++) {
+			const struct beanHandPoint *move = &s_beanPressOffsets[i];
+			float *p = mesh->tris[glove[move->corner / 3]].p + 3 * (move->corner % 3);
+			for (int k = 0; k < 3; k++)
+				p[k] += move->offset[k] / 16.0f;
+		}
+	}
 	for (int i = 0; i < patch->nfaces; i++) {
 		struct gevrBeanTri *t = &mesh->tris[mesh->ntris++];
 		const int first = patch->vertices[patch->faces[i][0]].point;
-		*t = mesh->tris[glove[patch->material ? patch->points[first].corner / 3 : 0]];
+		*t = mesh->tris[glove[patch->pressing ? patch->points[first].corner / 3 : 0]];
 		for (int c = 0; c < 3; c++) {
 			const struct beanHandVertex *v = &patch->vertices[patch->faces[i][c]];
 			const struct beanHandPoint *point = &patch->points[v->point];
 			const struct gevrBeanTri *anchor = &mesh->tris[glove[point->corner / 3]];
 			const int from = point->corner % 3;
-			int onRim = !(point->offset[0] || point->offset[1] || point->offset[2]);
+			if (patch->pressing) {
+				memcpy(t->bone + c * 4, anchor->bone + from * 4, 4);
+				memcpy(t->weight + c * 4, anchor->weight + from * 4, 4);
+			}
+			int onRim = patch->pressing || !(point->offset[0] || point->offset[1] || point->offset[2]);
 			for (int k = 0; k < 3; k++) {
 				t->p[c * 3 + k] = anchor->p[from * 3 + k] + point->offset[k] / 16.0f;
 				t->n[c * 3 + k] = anchor->n[from * 3 + k];
