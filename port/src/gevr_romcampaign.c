@@ -1126,10 +1126,18 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 
 	for (i = 0; i < GEVR_LEVELINFO_ROWS && (parts & GEVR_LT_LEVELS); i++) {
 		p = atVram(GEVR_LEVELINFO_AT + 24u * i, 24);
-		if (!p || (s32)be32at(p) != levelinfotable[i].levelID) {
-			sysLogHackData("level table row %u is not level %d; left as GoldenEye's",
-					i, levelinfotable[i].levelID);
+		if (!p || (s32)be32at(p) < 0 || (s32)be32at(p) >= 100) {
+			sysLogHackData("level table row %u is level %d, not %d; left as GoldenEye's",
+					i, p ? (s32)be32at(p) : -1, levelinfotable[i].levelID);
 			continue;
+		}
+		if ((s32)be32at(p) != levelinfotable[i].levelID) {
+			/* a row the hack gave another level (Mario Characters' row 37: level 21 where
+			 * GoldenEye's has LEVELID_MAX): a stage finds its row by id (bg.c load_bg_file),
+			 * so the row is that level's, as on the cartridge: a note (system.h) */
+			sysLogHackNote("level table row %u is level %d where GoldenEye's is %d; a stage finds its row by id, "
+					"as on the cartridge", i, (s32)be32at(p), levelinfotable[i].levelID);
+			levelinfotable[i].levelID = (s32)be32at(p);
 		}
 		if (vramString(be32at(p + 4))[0]) {
 			levelinfotable[i].bg_seg_filename = (void *)vramString(be32at(p + 4));
