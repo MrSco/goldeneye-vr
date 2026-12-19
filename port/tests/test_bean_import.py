@@ -150,6 +150,12 @@ def seven_zip(source_folder, archive):
     """A solid LZMA2 .7z of source_folder's contents, as the release circulates. None without 7-Zip."""
     tool = shutil.which("7z") or shutil.which("7za")
     paths = (lambda p: str(p))
+    if not tool and os.name == "nt":
+        # the installer puts 7-Zip in Program Files without adding it to PATH
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432"), "C:/Program Files"):
+            if base and (Path(base) / "7-Zip" / "7z.exe").exists():
+                tool = str(Path(base) / "7-Zip" / "7z.exe")
+                break
     if not tool and WINDOWS_7Z.exists() and shutil.which("wslpath"):
         tool = str(WINDOWS_7Z)
         paths = (lambda p: subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True, check=True).stdout.strip())
@@ -228,7 +234,9 @@ def synthetic(exe, work):
         (holder / "30BA92710985645EF623D4A6BA9E8EFFAEC62617").write_bytes(package + b"\0" * (64 << 20))
         copies["7z of the package"] = seven_zip(holder, work / "package.7z")
     else:
-        print("skip 7z: no 7-Zip (7z, 7za, or C:/Program Files/7-Zip/7z.exe)")
+        # no skips: the .7z copies are how the release circulates
+        check("7-Zip present (install 7-Zip, or p7zip on Linux)", False,
+              "no 7z/7za on PATH and no Program Files/7-Zip/7z.exe")
 
     for label, copy in copies.items():
         dest = work / ("out-" + label.replace(" ", "-"))
