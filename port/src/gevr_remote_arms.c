@@ -1837,7 +1837,7 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
  */
 void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
 {
-    static int s_on = -1;
+    static int s_on = -1, s_phase = -1;
     static const uint8_t s_gestures[4][2] = { { 0x00, 0x00 }, { 0x0F, 0xFF }, { 0xF0, 0x0F }, { 0xFF, 0xF0 } };
     float basis[3][3], grip[3][3];
     float yaw;
@@ -1847,6 +1847,9 @@ void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
         const char *env = getenv("GEVR_TEST_FAKE_AVATAR");
         /* 2: a left-handed player (GEVR_POSE_LEFT_HANDED, the gun hand on the left) */
         s_on = env != NULL && (env[0] == '1' || env[0] == '2') ? env[0] - '0' : 0;
+        /* GEVR_TEST_FAKE_AVATAR_PHASE=0..3 holds one gesture (close-up shots) */
+        env = getenv("GEVR_TEST_FAKE_AVATAR_PHASE");
+        s_phase = env != NULL && env[0] >= '0' && env[0] <= '3' ? env[0] - '0' : -1;
     }
     if (!s_on || !pose || !pl || !pl->prop || pl->bonddead)
         return;
@@ -1866,7 +1869,7 @@ void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
         grip[1][k] = basis[2][k];
         grip[2][k] = -basis[1][k];
     }
-    phase = (int)((sysGetMicroseconds() / 2000000u) % 4u);
+    phase = s_phase >= 0 ? s_phase : (int)((sysGetMicroseconds() / 2000000u) % 4u);
     for (int role = 0; role < 2; role++) {
         const float side = (role == GUNRIGHT) != (s_on == 2) ? 20.0f : -20.0f;
 
