@@ -268,7 +268,8 @@ static float dist3(const float a[3], const float b[3])
     return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
 
-/* #423: one frame for every floating hand, first person's; the held gun never mirrored */
+/* #423: one frame for every floating hand, first person's; the sleeve shortened
+ * about its wrist; the held gun never mirrored */
 static void testHandFrame(void)
 {
     const float fit[3] = { 2.74f, 1.94f, -12.35f };
@@ -276,7 +277,7 @@ static void testHandFrame(void)
     /* a grip turned 90 degrees: right = +Z, up = +Y, back = -X */
     const float right[3] = { 0, 0, 1 }, up[3] = { 0, 1, 0 }, back[3] = { -1, 0, 0 };
     float grip[3], at[3], o[3] = { 0, 0, 0 }, ox[3] = { 1, 0, 0 };
-    Mtxf fr, fl, gun, base;
+    Mtxf fr, fl, sq, gun, base;
 
     gevrRemoteArmsGripPoint(fit, grip);
     /* gevrStereoGunMatrix: the model origin (fit right, up, 12 + back) cm from the grip */
@@ -304,6 +305,19 @@ static void testHandFrame(void)
             apply(f, o, o2);
             assert(fabsf(dist3(at, o2) - 0.05f) < 1e-5f);       /* a model unit is the hand's unit */
         }
+    }
+
+    /* the sleeve along +Z from (0,0,10): [0, 300] onto [-10, 80] */
+    {
+        const float axis[3] = { 0, 0, 1 }, wrist[3] = { 0, 0, 10 };
+        float p[3], q[3];
+        gevrRemoteArmsSleeveSquash(axis, wrist, 300.0f, -10.0f, 80.0f, &sq);
+        p[0] = 5; p[1] = -7; p[2] = 10;
+        apply(&sq, p, q);
+        assert(fabsf(q[0] - 5) < 1e-4f && fabsf(q[1] + 7) < 1e-4f && fabsf(q[2] - 0.0f) < 1e-4f);
+        p[2] = 310;
+        apply(&sq, p, q);
+        assert(fabsf(q[0] - 5) < 1e-4f && fabsf(q[1] + 7) < 1e-4f && fabsf(q[2] - 90.0f) < 1e-3f);
     }
 
     /* the gun: proper in both hands, at the character's scale, its origin where the fit puts it */
@@ -353,6 +367,6 @@ int main(void)
     testCuffResolution();
     testRigArmHiding();
     testHandFrame();
-    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, style/hand selection, cuff resolution, rig arm hiding, capped shoulders, hand frame, gun base");
+    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, style/hand selection, cuff resolution, rig arm hiding, capped shoulders, hand frame, sleeve, gun base");
     return 0;
 }
