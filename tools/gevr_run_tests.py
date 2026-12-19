@@ -58,6 +58,16 @@ def is_link(path):
     return os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
 
 
+def game_port_lines(path):
+    """the game's own word that a test's copies hosted on or joined the game's one port:
+    net_core.c netGamePortUsed appends a line to GEVR_TEST_PORT_FILE (path) for each. Not
+    from the copies' logs: tests delete their game folders when they pass"""
+    try:
+        return [l.strip() for l in Path(path).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return []
+
+
 def remove_run_folder(path):
     """Delete a test's temp folder. A link in it (test_death_texture_memory and the Bean
     tests link the real XBLA files and HD pack in as junctions) goes as a link: followed,
@@ -284,9 +294,12 @@ def main():
 
     def run_one(test, log, start):
         folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
+        port_file = log.with_suffix(".port")   # the copies' game port use (game_port_lines)
+        port_file.unlink(missing_ok=True)
         with open(log, "wb") as out:
             try:
-                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT, env=run_env(env, folder), stdout=out,
+                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT,
+                                    env=dict(run_env(env, folder), GEVR_TEST_PORT_FILE=str(port_file)), stdout=out,
                                     stderr=subprocess.STDOUT, timeout=args.timeout).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
@@ -297,6 +310,16 @@ def main():
     with ThreadPoolExecutor(args.jobs) as pool:
         for name, rc, secs, log, folder in pool.map(run, tests):
             skips = skipped(log) if rc == 0 else []
+            # a test that hosted on or joined the game's port without the mark ran beside
+            # others that do (2026-12-18: a solo test reached another checkout's host, "ROM pack
+            # differs"): it fails until it carries GAME_PORT_MARK
+            if rc == 0 and GAME_PORT_MARK not in (ROOT / "port" / "tests" / (name + ".py")).read_text(
+                    encoding="utf-8", errors="replace"):
+                used = game_port_lines(log.with_suffix(".port"))
+                if used:
+                    rc = "used the game's port without the mark"
+                    with open(log, "a", encoding="utf-8") as out:
+                        out.write(f"\nFAIL: the game's port without the line \"{GAME_PORT_MARK}\": {'; '.join(used[:3])}\n")
             if rc == 0 and not skips:
                 left = remove_run_folder(folder)
                 print(f"  ok    {name} ({secs:.0f} s)" + (f"; {len(left)} left in {folder}" if left else ""))
