@@ -7342,6 +7342,15 @@ Gfx *weaponRenderTracers(Gfx *gdl)
                     if (get_cur_playernum() != playernum)
                     {
                         chr2 = prop->chr;
+#ifdef GEVR
+                        {
+                            /* play tests: another player's tracer drawn in this view (gunfire.c) */
+                            extern void gevrNoteBeamDrawn(s32 playernum, s32 hand, BeamRecord *beam);
+
+                            gevrNoteBeamDrawn(playernum, 0, &chr2->beams[0]);
+                            gevrNoteBeamDrawn(playernum, 1, &chr2->beams[1]);
+                        }
+#endif
                         gdl = sub_GAME_7F061E18(gdl, &chr2->beams[0], one);
                         gdl = sub_GAME_7F061E18(gdl, &chr2->beams[1], one);
                     }

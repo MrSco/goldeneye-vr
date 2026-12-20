@@ -75,6 +75,10 @@ are checked for every run): --level and --difficulty pick the mission.
               rule off, nobody may drop, back on, the client drops again; each
               dropper's drop against a wall: not taken back standing still, taken
               walking away and back; a teammate in the toss's way takes one at once
+  tracers     each player fires a KF7 with the other looking on from behind its shoulder: the
+              watcher's copy of the shooter makes its body's tracer, the watcher's view draws it
+              and its pixels are on the watcher's screen along the shot (owner 2026-12-20: only
+              the impacts showed); client to host, then host to client
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -419,7 +423,7 @@ def main():
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
-                             'cutscene', 'cutscenehostleave', 'hacklist'),
+                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -1362,6 +1366,104 @@ def main():
         scheck('11. the campaigns\' chase is the XBLA release\'s, byte for byte', game[0x0D] == xbla,
                f'{len(game[0x0D])} bytes')
 
+    TRACER_MADE = r"tracer: player {s} hand 0's shot \(item {i}\) makes its body's beam"
+    TRACER_DRAWN = (r"tracer: player {w}'s view draws player {s} hand 0's beam \(item {i}\), "
+                    r"screen (\S+) (\S+) to (\S+) (\S+)")
+
+    def tracer_px(rgb):
+        """a tracer's orange (gunfire.c sub_GAME_7F061E18's flare, white vertices: about 185 120 45
+        at its head, measured on a held beam), not the level's grey, sky or dim hazard stripes"""
+        r, g, b = rgb
+        return r >= 140 and r - b >= 100 and g >= 60
+
+    def tracer_streak(path, line, base):
+        """the tracer on the shot at path: the pixels within 6 of the shot's screen line (its last
+        8 left out, the hit's sparks) that are a tracer's orange, with nothing of that colour within
+        4 pixels on any baseline shot (the level's own stripes). A tracer is a thin streak lying
+        along the line; a body crossing it (the shooter's own collar near its gun) spreads across
+        the band: (count, length along the line, spread across it as a standard deviation)"""
+        w, h, px = read_bmp(path)
+        ax, ay, bx, by = ((line[0] + 1) * 0.5 * w, (1 - line[1]) * 0.5 * h,
+                          (line[2] + 1) * 0.5 * w, (1 - line[3]) * 0.5 * h)
+        length = math.hypot(bx - ax, by - ay)
+        if length < 40:
+            return 0, 0.0, 0.0
+        ux, uy = (bx - ax) / length, (by - ay) / length
+        olds = [read_bmp(p)[2] for p in base]
+        seen = set()
+        hits = []
+        for k in range(int(length) - 8):
+            for d in range(-6, 7):
+                x, y = int(round(ax + ux * k - uy * d)), int(round(ay + uy * k + ux * d))
+                if (x, y) in seen or not (4 <= x < w - 4 and 4 <= y < h - 4):
+                    continue
+                seen.add((x, y))
+                if tracer_px(px(x, y)) and not any(tracer_px(o(x + i, y + j)) for o in olds
+                                                   for i in range(-4, 5) for j in range(-4, 5)):
+                    hits.append(((x - ax) * ux + (y - ay) * uy, -(x - ax) * uy + (y - ay) * ux))
+        if not hits:
+            return 0, 0.0, 0.0
+        along = [a for a, _ in hits]
+        across = [c for _, c in hits]
+        mean = sum(across) / len(across)
+        spread = math.sqrt(sum((c - mean) ** 2 for c in across) / len(across))
+        return len(hits), max(along) - min(along), spread
+
+    def tracers():
+        """a teammate's shots draw their tracer on the other screen, both ways (owner 2026-12-20:
+        "can't see coop teammates shot tracers... just their bullet impacts")"""
+        invincible()
+        item = 8   # the KF7: an automatic, every shot a tracer's chance (gunUpdateAndFire's list)
+        for shooter, watcher, s, wn in ((client, host, 1, 0), (host, client, 0, 1)):
+            label = f'{shooter.name} fires, {watcher.name} watches'
+            cheat(shooter, f'hold{item} ammo3_400', r'cheathook: ammo type 3 -> \d+')
+            pause(1.5)
+            # side by side, as a party plays: the watcher a metre beside the shooter, both facing
+            # the shooter's start heading, into the level (a wall stands close behind Dam's start,
+            # and to its sides), so the shot runs past the watcher's shoulder to its far end and
+            # no body stands over it. "where" and "at" degrees: ahead is (-sin, cos), 90 faces -x
+            sx, sy, sz, sang = where(shooter)
+            ax, az = -math.sin(math.radians(sang)), math.cos(math.radians(sang))
+            warp(shooter, sx, sy, sz, sang)
+            for side in (110, -110, 160, -160):
+                if warp(watcher, sx + az * side, sy, sz - ax * side, sang):
+                    break
+            else:
+                scheck(f'{label}: the watcher stands beside the shooter', False, 'no floor beside it')
+                continue
+            pause(2.0)
+            base = [shot(watcher, f'tracers_{shooter.name}_base{n}') for n in range(3)]
+            since = {c.name: len(c.lines) for c in copies}
+            shooter.script('0 axis righttrigger 1 5000')
+            pause(0.8)
+            # every frame shown for a while (the input script's burst: game frames and the
+            # redraws between them), as a tracer lives a few game frames and a shot is one frame
+            name = f'tracers_{shooter.name}_fire'
+            at = len(watcher.lines)
+            watcher.script(f'0 burst {name} 96')
+            wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
+            fired = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+            pause(1.0)
+            made = watcher.findall(TRACER_MADE.format(s=s, i=item), since[watcher.name])
+            drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
+            impacts = watcher.findall(r'shot: ', since[watcher.name])
+            scheck(f'{label}: the shooter\'s copy makes its body\'s tracer on the watcher', bool(made),
+                   f'{len(made)} beam lines, {len(impacts)} shot lines')
+            scheck(f'{label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
+            if not drawn:
+                continue
+            line = tuple(float(v) for v in drawn[-1].groups())
+            streaks = [tracer_streak(p, line, base) for p in fired]
+            seen = [p.name for p, (n, along, across) in zip(fired, streaks)
+                    if n >= 12 and along >= 12 and across <= 1.5]
+            log(f'  {label}: line {line}, orange on it (pixels/length/spread) '
+                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in streaks if n))
+            scheck(f'{label}: the tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
+                   f'{len(seen)} of {len(fired)} frames: {", ".join(seen[:6]) or "none"} '
+                   '(12 pixels or more, 12 long, 1.5 spread at most)')
+            shooter.script('0 axis righttrigger 0 10')
+            pause(1.0)
+
     def leave():
         # #393: the client quits mid-mission; the host's screen names who went
         mark = len(host.lines)
@@ -1846,7 +1948,8 @@ def main():
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
-                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist}
+                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
+                 'tracers': tracers}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

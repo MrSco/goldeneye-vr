@@ -1899,6 +1899,194 @@ void gunCreateBeamForHand(enum GUNHAND hand)
     CapBeamLengthAndDecideIfRendered(&chr->beams[hand], getCurrentPlayerWeaponId(hand), &g_CurrentPlayer->field_2A18[hand], &hand_ptr->item_related);
 }
 
+#ifdef GEVR
+/*
+ * Online, another player's copy fires on this machine in its view pass (lv.c
+ * gevrViewPass): the shot is traced there and its impact, sparks and sound
+ * made, but that player's first-person gun is never drawn here, and
+ * gunUpdateAndFire - whose gunCreateBeamForHand above gives a player's body
+ * its tracer in a multiplayer game, the beam weaponRenderTracers draws for
+ * the other players as split screen shows them - runs only for a view drawn
+ * here. So a teammate's, an opponent's or a bot's shots showed their impacts
+ * and no tracer, on every machine, host or guest, VR or flat (owner 2026-12-20, a
+ * Quest and a PC in co-op). The pass brackets the copy's trace with these two
+ * and gets the body's beam as gunCreateBeamForHand makes it, for the guns
+ * gunUpdateAndFire gives one: from the body's gun (field_2A18) to the hit. As
+ * Dab's Mod draws another player's shot online (netevents.c netEvPlayerShot:
+ * the body's muzzle, chrmuzzlelastpos, to the hit, on that player's puppet),
+ * without gunCreateBeamForHand's last test, that the body's gun is within 5
+ * degrees of first person's muzzle as seen from the hit: a copy has no first
+ * person muzzle here (a flat owner's shot leaves its eye, 30-40 units above
+ * the body's gun, and a hit on the floor 4 m off was 6 degrees out).
+ */
+static s32 s_gevrTracerSet[2];   /* gunSetTracerTarget wrote the hand's hit since gevrCopyBeamBegin */
+
+void gevrCopyBeamBegin(s32 hand)
+{
+    if (hand == GUNRIGHT || hand == GUNLEFT)
+    {
+        s_gevrTracerSet[hand] = FALSE;
+    }
+}
+
+/* origin: where the copy's shot left, world; the pass's camera still on it */
+void gevrCopyBeamEnd(s32 hand, const coord3d *origin)
+{
+    extern s32 D_80048380;
+    static u32 s_logged[MAX_PLAYER_COUNT][2][2];   /* a beam or none, each logged now and then */
+    struct hand *hand_ptr;
+    ChrRecord *chr;
+    Mtxf *w2s;
+    coord3d start;
+    const char *why = NULL;
+    s32 item;
+    s32 pn;
+    s32 hit;
+
+    if ((hand != GUNRIGHT && hand != GUNLEFT) || origin == NULL || g_CurrentPlayer == NULL
+        || g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop->chr == NULL)
+    {
+        return;
+    }
+    hit = s_gevrTracerSet[hand];
+    s_gevrTracerSet[hand] = FALSE;
+    chr = g_CurrentPlayer->prop->chr;
+    hand_ptr = &g_CurrentPlayer->hands[hand];
+    item = getCurrentPlayerWeaponId(hand);
+    if (hand_ptr->weapon_firing_status == 0)
+    {
+        return;
+    }
+    /* gunUpdateAndFire's list: the guns that make a beam */
+    switch (GEVR_ITEM_AS(item))
+    {
+    case ITEM_WPPK:
+    case ITEM_WPPKSIL:
+    case ITEM_TT33:
+    case ITEM_SKORPION:
+    case ITEM_AK47:
+    case ITEM_UZI:
+    case ITEM_MP5K:
+    case ITEM_MP5KSIL:
+    case ITEM_SPECTRE:
+    case ITEM_M16:
+    case ITEM_FNP90:
+    case ITEM_SNIPERRIFLE:
+    case ITEM_RUGER:
+    case ITEM_GOLDENGUN:
+    case ITEM_SILVERWPPK:
+    case ITEM_GOLDWPPK:
+    case ITEM_LASER:
+    case ITEM_WATCHLASER:
+        break;
+    default:
+        return;
+    }
+    if (!hit)
+    {
+        why = "it hit nothing";
+    }
+    /* gunCreateBeamForHand's first test, the hit beyond the muzzle: the pass's
+     * camera sits on the shot's origin, the muzzle at its depth 0 */
+    w2s = camGetWorldToScreenMtxf();
+    if (why == NULL && w2s != NULL
+        && -((hand_ptr->item_related.x * w2s->m[0][2]) + (hand_ptr->item_related.y * w2s->m[1][2])
+             + (hand_ptr->item_related.z * w2s->m[2][2]) + w2s->m[3][2]) < 0.0f)
+    {
+        why = "the hit is behind the muzzle";
+    }
+    /* the body's gun, as the body tick last placed it (bondview2.c, the gun on
+     * screen this frame or the last); else the shot's origin, as that tick
+     * falls back to first person's muzzle */
+    start = (&g_CurrentPlayer->field_2A30)[hand] >= D_80048380 - 1 ? g_CurrentPlayer->field_2A18[hand] : *origin;
+    if (why == NULL)
+    {
+        CapBeamLengthAndDecideIfRendered(&chr->beams[hand], item, &start, &hand_ptr->item_related);
+    }
+    /* play tests (test_coop_tracers_play.py): what the copy's shot made */
+    pn = get_cur_playernum();
+    if (pn >= 0 && pn < MAX_PLAYER_COUNT && (s_logged[pn][hand][why == NULL]++ % 30) == 0)
+    {
+        if (why == NULL)
+        {
+            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes its body's beam, %.0f long, %s",
+                         pn, hand, item, chr->beams[hand].unk1c, chr->beams[hand].unk00 >= 0 ? "drawn" : "skipped by the game's chance");
+        }
+        else
+        {
+            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes no beam: %s "
+                         "(gun %.0f %.0f %.0f, shot from %.0f %.0f %.0f to %.0f %.0f %.0f)",
+                         pn, hand, item, why, start.x, start.y, start.z, origin->x, origin->y, origin->z,
+                         hand_ptr->item_related.x, hand_ptr->item_related.y, hand_ptr->item_related.z);
+        }
+    }
+}
+
+/* a point, world, to the current view's normalised screen (-1..1, y up); FALSE behind the eye */
+static s32 gevrBeamToScreen(const coord3d *p, f32 out[2])
+{
+    Mtxf *w2s = camGetWorldToScreenMtxf();
+    Mtxf *proj = currentPlayerGetProjectionMatrixF();
+    f32 v[3];
+    f32 c[4];
+    s32 i;
+
+    if (w2s == NULL || proj == NULL)
+    {
+        return FALSE;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        v[i] = p->x * w2s->m[0][i] + p->y * w2s->m[1][i] + p->z * w2s->m[2][i] + w2s->m[3][i];
+    }
+    for (i = 0; i < 4; i++)
+    {
+        c[i] = v[0] * proj->m[0][i] + v[1] * proj->m[1][i] + v[2] * proj->m[2][i] + proj->m[3][i];
+    }
+    if (!(c[3] > 1e-3f))
+    {
+        return FALSE;
+    }
+    out[0] = c[0] / c[3];
+    out[1] = c[1] / c[3];
+    return TRUE;
+}
+
+/*
+ * propobj.c weaponRenderTracers: another player's body beam, drawn in this
+ * view. Logged now and then for the play tests (test_coop_tracers_play.py),
+ * with the whole shot line on this screen: where to look for it.
+ */
+void gevrNoteBeamDrawn(s32 playernum, s32 hand, BeamRecord *beam)
+{
+    static u32 s_drawn[MAX_PLAYER_COUNT][2];
+    coord3d a;
+    coord3d b;
+    f32 sa[2];
+    f32 sb[2];
+
+    if (beam == NULL || beam->unk00 < 0 || playernum < 0 || playernum >= MAX_PLAYER_COUNT || hand < 0 || hand > 1
+        || (s_drawn[playernum][hand]++ % 20) != 0)
+    {
+        return;
+    }
+    a = beam->pos;
+    b.x = beam->pos.x + beam->delta.x * beam->unk1c;
+    b.y = beam->pos.y + beam->delta.y * beam->unk1c;
+    b.z = beam->pos.z + beam->delta.z * beam->unk1c;
+    if (gevrBeamToScreen(&a, sa) && gevrBeamToScreen(&b, sb))
+    {
+        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws player %d hand %d's beam (item %d), screen %.3f %.3f to %.3f %.3f",
+                     get_cur_playernum(), playernum, hand, beam->item_id, sa[0], sa[1], sb[0], sb[1]);
+    }
+    else
+    {
+        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws player %d hand %d's beam (item %d), an end behind the eye",
+                     get_cur_playernum(), playernum, hand, beam->item_id);
+    }
+}
+#endif
+
 
 Gfx *sub_GAME_7F061E18(Gfx *gdl, BeamRecord *flash, s32 arg2)
 {
@@ -7409,6 +7597,14 @@ void gunSetTracerTarget(coord3d* pos)
      * down its own barrel, so the other gun's tracer bent toward this shot's
      * hit. Only the hand that fired takes it.
      */
+    if (g_gevrShotHand == GUNRIGHT || g_gevrShotHand == GUNLEFT)
+    {
+        s_gevrTracerSet[g_gevrShotHand] = TRUE;   /* a copy's shot's beam (gevrCopyBeamEnd) */
+    }
+    else
+    {
+        s_gevrTracerSet[GUNRIGHT] = s_gevrTracerSet[GUNLEFT] = TRUE;
+    }
     if (g_gevrStereo && (g_gevrShotHand == GUNRIGHT || g_gevrShotHand == GUNLEFT))
     {
         g_CurrentPlayer->hands[g_gevrShotHand].item_related.x = pos->x;
