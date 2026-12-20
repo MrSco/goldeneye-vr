@@ -18,6 +18,7 @@ Checked here, from the sources:
 import re
 import sys
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,7 +47,7 @@ def main():
     owners = {}
     for p in prefixes:
         owners[p] = set()
-    for path in list(ROOT.glob("src/**/*.c")) + list(ROOT.glob("port/**/*.c")) + list(ROOT.glob("port/**/*.cpp")):
+    for path in repo_files("src/**/*.c", "port/**/*.c", "port/**/*.cpp"):
         if "tests" in path.parts or "external" in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")

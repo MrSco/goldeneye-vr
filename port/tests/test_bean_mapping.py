@@ -7,6 +7,7 @@ python port/tests/test_bean_mapping.py ROM.z64 path/to/xbla/files
 are read locally and never committed; without them this says SKIP.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import json
 import os
 import re
@@ -29,7 +30,7 @@ def header_skeleton(name):
     if _SKELETONS is None:
         _SKELETONS = {}
         rx = re.compile(r"MODELFILEHEADER\(\s*(\w+)\s*,[^,]*,\s*&SKELETON\((\w+)\)")
-        for path in (ROOT / "assets/obseg").rglob("*.inc.c"):
+        for path in repo_files("assets/obseg/**/*.inc.c"):
             for m in rx.finditer(path.read_text(encoding="utf-8", errors="replace")):
                 _SKELETONS[m.group(1).lower()] = m.group(2)
     stem = re.sub(r"[Zz]$", "", re.sub(r"^[A-Z]", "", name)).lower()

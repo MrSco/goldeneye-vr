@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from gevr_sources import repo_files
 
 from gevr_testcc import host_libc, sanitize
 from test_reinforcements import block
@@ -80,7 +81,7 @@ def run(exe, *argv):
 def class_guard():
     """every index into the tables that is not a constant, against BOUNDED"""
     found, unlisted = set(), []
-    for path in sorted(list((ROOT / "src").rglob("*.c")) + list((ROOT / "port/src").rglob("*.c"))):
+    for path in repo_files("src/**/*.c", "port/src/**/*.c"):
         rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"animation_table_ptrs[12]\[([^\]]*)\]", text):

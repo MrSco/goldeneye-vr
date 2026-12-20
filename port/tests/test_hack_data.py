@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from gevr_sources import repo_files
 
 from gevr_testcc import host_libc, sanitize
 
@@ -191,7 +192,7 @@ def fatal_sites():
     """every sysFatalError call: (file, line, message, named by a hack data line just before)"""
     sites = []
     for base in ("src", "port/src", "port/fast3d"):
-        for path in sorted((ROOT / base).rglob("*")):
+        for path in repo_files(base + "/**/*"):
             if path.suffix not in (".c", ".cpp") or path.name == "system.c":
                 continue
             rel = path.relative_to(ROOT).as_posix()
@@ -215,7 +216,7 @@ def log_sites():
     """every hack line call: (file, line, kind, its first format literal)"""
     sites = []
     for base in ("src", "port/src", "port/fast3d", "port/vr", "port/pc"):
-        for path in sorted((ROOT / base).rglob("*")):
+        for path in repo_files(base + "/**/*"):
             if path.suffix not in (".c", ".cpp", ".h"):
                 continue
             rel = path.relative_to(ROOT).as_posix()
@@ -330,7 +331,7 @@ def main():
           not unguarded, "; ".join(unguarded))
     stray = []
     for base in ("src", "port/src", "port/fast3d"):
-        for path in sorted((ROOT / base).rglob("*")):
+        for path in repo_files(base + "/**/*"):
             if path.suffix not in (".c", ".cpp"):
                 continue
             rel = path.relative_to(ROOT).as_posix()

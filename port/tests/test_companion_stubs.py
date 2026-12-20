@@ -12,6 +12,7 @@ Checked: for each function gevr_companion.c's real half defines and the shared
 code calls, the stand-in half defines it too.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import sys
 
@@ -31,7 +32,7 @@ def halves(text):
 def shared_calls():
     calls = {}
     for folder in ("src", "port/src"):
-        for path in (ROOT / folder).rglob("*.c"):
+        for path in repo_files(folder + "/**/*.c"):
             if path == SOURCE:
                 continue
             for name in CALL.findall(path.read_text(encoding="utf-8", errors="replace")):

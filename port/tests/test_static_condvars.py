@@ -14,6 +14,7 @@ third-party code are left out.
 import re
 import sys
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 DESTROYED = re.compile(r'^\s*static\s+std::condition_variable(?:_any)?\s+\w+\s*(?:;|\{|=)', re.M)
@@ -23,7 +24,7 @@ SKIP_DIRS = ('port/tests/', 'port/external/', 'port/visionos/')
 def main():
     bad = []
     files = 0
-    for path in sorted(ROOT.glob('port/**/*')):
+    for path in repo_files('port/**/*'):
         rel = path.relative_to(ROOT).as_posix()
         if path.suffix not in ('.cpp', '.cc', '.h', '.hpp') or rel.startswith(SKIP_DIRS):
             continue

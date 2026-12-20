@@ -18,6 +18,7 @@ multiview, its first shader failed ("'GL_OVR_multiview2' is not supported", a fa
      f9350c94, 2026-12-07, a PC VR GPU without GL_OVR_multiview2)
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ def text(path):
 
 
 def port_files():
-    for path in sorted((ROOT / "port").rglob("*")):
+    for path in repo_files("port/**/*"):
         rel = path.relative_to(ROOT).as_posix()
         if path.suffix in SOURCES and not rel.startswith(("port/external/", "port/tests/")):
             yield rel, text(path)

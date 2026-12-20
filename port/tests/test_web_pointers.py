@@ -23,6 +23,7 @@ Checked here, from the sources under port/web:
 import re
 import sys
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 BAD = [
@@ -54,7 +55,7 @@ def line_of(text, pos):
 
 def main():
     problems = []
-    files = [p for p in (ROOT / "port" / "web").rglob("*") if p.suffix in (".c", ".cpp", ".h")]
+    files = [p for p in repo_files("port/web/**/*") if p.suffix in (".c", ".cpp", ".h")]
     count = 0
     exports = {}
     for path in files:

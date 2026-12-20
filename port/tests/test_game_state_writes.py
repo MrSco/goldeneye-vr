@@ -15,6 +15,7 @@ gevrWatchOpeningByGesture now does), then raise the count.
 """
 import re
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -45,7 +46,7 @@ WRITE = re.compile(r"(?<![\w])(" + "|".join(WATCHED) + r")\s*(?:=(?!=)|\+=|-=|\*
 def writes():
     found = {}
     for top in ("src", "port"):
-        for path in (ROOT / top).rglob("*"):
+        for path in repo_files(top + "/**/*"):
             if path.suffix not in (".c", ".cpp", ".h") or "tests" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")

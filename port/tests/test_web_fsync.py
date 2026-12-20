@@ -12,12 +12,13 @@ build doesn't compile: under #if !defined(GEVR_WEB), #ifndef GEVR_WEB, the #else
 a GEVR_WEB test, or a Windows-only branch. Instant; no build.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [p for d in ("port/pc", "port/src", "port/vr", "port/web", "port/include", "src")
-           for p in (ROOT / d).rglob("*") if p.suffix in (".c", ".cpp", ".h") and (ROOT / d).exists()]
+           for p in repo_files(d + "/**/*") if p.suffix in (".c", ".cpp", ".h")]
 CALL = re.compile(r"\b(fsync|fdatasync)\s*\(")
 NOT_WEB = re.compile(r"^#\s*ifndef\s+GEVR_WEB\b|!\s*defined\s*\(?\s*GEVR_WEB\b")
 WEB = re.compile(r"^#\s*ifdef\s+GEVR_WEB\b|^#\s*(el)?if\s+defined\s*\(?\s*GEVR_WEB\b\s*\)?\s*$")

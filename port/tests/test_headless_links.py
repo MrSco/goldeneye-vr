@@ -11,6 +11,7 @@ add it here with the guard.
 """
 import re
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 KEPT = {'port/vr/vr_settings.cpp', 'port/vr/vr_mr.cpp', 'port/vr/vr_settings_defaults.c', 'port/vr/vr_log.c'}
@@ -30,7 +31,7 @@ DECL = re.compile(r'^\s*extern\s+(?:"C"\s+)?[\w\s\*]+?\b((?:gevr|vr)\w+)\s*\(', 
 def sources(globs):
     out = []
     for g in globs:
-        out += sorted(ROOT.glob(g))
+        out += repo_files(g)
     return out
 
 

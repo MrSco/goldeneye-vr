@@ -18,6 +18,7 @@ entry that no longer matches a call fails too, so the list stays the truth.
 port/external (vendored libraries) and port/tests are not scanned.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import sys
 
@@ -71,7 +72,7 @@ def strip_comments(text):
 
 def calls():
     for top in SCANNED:
-        for path in sorted((ROOT / top).rglob("*")):
+        for path in repo_files(top + "/**/*"):
             rel = path.relative_to(ROOT).as_posix()
             if path.suffix not in SUFFIXES or not path.is_file() or any(rel.startswith(s + "/") for s in SKIPPED):
                 continue

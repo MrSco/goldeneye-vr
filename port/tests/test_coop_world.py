@@ -4,6 +4,7 @@ No ROM, renderer or socket is needed. The fixture provides native AI lists,
 props and engine boundaries; packet parsing and replay use production code.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import shutil
 import subprocess
@@ -78,7 +79,7 @@ def _as_built(text):
 def projectile_sites():
     """{(file, function)} of every function body that gives an object a projectile"""
     found = set()
-    for path in sorted(list((ROOT / 'src').rglob('*.c')) + list((ROOT / 'port/src').rglob('*.c'))):
+    for path in repo_files('src/**/*.c', 'port/src/**/*.c'):
         text = path.read_text(encoding='utf-8', errors='replace')
         if not PROJECTILE_PATTERN.search(text):
             continue
