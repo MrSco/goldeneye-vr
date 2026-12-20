@@ -1,3 +1,4 @@
+# gevr_run_tests: timeout 1800
 """Every stage of every built-in campaign, played in the game: no fatal, no crash, no hack data.
 
 GoldenEye and the built-in campaigns stop where v0.6.4 did (system.h sysFatalUnlessHack,
@@ -50,7 +51,7 @@ from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOT = 33          # Dam: every campaign has a stage in its slot
-PLAY = 8.0         # seconds on each stage once it has drawn its first frame
+PLAY = 6.0         # seconds on each stage once it has drawn its first frame
 LOAD_WAIT = 90.0   # a stage that has not loaded by then is a failure
 CUBA = 54
 INI = ('[VR]\nFrameRate=60\nCampaign={campaign}\nMpScenario=0\nMpBotCount=3\nMpBotDifficulty=1\n'

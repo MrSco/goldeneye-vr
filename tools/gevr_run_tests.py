@@ -24,6 +24,9 @@ fail by chance ("Failed to create ENet host"). The turn is a file lock in the sy
 temp folder (GamePort), so runs from other checkouts on this computer wait too, in the
 order they asked (a ticket queue: one that takes it again at once can't starve the rest).
 
+A test whose source has the line "# gevr_run_tests: timeout N" may take N seconds rather
+than --timeout's, if longer (test_campaign_level_sweep plays every stage of eight runs).
+
 A test that can only run on one platform has the line "# gevr_run_tests: only on windows"
 (or linux): elsewhere it is not run and is listed as not for this platform, neither a
 pass nor a failure. Everything else runs on every platform and must pass there
@@ -43,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
+TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
 
 
@@ -383,11 +387,13 @@ def main():
         folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
         port_file = log.with_suffix(".port")   # the copies' game port use (game_port_lines)
         port_file.unlink(missing_ok=True)
+        mark = TIMEOUT_MARK.search(test.read_text(encoding="utf-8", errors="replace"))
+        timeout = max(args.timeout, int(mark.group(1))) if mark else args.timeout
         with open(log, "wb") as out:
             try:
                 rc = subprocess.run([sys.executable, str(test)], cwd=ROOT,
                                     env=dict(run_env(env, folder), GEVR_TEST_PORT_FILE=str(port_file)), stdout=out,
-                                    stderr=subprocess.STDOUT, timeout=args.timeout).returncode
+                                    stderr=subprocess.STDOUT, timeout=timeout).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
         return test.stem, rc, time.monotonic() - start, log, folder
