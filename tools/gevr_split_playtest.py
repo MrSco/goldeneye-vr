@@ -27,6 +27,8 @@ pads join, Dam on Agent, then each player opens the watch, and checks:
   j. each player's own watch: player 2 turning its page leaves player 1's as it was;
   k. music: the watch's music plays while either watch is open and ends when the
      last one closes (#399: it played on in the level).
+  l. body: player 1 stays standing in player 2's view while player 1's watch is open
+     (#409: the body's ANIM_bond_watch has no root height and sank through the floor).
 The window stays hidden, nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK), and the
 run folders are made in a temp folder (kept with --keep or on a failure).
 """
@@ -161,6 +163,15 @@ def shot(folder, name):
     from PIL import Image
     path = Path(folder) / 'shots' / (name + '.bmp')
     return Image.open(path).convert('RGB') if path.exists() else None
+
+
+def suit_share(view):
+    """the share of near-black pixels (Bond's suit) in the middle of a view, where player 1
+    stands in front of player 2 (check l)"""
+    W, H = view.size
+    box = view.convert('RGB').crop((int(W * .35), int(H * .3), int(W * .65), H))
+    px = list(box.get_flattened_data() if hasattr(box, 'get_flattened_data') else box.getdata())
+    return sum(1 for r, g, b in px if max(r, g, b) < 28) / len(px)
 
 
 def pane(img, which):
@@ -308,6 +319,13 @@ def main():
         moved = changed_blocks(pane(s['both_playing'], 2), pane(s['p1_watch'], 2))
         check("g. player 1's watch leaves player 2's walls solid", moved < 0.06,
               f"{moved:.3f} of player 2's view's blocks changed")
+        # player 1 stands in front of player 2 at the start: with the watch open, the body plays
+        # ANIM_bond_watch (#409), whose root has no height. Played as it was, the body sank through
+        # the floor (0.28 of the region dark, the empty view's share; 0.47 standing, 0.52 with
+        # the watch raised); g's limit, set for a busy PC's sway, let that pass (0.048-0.068)
+        held, before = suit_share(pane(s['p1_watch'], 2)), suit_share(pane(s['both_playing'], 2))
+        check("l. player 1 stands while their watch is open: player 2 still sees the body", held >= 0.85 * before,
+              f"suit share {held:.3f} with the watch, {before:.3f} before (at least 0.85 of it)")
 
         t_split = text_height(pane(s['p1_watch'], 1))
         t_solo = text_height(sw) if sw is not None else None
