@@ -13,7 +13,9 @@ The bodies collide with the house's walls, floors, ceilings and furniture
 whole floor outline in, the body lay on a slab no one sees over the stairwell) and closed where
 the real house is solid. The game logs the body's path (GEVR_RAGDOLL_PATH), and the test judges
 the way it went, not only where it ended: it leaves the bedroom's floor through the stairwell (its
-pelvis goes under the floor there, the hole) and comes to rest on the ground floor, in the house.
+pelvis goes under the floor there, the hole) and comes to rest on the ground floor, in the house,
+or on the stair's walk (a body landing across its side can lie on the slope: seen 2026-12-20 at
+4.74 1.24 2.18, still for 2 s on the walk, about 1.19 m high there).
 Where on the ground floor is up to the throw: the blast's throw goes from Bond to the guard, who
 may have stepped aside first (a jump out of the way, a grenade throw), and then the body may miss
 the stair and roll on through the door to the kitchen (2026-12-20, under the full suite: at 5.23
@@ -28,7 +30,7 @@ fails at once.
 Then the throws that found the gaps (GEVR_FIGURE_THROW, 2026-12-20). Hard down the stairwell
 toward the door, which took the body through the 12 cm between the living room's and the kitchen's
 walls beside the door frame and out of the house: it must go down the stairwell and come to rest
-on the ground floor, in the house. Harder, which took it in from the stairwell's side between the
+under it, in the house. Harder, which took it in from the stairwell's side between the
 living room's ceiling and the bedroom's floor to lie in the floor's thickness: it must lie on a
 surface (now it crosses the stairwell and lands on the kitchen's roof). Where each surface is, the
 walls' and floors' thickness closed and
@@ -56,6 +58,9 @@ WATCH = (4.0, 3.7)   # Bond, just behind him, the stairwell beyond him
 UPPER = 2.8          # the bedroom's floor
 CEILING = 2.5        # the living room's ceiling under it (house_fixture.txt)
 WELL = (3.3, 4.8, 0.9, 3.3)   # the stairwell on the stair's grid: x0, x1, z0, z1
+# the stair's grid (house_stairs native: x 3.3, z 0.6, 5 by 10 cells of 0.3): under the bedroom's
+# floor in it nothing but the stair's walk holds a body (the floor under the stair is the ground's)
+STAIR = (3.3, 4.8, 0.6, 3.6)
 BEDROOM = (0.0, 5.0, 0.0, 4.0)   # the bedroom's outline, over the living room's
 HOUSE = (0.0, 8.0, 0.0, 4.0)     # the ground floor: the living room, the kitchen and the door between
 # the throws that went wrong before the walls' and floors' thickness were closed (2026-12-20): the
@@ -127,7 +132,8 @@ def way_down(path):
 
 
 def judge(log):
-    """('down', ...) it went down the stairwell and lies on the ground floor; ('again', ...) it
+    """('down', ...) it went down the stairwell and lies under it (the ground floor, the stair's
+    walk); ('again', ...) it
     stayed upstairs or left the bedroom's floor where it has no wall; ('fail', ...) a gap"""
     rest = re.search(REST, log)
     at = tuple(float(v) for v in rest.groups()) if rest else None
@@ -149,9 +155,11 @@ def judge(log):
         return 'again', f"stayed up, on the bedroom's floor or the kitchen's roof: {where}"
     if not inside(WELL, *down, margin=0.1):
         return 'fail', f"down through the bedroom's floor at {down[0]:.2f} {down[1]:.2f}, not the stairwell; {where}"
-    if not at or not (-0.05 <= at[1] <= 0.3 and inside(HOUSE, at[0], at[2])):
-        return 'fail', f'down the stairwell at {down[0]:.2f} {down[1]:.2f}, but not lying on the ground floor: {where}'
-    return 'down', f'down the stairwell at {down[0]:.2f} {down[1]:.2f}, lying on the ground floor {where}'
+    if at and -0.05 <= at[1] <= 0.3 and inside(HOUSE, at[0], at[2]):
+        return 'down', f'down the stairwell at {down[0]:.2f} {down[1]:.2f}, lying on the ground floor {where}'
+    if at and 0.3 < at[1] < CEILING - 0.1 and inside(STAIR, at[0], at[2]):
+        return 'down', f"down the stairwell at {down[0]:.2f} {down[1]:.2f}, lying on the stair's walk {where}"
+    return 'fail', f"down the stairwell at {down[0]:.2f} {down[1]:.2f}, but not lying on the ground floor or the stair: {where}"
 
 
 def main():
@@ -190,13 +198,13 @@ def main():
     death = re.search(r'ragdoll: [^\n]*body (\d+) died in room (\d+)', log)
     check('he alone is killed there, a ragdoll', kill is not None and kill.group(1) == '1' and death is not None,
           (kill.group(0) if kill else 'no kill') + '; ' + (death.group(0) if death else 'no ragdoll'))
-    check("the body leaves the bedroom's floor down the stairwell and comes to rest on the ground floor",
+    check("the body leaves the bedroom's floor down the stairwell and comes to rest under it (the ground floor, the stair)",
           kind == 'down', detail)
     for k, (drop, throw, what, goes_down) in enumerate(THROWS):
         log, kind, detail = tries(f'throw{k}', drop, throw, TRIES if goes_down else 1)
         thrown = 'figures test: the body thrown at' in log
         if goes_down:
-            check(f'thrown {what}: it goes down the stairwell and comes to rest on the ground floor',
+            check(f'thrown {what}: it goes down the stairwell and comes to rest under it, in the house',
                   thrown and kind == 'down', detail)
         else:
             check(f"thrown {what}: it lies on a surface, not in a wall's or floor's thickness nor out of the house",
