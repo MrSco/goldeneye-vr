@@ -27,14 +27,20 @@ off) with networked grip/trigger; #409 GEVR MENU watch row, paused teammates
 play the watch animation, drop weapon (host rule, G/R3/touch/wheel/Grip+B);
 #440 bezel painter's order + gadget test vs GLideN64 (LOD off); community-hack
 "hack data" quits to vanilla once with a GitHub-issue modal and sends no crash
-report ("hack note" lines play on); Store/RickrollEye/Tower/Mario fixes;
+report ("hack note" lines play on) -- imported packs only: vanilla and the
+built-in campaigns (GF64, TND64, Mirror, Mario, Bean/GE-X/CE) stop and report as
+v0.6.4; hack campaigns offer only maps their cartridge has a setup for, start pads
+and doors on no floor are left out (15 v0.6.4 Practice crashes in GF64/TND64/Mirror;
+test_campaign_level_sweep plays every stage and map of every campaign and art set);
+audit fixes: R3 no drop on headsets, drop defaults yield to bound keys, PLAYER_STATE
+headroom, langGet NULL again, lost CRs restored; Store/RickrollEye/Tower/Mario fixes;
 EEPROM save via MoveFileEx on Windows; script "wait <text>", fair port lock;
 Bean watch laser/detonator pressing hand rebuilt in Blender (three loose
 pieces joined, knuckles, release skin; also Floating arms' Bean point); file select keeps the cartridge's 30 s
 attract timeout, but pointer, VR controller (laser, buttons, movement), mouse, keys and touch count as activity, and it
 waits under its open Options panel (pawps: folder theme cut to the intro music; head pose doesn't count; every menu
-idled 70 s in both art sets, the theme never falls through). Full suite 357/358 (the one timing failure since
-fixed); 73 targeted pass, 44 after the hand patch. Owed: protocol bump to 36
+idled 70 s in both art sets, the theme never falls through). Full suite owed
+after the last merges (Windows + Linux). Owed: protocol bump to 36
 at release; headset checks of drop controls, bezel in VR, hack modal on
 Quest, Floating arms and the Bean pressing hand. Follow-ups: GE-X short
 sleeve in Floating arms (plan in raPrepareGexHand), N64 mip LOD decision.
