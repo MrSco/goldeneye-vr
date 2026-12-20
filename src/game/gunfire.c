@@ -661,6 +661,436 @@ void gevrUnseenHandFire(GUNHAND handnum)
 #endif
 
 
+/*
+ * The item's own fixed turn in the model frame (gunUpdateAndFire), and the flat
+ * viewmodel's offset that comes with the club. With GEVR, itemRot is the turn as
+ * stereo takes it: #423's still pose of another player's hands takes it too
+ * (gevrViewmodelPoseStill).
+ */
+static void gunViewmodelItemTurn(GUNHAND handnum, ITEM_IDS item, Mtxf *rotmtx, coord3d *gunofs, Mtxf *itemRot)
+{
+    coord3d trigrot;
+    coord3d taserrot;
+    coord3d fistrot;
+    Mtxf tmpmtx;
+
+    matrix_4x4_set_identity(rotmtx);
+
+    if (((item == ITEM_TRIGGER) || (GEVR_ITEM_AS(item) == ITEM_WATCHLASER))
+#ifdef GEVR
+        && !gevrGexHeld(handnum)   /* GE-X's watch rig holds itself as posed */
+#endif
+        )
+    {
+            trigrot = D_80035C70;
+            matrix_4x4_set_rotation_around_xyz(&trigrot, &tmpmtx);
+            matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, rotmtx);
+    }
+#ifdef GEVR
+    else if (GEVR_ITEM_AS(item) == ITEM_TASER && !gevrGexHeld(handnum))   /* GE-X's taser rig holds itself as posed */
+#else
+    else if (item == ITEM_TASER)
+#endif
+    {
+        taserrot = D_80035C7C;
+        matrix_4x4_set_rotation_around_xyz(&taserrot, &tmpmtx);
+        matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, rotmtx);
+    }
+#ifdef GEVR
+    else if ((item == ITEM_FIST) && (g_CurrentPlayer->cur_item_weapon_getname == gevrRomButtMelee()))
+#else
+    else if ((item == ITEM_FIST) && (g_CurrentPlayer->cur_item_weapon_getname == ITEM_SNIPERRIFLE))
+#endif
+    {
+        fistrot = D_80035C88;
+        matrix_4x4_set_rotation_around_xyz(&fistrot, &tmpmtx);
+        matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, rotmtx);
+        gunofs->x += -2.5f;
+        gunofs->y += 27.8f;
+        gunofs->z += 2.0f;
+    }
+#ifdef GEVR
+    /*
+     * The item's own fixed pose in the model frame: the sniper rifle held as a
+     * club (the fist slot while carrying the sniper: butt first), the remote
+     * detonator, the watch laser, the taser. Stereo builds the gun matrix from
+     * the controller and would otherwise drop it (the club stayed barrel first).
+     */
+    extern s32 gevrStereoClubBat(s32 hand);   /* bondview2.c: the rifle butt as a bat (gun.c gevrGexBatPose) */
+    matrix_4x4_copy(rotmtx, itemRot);
+    if (g_gevrStereo && gevrStereoClubBat(handnum))
+    {
+        /* held as the sniper is to shoot: GE-X turns the rifle about the hand itself */
+        matrix_4x4_set_identity(itemRot);
+    }
+#endif
+}
+
+#ifdef GEVR
+/*
+ * Stereo: the right controller places and turns the gun (bondview2.c
+ * gevrStereoGunMatrix) in place of the flat viewmodel's offset, sway,
+ * duck and crosshair lead, as Perfect Dark VR's useposrot branch does.
+ * A reload/throw keyframe animation still plays in the gun's own frame.
+ * #423: shared with another player's hands (gevrViewmodelPoseStill), there
+ * `animated` FALSE: their hands are posed still, the keyframe animation is
+ * this player's own.
+ */
+static s32 gevrViewmodelStereoMtx(GUNHAND handnum, ITEM_IDS item, struct hand *hand, Mtxf *itemRot, s32 animated,
+                                  Mtxf *vrmtx)
+{
+    extern s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out);
+    /* Bean's rifle as the bat: turned whole into the PP7's glove (gun.c) */
+    extern s32 gevrStereoClubBatGlove(s32 hand);
+    extern s32 gevrBeanBatPose(s32 hand, Mtxf *rifle);
+    extern s32 gevrMotionThrowOwnsHand(s32 hand);   /* bondview2.c */
+    extern s32 gevrStereoClubBat(s32 hand);   /* bondview2.c: the rifle butt as a bat (gun.c gevrGexBatPose) */
+    /* as the flat game nests them: item pose, then the keyframe
+     * animation, then (instead of sway and aim) the controller */
+    Mtxf pose;
+
+    if (!gevrStereoGunMatrix(handnum, vrmtx))
+    {
+        return FALSE;
+    }
+    if (gevrStereoClubBatGlove(handnum))
+    {
+        gevrBeanBatPose(handnum, vrmtx);
+    }
+    matrix_4x4_copy(itemRot, &pose);
+    /* not while the grip's motion throw owns the hand - winding up,
+     * cooking or recovering (user: GoldenEye's throw swung the arm a
+     * second time); a trigger stab or throw keeps its animation. Nor
+     * the taser's thrust, either model: the arm itself reaches (user) */
+    if (animated && hand->field_92C != 0 && !gevrStereoItemShown(item) && !gevrMotionThrowOwnsHand(handnum)
+        && GEVR_ITEM_AS(item) != ITEM_TASER && !gevrStereoClubBat(handnum))
+    {
+        /*
+         * The keyframe turn is in the model frame, which the flat
+         * align also makes (-right, up, forward), but its offset is
+         * added to gunofs in camera axes (right, up, back). In the
+         * model frame x and z flip; kept as they were, the sniper
+         * club's swing ran mirrored and the barrel end led.
+         */
+        Mtxf anim;
+
+        matrix_4x4_copy(&hand->field_8EC, &anim);
+        anim.m[3][0] = -anim.m[3][0];
+        anim.m[3][2] = -anim.m[3][2];
+        matrix_4x4_multiply_homogeneous_in_place(&anim, &pose);
+    }
+    matrix_4x4_multiply_homogeneous_in_place(vrmtx, &pose);
+    matrix_4x4_copy(&pose, vrmtx);
+    if (gevrStereoItemShown(item))
+    {
+        /* a gadget: into the fingers, at its real size */
+        gevrStereoItemPose(item, vrmtx);
+    }
+    return TRUE;
+}
+#endif
+
+/*
+ * Whether the hand shows its first-person model (field_87F) and, with GEVR, a
+ * gadget the flat game never showed (s_gevrHiddenShown): gunUpdateAndFire, and
+ * #423's still pose of another player's hands (gevrViewmodelPoseStill).
+ */
+static void gunViewmodelShownTest(GUNHAND handnum, ITEM_IDS item, struct hand *hand)
+{
+#ifdef GEVR
+    extern s32 gevrScreenGadget(s32 hand, s32 item);   /* bondview2.c */
+#endif
+
+    hand->field_87F = 1;
+
+    if (((((((get_ptr_weapon_model_header_line(item) == 0) || (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) == 0)) || (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_HIDE_FIRST_PERSON_HAND) != 0)) 
+    || (hand->weapon_action_state == GUN_ANIM_STATE_SWITCH_SWAP)) || (hand->weapon_action_state == GUN_ANIM_STATE_SWITCH_HOLD)) || (Gun_hand_without_item(handnum) == 0)) || (get_itemtype_in_hand(handnum) == 0))
+    {
+        hand->field_87F = 0;
+    }
+
+    if ((hand->weapon_ammo_in_magazine <= 0) && (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SINGLE_USE_RELOAD) != 0))
+    {
+        hand->field_87F = 0;
+    }
+
+#ifdef GEVR
+    {
+        /*
+         * A GoldenEye X knife, grenade or mine holds the item in its own hand
+         * (gun.c): GoldenEye's hidden hand (HIDE_FIRST_PERSON_HAND) and its
+         * spent single-use item no longer hide it - gun.c hides the item alone,
+         * so the GE-X hand stays (user: no original fist between throws). Every
+         * other reason to hide it still does.
+         */
+        extern s32 gevrGexShowsItem(s32 hand, s32 item);
+        const GexWeaponDef *gexItem = gevrGexWeaponForHand(handnum);
+
+        if (hand->field_87F == 0 && gevrGexShowsItem(handnum, item) && gexItem->magMatrix < 0
+            && get_ptr_weapon_model_header_line(item) != 0
+            && bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) != 0
+            && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_SWAP
+            && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_HOLD
+            && Gun_hand_without_item(handnum) != 0 && get_itemtype_in_hand(handnum) != 0)
+        {
+            hand->field_87F = 1;
+        }
+    }
+#endif
+
+#ifdef GEVR
+    /* the flat test above without the hide flag, for the listed gadgets */
+    s_gevrHiddenShown[handnum] = (g_gevrStereo ? gevrStereoItemShown(item) : gevrScreenGadget(handnum, item))
+        && hand->field_87F == 0
+        /* the gadget itself in the hand, not only picked on the watch: a mine
+         * chosen while the sniper rifle was still out showed with it (#19) */
+        && getCurrentPlayerWeaponId(handnum) == item
+        && get_ptr_weapon_model_header_line(item) != 0
+        /* mission devices have only the default stats, which never set the flag */
+        && (gitem_structs[item].has_no_model != 0
+            || bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) != 0)
+        && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_SWAP
+        && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_HOLD
+        && Gun_hand_without_item(handnum) != 0
+        && get_itemtype_in_hand(handnum) != 0
+        && hand->field_92C == 0
+        && !((hand->weapon_ammo_in_magazine <= 0) && (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SINGLE_USE_RELOAD) != 0));
+#endif
+}
+
+/* the gun matrix mirrored into a left hand where it is one, and at the model's 0.1 */
+static void gunViewmodelMirrorScale(GUNHAND handnum, ITEM_IDS item, Mtxf *gunmtx)
+{
+#ifdef GEVR
+    if (gevrLeftGadgetMirrored(handnum, item))
+    {
+        gevrLeftGadgetMirror(gunmtx);
+    }
+#endif
+#ifdef GEVR
+    if (((bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_MIRROR_DUAL) != 0) && (handnum == GUNLEFT))
+        || gevrGexLeftMirrored(handnum))
+#else
+    if ((bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_MIRROR_DUAL) != 0) && (handnum == GUNLEFT))
+#endif
+    {
+        matrix_column_1_scalar_multiply(-1.0f, gunmtx->m[0]);
+    }
+
+    matrix_scalar_multiply(IDO_POINT_ONE, gunmtx->m[0]);
+}
+
+/*
+ * The first-person model's parts on the gun matrix (rwmtx[0]): the revolvers'
+ * cylinder and hammer, the trigger finger, the cuff, the slide, the shotguns'
+ * shells, and with GEVR GoldenEye X's joints. `still` (#423, another player's
+ * hands, gevrViewmodelPoseStill): the finger and slide as they are, not stepped.
+ */
+static void gunViewmodelParts(GUNHAND handnum, ITEM_IDS item, struct hand *hand, ModelFileHeader *mdlhdr, Model *model,
+                              Mtxf *gunmtx, Mtxf *rwmtx, s32 still)
+{
+    Mtxf tmpmtx;
+    f32 rndf;
+    f32 *swdata;
+    f32 *cylinderdata;
+    ModelNode **hammerdata;
+    ModelNode *node;
+    f32 *nodeptr;
+    s32 sw6mtxidx;
+    f32 *hingedata;
+    f32 *sw7data;
+    s32 sw7mtxidx;
+    s32 shellidx;
+
+    if (mdlhdr->Skeleton == (&skeleton_gun_revolver))
+    {
+        swdata = (f32 *) mdlhdr->Switches[4];
+
+        if (swdata != NULL)
+        {
+            rndf = 0.0f;
+            cylinderdata = (f32 *) ((ModelNode *) swdata)->Data;
+
+            if (item == ITEM_RUGER)
+            {
+                if (hand->weapon_action_state == 1)
+                {
+#if defined(VERSION_EU)
+                    rndf = (((hand->field_890 - (hand->weapon_ammo_in_magazine * 5)) + 0x19) * M_TAU_F) / 30.0f;
+#else
+                    rndf = (((hand->field_890 - (hand->weapon_ammo_in_magazine * 6)) + 0x1E) * M_TAU_F) / 36.0f;
+#endif
+                }
+                else
+                {
+                    rndf = ((6 - hand->weapon_ammo_in_magazine) * M_TAU_F) / 6.0f;
+                }
+            }
+            else if (hand->weapon_action_state == 1)
+            {
+#if defined(VERSION_EU)
+            if (hand->field_890 < 5)
+            {
+                rndf = (hand->field_890 * M_TAU_F) / 30.0f;
+            }
+#else
+            if (hand->field_890 < 6)
+            {
+                rndf = (hand->field_890 * M_TAU_F) / 36.0f;
+            }
+#endif
+        }
+
+            matrix_4x4_set_rotation_around_z(rndf, &tmpmtx);
+            matrix_4x4_set_position((coord3d *) cylinderdata, &tmpmtx);
+            matrix_4x4_multiply(gunmtx, &tmpmtx, &rwmtx[3]);
+        }
+
+        swdata = (f32 *) mdlhdr->Switches[5];
+
+        if (swdata != NULL)
+        {
+            hammerdata = (ModelNode **) ((ModelNode *) swdata)->Data;
+
+            if (hand->weapon_action_state == 1)
+            {
+#if defined(VERSION_EU)
+                if (hand->field_890 < 2)
+                {
+                    rndf = (2.0f * ((-((f32) hand->field_890)) * DegToRad(30.0f))) / 5.0f;
+                }
+                else
+                {
+                    rndf = (2.0f * ((-((f32) (5 - hand->field_890))) * DegToRad(30.0f))) / 5.0f;
+                }
+#else
+                if (hand->field_890 < 3)
+                {
+                    rndf = (2.0f * ((-((f32) hand->field_890)) * DegToRad(30.0f))) / 6.0f;
+                }
+                else
+                {
+                    rndf = (2.0f * ((-((f32) (6 - hand->field_890))) * DegToRad(30.0f))) / 6.0f;
+                }
+#endif
+                matrix_4x4_set_rotation_around_x(rndf, &tmpmtx);
+                matrix_4x4_set_position((coord3d *) hammerdata, &tmpmtx);
+            }
+            else
+            {
+                matrix_4x4_set_identity_and_position((coord3d *) hammerdata, &tmpmtx);
+            }
+
+            matrix_4x4_multiply(gunmtx, &tmpmtx, &rwmtx[4]);
+        }
+    }
+
+    node = mdlhdr->Switches[6];
+
+    if (node != NULL)
+    {
+        swdata = (f32 *) node->Data;
+        sw6mtxidx = modelFindNodeMtxIndex(node, 0);
+        if (!still)
+        {
+            sub_GAME_7F05E6B4(handnum, hand->weapon_hold_time);
+        }
+
+        if ((mdlhdr->numSwitches >= 0x1D) && (mdlhdr->Switches[28] != NULL))
+        {
+            hingedata = (f32 *) mdlhdr->Switches[28]->Data;
+            guRotateF(tmpmtx.m, (((hand->field_A84 + M_TAU_F) - get_value_if_watch_is_on_hand_or_not(handnum)) * 360.0f) / M_TAU_F, hingedata[0] - hingedata[3], hingedata[1] - hingedata[4], hingedata[2] - hingedata[5]);
+            matrix_4x4_set_position((coord3d *) swdata, &tmpmtx);
+        }
+        else
+        {
+            matrix_4x4_set_position_and_rotation_around_y(swdata, hand->field_A84, &tmpmtx);
+        }
+
+        matrix_4x4_multiply_homogeneous(gunmtx, &tmpmtx, &rwmtx[sw6mtxidx]);
+    }
+
+    if (mdlhdr->numSwitches >= 0x1E)
+    {
+        bondviewSelectCuff(model, mdlhdr, 0x1D);
+    }
+
+    node = mdlhdr->Switches[7];
+
+    if (node != NULL)
+    {
+        sw7data = (f32 *) node->Data;
+        sw7mtxidx = modelFindNodeMtxIndex(node, 0);
+        if (!still)
+        {
+            sub_GAME_7F05E83C(handnum);
+        }
+        matrix_4x4_set_identity_and_position((coord3d *) sw7data, &tmpmtx);
+        tmpmtx.m[3][2] -= hand->field_A88;
+        matrix_4x4_multiply(gunmtx, &tmpmtx, &rwmtx[sw7mtxidx]);
+    }
+
+    shellidx = 0;
+
+    /**
+     * For the shotguns, show or hide the shells in the shell holder based on how much ammunition is in the player's reserve.
+     */
+    if (mdlhdr->numSwitches >= 0x13)
+    {
+        do
+        {
+            if (mdlhdr->Switches[18 + shellidx] != 0)
+            {
+                nodeptr = (f32 *) modelGetNodeRwData(model, mdlhdr->Switches[18 + shellidx]);
+
+                if (nodeptr != NULL)
+                {
+                    *((s32 *) nodeptr) = hand->numvisibleshells >= (5 - shellidx);
+                }
+            }
+
+            if (mdlhdr->Switches[23 + shellidx] != 0)
+            {
+                nodeptr = (f32 *) modelGetNodeRwData(model, mdlhdr->Switches[23 + shellidx]);
+
+                if (nodeptr != NULL)
+                {
+                    *((s32 *) nodeptr) = hand->numvisibleshells >= (5 - shellidx);
+                }
+            }
+
+            shellidx += 1;
+        }
+        while (shellidx != 5);
+    }
+
+    modelUpdateNodeRelations(model);
+#ifdef GEVR
+    {
+        /* a GoldenEye X model: every joint from its parent (gun.c) */
+        extern s32 gevrGexHeld(s32 hand);
+        extern void gevrGexPoseGun(ModelFileHeader *hdr, Model *model, Mtxf *rwmtx, GUNHAND hand);
+
+        if (gevrGexHeld(handnum))
+        {
+            gevrGexPoseGun(mdlhdr, model, rwmtx, handnum);
+        }
+        else if (item == ITEM_FIST)
+        {
+            /* the unarmed hand drawn as GoldenEye's (gun.c gexfist logs GE-X's) */
+            static u32 s_fistTick;
+
+            if ((s_fistTick++ % 72) == 0)
+            {
+                sysLogPrintf(LOG_NOTE, "gexfist: hand %d is GoldenEye's own fist (named %d, matrices %d, root %.2f %.2f %.2f)",
+                             handnum, g_CurrentPlayer->cur_item_weapon_getname, mdlhdr->numMatrices,
+                             rwmtx[0].m[3][0], rwmtx[0].m[3][1], rwmtx[0].m[3][2]);
+            }
+        }
+    }
+#endif
+}
+
 void gunUpdateAndFire(GUNHAND handnum)
 {
     Mtxf *rwmtx;
@@ -686,24 +1116,13 @@ void gunUpdateAndFire(GUNHAND handnum)
     coord3d blendedlook;
     coord3d blendedup;
     s32 i;
-    coord3d trigrot;
-    coord3d taserrot;
-    coord3d fistrot;
-    f32 *cylinderdata;
     u8 stackpad1[4];
-    ModelNode **hammerdata;
     Model *model;
     coord3d flashpos;
     f32 flashscale;
     f32 flashext;
     f32 *nodeptr;
     f32 *nodepos;
-    f32 *swdata;
-    s32 sw6mtxidx;
-    f32 *hingedata;
-    f32 *sw7data;
-    s32 sw7mtxidx;
-    s32 shellidx;
     u8 stackpad2[4];
 
     flashvisptr = NULL;
@@ -919,56 +1338,11 @@ void gunUpdateAndFire(GUNHAND handnum)
     }
 
     sub_GAME_7F05C614();
-    matrix_4x4_set_identity(&rotmtx);
-
-    if (((item == ITEM_TRIGGER) || (GEVR_ITEM_AS(item) == ITEM_WATCHLASER))
 #ifdef GEVR
-        && !gevrGexHeld(handnum)   /* GE-X's watch rig holds itself as posed */
-#endif
-        )
-    {
-            trigrot = D_80035C70;
-            matrix_4x4_set_rotation_around_xyz(&trigrot, &tmpmtx);
-            matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, &rotmtx);
-    }
-#ifdef GEVR
-    else if (GEVR_ITEM_AS(item) == ITEM_TASER && !gevrGexHeld(handnum))   /* GE-X's taser rig holds itself as posed */
-#else
-    else if (item == ITEM_TASER)
-#endif
-    {
-        taserrot = D_80035C7C;
-        matrix_4x4_set_rotation_around_xyz(&taserrot, &tmpmtx);
-        matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, &rotmtx);
-    }
-#ifdef GEVR
-    else if ((item == ITEM_FIST) && (g_CurrentPlayer->cur_item_weapon_getname == gevrRomButtMelee()))
-#else
-    else if ((item == ITEM_FIST) && (g_CurrentPlayer->cur_item_weapon_getname == ITEM_SNIPERRIFLE))
-#endif
-    {
-        fistrot = D_80035C88;
-        matrix_4x4_set_rotation_around_xyz(&fistrot, &tmpmtx);
-        matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, &rotmtx);
-        gunofs.x += -2.5f;
-        gunofs.y += 27.8f;
-        gunofs.z += 2.0f;
-    }
-#ifdef GEVR
-    /*
-     * The item's own fixed pose in the model frame: the sniper rifle held as a
-     * club (the fist slot while carrying the sniper: butt first), the remote
-     * detonator, the watch laser, the taser. Stereo builds the gun matrix from
-     * the controller and would otherwise drop it (the club stayed barrel first).
-     */
     Mtxf gevrItemRot;
-    extern s32 gevrStereoClubBat(s32 hand);   /* bondview2.c: the rifle butt as a bat (gun.c gevrGexBatPose) */
-    matrix_4x4_copy(&rotmtx, &gevrItemRot);
-    if (g_gevrStereo && gevrStereoClubBat(handnum))
-    {
-        /* held as the sniper is to shoot: GE-X turns the rifle about the hand itself */
-        matrix_4x4_set_identity(&gevrItemRot);
-    }
+    gunViewmodelItemTurn(handnum, item, &rotmtx, &gunofs, &gevrItemRot);
+#else
+    gunViewmodelItemTurn(handnum, item, &rotmtx, &gunofs, NULL);
 #endif
 
     if (hand->field_92C != 0)
@@ -995,61 +1369,10 @@ void gunUpdateAndFire(GUNHAND handnum)
     matrix_4x4_multiply_homogeneous_in_place(&tmpmtx, &rotmtx);
 #ifdef GEVR
     {
-        /*
-         * Stereo: the right controller places and turns the gun (bondview2.c
-         * gevrStereoGunMatrix) in place of the flat viewmodel's offset, sway,
-         * duck and crosshair lead, as Perfect Dark VR's useposrot branch does.
-         * A reload/throw keyframe animation still plays in the gun's own frame.
-         */
-        extern s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out);
         Mtxf vrmtx;
 
-        if (gevrStereoGunMatrix(handnum, &vrmtx))
+        if (gevrViewmodelStereoMtx(handnum, item, hand, &gevrItemRot, TRUE, &vrmtx))
         {
-            /* as the flat game nests them: item pose, then the keyframe
-             * animation, then (instead of sway and aim) the controller */
-            Mtxf pose;
-            /* Bean's rifle as the bat: turned whole into the PP7's glove (gun.c) */
-            extern s32 gevrStereoClubBatGlove(s32 hand);
-            extern s32 gevrBeanBatPose(s32 hand, Mtxf *rifle);
-
-            if (gevrStereoClubBatGlove(handnum))
-            {
-                gevrBeanBatPose(handnum, &vrmtx);
-            }
-
-            matrix_4x4_copy(&gevrItemRot, &pose);
-            extern s32 gevrMotionThrowOwnsHand(s32 hand);   /* bondview2.c */
-
-            /* not while the grip's motion throw owns the hand - winding up,
-             * cooking or recovering (user: GoldenEye's throw swung the arm a
-             * second time); a trigger stab or throw keeps its animation. Nor
-             * the taser's thrust, either model: the arm itself reaches (user) */
-            if (hand->field_92C != 0 && !gevrStereoItemShown(item) && !gevrMotionThrowOwnsHand(handnum)
-                && GEVR_ITEM_AS(item) != ITEM_TASER && !gevrStereoClubBat(handnum))
-            {
-                /*
-                 * The keyframe turn is in the model frame, which the flat
-                 * align also makes (-right, up, forward), but its offset is
-                 * added to gunofs in camera axes (right, up, back). In the
-                 * model frame x and z flip; kept as they were, the sniper
-                 * club's swing ran mirrored and the barrel end led.
-                 */
-                Mtxf anim;
-
-                matrix_4x4_copy(&hand->field_8EC, &anim);
-                anim.m[3][0] = -anim.m[3][0];
-                anim.m[3][2] = -anim.m[3][2];
-                matrix_4x4_multiply_homogeneous_in_place(&anim, &pose);
-            }
-            matrix_4x4_multiply_homogeneous_in_place(&vrmtx, &pose);
-            matrix_4x4_copy(&pose, &vrmtx);
-            if (gevrStereoItemShown(item))
-            {
-                /* a gadget: into the fingers, at its real size */
-                gevrStereoItemPose(item, &vrmtx);
-            }
-
             gunofs.x = vrmtx.m[3][0];
             gunofs.y = vrmtx.m[3][1];
             gunofs.z = vrmtx.m[3][2];
@@ -1130,60 +1453,9 @@ void gunUpdateAndFire(GUNHAND handnum)
     else
 #endif
     matrix_4x4_multiply_homogeneous(currentPlayerGetViewToWorldMtxf(), &hand->gunmtx_camspace, &hand->throw_item_pos_related);
-    hand->field_87F = 1;
-
-    if (((((((get_ptr_weapon_model_header_line(item) == 0) || (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) == 0)) || (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_HIDE_FIRST_PERSON_HAND) != 0)) 
-    || (hand->weapon_action_state == GUN_ANIM_STATE_SWITCH_SWAP)) || (hand->weapon_action_state == GUN_ANIM_STATE_SWITCH_HOLD)) || (Gun_hand_without_item(handnum) == 0)) || (get_itemtype_in_hand(handnum) == 0))
-    {
-        hand->field_87F = 0;
-    }
-
-    if ((hand->weapon_ammo_in_magazine <= 0) && (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SINGLE_USE_RELOAD) != 0))
-    {
-        hand->field_87F = 0;
-    }
+    gunViewmodelShownTest(handnum, item, hand);
 
 #ifdef GEVR
-    {
-        /*
-         * A GoldenEye X knife, grenade or mine holds the item in its own hand
-         * (gun.c): GoldenEye's hidden hand (HIDE_FIRST_PERSON_HAND) and its
-         * spent single-use item no longer hide it - gun.c hides the item alone,
-         * so the GE-X hand stays (user: no original fist between throws). Every
-         * other reason to hide it still does.
-         */
-        extern s32 gevrGexShowsItem(s32 hand, s32 item);
-        const GexWeaponDef *gexItem = gevrGexWeaponForHand(handnum);
-
-        if (hand->field_87F == 0 && gevrGexShowsItem(handnum, item) && gexItem->magMatrix < 0
-            && get_ptr_weapon_model_header_line(item) != 0
-            && bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) != 0
-            && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_SWAP
-            && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_HOLD
-            && Gun_hand_without_item(handnum) != 0 && get_itemtype_in_hand(handnum) != 0)
-        {
-            hand->field_87F = 1;
-        }
-    }
-#endif
-
-#ifdef GEVR
-    /* the flat test above without the hide flag, for the listed gadgets */
-    s_gevrHiddenShown[handnum] = (g_gevrStereo ? gevrStereoItemShown(item) : gevrScreenGadget(handnum, item))
-        && hand->field_87F == 0
-        /* the gadget itself in the hand, not only picked on the watch: a mine
-         * chosen while the sniper rifle was still out showed with it (#19) */
-        && getCurrentPlayerWeaponId(handnum) == item
-        && get_ptr_weapon_model_header_line(item) != 0
-        /* mission devices have only the default stats, which never set the flag */
-        && (gitem_structs[item].has_no_model != 0
-            || bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SHOW_FIRST_PERSON) != 0)
-        && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_SWAP
-        && hand->weapon_action_state != GUN_ANIM_STATE_SWITCH_HOLD
-        && Gun_hand_without_item(handnum) != 0
-        && get_itemtype_in_hand(handnum) != 0
-        && hand->field_92C == 0
-        && !((hand->weapon_ammo_in_magazine <= 0) && (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_SINGLE_USE_RELOAD) != 0));
 
     gevrWatchHandTickHiddenFinger(handnum, item, hand->field_87F != 0 || s_gevrHiddenShown[handnum]);
 
@@ -1250,23 +1522,7 @@ void gunUpdateAndFire(GUNHAND handnum)
         hand->mtxlist = rwmtx;
         hand->weaponModel.render_pos = (RenderPosView *)rwmtx;
 
-#ifdef GEVR
-        if (gevrLeftGadgetMirrored(handnum, item))
-        {
-            gevrLeftGadgetMirror(&gunmtx);
-        }
-#endif
-#ifdef GEVR
-        if (((bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_MIRROR_DUAL) != 0) && (handnum == GUNLEFT))
-            || gevrGexLeftMirrored(handnum))
-#else
-        if ((bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_MIRROR_DUAL) != 0) && (handnum == GUNLEFT))
-#endif
-        {
-            matrix_column_1_scalar_multiply(-1.0f, gunmtx.m[0]);
-        }
-
-        matrix_scalar_multiply(IDO_POINT_ONE, gunmtx.m[0]);
+        gunViewmodelMirrorScale(handnum, item, &gunmtx);
 #ifdef GEVR
         if (!g_gevrStereo && s_gevrHiddenShown[handnum])
         {
@@ -1276,89 +1532,6 @@ void gunUpdateAndFire(GUNHAND handnum)
         }
 #endif
         matrix_4x4_copy(&gunmtx, rwmtx);
-
-        if (mdlhdr->Skeleton == (&skeleton_gun_revolver))
-        {
-            swdata = (f32 *) mdlhdr->Switches[4];
-
-            if (swdata != NULL)
-            {
-                rndf = 0.0f;
-                cylinderdata = (f32 *) ((ModelNode *) swdata)->Data;
-
-                if (item == ITEM_RUGER)
-                {
-                    if (hand->weapon_action_state == 1)
-                    {
-#if defined(VERSION_EU)
-                        rndf = (((hand->field_890 - (hand->weapon_ammo_in_magazine * 5)) + 0x19) * M_TAU_F) / 30.0f;
-#else
-                        rndf = (((hand->field_890 - (hand->weapon_ammo_in_magazine * 6)) + 0x1E) * M_TAU_F) / 36.0f;
-#endif
-                    }
-                    else
-                    {
-                        rndf = ((6 - hand->weapon_ammo_in_magazine) * M_TAU_F) / 6.0f;
-                    }
-                }
-                else if (hand->weapon_action_state == 1)
-                {
-#if defined(VERSION_EU)
-                if (hand->field_890 < 5)
-                {
-                    rndf = (hand->field_890 * M_TAU_F) / 30.0f;
-                }
-#else
-                if (hand->field_890 < 6)
-                {
-                    rndf = (hand->field_890 * M_TAU_F) / 36.0f;
-                }
-#endif
-            }
-
-                matrix_4x4_set_rotation_around_z(rndf, &tmpmtx);
-                matrix_4x4_set_position((coord3d *) cylinderdata, &tmpmtx);
-                matrix_4x4_multiply(&gunmtx, &tmpmtx, &rwmtx[3]);
-            }
-
-            swdata = (f32 *) mdlhdr->Switches[5];
-
-            if (swdata != NULL)
-            {
-                hammerdata = (ModelNode **) ((ModelNode *) swdata)->Data;
-
-                if (hand->weapon_action_state == 1)
-                {
-#if defined(VERSION_EU)
-                    if (hand->field_890 < 2)
-                    {
-                        rndf = (2.0f * ((-((f32) hand->field_890)) * DegToRad(30.0f))) / 5.0f;
-                    }
-                    else
-                    {
-                        rndf = (2.0f * ((-((f32) (5 - hand->field_890))) * DegToRad(30.0f))) / 5.0f;
-                    }
-#else
-                    if (hand->field_890 < 3)
-                    {
-                        rndf = (2.0f * ((-((f32) hand->field_890)) * DegToRad(30.0f))) / 6.0f;
-                    }
-                    else
-                    {
-                        rndf = (2.0f * ((-((f32) (6 - hand->field_890))) * DegToRad(30.0f))) / 6.0f;
-                    }
-#endif
-                    matrix_4x4_set_rotation_around_x(rndf, &tmpmtx);
-                    matrix_4x4_set_position((coord3d *) hammerdata, &tmpmtx);
-                }
-                else
-                {
-                    matrix_4x4_set_identity_and_position((coord3d *) hammerdata, &tmpmtx);
-                }
-
-                matrix_4x4_multiply(&gunmtx, &tmpmtx, &rwmtx[4]);
-            }
-        }
 
         if (flashvisptr != NULL)
         {
@@ -1565,104 +1738,7 @@ void gunUpdateAndFire(GUNHAND handnum)
 #endif
         }
 
-        node = mdlhdr->Switches[6];
-
-        if (node != NULL)
-        {
-            swdata = (f32 *) node->Data;
-            sw6mtxidx = modelFindNodeMtxIndex(node, 0);
-            sub_GAME_7F05E6B4(handnum, hand->weapon_hold_time);
-
-            if ((mdlhdr->numSwitches >= 0x1D) && (mdlhdr->Switches[28] != NULL))
-            {
-                hingedata = (f32 *) mdlhdr->Switches[28]->Data;
-                guRotateF(tmpmtx.m, (((hand->field_A84 + M_TAU_F) - get_value_if_watch_is_on_hand_or_not(handnum)) * 360.0f) / M_TAU_F, hingedata[0] - hingedata[3], hingedata[1] - hingedata[4], hingedata[2] - hingedata[5]);
-                matrix_4x4_set_position((coord3d *) swdata, &tmpmtx);
-            }
-            else
-            {
-                matrix_4x4_set_position_and_rotation_around_y(swdata, hand->field_A84, &tmpmtx);
-            }
-
-            matrix_4x4_multiply_homogeneous(&gunmtx, &tmpmtx, &rwmtx[sw6mtxidx]);
-        }
-
-        if (mdlhdr->numSwitches >= 0x1E)
-        {
-            bondviewSelectCuff(model, mdlhdr, 0x1D);
-        }
-
-        node = mdlhdr->Switches[7];
-
-        if (node != NULL)
-        {
-            sw7data = (f32 *) node->Data;
-            sw7mtxidx = modelFindNodeMtxIndex(node, 0);
-            sub_GAME_7F05E83C(handnum);
-            matrix_4x4_set_identity_and_position((coord3d *) sw7data, &tmpmtx);
-            tmpmtx.m[3][2] -= hand->field_A88;
-            matrix_4x4_multiply(&gunmtx, &tmpmtx, &rwmtx[sw7mtxidx]);
-        }
-
-        shellidx = 0;
-
-        /**
-         * For the shotguns, show or hide the shells in the shell holder based on how much ammunition is in the player's reserve.
-         */
-        if (mdlhdr->numSwitches >= 0x13)
-        {
-            do
-            {
-                if (mdlhdr->Switches[18 + shellidx] != 0)
-                {
-                    nodeptr = (f32 *) modelGetNodeRwData(model, mdlhdr->Switches[18 + shellidx]);
-
-                    if (nodeptr != NULL)
-                    {
-                        *((s32 *) nodeptr) = hand->numvisibleshells >= (5 - shellidx);
-                    }
-                }
-
-                if (mdlhdr->Switches[23 + shellidx] != 0)
-                {
-                    nodeptr = (f32 *) modelGetNodeRwData(model, mdlhdr->Switches[23 + shellidx]);
-
-                    if (nodeptr != NULL)
-                    {
-                        *((s32 *) nodeptr) = hand->numvisibleshells >= (5 - shellidx);
-                    }
-                }
-
-                shellidx += 1;
-            }
-            while (shellidx != 5);
-        }
-
-        modelUpdateNodeRelations(model);
-#ifdef GEVR
-        {
-            /* a GoldenEye X model: every joint from its parent (gun.c) */
-            extern s32 gevrGexHeld(s32 hand);
-            extern void gevrGexPoseGun(ModelFileHeader *hdr, Model *model, Mtxf *rwmtx, GUNHAND hand);
-
-            if (gevrGexHeld(handnum))
-            {
-                gevrGexPoseGun(mdlhdr, model, rwmtx, handnum);
-            }
-            else if (item == ITEM_FIST)
-            {
-                /* the unarmed hand drawn as GoldenEye's (gun.c gexfist logs GE-X's) */
-                static u32 s_fistTick;
-
-                if ((s_fistTick++ % 72) == 0)
-                {
-                    sysLogPrintf(LOG_NOTE, "gexfist: hand %d is GoldenEye's own fist (named %d, matrices %d, root %.2f %.2f %.2f)",
-                                 handnum, g_CurrentPlayer->cur_item_weapon_getname, mdlhdr->numMatrices,
-                                 rwmtx[0].m[3][0], rwmtx[0].m[3][1], rwmtx[0].m[3][2]);
-                }
-            }
-        }
-#endif
+        gunViewmodelParts(handnum, item, hand, mdlhdr, model, &gunmtx, rwmtx, FALSE);
 
         if (hand->weapon_firing_status != 0)
         {
@@ -2428,8 +2504,14 @@ extern s8 *get_ptr_item_text_call_line(ITEM_IDS item);
  * moves them by that controller's motion since the game frame instead of
  * leaving them where they were in the world (gfx_opengl.cpp gfx_vr_eye_replay).
  */
+extern s32 g_gevrRemoteHands;   /* bondview2.c: another player's hands are drawn (#423, gevrRemoteHandsRender) */
+
 static Gfx *gevrHandTag(Gfx *gdl, s32 ctrl)
 {
+    if (g_gevrRemoteHands)
+    {
+        return gdl;   /* in the world: on none of this player's controllers, nor the screen */
+    }
     if (g_gevrStereo)
     {
         gDPNoOpTag(gdl++, 0x565F0000 | (u32)(ctrl + 1)); /* VR_HAND_DRAW */
@@ -3632,7 +3714,11 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
         gdl = gevrHandTag(gdl, handnum == GUNRIGHT ? 1 : 0);
 #endif
 
+#ifdef GEVR
+        if (GEVR_ITEM_AS(item) != ITEM_WATCHLASER && !g_gevrRemoteHands)   /* #423: a copy's beams are drawn as its shots' */
+#else
         if (GEVR_ITEM_AS(item) != ITEM_WATCHLASER)
+#endif
         {
             gdl = sub_GAME_7F061E18(gdl, &handptr->weapon_beam, 0);
         }
@@ -3725,7 +3811,7 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
         {
             extern s32 g_gevrStereo;
 
-            if (g_gevrStereo && item == ITEM_ROCKETLAUNCH && handptr->rocket != NULL)
+            if (g_gevrStereo && item == ITEM_ROCKETLAUNCH && handptr->rocket != NULL && !g_gevrRemoteHands)
             {
                 extern int gevrBeanHasRound(const void *header);
 
@@ -3845,9 +3931,12 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
 
                 renderdata.gdl = gevrGexDrawPayload(renderdata.gdl, &renderdata, handnum);
                 extern Gfx *gevrGexDrawReloadGuide(Gfx *gdl, ModelRenderData *templ, s32 hand);
-                renderdata.gdl = gevrGexDrawReloadGuide(renderdata.gdl, &renderdata, handnum);
+                if (!g_gevrRemoteHands)
+                {
+                    renderdata.gdl = gevrGexDrawReloadGuide(renderdata.gdl, &renderdata, handnum);
+                }
             }
-            else if (!gevrStereoWatchItem(item))
+            else if (!gevrStereoWatchItem(item) && !g_gevrRemoteHands)
             {
                 /* a Bean gun's magazine out of the gun, in the off hand or falling (gun.c) */
                 extern Gfx *gevrBeanMagDraw(Gfx *gdl, ModelRenderData *templ, GUNHAND hand);
@@ -3881,7 +3970,11 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
         gdl = gevrHandTag(gdl, -1);
 #endif
 
+#ifdef GEVR
+        if (GEVR_ITEM_AS(item) == ITEM_WATCHLASER && !g_gevrRemoteHands)
+#else
         if (GEVR_ITEM_AS(item) == ITEM_WATCHLASER)
+#endif
         {
             gdl = sub_GAME_7F061E18(gdl, &handptr->weapon_beam, 0);
         }
@@ -3928,6 +4021,142 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
 #endif
     *gdlptr = gdl;
 }
+
+
+#ifdef GEVR
+/*
+ * #423 Floating arms: the current player's first-person model in a hand, posed
+ * as gunUpdateAndFire poses it in stereo but still - no sway, firing, recoil,
+ * reload or switch animation, no muzzle flash - for another player's hands,
+ * which this machine never animates (gevrRemoteHandsRender). The model is the
+ * one this machine loaded for that player's hand (gun.c
+ * used_to_load_1st_person_model_on_demand), with its hand patches; nothing of
+ * the hand but its model and what gunRenderFirstPersonGunModels asks of it
+ * (field_87F, s_gevrHiddenShown) is written.
+ */
+static void gevrViewmodelPoseStill(GUNHAND handnum)
+{
+    struct hand *hand = &g_CurrentPlayer->hands[handnum];
+    const ITEM_IDS item = get_item_in_hand_or_watch_menu(handnum);
+    ModelFileHeader *mdlhdr = &g_CurrentPlayer->copy_of_body_obj_header[handnum];
+    Model *model = &hand->weaponModel;
+    Mtxf rotmtx, itemRot, gunmtx;
+    coord3d gunofs = { 0.0f, 0.0f, 0.0f };
+    Mtxf *rwmtx;
+    ModelNode *flash;
+    s32 j;
+
+    hand->field_87F = 0;
+    s_gevrHiddenShown[handnum] = FALSE;
+    /* the model loaded is this item's: not one still loading after a switch */
+    if (g_CurrentPlayer->ptr_hand_weapon_buffer[handnum] == NULL || mdlhdr->RootNode == NULL
+        || mdlhdr->numMatrices <= 0 || g_CurrentPlayer->hand_item[handnum] != item
+        || g_CurrentPlayer->hand_invisible[handnum] < 0)
+    {
+        return;
+    }
+    gunViewmodelItemTurn(handnum, item, &rotmtx, &gunofs, &itemRot);
+    if (!gevrViewmodelStereoMtx(handnum, item, hand, &itemRot, FALSE, &gunmtx))
+    {
+        return;   /* that hand is not tracked */
+    }
+    gunViewmodelShownTest(handnum, item, hand);
+    if (hand->field_87F == 0 && !s_gevrHiddenShown[handnum])
+    {
+        return;
+    }
+    rwmtx = (Mtxf *) dynAllocate(mdlhdr->numMatrices * ((s32) sizeof(Mtxf)));
+    for (j = 0; j < mdlhdr->numMatrices; j++)
+    {
+        matrix_4x4_set_identity(&rwmtx[j]);
+    }
+    modelCalculateRwDataLen(mdlhdr);
+    modelInit(model, mdlhdr, (s32 *) hand->weaponRwPool);
+    sub_GAME_7F05E978(model, 1);
+    sub_GAME_7F05EA94(model, hand->field_87E);
+    flash = mdlhdr->Switches[1];
+    if (flash != NULL)
+    {
+        ((s32 *) hand->weaponRwPool)[flash->Data->Switch.RwDataIndex] = 0;   /* no flash */
+    }
+    model->render_pos = (RenderPosView *) rwmtx;
+    gunViewmodelMirrorScale(handnum, item, &gunmtx);
+    matrix_4x4_copy(&gunmtx, rwmtx);
+    gunViewmodelParts(handnum, item, hand, mdlhdr, model, &gunmtx, rwmtx, TRUE);
+}
+
+/* #423: this player's hand has its first-person model loaded, for its floating hand
+ * to draw (gevr_remote_arms.c gevrRemoteArmsWeaponBaseMtx: the held gun not drawn too) */
+s32 gevrRemoteHandModelReady(s32 slot, s32 hand)
+{
+    struct player *pl = slot >= 0 && slot < MAX_PLAYER_COUNT ? g_playerPointers[slot] : NULL;
+
+    return pl != NULL && (hand == GUNRIGHT || hand == GUNLEFT) && pl->ptr_hand_weapon_buffer[hand] != NULL
+        && pl->copy_of_body_obj_header[hand].RootNode != NULL && pl->hand_invisible[hand] >= 0;
+}
+
+/*
+ * #423 Floating arms: another VR player's hands, exactly as their headset draws
+ * them, drawn by this player's own first-person draw
+ * (gunRenderFirstPersonGunModels): the copy is made the current player (its
+ * weapons, the first-person models this machine loaded for it in this machine's
+ * look, its sleeve: bondview2.c gevrPlayerCuff), its tracked grips are the
+ * controllers (bondview2.c gevrRemoteGripBegin: view units and axes, have[c]
+ * per controller, 1 the gun hand's), stereo is on for the draw, left-handed as
+ * it plays, its grips the fists' clench (gun.c gevrGexRemoteBegin), and its models are posed still
+ * (gevrViewmodelPoseStill). Culling off as the headset draws its hands. The
+ * world's: bondview2.c maybe_mp_interface calls it before this player's own.
+ */
+Gfx *gevrRemoteHandsRender(Gfx *gdl, s32 slot, const s32 have[2], const f32 pos[2][3], const f32 right[2][3],
+                           const f32 up[2][3], const f32 back[2][3], s32 leftHanded, f32 clenchOff, f32 clenchGun)
+{
+    extern void gevrRemoteGripBegin(const s32 have[2], const f32 pos[2][3], const f32 right[2][3],
+                                    const f32 up[2][3], const f32 back[2][3]);   /* bondview2.c */
+    extern void gevrRemoteGripEnd(void);
+    extern void gevrGexRemoteBegin(f32 clenchOff, f32 clenchGun);   /* gun.c */
+    extern void gevrGexRemoteEnd(void);
+    extern int VrLeftHandedMode;            /* vr_input.cpp */
+    const s32 prev = get_cur_playernum();
+    const s32 stereo = g_gevrStereo;
+    const int lefty = VrLeftHandedMode;
+    s32 shown[2];
+    s8 drawn[2];
+    struct player *pl;
+    s32 h;
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot == prev || (pl = g_playerPointers[slot]) == NULL
+        || pl->bonddead || g_CurrentPlayer == NULL)
+    {
+        return gdl;
+    }
+    shown[0] = s_gevrHiddenShown[0];
+    shown[1] = s_gevrHiddenShown[1];
+    drawn[0] = pl->hands[0].field_87F;
+    drawn[1] = pl->hands[1].field_87F;
+    set_cur_player(slot);
+    gevrRemoteGripBegin(have, pos, right, up, back);
+    g_gevrStereo = TRUE;
+    VrLeftHandedMode = leftHanded != 0;
+    gevrGexRemoteBegin(clenchOff, clenchGun);
+    for (h = 0; h < 2; h++)
+    {
+        gevrViewmodelPoseStill((GUNHAND) h);
+    }
+    gDPNoOpTag(gdl++, 0x565B0000); /* VR_CULL_OFF_BEGIN */
+    gunRenderFirstPersonGunModels(&gdl);
+    gDPNoOpTag(gdl++, 0x565B0001); /* VR_CULL_OFF_END */
+    gevrGexRemoteEnd();
+    VrLeftHandedMode = lefty;
+    g_gevrStereo = stereo;
+    gevrRemoteGripEnd();
+    pl->hands[0].field_87F = drawn[0];
+    pl->hands[1].field_87F = drawn[1];
+    set_cur_player(prev);
+    s_gevrHiddenShown[0] = shown[0];
+    s_gevrHiddenShown[1] = shown[1];
+    return gdl;
+}
+#endif
 
 
 #ifdef GEVR
@@ -7507,6 +7736,34 @@ void gunTickGameplay(s32 triggerOn)
     }
 #else
     gunTickHandState(1, trigger_state.triggerOn[1]); // Left hand
+#endif
+#ifdef GEVR
+    /*
+     * #423 Floating arms: another player's hands are drawn by this machine's
+     * first-person draw (gevrRemoteHandsRender), with the model this copy loads
+     * for each hand. A copy's weapon comes over the network, not through the
+     * hand's switch, so nothing asked for its model: the fist it spawned with
+     * stayed in the hand whatever it held. Its hand now loads what it holds, as
+     * a switch's hidden frames load it (place_item_in_hand_swap_and_make_visible).
+     */
+    extern int VrRemoteArms;   /* vr_settings: VR player arms, 1 Floating */
+
+    if (netIsActive() && !gevrNetOwnsSlot(get_cur_playernum()) && VrRemoteArms)
+    {
+        s32 h;
+
+        for (h = 0; h < 2; h++)
+        {
+            const ITEM_IDS want = get_item_in_hand_or_watch_menu(h);
+
+            if (g_CurrentPlayer->ptr_hand_weapon_buffer[h] != NULL && !g_CurrentPlayer->lock_hand_model[h]
+                && want > ITEM_UNARMED && want != g_CurrentPlayer->hand_item[h] && g_CurrentPlayer->field_2A44[h] < 0)
+            {
+                g_CurrentPlayer->field_2A44[h] = want;
+                g_CurrentPlayer->hand_invisible[h] = -3;
+            }
+        }
+    }
 #endif
     used_to_load_1st_person_model_on_demand(0);
     used_to_load_1st_person_model_on_demand(1);

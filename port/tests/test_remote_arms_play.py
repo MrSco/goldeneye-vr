@@ -8,20 +8,18 @@ gevr_remote_arms.c gevrRemoteArmsTestPose): head and both hands, its grips and
 triggers cycling every 2 s through relaxed, grip only, trigger only and both.
 A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
 
-  a. A draws B's floating arms, both hands, each in the one short sleeve
-     (test_remote_hands_data.py), with B's rig arms capped into the
-     shoulders (no hole: test_remote_arms_caps.py)
-     ("remote arms: player 1 drawn, hands 3, sleeves 3, rig arms capped 1"),
-     the hands at B's character's own hand size, near first person's (the
-     rig's hand against the PP7's: not the watch arm's eleven times);
-  b. B's networked gestures pick every hand (gevrRemoteArmsSelectHandModel):
-     the gun hand relaxed, pointing and gripping (2, 4, 3), the off hand the
-     watch arm, gripping and pointing (1, 3, 4), so each model loaded;
-  c. in the viewer's style: 0 Original N64, 1 Project Bean;
+  a. A draws B's floating hands, both, first person's own (gunfire.c
+     gevrRemoteHandsRender: test_remote_hands_data.py, and
+     test_remote_hands_match_play.py renders them against B's own), with B's rig
+     arms capped into the shoulders (no hole: test_remote_arms_caps.py)
+     ("remote arms: player 1 drawn, hands 3, rig arms capped 1");
+  b. in B's sleeve, chosen as first person chooses its own (bondview2.c
+     gevrPlayerCuff, for player 1: "hands: player 1 wears sleeve");
   d. B, flat, gets no floating arms of A's (A sends no VR pose);
-  f. B armed (gevr_cheat.txt "hold4", a PP7): A draws the gun in B's floating
-     hand where first person holds it, and turns B's chest, which the armed
-     animations turn side-on, back to B's heading (gevr_avatar.c);
+  f. B armed (gevr_cheat.txt "hold4", a PP7): the copy's hand loads the PP7's
+     first-person model, A draws it in B's floating hand (and not the held gun
+     too), and turns B's chest, which the armed animations turn side-on, back to
+     B's heading (gevr_avatar.c);
   g. both copies still running.
 
 Twice: the cartridge's models (the joints' palette capped, objecthandler.c), and with
@@ -43,13 +41,11 @@ from test_split_playtest import find_build, find_rom
 
 INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpBotMode=0\nMpBotCount=0\nMpStage=27\nMpLength=1\n'
        'MpLobby=1\nMpWarmup=0\nMpChr=0\nRemoteVrArms={}\n')
-FLOATING = re.compile(r'remote arms: player (\d+) floating, style (\d+), right hand (\d+), left hand (\d+)')
-DRAWN = 'remote arms: player 1 drawn, hands 3, sleeves 3, rig arms capped 1'
-SIZE = re.compile(r"remote arms: player 1 floating, .* hands ([\d.]+) of first person's size \((.*?)\)")
+FLOATING = re.compile(r"remote arms: player (\d+) floating, gun hand (\d+), off hand (\d+), first person's own hands")
+DRAWN = 'remote arms: player 1 drawn, hands 3, rig arms capped 1'
+SLEEVE = re.compile(r"hands: player 1 wears sleeve (\d+) \(player 1's\)")
 GUN = 'remote arms: player 1 holds a gun in the floating hand 0, as first person holds it'
 CHEST = re.compile(r'avatar: player 1 chest turned (-?\d+) degrees back to its heading')
-# gevr_remote_arms.h GevrRemoteHandModel
-WATCH_ARM, FIST, GRIP, POINT = 1, 2, 3, 4
 
 
 def spawned(text):
@@ -70,7 +66,6 @@ def play(build, rom, root, bean, check):
             link_dir(bean, link)
             links.append(link)
     both = [host, player]
-    style = 1 if bean else 0
     try:
         host.start()
         wait(lambda: host.has('vr: session driven'), 90, [host])
@@ -97,6 +92,7 @@ def play(build, rom, root, bean, check):
             check('a. the host draws both floating hands, the rig arms capped', wait(lambda: host.has(DRAWN), 30, both))
             # every gesture phase at least once (2 s each, four of them), a shot of each for
             # whoever reads the logs (shots/, kept with them when a check fails): not checked
+            # (test_remote_hands_match_play.py compares the hands)
             for n in range(6):
                 put(host, 'gevr_script.txt', f'0 shot arms{n}')
                 time.sleep(2)
@@ -114,19 +110,9 @@ def play(build, rom, root, bean, check):
             unlink_dir(link)   # the junction only, never the player's files behind it
 
     seen = [tuple(map(int, m)) for m in FLOATING.findall(host.log())]
-    right = {r for p, s, r, l in seen if p == 1}
-    left = {l for p, s, r, l in seen if p == 1}
-    styles = {s for p, s, r, l in seen if p == 1}
-    check('b. the gun hand relaxed, pointing and gripping', right >= {FIST, POINT, GRIP}, f'right hands {sorted(right)}')
-    check('b. the off hand the watch arm, gripping and pointing', left >= {WATCH_ARM, GRIP, POINT}, f'left hands {sorted(left)}')
-    check(f'c. in the viewer\'s style ({style})', styles == {style}, f'styles {sorted(styles)}')
+    check('a. both of the player\'s hands floating', (1, 1, 1) in seen, f'{seen}')
+    check('b. in the player\'s own sleeve, chosen as first person chooses it', SLEEVE.search(host.log()) is not None)
     check('d. the flat host gets no floating arms on the player', not FLOATING.search(player.log()))
-    found = SIZE.findall(host.log())
-    sizes = sorted({float(x) for x, _ in found})
-    # measured from B's rig hand, never first person's fallback size
-    check("a. the hands at the character's hand size, near first person's",
-          bool(found) and all(how == "the rig's hand" for _, how in found)
-          and all(0.5 <= x <= 1.5 for x in sizes), f'sizes {sorted(set(found))}')
 
 
 def main():

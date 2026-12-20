@@ -9,30 +9,9 @@
 extern "C" {
 #endif
 
-/* Active viewer visual style for remote VR floating arms (#423). */
-typedef enum GevrRemoteArmStyle {
-    GEVR_RSTYLE_N64  = 0,
-    GEVR_RSTYLE_BEAN = 1,
-    GEVR_RSTYLE_GEX  = 2
-} GevrRemoteArmStyle;
-
-/* Selected hand/arm model for a tracked remote VR hand (#423). */
-typedef enum GevrRemoteHandModel {
-    GEVR_RHAND_NONE      = 0,
-    GEVR_RHAND_WATCH_ARM = 1, /* Csuit_lf_handZ: relaxed off-hand watch arm */
-    GEVR_RHAND_FIST      = 2, /* GfistZ: relaxed/open hand */
-    GEVR_RHAND_GRIP      = 3, /* GtaserZ (N64) / GwppkZ hand (Bean): clenched or weapon-gripping hand */
-    GEVR_RHAND_POINT     = 4, /* GwatchlaserZ: pointing hand with animated index finger */
-    GEVR_RHAND_GEX       = 5  /* Ghand_jowetsuitZ: GE-X articulated hand */
-} GevrRemoteHandModel;
-
 /* Pure decision & character-rig helpers (unit-testable standalone). */
 int gevrRemoteArmsEligible(int setting, int isRemoteLivingViewer,
                            const GevrAvatarPose *pose, const float weight[3]);
-GevrRemoteArmStyle gevrRemoteArmsSelectStyle(int gexEnabled, int gexAvailable, int beanEnabled);
-GevrRemoteHandModel gevrRemoteArmsSelectHandModel(GevrRemoteArmStyle style, int role,
-                                                  int hasWeapon, uint8_t gesture);
-int gevrRemoteArmsResolveCuff(int handsChoice, int bodyCuff, int isCoop, int missionBondType);
 int gevrRemoteArmsIsArmJoint(int jointId);
 int gevrRemoteArmsNodeInArm(const ModelNode *node);
 int gevrRemoteArmsCollectArmMatrices(const Model *model, uint8_t *isArm, int maxMatrices);
@@ -49,35 +28,21 @@ int gevrRemoteArmsCollectArmHubs(const Model *model, int16_t *hubOf, int maxMatr
 #define GEVR_REMOTE_ARMS_CAP_SCALE 1e-3f
 void gevrRemoteArmsCapPalette(const Mtxf *posed, Mtxf *out, int count, const int16_t *hubOf);
 
-/* One frame for every floating hand (#423): first person's own. The PP7's grip
- * hand is the reference (tools/gevr_remote_hands.py lays every other hand model on
- * it), placed as bondview2.c gevrStereoGunMatrix places the gun model: its axes the
- * grip's -right (right in left-handed mirror), up and -back, its grip point
- * (gevrRemoteArmsGripPoint, from a grip fit in cm) on the tracked grip. */
-#define GEVR_REMOTE_ARMS_VIEWMODEL_UNIT 0.085f   /* GEVR_VIEWMODEL_CM (0.85) x 0.1: cm a model unit */
-#define GEVR_REMOTE_ARMS_GRIP_BACK_CM   12.0f    /* gevrStereoGunMatrix's 12 cm back */
-/* row vectors, out = a then b */
-void gevrRemoteArmsMul(const Mtxf *a, const Mtxf *b, Mtxf *out);
-float gevrRemoteArmsDet3(const Mtxf *m);
-void gevrRemoteArmsGripPoint(const float fitCm[3], float out[3]);
-/* PP7 model coordinates to world, unit world units a model unit (the character's hand size) */
-void gevrRemoteArmsHandFrame(const float pos[3], const float right[3], const float up[3], const float back[3],
-                             int physicalLeft, float unit, const float grip[3], Mtxf *out);
-/* the sleeve shortened along its axis: [0, length] from its wrist end onto [start, end] */
-void gevrRemoteArmsSleeveSquash(const float axis[3], const float wrist[3], float length, float start, float end,
-                                Mtxf *out);
-/* a held gun's base: gunFit (gun to PP7 model) then the hand's frame, never mirrored
- * (turned across its middle, midY, instead), its rows scale long about that middle */
-void gevrRemoteArmsGunBase(const Mtxf *gunFit, float midY, const Mtxf *frame, float scale, Mtxf *out);
-
-/* Runtime hooks (chr.c, propobj.c, objecthandler.c, gevr_bean.c). */
+/* Runtime hooks (chr.c, propobj.c, objecthandler.c, gevr_bean.c, bondview2.c).
+ * The hands are first person's own: gevrRemoteArmsHandsDraw runs this machine's
+ * stereo first-person draw for each floating player (gunfire.c
+ * gevrRemoteHandsRender), its tracked grips the controllers. */
 void gevrRemoteArmsPrepare(ChrRecord *chr);
 /* A living remote VR player's body this frame (floating arms): the palette its
  * joints draw with, the arms capped (objecthandler.c segment 3, Bean's skin);
  * NULL for every other model. Floats until gevrRemoteArmsDraw's alpha pass. */
 const Mtxf *gevrRemoteArmsArmPalette(const Model *model);
+/* TRUE: the floating hand draws this hand's gun (first person's model), the held
+ * one is not drawn; out places it on the tracked grip (force pull, the flash's light) */
 int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft);
 Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
+/* bondview2.c maybe_mp_interface: the hands of every floating player drawn this frame */
+Gfx *gevrRemoteArmsHandsDraw(Gfx *gdl);
 void gevrRemoteArmsReset(void);
 #ifdef GEVR_PC
 struct player;

@@ -24,7 +24,6 @@
 #include "gevr_bean_int.h"
 #include "gevr_beanmag.h"
 #include "gevr_hand_reload.h"
-#include "gevr_remote_arms_cut.h"
 #define GEVR_BEAN_MAG_GHOST_ALPHA 0x60   /* a placeholder magazine: a little over a third there */
 #include "gevr_bean_ce.h"
 #include "gevr_skin_mesh.h"
@@ -2038,41 +2037,6 @@ static void fitPoint(const struct beanFit *fit, const float *src, float *out)
 }
 
 /*
- * The floating hands' private loads (gevr_remote_arms.c, Discussion #423): a
- * hand wears the one shared sleeve in its player's outfit, from its wrist. The
- * release's hands carry their own forearm past it (the fist its own grey-blue
- * sleeve, the watch arm and the PP7 hand bare skin to the elbow), thicker than
- * the sleeve and over it. Every triangle with a corner past this plane is left
- * out: p . n > d, p in the model's own coordinates as gevr_remote_arms.c poses
- * it (a rigid list's with its rest, a skin's on matrix 0, the hand's).
- */
-static int s_armCutOn;
-static float s_armCut[4];
-
-void gevrBeanSetArmCut(const float *plane)
-{
-	s_armCutOn = plane != NULL;
-	if (plane)
-		memcpy(s_armCut, plane, sizeof(s_armCut));
-}
-
-static int armCutPast(const float *p)
-{
-	return s_armCutOn && p[0] * s_armCut[0] + p[1] * s_armCut[1] + p[2] * s_armCut[2] > s_armCut[3];
-}
-
-static int armCutRigid(const struct beanFit *fit, const struct gevrBeanTri *t)
-{
-	float q[3];
-	for (int c = 0; s_armCutOn && fit && c < 3; c++) {
-		fitPoint(fit, &t->p[c * 3], q);
-		if (armCutPast(q))
-			return 1;
-	}
-	return 0;
-}
-
-/*
  * DAB gebeanBuildFirstPerson() (gebean.c:13447): each of the release's bones
  * goes on the nearest of GoldenEye's matrices that has a visible list, within
  * 30 units of its joint, else on the body's; a pistol's slide (part 7) goes
@@ -2286,27 +2250,13 @@ static int emitPress(const struct gevrBeanMesh *mesh, const struct beanPress *pr
 		n = 0;
 		for (int i = 0; i < mesh->ntris; i++) {
 			const struct gevrBeanTri *t = &mesh->tris[i];
-			if (press->of[i] != s_pressWant || armCutRigid(fit, t))
+			if (press->of[i] != s_pressWant)
 				continue;
 			for (int c = 0; c < 3; c++) {
 				const int slot = n + (mirror && c ? 3 - c : c);
 				struct beanSkinVert *sv = &skin[slot];
 				float p[3], local[3], nr[3];
 				fitPoint(fit, t->p + 3 * c, p);
-				/* The release wrist ends short of the shared pointing
-				 * sleeve. Ease its heel into the cuff on the private
-				 * floating-arms load, keeping the hand closed. */
-				if (s_armCutOn) {
-					float d = s_armCut[3];
-					for (int k = 0; k < 3; k++)
-						d -= p[k] * s_armCut[k];
-					/* Seat the inside of the wrist too: its edge lies
-					 * about 0.6 radii from the cut. Fade the extension
-					 * over the remaining 0.4, clear of the knuckles. */
-					const float reach = fmaxf(0, fminf(d - 1, 1.5f * (RA_SLEEVE_RADIUS - d)));
-					for (int k = 0; k < 3; k++)
-						p[k] += reach * (s_armCut[k] - 0.45f * s_raHandFit[RA_FIT_POINT][k][1]);
-				}
 				for (int k = 0; k < 3; k++) {
 					local[k] = p[k] - grp[dl[list].grp].o[k];
 					nr[k] = t->n[c * 3 + fit->perm[k]] * fit->sign[k];
@@ -2412,7 +2362,7 @@ static int emitRigid(const struct gevrBeanMesh *mesh, int kind, int hasHead, Mod
 		if (!triWanted(mesh, t, kind, hasHead) || (mesh->triggerCuffs && t->cuff != cuff) ||
 		    (binding && rigidTriangleGroup(t, binding) != binding->target) ||
 		    (s_paneMode && (t->alpha < 255) != (s_paneMode == 2)) ||
-		    (glove >= 0 && gunGloveTri(mesh, t) != glove) || armCutRigid(fit, t)) {
+		    (glove >= 0 && gunGloveTri(mesh, t) != glove)) {
 			continue;
 		}
 		if (n + 3 > cap) {
@@ -2981,17 +2931,6 @@ static int emitSkinned(const struct gevrBeanMesh *mesh, int sk, int hasHead,
 			applyR(R[sk], d, p);
 			applyR(R[sk], nr, nn);
 			fillEmit(t, t->tex >= 0 && t->tex < mesh->ntex && mesh->texCut[t->tex], &ev[n + c], p, nn, c);
-		}
-		if (s_armCutOn) {
-			int past = 0;
-			for (int c = 0; c < 3 && !past; c++)
-				for (int w = 0; w < 4; w++)
-					if (skin[n + c].weight[w] && skin[n + c].matrix[w] == 0) {
-						past = armCutPast(skin[n + c].p[w]);
-						break;
-					}
-			if (past)
-				continue;
 		}
 		if (s_ownNeckStub && mesh == s_ownNeckMesh && s_ownNeckStub[t - mesh->tris]) {
 			/* the neck stub: kept as it is, drawn as a point (struct beanSkin) */

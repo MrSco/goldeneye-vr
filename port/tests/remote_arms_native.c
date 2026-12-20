@@ -1,10 +1,9 @@
 /* Unit tests for Discussion #423:
  * - Quantized per-hand grip/trigger gesture packing, unpacking, clamping, interpolation
  * - Floating VR remote arms eligibility (setting, remote living VR player, flat/bot/dead exclusion)
- * - Viewer visual style selection (N64, Project Bean, GoldenEye X)
- * - Hand model selection (watch arm, fist, grip, pointing, GE-X, held weapon)
- * - Remote player sleeve/cuff resolution (NetLobbySlot.hands -> GEVR_HANDS_*)
  * - Rig arm hiding helpers (joints 4..9, children, bend matrices vs torso/head/legs)
+ * The hands themselves are first person's own (gunfire.c gevrRemoteHandsRender):
+ * test_remote_hands_match_play.py renders them against the player's own.
  */
 #include <assert.h>
 #include <math.h>
@@ -90,60 +89,6 @@ static void testEligibility(void)
     pose.flags = GEVR_POSE_HEAD | GEVR_POSE_RIGHT | GEVR_POSE_LEFT;
     w[1] = 0.0f; w[2] = 0.0f;
     assert(!gevrRemoteArmsEligible(1, 1, &pose, w));
-}
-
-static void testStyleAndHands(void)
-{
-    /* Viewer visual style selection */
-    assert(gevrRemoteArmsSelectStyle(0, 0, 0) == GEVR_RSTYLE_N64);
-    assert(gevrRemoteArmsSelectStyle(0, 1, 1) == GEVR_RSTYLE_BEAN);
-    assert(gevrRemoteArmsSelectStyle(1, 1, 1) == GEVR_RSTYLE_GEX);
-    assert(gevrRemoteArmsSelectStyle(1, 0, 1) == GEVR_RSTYLE_BEAN); /* GE-X unavailable falls back to Bean */
-    assert(gevrRemoteArmsSelectStyle(1, 0, 0) == GEVR_RSTYLE_N64);  /* GE-X unavailable falls back to N64 */
-
-    uint8_t relaxed = gevrPosePackGesture(0.0f, 0.0f);
-    uint8_t point   = gevrPosePackGesture(0.9f, 0.0f);
-    uint8_t clench  = gevrPosePackGesture(1.0f, 1.0f);
-    uint8_t trig    = gevrPosePackGesture(0.0f, 0.8f);
-
-    /* GE-X always selects articulated GE-X hand */
-    assert(gevrRemoteArmsSelectHandModel(GEVR_RSTYLE_GEX, GUNRIGHT, 0, relaxed) == GEVR_RHAND_GEX);
-    assert(gevrRemoteArmsSelectHandModel(GEVR_RSTYLE_GEX, GUNLEFT, 0, point) == GEVR_RHAND_GEX);
-    assert(gevrRemoteArmsSelectHandModel(GEVR_RSTYLE_GEX, GUNRIGHT, 1, relaxed) == GEVR_RHAND_GEX);
-
-    /* N64 and Bean follow identical hand model rules */
-    for (int s = GEVR_RSTYLE_N64; s <= GEVR_RSTYLE_BEAN; s++) {
-        GevrRemoteArmStyle style = (GevrRemoteArmStyle)s;
-        /* Unarmed off-hand relaxed -> watch arm; gun-hand relaxed -> fist */
-        assert(gevrRemoteArmsSelectHandModel(style, GUNLEFT, 0, relaxed) == GEVR_RHAND_WATCH_ARM);
-        assert(gevrRemoteArmsSelectHandModel(style, GUNRIGHT, 0, relaxed) == GEVR_RHAND_FIST);
-        /* Pointing (grip held, trigger open) -> pointing hand with animated index finger */
-        assert(gevrRemoteArmsSelectHandModel(style, GUNLEFT, 0, point) == GEVR_RHAND_POINT);
-        assert(gevrRemoteArmsSelectHandModel(style, GUNRIGHT, 0, point) == GEVR_RHAND_POINT);
-        /* Clenched or trigger squeezed -> gripping hand */
-        assert(gevrRemoteArmsSelectHandModel(style, GUNLEFT, 0, clench) == GEVR_RHAND_GRIP);
-        assert(gevrRemoteArmsSelectHandModel(style, GUNRIGHT, 0, trig) == GEVR_RHAND_GRIP);
-        /* Holding any weapon -> gripping hand regardless of gesture */
-        assert(gevrRemoteArmsSelectHandModel(style, GUNRIGHT, 1, relaxed) == GEVR_RHAND_GRIP);
-        assert(gevrRemoteArmsSelectHandModel(style, GUNLEFT, 1, relaxed) == GEVR_RHAND_GRIP);
-    }
-}
-
-static void testCuffResolution(void)
-{
-    /* Explicit remote hands choice overrides character body cuff */
-    assert(gevrRemoteArmsResolveCuff(1, CUFF_SNOW, 0, CUFF_JUNGLE) == CUFF_BROSNAN);
-    assert(gevrRemoteArmsResolveCuff(2, CUFF_SNOW, 0, CUFF_JUNGLE) == CUFF_BLUE);
-    assert(gevrRemoteArmsResolveCuff(3, CUFF_SNOW, 0, CUFF_JUNGLE) == CUFF_BOILER);
-    assert(gevrRemoteArmsResolveCuff(4, CUFF_SNOW, 0, CUFF_JUNGLE) == CUFF_JUNGLE);
-    assert(gevrRemoteArmsResolveCuff(5, CUFF_BLUE, 0, CUFF_JUNGLE) == CUFF_SNOW);
-    /* Auto (0) uses body cuff when available */
-    assert(gevrRemoteArmsResolveCuff(0, CUFF_JUNGLE, 0, CUFF_SNOW) == CUFF_JUNGLE);
-    /* Auto with unknown body (-1) uses mission bondtype in co-op, blue suit in DM */
-    assert(gevrRemoteArmsResolveCuff(0, -1, 1, CUFF_SNOW) == CUFF_SNOW);
-    assert(gevrRemoteArmsResolveCuff(0, -1, 0, CUFF_SNOW) == CUFF_BLUE);
-    /* Out-of-range hands value falls back safely */
-    assert(gevrRemoteArmsResolveCuff(99, CUFF_BOILER, 0, CUFF_BLUE) == CUFF_BOILER);
 }
 
 static void testRigArmHiding(void)
@@ -257,116 +202,11 @@ static void testRigArmHiding(void)
     }
 }
 
-static void apply(const Mtxf *m, const float p[3], float out[3])
-{
-    for (int i = 0; i < 3; i++)
-        out[i] = p[0] * m->m[0][i] + p[1] * m->m[1][i] + p[2] * m->m[2][i] + m->m[3][i];
-}
-
-static float dist3(const float a[3], const float b[3])
-{
-    return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
-}
-
-/* #423: one frame for every floating hand, first person's; the sleeve shortened
- * about its wrist; the held gun never mirrored */
-static void testHandFrame(void)
-{
-    const float fit[3] = { 2.74f, 1.94f, -12.35f };
-    const float pos[3] = { 100.0f, 50.0f, -30.0f };
-    /* a grip turned 90 degrees: right = +Z, up = +Y, back = -X */
-    const float right[3] = { 0, 0, 1 }, up[3] = { 0, 1, 0 }, back[3] = { -1, 0, 0 };
-    float grip[3], at[3], o[3] = { 0, 0, 0 }, ox[3] = { 1, 0, 0 };
-    Mtxf fr, fl, sq, gun, base;
-
-    gevrRemoteArmsGripPoint(fit, grip);
-    /* gevrStereoGunMatrix: the model origin (fit right, up, 12 + back) cm from the grip */
-    assert(fabsf(grip[0] - 2.74f / 0.085f) < 1e-3f);
-    assert(fabsf(grip[1] + 1.94f / 0.085f) < 1e-3f);
-    assert(fabsf(grip[2] - (12.0f - 12.35f) / 0.085f) < 1e-3f);
-    for (int left = 0; left < 2; left++) {
-        Mtxf *f = left ? &fl : &fr;
-        gevrRemoteArmsHandFrame(pos, right, up, back, left, 0.05f, grip, f);
-        apply(f, grip, at);
-        assert(dist3(at, pos) < 1e-3f);                         /* the grip point on the tracked grip */
-        assert((gevrRemoteArmsDet3(f) < 0.0f) == left);         /* (-right, up, -back) is proper: the left hand mirrored */
-        apply(f, o, at);
-        {
-            float want[3];
-            for (int i = 0; i < 3; i++)
-                want[i] = pos[i] + (fit[0] * right[i] + fit[1] * up[i] + (12.0f + fit[2]) * back[i]) * 0.05f / 0.085f
-                        * (i >= 0 ? 1.0f : 0.0f);
-            if (!left)
-                assert(dist3(at, want) < 1e-3f);                /* first person's origin, at this hand size */
-        }
-        apply(f, ox, at);
-        {
-            float o2[3];
-            apply(f, o, o2);
-            assert(fabsf(dist3(at, o2) - 0.05f) < 1e-5f);       /* a model unit is the hand's unit */
-        }
-    }
-
-    /* the sleeve along +Z from (0,0,10): [0, 300] onto [-10, 80] */
-    {
-        const float axis[3] = { 0, 0, 1 }, wrist[3] = { 0, 0, 10 };
-        float p[3], q[3];
-        gevrRemoteArmsSleeveSquash(axis, wrist, 300.0f, -10.0f, 80.0f, &sq);
-        p[0] = 5; p[1] = -7; p[2] = 10;
-        apply(&sq, p, q);
-        assert(fabsf(q[0] - 5) < 1e-4f && fabsf(q[1] + 7) < 1e-4f && fabsf(q[2] - 0.0f) < 1e-4f);
-        p[2] = 310;
-        apply(&sq, p, q);
-        assert(fabsf(q[0] - 5) < 1e-4f && fabsf(q[1] + 7) < 1e-4f && fabsf(q[2] - 90.0f) < 1e-3f);
-    }
-
-    /* the gun: proper in both hands, at the character's scale, its origin where the fit puts it */
-    {
-        Mtxf gunFit;
-        float g0[3] = { 0, 0, 0 }, at2[3], want[3];
-        memset(&gunFit, 0, sizeof(gunFit));
-        gunFit.m[0][2] = -0.97f;   /* barrel -X to the model's +Z */
-        gunFit.m[1][0] = -0.97f;
-        gunFit.m[2][1] = 0.97f;
-        gunFit.m[3][0] = 8; gunFit.m[3][1] = -92; gunFit.m[3][2] = -110;
-        gunFit.m[3][3] = 1;
-        for (int left = 0; left < 2; left++) {
-            const Mtxf *f = left ? &fl : &fr;
-            gevrRemoteArmsGunBase(&gunFit, 8.0f, f, 0.2f, &gun);
-            assert(gevrRemoteArmsDet3(&gun) > 0.0f);
-            for (int r = 0; r < 3; r++) {
-                float len = sqrtf(gun.m[r][0] * gun.m[r][0] + gun.m[r][1] * gun.m[r][1] + gun.m[r][2] * gun.m[r][2]);
-                assert(fabsf(len - 0.2f) < 1e-5f);
-            }
-            /* the gun's middle (y = 8) where the fit and the hand's frame put it */
-            {
-                float mid[3] = { 0, 8, 0 }, ppk[3];
-                apply(&gunFit, mid, ppk);
-                apply(f, ppk, want);
-                apply(&gun, mid, at2);
-                assert(dist3(at2, want) < 1e-3f);
-            }
-            (void)g0;
-            /* the barrel forward (-back) in both hands */
-            {
-                float b0[3] = { 0, 8, 0 }, b1[3] = { -100, 8, 0 }, p0[3], p1[3];
-                apply(&gun, b0, p0);
-                apply(&gun, b1, p1);
-                assert((p1[0] - p0[0]) * -back[0] + (p1[1] - p0[1]) * -back[1] + (p1[2] - p0[2]) * -back[2] > 0.0f);
-            }
-        }
-        (void)base;
-    }
-}
-
 int main(void)
 {
     testGestures();
     testEligibility();
-    testStyleAndHands();
-    testCuffResolution();
     testRigArmHiding();
-    testHandFrame();
-    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, style/hand selection, cuff resolution, rig arm hiding, capped shoulders, hand frame, sleeve, gun base");
+    puts("PASS: remote arms: gesture pack/unpack/lerp, eligibility, rig arm hiding, capped shoulders");
     return 0;
 }

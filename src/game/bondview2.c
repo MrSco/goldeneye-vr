@@ -2967,6 +2967,34 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
+#ifdef GEVR_PC
+    if (strcmp(word, "eyes") == 0 || strcmp(word, "hands") == 0)
+    {
+        /* #423 tests: "eyes N" (-1: back), "hands off" / "hands on" (g_gevrTestEyes) */
+        extern s32 g_gevrTestEyes, g_gevrTestHandsOff, g_gevrTestHandsOnly;
+        char arg[16] = "";
+        const s32 got = fscanf(fp, "%15s", arg);
+
+        fclose(fp);
+        unlink(path);
+        if (word[0] == 'e')
+        {
+            g_gevrTestEyes = got == 1 ? atoi(arg) : -1;
+            sysLogPrintf(LOG_NOTE, "warphook: eyes %d (tick %d)", g_gevrTestEyes, g_GlobalTimer);
+        }
+        else if (got == 1 && (strcmp(arg, "only") == 0 || strcmp(arg, "world") == 0))
+        {
+            g_gevrTestHandsOnly = arg[0] == 'o';
+            sysLogPrintf(LOG_NOTE, "warphook: hands %s (tick %d)", arg, g_GlobalTimer);
+        }
+        else
+        {
+            g_gevrTestHandsOff = got == 1 && strcmp(arg, "off") == 0;
+            sysLogPrintf(LOG_NOTE, "warphook: hands %s (tick %d)", g_gevrTestHandsOff ? "off" : "on", g_GlobalTimer);
+        }
+        return;
+    }
+#endif
     fclose(fp);
     unlink(path);
     if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
@@ -3460,12 +3488,55 @@ static void gevrTwoHandAim(const f32 pos[3], f32 right[3], f32 up[3], f32 back[3
 static s32 gevrCoopTankTaken(struct PropRecord *prop);   /* a teammate drives this tank (co-op) */
 f32 gevrScopeMagnification(void);
 
+/*
+ * #423 Floating arms: another VR player's hands, drawn by this player's own
+ * first-person draw (gunfire.c gevrRemoteHandsRender), so they are the models,
+ * patches, sleeves and placement that player sees in the headset. Between
+ * gevrRemoteGripBegin and gevrRemoteGripEnd the controllers are theirs: the grip
+ * axes come from their tracked hands, put in this view's space
+ * (gevr_remote_arms.c), and none of this player's own doings with the hands (a
+ * two-handed hold, the watch grip, the rack, a magazine out, Gun fit's trims) is
+ * theirs.
+ */
+s32 g_gevrRemoteHands;
+#ifdef GEVR_PC
+#include "gevr_avatar_math.h"
+extern int netGetAvatarPose(int slot, GevrAvatarPose *pose, float weight[3]);   /* net_core.c */
+/* #423 tests (test_remote_hands_match_play.py, gevr_warp.txt "eyes N", "hands off"):
+ * this view's camera at player N's tracked head (-1 its own), and every
+ * first-person hand left out, this player's and the floating ones */
+s32 g_gevrTestEyes = -1;
+s32 g_gevrTestHandsOff;
+s32 g_gevrTestHandsOnly;   /* "hands only": the hands on black, nothing after them ("hands world" back) */
+#endif
+static struct
+{
+    s32 have[2];                        /* per controller, as gevrVrGripPoseCamera's: 0 the off hand, 1 the gun hand */
+    f32 pos[2][3];                      /* view units */
+    f32 right[2][3], up[2][3], back[2][3];
+} s_gevrRemoteGrip;
+
 static s32 gevrGripAxesRaw(s32 ctrl, f32 pos[3], f32 right[3], f32 up[3], f32 back[3])
 {
     f32 q[4];
     f32 x, y, z, w;
     s32 i;
 
+    if (g_gevrRemoteHands)
+    {
+        if (ctrl < 0 || ctrl > 1 || !s_gevrRemoteGrip.have[ctrl])
+        {
+            return FALSE;
+        }
+        for (i = 0; i < 3; i++)
+        {
+            pos[i] = s_gevrRemoteGrip.pos[ctrl][i];
+            right[i] = s_gevrRemoteGrip.right[ctrl][i];
+            up[i] = s_gevrRemoteGrip.up[ctrl][i];
+            back[i] = s_gevrRemoteGrip.back[ctrl][i];
+        }
+        return TRUE;
+    }
     if (!gevrVrGripPoseCamera(ctrl, pos, q))
     {
         return FALSE;
@@ -4018,7 +4089,14 @@ s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out)
         static s32 had[2] = { -1, -1 };
         s32 have = gevrGripAxes(ctrl, pos, right, up, back);
 
-        if (have != had[handnum])
+        if (g_gevrRemoteHands)
+        {
+            if (!have)
+            {
+                return FALSE;
+            }
+        }
+        else if (have != had[handnum])
         {
             sysLogPrintf(LOG_NOTE, "stereo: %s gun %s", handnum == GUNRIGHT ? "right" : "left",
                          have ? "on its controller" : "flat (no controller pose)");
@@ -4045,7 +4123,7 @@ s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out)
         off[1] = s_gevrGunOffOverride[1];
         off[2] = s_gevrGunOffOverride[2];
     }
-    else if (handnum == GUNRIGHT || handnum == GUNLEFT)
+    else if ((handnum == GUNRIGHT || handnum == GUNLEFT) && !g_gevrRemoteHands)
     {
         off[2] += gevrRackNudge(&s_gevrRack[handnum]);   /* racked: it gives with the pull, and jumps as the bolt goes home */
     }
@@ -4878,7 +4956,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
         {
             d[i] = matrices[1].m[3][i] - want.m[3][i];
         }
-        if (unit > 1e-6f)
+        if (unit > 1e-6f && !g_gevrRemoteHands)   /* this player's watch (#423: not another's) */
         {
             s_gevrWatchFaceCm[0] = (d[0] * x[0] + d[1] * x[1] + d[2] * x[2]) / unit;
             s_gevrWatchFaceCm[1] = (d[0] * y[0] + d[1] * y[1] + d[2] * y[2]) / unit;
@@ -19505,6 +19583,28 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
         }
     }
+#ifdef GEVR_PC
+    if (g_gevrTestEyes >= 0 && g_gevrTestEyes < MAX_PLAYER_COUNT && !s_gevrCopyTrace && netIsActive()
+        && get_cur_playernum() == netGetLocalSlot() && g_playerPointers[g_gevrTestEyes] != NULL)
+    {
+        /* #423 tests: the camera at that player's tracked head, as gevr_remote_arms.c
+         * places its hands (the pose's head on its collision position), its view axes */
+        GevrAvatarPose pose;
+        f32 weight[3], m[3][3];
+        s32 k;
+
+        if (netGetAvatarPose(g_gevrTestEyes, &pose, weight) && (pose.flags & GEVR_POSE_HEAD))
+        {
+            gevrPoseQuatMatrix(pose.head.q, m);
+            for (k = 0; k < 3; k++)
+            {
+                cam_pos.f[k] = g_playerPointers[g_gevrTestEyes]->field_488.collision_position.f[k] + pose.head.pos[k];
+                cam_look.f[k] = -m[2][k];
+                cam_up.f[k] = m[1][k];
+            }
+        }
+    }
+#endif
     if (g_gevrStereo && !s_gevrCopyTrace &&
         (!netIsActive() || get_cur_playernum() == netGetLocalSlot()))
         gevrVrCameraWorld(cam_pos.f, cam_look.f, cam_up.f);
@@ -22797,6 +22897,58 @@ static s32 s_gevrMagGrab;     /* 0 free, 1 holding the magazine, 2 reloaded unti
  */
 enum { GEVR_GEXMAG_IN, GEVR_GEXMAG_GRIPPED, GEVR_GEXMAG_INHAND, GEVR_GEXMAG_OUT };
 static s32 s_gevrGexMag[2];          /* per gun hand */
+
+/*
+ * #423: gunfire.c gevrRemoteHandsRender's begin and end (g_gevrRemoteHands,
+ * above gevrGripAxesRaw). The other player's tracked grips, in this view's space
+ * (view units, view axes; have[c] FALSE: that controller untracked), and for the
+ * draw this player's own two-handed hold, watch grip and magazines put aside: a
+ * remote hand holds its gun the plain way, its magazine in.
+ */
+static struct
+{
+    s32 twohand, watchgrip, gexmag[2];
+    f32 twohandamt;
+} s_gevrRemoteSaved;
+
+void gevrRemoteGripBegin(const s32 have[2], const f32 pos[2][3], const f32 right[2][3], const f32 up[2][3],
+                         const f32 back[2][3])
+{
+    s32 c, i;
+
+    for (c = 0; c < 2; c++)
+    {
+        s_gevrRemoteGrip.have[c] = have[c];
+        for (i = 0; i < 3; i++)
+        {
+            s_gevrRemoteGrip.pos[c][i] = pos[c][i];
+            s_gevrRemoteGrip.right[c][i] = right[c][i];
+            s_gevrRemoteGrip.up[c][i] = up[c][i];
+            s_gevrRemoteGrip.back[c][i] = back[c][i];
+        }
+    }
+    s_gevrRemoteSaved.twohand = s_gevrTwoHand;
+    s_gevrRemoteSaved.twohandamt = s_gevrTwoHandAmt;
+    s_gevrRemoteSaved.watchgrip = s_gevrWatchGrip;
+    s_gevrRemoteSaved.gexmag[0] = s_gevrGexMag[0];
+    s_gevrRemoteSaved.gexmag[1] = s_gevrGexMag[1];
+    s_gevrTwoHand = FALSE;
+    s_gevrTwoHandAmt = 0.0f;
+    s_gevrWatchGrip = FALSE;
+    s_gevrGexMag[0] = s_gevrGexMag[1] = GEVR_GEXMAG_IN;
+    g_gevrRemoteHands = TRUE;
+}
+
+void gevrRemoteGripEnd(void)
+{
+    g_gevrRemoteHands = FALSE;
+    s_gevrTwoHand = s_gevrRemoteSaved.twohand;
+    s_gevrTwoHandAmt = s_gevrRemoteSaved.twohandamt;
+    s_gevrWatchGrip = s_gevrRemoteSaved.watchgrip;
+    s_gevrGexMag[0] = s_gevrRemoteSaved.gexmag[0];
+    s_gevrGexMag[1] = s_gevrRemoteSaved.gexmag[1];
+    memset(&s_gevrRemoteGrip, 0, sizeof(s_gevrRemoteGrip));
+}
 static s32 s_gevrGexSeatArmed;       /* the magazine in the hand has been away from the well */
 static s32 s_gevrGexHeldRounds = -1; /* the rounds in the held magazine; -1 a fresh one */
 static s32 s_gevrGexHeldGun = GUNRIGHT;
@@ -26016,6 +26168,55 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 #endif
     }
 
+#ifdef GEVR
+    /* #423 Floating arms: other VR players' hands, first person's own, drawn by
+     * this player's first-person draw as theirs; before this player's own are
+     * worked out, so nothing of theirs is left in what this player's use */
+    {
+        extern Gfx *gevrRemoteArmsHandsDraw(Gfx *gdl);   /* gevr_remote_arms.c */
+
+#ifdef GEVR_PC
+        if (g_gevrTestHandsOnly)
+        {
+            /* the world painted out, and its depth cleared: what is drawn now is the hands */
+            gDPPipeSync(gdl++);
+            gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+            gDPSetTexturePersp(gdl++, G_TP_NONE);
+            gDPSetAlphaCompare(gdl++, G_AC_NONE);
+            gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+            gDPSetCombineMode(gdl++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+            gDPSetPrimColor(gdl++, 0, 0, 0, 0, 0, 255);
+            gDPFillRectangle(gdl++, viGetViewLeft(), viGetViewTop(), viGetViewLeft() + viGetViewWidth(),
+                             viGetViewTop() + viGetViewHeight());
+            gDPPipeSync(gdl++);
+            gDPSetTexturePersp(gdl++, G_TP_PERSP);
+            gDPParam(gdl++, 0x7E /* G_CLEAR_DEPTH_EXT */, 0);
+        }
+        if (!g_gevrTestHandsOff)
+#endif
+        gdl = gevrRemoteArmsHandsDraw(gdl);
+    }
+#endif
+#ifdef GEVR_PC
+    /* #423 tests: a flat copy with test controllers (flat_headset.c
+     * GEVR_TEST_STEREO_HANDS) works out and draws its own hands in stereo, as a
+     * headset's are, for test_remote_hands_match_play.py to compare with what
+     * others draw of them */
+    extern s32 g_gevrExtraPass;   /* lv.c */
+    static s32 s_gevrTestStereoHands = -1;
+    const s32 gevrFlatStereo = g_gevrStereo;
+
+    if (s_gevrTestStereoHands < 0)
+    {
+        const char *env = getenv("GEVR_TEST_STEREO_HANDS");
+
+        s_gevrTestStereoHands = env != NULL && env[0] >= '1' && env[0] <= '9';
+    }
+    if (s_gevrTestStereoHands && !g_gevrExtraPass)
+    {
+        g_gevrStereo = TRUE;
+    }
+#endif
     gunUpdateAndFireBothHands();
     gunRenderCasings(&gdl);
 #ifdef GEVR
@@ -26068,6 +26269,9 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         /* Third person: the guns' matrices (muzzle, throw, casings) are still
          * worked out; only what they drew is dropped. */
         if (gevrTpHidesGun()) gdl = beforegun;
+#ifdef GEVR_PC
+        if (g_gevrTestHandsOff || g_gevrTestEyes >= 0) gdl = beforegun;   /* in someone's eyes: only theirs */
+#endif
     }
 #else
     if (!(netIsActive() && g_CurrentPlayer->mpmenuon)) gunRenderFirstPersonGunModels(&gdl);
@@ -26076,6 +26280,13 @@ Gfx *maybe_mp_interface(Gfx *gdl)
     if (g_gevrStereo)
     {
         gDPNoOpTag(gdl++, 0x565B0001);
+    }
+#endif
+#ifdef GEVR_PC
+    g_gevrStereo = gevrFlatStereo;
+    if (g_gevrTestHandsOnly)
+    {
+        return gdl;   /* no HUD over them */
     }
 #endif
 #ifdef GEVR

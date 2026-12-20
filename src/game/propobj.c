@@ -13620,7 +13620,9 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
 #ifdef GEVR
                 Mtxf gevrFloatingMtx;
                 extern int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft);
-                if (gevrRemoteArmsWeaponBaseMtx(chr, hand, &gevrFloatingMtx, &physicalLeft))
+                /* #423: a floating hand draws its own first-person gun; this one is only placed */
+                const int gevrFloatingGun = gevrRemoteArmsWeaponBaseMtx(chr, hand, &gevrFloatingMtx, &physicalLeft);
+                if (gevrFloatingGun)
                 {
                     renderData.basemtx = &gevrFloatingMtx;
                 }
@@ -13693,7 +13695,7 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                     {
 #ifdef GEVR
                         /* other players online hold the first-person model (gevr_heldgun.c, chr.c draws it) */
-                        if (!gevrHeldGunCompute(chr, prop, hand, renderData.basemtx, heldModel))
+                        if (!gevrFloatingGun && !gevrHeldGunCompute(chr, prop, hand, renderData.basemtx, heldModel))
 #endif
                         *gdl = sub_GAME_7F06B120(*gdl, heldModel);
                     }
