@@ -186,7 +186,9 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
     folder = Path(tempfile.mkdtemp(prefix=f'gevr-gadget-{gadget.lower()}-'))
     at = folder / 'texture-packs' / (pack_id or 'none')
     hand = HAND_SHOTS if gadget in IN_HAND else []
-    script = ''.join([f'{SKIP} pad start 100\n'] + [f'{t} shot s{t}\n' for t in hand] +
+    # START skips the intro once it reaches mode 3 (its last shot): a copy slowed by a cold pack
+    # (Linux reading the HD pack off /mnt/c) got there after SKIP and the press went to mode 2
+    script = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n'] + [f'{t} shot s{t}\n' for t in hand] +
                      [f'{PAUSE} pad start 100\n'] + [f'{t} shot s{t}\n' for t in PAUSE_SHOTS] +
                      [f'{PAUSE_SHOTS[-1] + 800} quit\n'])
     ini = '[VR]\nFrameRate=60\n' + (f'ActiveTexturePack={pack_id}\n' if pack_id else '')
@@ -196,18 +198,20 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
         env['SDL_AUDIODRIVER'] = 'dummy'
         if pack_dir:
             link(pack_dir, at)
+        quit_ok = False
         with open(folder / 'out.txt', 'wb') as out:
             try:
                 subprocess.run(cmd + ['--no-launcher', '--boot-stage', '33'], cwd=folder, env=env, stdout=out,
                                stderr=subprocess.STDOUT, creationflags=flags, timeout=180)
+                quit_ok = True
             except subprocess.TimeoutExpired:
-                pass
+                pass   # still running at the timeout: hung on its quit (checked below)
         shots = {}
         for t in hand + PAUSE_SHOTS:
             p = folder / 'shots' / f's{t}.bmp'
             if p.is_file():
                 shots[t] = Image.open(p).convert('RGB')
-        return shots, logs(folder)
+        return shots, logs(folder), quit_ok
     finally:
         if pack_dir:
             unlink(at)   # first: a delete must never reach the pack
@@ -236,8 +240,11 @@ def main():
         if not ok:
             fails.append(name)
 
-    for (gadget, key, _, _), (shots, log) in zip(runs, results):
+    for (gadget, key, _, _), (shots, log, quit_ok) in zip(runs, results):
         tag = f'{gadget.lower()} {key}'
+        # Linux hung on quit with pack textures queued (a static condition variable the
+        # loader waited on: test_static_condvars.py)
+        check(f'{tag}: the copy quits by itself', quit_ok, 'exited' if quit_ok else 'still running 180 s on')
         want_shots = len(PAUSE_SHOTS) + (len(HAND_SHOTS) if gadget in IN_HAND else 0)
         check(f'{tag}: the copy ran', len(shots) >= 0.8 * want_shots,   # a busy machine may drop a shot
               f'{len(shots)} of {want_shots} shots' + ('' if shots else ': ' + log[-400:]))

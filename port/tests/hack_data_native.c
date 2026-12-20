@@ -150,6 +150,7 @@ static void fontCase(void)
 	struct font *f = gevrRomSwapFont(seg, 100, 0);
 
 	check("font_short_segment", f != NULL && s_hack - before == 1, "%d hack data lines", s_hack - before);
+	free(f);   /* mempAllocBytesInBank above: calloc (LeakSanitizer on Linux) */
 	free(seg);
 }
 
