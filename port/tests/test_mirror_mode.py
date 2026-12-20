@@ -78,6 +78,9 @@ static const ModStub *gevrModActive() { return nullptr; }
 static unsigned char *gevrModRomBuild(const unsigned char*, unsigned, unsigned*, char*, size_t) { return nullptr; }
 static const struct gevrRomLayout *gevrModRomLayout() { return nullptr; }
 static void gevrModRomFailed(const char*) {}
+/* which maps a campaign offers (net_match.c) is test_stage_setup_rule.py's */
+static s32 gevrStageSetupInRom(s32, s32) { return 1; }
+static void netStageSetSetupCheck(int (*)(int, int)) {}
 /* the cartridge's own watch clock (gevr_romcampaign.c reads it at ROM 0xBBF14): Mirror's runs back */
 extern "C" int gevrRomWatchReversed(void) { return gevrRomCampaign() == GEVR_CAMPAIGN_MIRROR; }
 static const struct gevrRomFile g_GevrRomSegments[GEVR_SEG_COUNT] = {

@@ -90,6 +90,7 @@ def build_core():
                  "netBotsPersonalityStep","netBotEditorCount","netBotSeatsOf","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
                  "netBotLookStep","netBotPersonalityStep","netBotLookSet","netBotsPersonalitySet","netBotsPersonalityMixed","netBotsLookMixed"})
     keep.update({"netSlotOwnsItself","netSlotReady"})
+    keep.update({"netHordeStageEligible","netPlayableStage","netCycleStage","netPracticeSet","netHostSet","netClientRoundUnplayable"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
     keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
@@ -462,6 +463,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
     def test_bot_owner(self): self.assertEqual(self.core.test_core_bot_owner(),0)
     def test_full_maps(self): self.assertEqual(self.core.test_core_full_maps(),0)
+    def test_maps_the_campaign_lacks_are_never_offered(self): self.assertEqual(self.core.test_core_stage_playable(),0)
     def test_no_teleport_rule(self): self.assertEqual(self.core.test_core_no_teleport_rule(),0)
     def test_online_splitscreen_protocol_and_peers(self): self.assertEqual(self.core.test_core_online_splitscreen(),0)
     def test_bot_floor_routes(self): self.assertEqual(self.botnav.test_botnav(),0)

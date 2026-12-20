@@ -35,6 +35,12 @@ unsigned netStageLevelId(unsigned code);    /* the LEVELID a stage code loads */
 int netStageIsHouse(unsigned code);         /* a Horde stage code played in the house */
 int netStageHasMpSetup(unsigned level_id); /* a retail Ump_setup file exists */
 int netStageUsesMpSetup(unsigned level_id, int mode);
+/* The campaign's cartridge has the setup file the stage code loads in that
+ * mode: a ROM hack lacks some (Goldfinger 64 has no Statue multiplayer
+ * setup, TND64 no Facility one and no Control mission). Every map list,
+ * picker, vote, rotation and joiner offers or takes only these. */
+int netStagePlayable(unsigned code, int mode);
+void netStageSetSetupCheck(int (*check)(int level_id, int mp));   /* the game's (prop.c) */
 /* net_core.c: the Deathmatch round being played is a "(Full)" stage */
 int netRoundFullMap(void);
 

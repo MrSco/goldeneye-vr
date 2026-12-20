@@ -1276,7 +1276,9 @@ static void gevrCheatProbe(s32 inlevel)
         /*
          * A sweep of every stage a campaign has (test_campaign_level_sweep.py). "stages" logs
          * the campaign's solo stages (its mission folder, as installFolder bound it, then
-         * Cuba) and the Deathmatch list's maps, LEVELIDs and stage codes; "stage<N>" loads
+         * Cuba), the Deathmatch list's maps its cartridge has the setup for ("mp", the maps
+         * every list offers, net_core.c netStageEligible) and those it lacks ("mp-lacks"),
+         * LEVELIDs and stage codes; "stage<N>" loads
          * stage N next: solo at 00 Agent as the briefing's START would, or, while Practice
          * plays, its next round on map code N; "practice[N]": Practice on map code N (or its
          * saved map) with its saved bots (the Multiplayer folder's START, gevrOnlinePractice),
@@ -1298,16 +1300,31 @@ static void gevrCheatProbe(s32 inlevel)
                 }
             }
             sysLogPrintf(LOG_NOTE, "cheathook: stages: solo%s %d", line, LEVELID_CUBA);
-            n = 0;
-            line[0] = '\0';
-            for (e = 0; e < netStageCount(); e++)
             {
-                if (!netStageIsFull(netStage(e)->level_id) && n < (s32) sizeof(line) - 8)
+                char lacks[400];
+                s32 m = 0;
+
+                n = 0;
+                line[0] = '\0';
+                lacks[0] = '\0';
+                for (e = 0; e < netStageCount(); e++)
                 {
-                    n += snprintf(line + n, sizeof(line) - n, " %d", netStage(e)->level_id);
+                    if (netStageIsFull(netStage(e)->level_id))
+                    {
+                        continue;
+                    }
+                    if (netStageEligible(e) && n < (s32) sizeof(line) - 8)
+                    {
+                        n += snprintf(line + n, sizeof(line) - n, " %d", netStage(e)->level_id);
+                    }
+                    else if (!netStageEligible(e) && m < (s32) sizeof(lacks) - 8)
+                    {
+                        m += snprintf(lacks + m, sizeof(lacks) - m, " %d", netStage(e)->level_id);
+                    }
                 }
+                sysLogPrintf(LOG_NOTE, "cheathook: stages: mp%s", line);
+                sysLogPrintf(LOG_NOTE, "cheathook: stages: mp-lacks%s", lacks);
             }
-            sysLogPrintf(LOG_NOTE, "cheathook: stages: mp%s", line);
             continue;
         }
         if (strncasecmp(word, "stage", 5) == 0 && word[5] >= '0' && word[5] <= '9')
@@ -1319,7 +1336,7 @@ static void gevrCheatProbe(s32 inlevel)
             if (netPracticeActive())
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: stage %d (practice): %s", stage,
-                             netPracticeLoadStage(stage) ? "loading" : "not a listed map");
+                             netPracticeLoadStage(stage) ? "loading" : "not offered");
                 continue;
             }
             if (netIsActive() || stage <= 0 || stage == LEVELID_TITLE || stage >= 0x40)

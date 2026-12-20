@@ -1370,6 +1370,31 @@ void setupDoor(s32 arg0, struct DoorRecord *door, s32 arg2)
 }
 
 
+#ifdef GEVR
+#include "romdata.h"
+/*
+ * Whether the running campaign's cartridge has the setup file proplvreset2
+ * (below) loads for a stage: "Usetup<name>Z" for its mission, with mp
+ * "Ump_setup<name>Z", the multiplayer one. A ROM hack carries only its own:
+ * Goldfinger 64 has no Ump_setupstatueZ, TND64 no Ump_setuparkZ and no
+ * UsetupcontrolZ. The online stage list (net_match.c netStagePlayable) offers
+ * a map only where this finds its file; GoldenEye and Mario Characters have
+ * every one they list.
+ */
+s32 gevrStageSetupInRom(s32 stageId, s32 mp)
+{
+    char name[0x100];
+
+    if (stageId < 0 || stageId > LEVELID_MAX + 1 || !setup_text_pointers[stageId])
+    {
+        return 0;
+    }
+    snprintf(name, sizeof(name), "%c%s%s", setup_text_pointers[stageId][0], mp ? "mp_" : "",
+             setup_text_pointers[stageId] + 1);
+    return gevrRomHasFile(name);
+}
+#endif
+
 // Perfect Dark void setupLoadFiles(s32 stagenum)
 void proplvreset2(enum LEVELID stageId)
 {
