@@ -1395,6 +1395,71 @@ s32 gevrStageSetupInRom(s32 stageId, s32 mp)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * A door whose pad stands on no floor tile is not reset (setupDoor above,
+ * Rare's "not reset": its prop stays NULL), but the doors linked to it in
+ * the setup still name it, and opening one, or its tick, moved the unreset
+ * door too and read its NULL prop and model. A ROM hack's leftover
+ * multiplayer setup on a level it rebuilt has such doors (Goldfinger 64's
+ * Facility); so does any setup a pad of which finds no floor. Each chain
+ * goes on past them, as the doors that are in the world; an unreset door
+ * links to nothing. GoldenEye's and Mario Characters' doors are all reset:
+ * their chains are as they were.
+ */
+static void gevrUnlinkUnresetDoors(void)
+{
+    PropDefHeaderRecord *phead;
+    s32 index = 0;
+    s32 unreset = 0;
+
+    /* an unreset door's own link was never resolved (setupDoor): resolve it to walk past it */
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)), index++)
+    {
+        struct DoorRecord *door = (struct DoorRecord *)phead;
+
+        if (phead->type == PROPDEF_DOOR && door->prop == NULL)
+        {
+            door->linkedDoor = door->linkedDoorOffset != 0
+                ? (struct DoorRecord *)setupGetPtrToCommandByIndex(door->linkedDoorOffset + index) : NULL;
+            unreset++;
+        }
+    }
+    if (unreset == 0)
+    {
+        return;
+    }
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)))
+    {
+        struct DoorRecord *door = (struct DoorRecord *)phead;
+        struct DoorRecord *next;
+        s32 steps = 0;
+
+        if (phead->type != PROPDEF_DOOR || door->prop == NULL)
+        {
+            continue;
+        }
+        next = door->linkedDoor;
+        while (next != NULL && next != door && next->prop == NULL && steps++ < 64)
+        {
+            next = next->linkedDoor;
+        }
+        door->linkedDoor = next == door || (next != NULL && next->prop == NULL) ? NULL : next;
+    }
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)))
+    {
+        if (phead->type == PROPDEF_DOOR && ((struct DoorRecord *)phead)->prop == NULL)
+        {
+            ((struct DoorRecord *)phead)->linkedDoor = NULL;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "setup: %d door(s) on no floor tile: not reset, out of their links", unreset);
+}
+#endif
+
 // Perfect Dark void setupLoadFiles(s32 stagenum)
 void proplvreset2(enum LEVELID stageId)
 {
@@ -2101,6 +2166,9 @@ void proplvreset2(enum LEVELID stageId)
                 pdefIndex++;
             }
 
+#ifdef GEVR
+            gevrUnlinkUnresetDoors();
+#endif
             phead = g_CurrentSetup.propDefs;
             pdefIndex = 0;
 
