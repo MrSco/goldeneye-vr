@@ -11,11 +11,13 @@ round its green screen and scaled by that screen's width (160x160, grey;
 data/watch_bezel_gliden64, one file each: the HD+AI pack, no pack). The rig that took them
 is in the goldeneye-vr-tools repo (emu/gliden64-ref).
 
-Two runs, each cropped the same way at the shot whose screen is nearest the reference's size:
+Two runs, each cropped the same way at the shot whose screen is nearest the reference's size,
+the second time the watch comes up (the first waits for the pack's pictures, SCRIPT):
 
   a. the HD+AI pack (GEVR_HD_PACK): no doubled ticks (white in the band just outside the
      dial's long ticks, where the pack's spokes and numerals showed), and the face's radial
-     brightness profile within a few hundredths of GLideN64's in every ring
+     brightness profile within a few hundredths of GLideN64's in every ring, both measured
+     where our 16:9 view shows the face (zoomed in, the bezel runs under its bars: in_view)
   b. no pack: the same against GLideN64's no-pack picture
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's), the ROM (GEVR_GE_ROM) and the HD+AI
@@ -35,9 +37,20 @@ from test_split_playtest import find_build, find_rom  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 REFS = Path(__file__).resolve().parent / 'data' / 'watch_bezel_gliden64'
-SKIP, PAUSE = 12000, 24000   # the intro skipped, then START: late enough for a cold pack index
+SKIP, WARM, PAUSE = 12000, 16000, 24000   # the intro skipped; the watch up once; START for the shots
 SHOTS = list(range(PAUSE + 1000, PAUSE + 2800, 50))
-SCRIPT = ''.join([f'{SKIP} pad start 100\n', f'{PAUSE} pad start 100\n'] +
+# START skips the intro once it reaches mode 3 (its last shot); a slow copy got there late and
+# the press went to mode 2. The shots catch the watch as it comes up, so its pictures can't be
+# waited for then: the pack decodes and uploads them a few a frame (gfx_pc.cpp
+# gevr_texpack_frame), and with four copies on llvmpipe the face's 25 were still queued 1.5 s
+# into the first rise. A first pause brings the watch all the way up (bondview2.c logs it open)
+# and waits there until the pack has its pictures in (pc_testinput.c packready); START puts it
+# away, and the second pause is the one shot.
+SCRIPT = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
+                  f'{SKIP + 200} wait intro-mode: 0 -> 4\n',
+                  f'{WARM} pad start 100\n', f'{WARM + 100} wait watch: open, game paused\n',
+                  f'{WARM + 200} packready\n', f'{WARM + 1700} pad start 100\n',
+                  f'{PAUSE} pad start 100\n'] +
                  [f'{t} shot s{t}\n' for t in SHOTS] + [f'{SHOTS[-1] + 800} quit\n'])
 SCREEN = '[Video]\nDefaultWidth=1280\nDefaultHeight=960\nDefaultFullscreen=0\n'
 SIZE = 160
@@ -48,6 +61,7 @@ PROFILE_TOLERANCE = 0.03
 BAND_TOLERANCE = 0.03
 SIZE_TOLERANCE = 0.12   # of the frame's width
 PAGE_ROWS = 0.04        # of the screen's height with green text: the menu page is up
+VIEW_SHARE = 0.35       # of each ring inside the 16:9 view, at least (zoomed all the way: 0.44)
 PAGE_SIZE = 0.25        # of the frame's width: smaller, the energy bar alone fills that many rows
 
 
@@ -84,13 +98,34 @@ def dial(im):
     return im.crop((int(cx - h), int(cy - h), int(cx + h), int(cy + h))).resize((SIZE, SIZE), Image.LANCZOS).convert('L')
 
 
-def bright(grey, lo, hi):
-    """the share of bright pixels between two radii"""
+def in_view(im):
+    """dial()'s square, True where the game drew: not the bars of its 16:9 view in the 4:3
+    window. Zoomed all the way in, the bezel runs under them top and bottom (rings from 0.6
+    out), where GLideN64's 4:3 frame still has it: both are measured where ours shows."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(im.convert('L')).astype(int)
+    drawn = (np.outer(a.max(1) > 8, a.max(0) > 8) * 255).astype(np.uint8)
+    x0, y0, x1, y1 = screen_box(im)
+    cx, cy, h = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) * 1.05
+    box = (int(cx - h), int(cy - h), int(cx + h), int(cy + h))
+    return np.asarray(Image.fromarray(drawn).crop(box).resize((SIZE, SIZE), Image.BILINEAR)) > 200
+
+
+def ring(lo, hi):
+    """dial()'s square, True between two radii"""
+    import numpy as np
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+    r = np.hypot(xx - SIZE / 2 + 0.5, yy - SIZE / 2 + 0.5) / (SIZE / 2)
+    return (r >= lo) & (r < hi)
+
+
+def bright(grey, lo, hi, view=None):
+    """the share of bright pixels between two radii (inside view, when given)"""
     import numpy as np
     a = np.asarray(grey).astype(float)
-    yy, xx = np.mgrid[0:a.shape[0], 0:a.shape[1]]
-    r = np.hypot(xx - a.shape[1] / 2 + 0.5, yy - a.shape[0] / 2 + 0.5) / (a.shape[0] / 2)
-    return float((a[(r >= lo) & (r < hi)] > BRIGHT).mean())
+    m = ring(lo, hi) & (view if view is not None else True)
+    return float((a[m] > BRIGHT).mean())
 
 
 def play(build, rom, pack_dir, pack_id):
@@ -138,6 +173,9 @@ def main():
         ref = Image.open(ref_file)
         width = float(ref.text['lcd_width'])
         shots, log = play(build, rom, pack_dir, pack_id)
+        late = [line for line in log.splitlines() if 'input script:' in line and 'timed out' in line]
+        check(f'{key}. the script waited for the game (play, the watch, the pack\'s pictures)', not late,
+              late[0] if late else 'every wait met')
         if pack_dir:
             check(f'{key}. the watch arm has its painter\'s section',
                   "model Csuit_lf_handZ: painter's section in list" in log,
@@ -161,19 +199,22 @@ def main():
               abs(sized[best] - width) <= SIZE_TOLERANCE,
               f'shot at {best} ms: screen {sized[best]:.3f} of the width, GLideN64 {width:.3f} '
               f'(sizes {" ".join("%.2f" % sized[t] for t in order)})')
-        ours = dial(shots[best])
+        ours, view = dial(shots[best]), in_view(shots[best])
+        shown = min(float((ring(*rr) & view).sum() / ring(*rr).sum()) for rr in RINGS + [TICK_BAND])
+        check(f'{key}. the face in view', shown >= VIEW_SHARE,
+              f'{shown:.2f} of the outermost ring inside the 16:9 view, at least {VIEW_SHARE}')
         if os.environ.get('GEVR_BEZEL_SHOTS'):   # to look at
             Path(os.environ['GEVR_BEZEL_SHOTS']).mkdir(parents=True, exist_ok=True)
             ours.save(Path(os.environ['GEVR_BEZEL_SHOTS']) / f'{key}.png')
             shots[best].save(Path(os.environ['GEVR_BEZEL_SHOTS']) / f'{key}_full.png')
-        got, want = bright(ours, *TICK_BAND), bright(ref, *TICK_BAND)
+        got, want = bright(ours, *TICK_BAND, view), bright(ref, *TICK_BAND, view)
         check(f'{key}. no doubled ticks', got <= want + BAND_TOLERANCE,
               f'{got:.3f} of the band outside the long ticks is white, GLideN64 {want:.3f} '
               f'(v0.6.4 with the pack: 0.07)')
-        worst = max(RINGS, key=lambda rr: abs(bright(ours, *rr) - bright(ref, *rr)))
-        diffs = ['%.2f/%.2f' % (bright(ours, *rr), bright(ref, *rr)) for rr in RINGS]
-        check(f'{key}. the face as GLideN64 draws it, ring by ring',
-              abs(bright(ours, *worst) - bright(ref, *worst)) <= PROFILE_TOLERANCE,
+        worst = max(RINGS, key=lambda rr: abs(bright(ours, *rr, view) - bright(ref, *rr, view)))
+        diffs = ['%.2f/%.2f' % (bright(ours, *rr, view), bright(ref, *rr, view)) for rr in RINGS]
+        check(f'{key}. the face as GLideN64 draws it, ring by ring (where our view shows it)',
+              abs(bright(ours, *worst, view) - bright(ref, *worst, view)) <= PROFILE_TOLERANCE,
               f'bright share ours/GLideN64 from radius {RINGS[0][0]:.2f} out: {" ".join(diffs)}')
     print('watch bezel play: %s' % ('FAIL' if fails else 'ok'))
     return 1 if fails else 0
