@@ -44,6 +44,9 @@ _Static_assert(GEVR_DROP_ITEM_UNARMED == ITEM_UNARMED && GEVR_DROP_ITEM_FIST == 
                GEVR_DROP_ITEM_TRIGGER == ITEM_TRIGGER && GEVR_DROP_ITEM_TASER == ITEM_TASER &&
                GEVR_DROP_ITEM_TANKSHELLS == ITEM_TANKSHELLS && GEVR_DROP_ITEM_BOMBCASE == ITEM_BOMBCASE &&
                GEVR_DROP_ITEM_TOKEN == ITEM_TOKEN, "gevr_drop.h's item numbers are bondconstants.h's");
+_Static_assert(GEVR_DROP_GUN_SWITCH_LOWER == GUN_ANIM_STATE_SWITCH_LOWER && GEVR_DROP_GUN_SWITCH_RAISE == GUN_ANIM_STATE_SWITCH_RAISE &&
+               GUN_ANIM_STATE_SWITCH_SWAP == GUN_ANIM_STATE_SWITCH_LOWER + 1 && GUN_ANIM_STATE_SWITCH_HOLD == GUN_ANIM_STATE_SWITCH_LOWER + 2,
+               "gevr_drop.h's switch states are bondconstants.h's");
 
 extern s32 g_gevrStereo;
 extern s32 g_GlobalTimer;
@@ -309,6 +312,18 @@ static GevrPlayerDrop *gevrDropSpawnProp(u16 drop_id, u8 dropper_slot, u8 item, 
     return d;
 }
 
+/* A weapon switch under way in this hand: the request queued for its next tick (gun.c
+ * gunRequestHandWeaponChange sets weapon_current_animation, gunfire.c starts it from idle)
+ * or the lowering, swap, hold and raise. Not weapon_animation_trigger: every request sets
+ * it and the game never clears it after the switch (gunfire.c reads it only mid-swap; only
+ * an equip, currentPlayerEquipWeaponWrapper, resets it), so it says "a switch was asked for
+ * once": a hand that had switched (a cycle, the wheel, a pickup, the drop's own switch)
+ * could never drop again (#409). */
+static s32 gevrHandSwitching(const struct hand *h)
+{
+    return gevrDropHandSwitching(h->weapon_current_animation, h->weapon_action_state);
+}
+
 s32 gevrCanDropWeapon(struct player *pl, s32 hand)
 {
     s32 item;
@@ -320,7 +335,7 @@ s32 gevrCanDropWeapon(struct player *pl, s32 hand)
     if (pl->watch_animation_state != 0 || gevrNativePauseOpen()) return 0;
     /* in the tank the hand holds ITEM_TANKSHELLS, which gevrDropItemAllowed refuses */
     if (hand != GUNRIGHT && hand != GUNLEFT) return 0;
-    if (pl->hands[hand].weapon_animation_trigger) return 0;
+    if (gevrHandSwitching(&pl->hands[hand])) return 0;
 
     item = pl->hands[hand].weaponnum;
     prop_id = (s32)getPropForHeldItem((ITEM_IDS)item);
