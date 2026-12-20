@@ -11,6 +11,7 @@
  * networked per-hand grip/trigger gesture state.
  */
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -413,6 +414,7 @@ typedef struct RemoteChrSlot {
     RemoteHandSlot sleeve[2];
     Mtxf frame[2];  /* each hand's frame this frame (gevrRemoteArmsHandFrame), for its gun too */
     int framed[2];
+    int fit[2];     /* each hand's s_raHandFit row, -1 GE-X's own hand */
     float unit;     /* world units a PP7 model unit: the character's hand size (raRigHandUnit) */
     int unitMeasured; /* unit came from the rig, not first person's fallback */
     int hid;        /* the rig's arms were capped in this frame's draw (N64 joints or Bean skin) */
@@ -1573,6 +1575,112 @@ static const void *raBeanArmPalette(const struct Model *model)
     return gevrRemoteArmsArmPalette(model);
 }
 
+#ifdef GEVR_PC
+/*
+ * test_remote_arms_whole.py, PC only: gevr_remote_arms.txt in the game's folder,
+ * read about twice a second and deleted: "blink" leaves the floating hands and
+ * sleeves out of every other game frame (a burst of shots then has the scene
+ * with them and without them a frame apart: what differs is what they drew)
+ * and the floating-armed players' bodies and the level's rooms out of all of
+ * them, the view mid grey behind (a dark sleeve in front of a dark suit or wall
+ * differs from nothing; bg.c, sky.c), "show" draws them all again,
+ * "probe" logs where each floating hand's wrist and the far end of its whole
+ * forearm (the cartridge's sleeve at its full length from where it starts on
+ * that hand, the elbow) land on the 3D view, in -1..1 of its width and height.
+ */
+static int s_raTestHide;
+static int s_raTestBlink;
+static int s_raTestProbe;
+
+static void raTestHook(void)
+{
+    extern s32 g_GlobalTimer;
+    static u32 s_tick;
+    static s32 s_frame;
+    char word[16];
+    FILE *fp;
+
+    if (s_raTestBlink && g_GlobalTimer != s_frame) {
+        s_frame = g_GlobalTimer;
+        s_raTestHide = !s_raTestHide;
+    }
+    if ((++s_tick % 30u) != 0u || (fp = fopen("gevr_remote_arms.txt", "r")) == NULL)
+        return;
+    word[0] = 0;
+    if (fscanf(fp, "%15s", word) != 1)
+        word[0] = 0;
+    fclose(fp);
+    remove("gevr_remote_arms.txt");
+    if (strcmp(word, "blink") == 0 || strcmp(word, "show") == 0) {
+        s_raTestBlink = word[0] == 'b';
+        s_raTestHide = 0;
+        sysLogPrintf(LOG_NOTE, "remote arms: test: floating hands %s", s_raTestBlink ? "blinking" : "shown");
+    } else if (strcmp(word, "probe") == 0) {
+        s_raTestProbe = 8;   /* the next few remote players' hands (every one in sight) */
+    }
+}
+
+static void raTestProbe(const RemoteChrSlot *rc, const Mtxf *w2v)
+{
+    const f32 fovy = g_CurrentPlayer != NULL ? g_CurrentPlayer->c_perspfovy : 60.0f;
+    const f32 aspect = g_CurrentPlayer != NULL ? g_CurrentPlayer->c_perspaspect : 1.0f;
+    const f32 t = tanf(fovy * (M_PI_F / 360.0f));
+
+    for (int role = 0; role < 2; role++) {
+        f32 at[2][3], ndc[2][2], rad[2];
+        int ok = rc->framed[role] && rc->hand[role].valid;
+
+        /* GE-X's own hand has no sleeve start: the shared sleeve's length from its wrist */
+        const f32 reach = (rc->fit[role] >= 0 ? s_raSleeveStart[rc->fit[role]] : 0.0f) + RA_SLEEVE_LENGTH;
+
+        for (int i = 0; ok && i < 3; i++) {
+            at[0][i] = s_raSleeveWrist[i];
+            at[1][i] = s_raSleeveWrist[i] + s_raSleeveAxis[i] * reach;
+        }
+        for (int p = 0; ok && p < 2; p++) {
+            /* and a whole sleeve's radius there, on the view's height (a point beside the axis) */
+            f32 side[3] = { 0.0f, s_raSleeveAxis[2], -s_raSleeveAxis[1] }, off[3], w[3], v[3], vo[3];
+            const f32 n = sqrtf(side[1] * side[1] + side[2] * side[2]);
+
+            for (int i = 0; i < 3; i++)
+                off[i] = at[p][i] + side[i] / n * RA_SLEEVE_RADIUS;
+            raMtxPoint(&rc->frame[role], at[p], w);
+            raMtxPoint(w2v, w, v);
+            raMtxPoint(&rc->frame[role], off, w);
+            raMtxPoint(w2v, w, vo);
+            if (v[2] > -1e-3f || t <= 0.0f || aspect <= 0.0f) {
+                ok = 0;
+                break;
+            }
+            ndc[p][0] = v[0] / -v[2] / (t * aspect);
+            ndc[p][1] = v[1] / -v[2] / t;
+            rad[p] = sqrtf((vo[0] - v[0]) * (vo[0] - v[0]) + (vo[1] - v[1]) * (vo[1] - v[1])
+                           + (vo[2] - v[2]) * (vo[2] - v[2])) / -v[2] / t;
+        }
+        if (ok) {
+            sysLogPrintf(LOG_NOTE, "remote arms: test: player %d hand %d kind %d wrist %.4f %.4f elbow %.4f %.4f "
+                         "radius %.4f %.4f", rc->slot, role, rc->hand[role].kind, ndc[0][0], ndc[0][1],
+                         ndc[1][0], ndc[1][1], rad[0], rad[1]);
+        }
+    }
+}
+
+int gevrRemoteArmsTestBare(void)
+{
+    return s_raTestBlink;
+}
+
+int gevrRemoteArmsTestHidesBody(ChrRecord *chr)
+{
+    int slot;
+
+    if (!s_raTestBlink || !VrRemoteArms || !chr || !chr->prop || chr->prop->type != PROP_TYPE_VIEWER)
+        return 0;
+    slot = getPlayerPointerIndex(chr->prop);
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_slots[slot].active && s_slots[slot].chr == chr;
+}
+#endif
+
 void gevrRemoteArmsPrepare(ChrRecord *chr)
 {
     static int s_beanHooked;
@@ -1597,6 +1705,9 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         return;
     if (g_gevrExtraPass)
         return;
+#ifdef GEVR_PC
+    raTestHook();
+#endif
 
     rc = &s_slots[slot];
     rc->active = 0;
@@ -1644,6 +1755,7 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         GevrRemoteHandModel want;
 
         rc->framed[role] = 0;
+        rc->fit[role] = -1;
         rc->sleeve[role].valid = 0;
         if (weight[role + 1] <= 0.0f)
             continue;
@@ -1681,8 +1793,10 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
             ok = raPrepareViewmodelHand(&rc->hand[role], fallback, style, &rc->frame[role], w2v, &fitIndex);
         }
         /* GE-X's hand has its own sleeve; every other one wears the shared short one */
-        if (ok && rc->hand[role].kind != GEVR_RHAND_GEX)
+        if (ok && rc->hand[role].kind != GEVR_RHAND_GEX) {
+            rc->fit[role] = fitIndex;
             raPrepareSleeve(&rc->sleeve[role], slot, fitIndex, &rc->frame[role], w2v);
+        }
     }
 
     if (rc->hand[0].valid || rc->hand[1].valid) {
@@ -1692,6 +1806,12 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         rc->active = 1;
         rc->model = chr->model;
         rc->posed = chr->model->render_pos;
+#ifdef GEVR_PC
+        if (s_raTestProbe > 0) {
+            s_raTestProbe--;
+            raTestProbe(rc, w2v);
+        }
+#endif
         if (rc->logged != kinds + 1) {
             rc->logged = kinds + 1;
             sysLogPrintf(LOG_NOTE, "remote arms: player %d floating, style %d, right hand %d, left hand %d, "
@@ -1809,6 +1929,13 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
 
         if (!hs->valid || !hs->mtx || hs->numMatrices <= 0)
             continue;
+#ifdef GEVR_PC
+        if (s_raTestHide) {
+            if (withalpha)
+                hs->valid = 0;
+            continue;
+        }
+#endif
 
         rd = *body;
         rd.gdl = gdl;
@@ -1884,10 +2011,12 @@ void gevrRemoteArmsTestPose(GevrAvatarPose *pose, struct player *pl)
     }
     phase = s_phase >= 0 ? s_phase : (int)((sysGetMicroseconds() / 2000000u) % 4u);
     for (int role = 0; role < 2; role++) {
-        const float side = (role == GUNRIGHT) != (s_on == 2) ? 20.0f : -20.0f;
+        /* out to the sides and ahead as a player holds a gun, the elbows clear of
+         * the chest: a whole forearm (test_remote_arms_whole.py) is in sight */
+        const float side = (role == GUNRIGHT) != (s_on == 2) ? 40.0f : -40.0f;
 
         for (int k = 0; k < 3; k++)
-            pose->hand[role].pos[k] = side * basis[0][k] - 30.0f * basis[1][k] - 35.0f * basis[2][k];
+            pose->hand[role].pos[k] = side * basis[0][k] - 30.0f * basis[1][k] - 50.0f * basis[2][k];
         gevrPoseMatrixQuat(grip, pose->hand[role].q);
         pose->hand_gesture[role] = s_gestures[phase][role];
     }

@@ -3398,7 +3398,17 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 gDPNoOpTag(mrData.gdl++, 0x56620000 | (u8)chrfadealpha);
             }
 #endif
+#if defined(GEVR) && defined(GEVR_PC)
+            {
+                /* test_remote_arms_whole.py: a floating-armed player's body left out (gevr_remote_arms.c) */
+                extern int gevrRemoteArmsTestHidesBody(ChrRecord *chr);
+
+                if (!gevrRemoteArmsTestHidesBody(chr))
+                    drawjointlist(&mrData, chr->field_20);
+            }
+#else
             drawjointlist(&mrData, chr->field_20);
+#endif
 #ifdef GEVR
             {
                 /* other players' first-person gun models (gevr_heldgun.c) */

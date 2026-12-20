@@ -3149,6 +3149,15 @@ void bgRoomsTickUnload(void)
 */
 Gfx *bgRenderRoomPrimary(Gfx *gdl, s32 room_index)
 {
+#if defined(GEVR) && defined(GEVR_PC)
+    {
+        /* test_remote_arms_whole.py: the rooms left out while the floating hands blink */
+        extern int gevrRemoteArmsTestBare(void);
+
+        if (gevrRemoteArmsTestBare())
+            return gdl;
+    }
+#endif
     if (room_index >= g_MaxNumRooms)
     {
         return gdl;
@@ -3280,6 +3289,15 @@ static s32 gevrRoomListIsWater(s32 room_index)
 
 Gfx *bgRenderRoomSecondary(Gfx *gdl, s32 room_index)
 {
+#if defined(GEVR) && defined(GEVR_PC)
+    {
+        /* test_remote_arms_whole.py: the rooms left out while the floating hands blink */
+        extern int gevrRemoteArmsTestBare(void);
+
+        if (gevrRemoteArmsTestBare())
+            return gdl;
+    }
+#endif
     if (room_index >= g_MaxNumRooms)
     {
         return gdl;
