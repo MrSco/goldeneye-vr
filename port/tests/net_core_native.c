@@ -3232,6 +3232,84 @@ EXPORT int test_core_full_maps(void) {
     return 0;
 }
 
+/* A ROM hack's cartridge lacks some maps' setup files (net_match.c netStagePlayable, the
+ * game's check prop.c gevrStageSetupInRom): Goldfinger 64 has no Statue, Archives or Bunker II
+ * multiplayer setup (v0.6.4 offered them in Practice and crashed loading the missing file).
+ * No list offers them: the eligibility every grid, dropdown, vote and rotation uses, the
+ * steps passing over them, the setters and the lobby refusing them, a saved one moved to the
+ * list's first the hack has; a guest given one leaves with the reason. Unset (GoldenEye's,
+ * every map present) the lists are as before. Stack's multiplayer setup is dropped too, for
+ * Horde's list (Statue, Archives and Bunker II are missions: Horde plays their solo setups). */
+static int fixtureHackSetups(int level, int mp) { return !(mp && (level == 22 || level == 24 || level == 27 || level == 46)); }
+static int stagePlayableChecks(void) {
+    const int egypt = netStageIndexOf(32), bunker = netStageIndexOf(27), archives = netStageIndexOf(24),
+              statue = netStageIndexOf(22), cradle = netStageIndexOf(41), stack = netStageIndexOf(46);
+    CHECK(egypt == 8 && bunker == 9 && archives == 10 && statue == 11 && cradle == 12);   /* the list's order */
+    netStageSetSetupCheck(NULL);
+    for (int i = 0; i < netStageCount(); i++) CHECK(netStageEligible(i));
+    for (int i = 0; i < netHordeStageCount(); i++) CHECK(netHordeStageEligible(i));
+    netStageSetSetupCheck(fixtureHackSetups);
+    CHECK(!netStageEligible(bunker) && !netStageEligible(archives) && !netStageEligible(statue) && !netStageEligible(stack));
+    CHECK(netStageEligible(egypt) && netStageEligible(cradle));
+    /* the "(Full)" entries and the campaign levels play the mission's setup, which the hack has */
+    CHECK(netStageEligible(netStageIndexOf(22 | NET_STAGE_FULL)) && netStageEligible(netStageIndexOf(33)));
+    CHECK(netHordeStageEligible(statue) && netHordeStageEligible(bunker) && !netHordeStageEligible(stack));
+    CHECK(netStagePlayable(22 | NET_STAGE_HOUSE, NET_MODE_HORDE) && !netStagePlayable(46 | NET_STAGE_HOUSE, NET_MODE_HORDE));
+    CHECK(!netStagePlayable(0x3f, NET_MODE_DEATHMATCH));   /* not a listed stage */
+
+    /* the saved map (Bunker II, the default): Practice and hosting take the list's first the hack has */
+    fixture(0);
+    VrMpMode = NET_MODE_DEATHMATCH; VrMpStage = 27;
+    CHECK(netPracticeConfig().stage == 34 && netMatchConfigFromSettings().stage == 34);
+    VrMpStage = 41; CHECK(netPracticeConfig().stage == 41);
+    VrMpMode = NET_MODE_HORDE; VrHordeStage = 46; VrHordeHouse = 0;
+    CHECK(netMatchConfigFromSettings().stage == 34);
+    VrMpMode = NET_MODE_DEATHMATCH;
+    /* the Practice page's and the Host page's left and right pass over them */
+    VrMpStage = 32; CHECK(netPracticeStep(CFG_STAGE, 1) && VrMpStage == 41);
+    CHECK(netPracticeStep(CFG_STAGE, -1) && VrMpStage == 32);
+    VrMpStage = 32; CHECK(netHostStep(CFG_STAGE, 1) && VrMpStage == 41);
+    /* the setters (a grid's or a dropdown's pick) refuse them */
+    VrMpStage = 32;
+    CHECK(!netPracticeSet(CFG_STAGE, statue) && !netHostSet(CFG_STAGE, bunker) && VrMpStage == 32);
+    CHECK(netPracticeSet(CFG_STAGE, cradle) && VrMpStage == 41);
+    CHECK(!netHostSet(CFG_HORDE_STAGE, stack));
+    /* the host's lobby: the setter and the config itself */
+    fixture(0);
+    gevrNetConfigSet(CFG_STAGE, statue); CHECK(s_lobby_state.config.stage == 34);
+    gevrNetConfigSet(CFG_STAGE, cradle); CHECK(s_lobby_state.config.stage == 41);
+    NetMatchConfig c = s_lobby_state.config; c.stage = 24;
+    netLobbySetConfig(&c); CHECK(s_lobby_state.config.stage == 41);
+    /* the rotation and the ballots: never one of them */
+    CHECK(netRotationPick(NET_BALLOT_STAGE, egypt, 0, NET_NEXT_PLAYLIST) == cradle);
+    for (int i = 0; i < 32; i++) {
+        const int pick = netRotationPick(NET_BALLOT_STAGE, egypt, 0, NET_NEXT_SHUFFLE);
+        CHECK(netStageEligible(pick));
+    }
+    s_vote[NET_BALLOT_STAGE][0] = (int8_t)statue; s_vote[NET_BALLOT_STAGE][1] = (int8_t)statue;
+    s_vote[NET_BALLOT_STAGE][2] = (int8_t)cradle;
+    CHECK(netTallyBallot(NET_BALLOT_STAGE) == cradle);
+    netClearVotes(-1);
+    /* a guest given a round on one leaves, saying why; the pre-match lobby and co-op stay */
+    NetRoundSettings round; memset(&round, 0, sizeof(round));
+    round.config = s_lobby_state.config; round.config.mode = NET_MODE_DEATHMATCH; round.config.stage = 22;
+    CHECK(netClientRoundUnplayable(&round));
+    const char *why = netTakeJoinRefusal();
+    CHECK(why && strstr(why, "Statue") && strstr(why, "no setup"));
+    round.config.stage = 41; CHECK(!netClientRoundUnplayable(&round));
+    round.config.stage = 22; round.lobby = 1; CHECK(!netClientRoundUnplayable(&round));
+    round.lobby = 0; round.config.mode = NET_MODE_COOP; CHECK(!netClientRoundUnplayable(&round));
+    return 0;
+}
+EXPORT int test_core_stage_playable(void) {
+    const int mode = VrMpMode, stage = VrMpStage, horde = VrHordeStage, house = VrHordeHouse;
+    const int r = stagePlayableChecks();
+    netStageSetSetupCheck(NULL);
+    netClearVotes(-1);
+    VrMpMode = mode; VrMpStage = stage; VrHordeStage = horde; VrHordeHouse = house;
+    return r;
+}
+
 /* Protocol 28: No teleport host rule (NET_FUN_NO_TELEPORT) in Deathmatch, Co-op and Horde. */
 EXPORT int test_core_no_teleport_rule(void) {
     fixture(0);

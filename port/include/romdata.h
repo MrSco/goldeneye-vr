@@ -18,6 +18,7 @@ u8 *romdataFileGetData(s32 fileNum);
 s32 romdataFileGetSize(s32 fileNum);
 
 s32 romdataFileGetNumForName(const char *name);
+s32 gevrRomHasFile(const char *name);   /* the campaign's cartridge has it, bound to bytes */
 
 u8 *romdataSegGetData(const char *segName);
 u8 *romdataSegGetDataEnd(const char *segName);

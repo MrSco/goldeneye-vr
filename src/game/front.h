@@ -379,6 +379,7 @@ typedef struct {
     u8 full;
     u8 mine;
     u8 votes;
+    s16 index;   /* its place in the stage list (net_match.c), -1 the No vote tile and Your House */
 } FrontStageTile;
 s32 frontStageSelectPhoto(s32 level);
 void frontStageSelectLayout(s32 vw, s32 gridh, s32 count, f32 *scale, s32 *cols, s32 *rows);

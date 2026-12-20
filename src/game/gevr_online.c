@@ -883,18 +883,23 @@ static s32 onlineLevelTiles(FrontStageTile *tiles)
         tiles[n].full = 0;
         tiles[n].mine = inHouse;
         tiles[n].votes = 0;
+        tiles[n].index = -1;
         n++;
     }
-    for (i = 0; i < count && n < ONLINE_LEVEL_TILES; i++, n++)
+    for (i = 0; i < count && n < ONLINE_LEVEL_TILES; i++)
     {
         const NetMatchStage *stage = netStage(i);
 
+        /* only the maps the campaign's cartridge has the setup for (net_match.c netStagePlayable) */
+        if (!(horde ? netHordeStageEligible(i) : netStageEligible(i))) continue;
         tiles[n].level = (s32)netStageLevelId(stage->level_id);
         tiles[n].name = stage->name;
-        tiles[n].eligible = netStageEligible(i) != 0;
+        tiles[n].eligible = 1;
         tiles[n].full = netStageIsFull(stage->level_id) != 0;
         tiles[n].mine = !inHouse && i == mine;
         tiles[n].votes = 0;
+        tiles[n].index = (s16)i;
+        n++;
     }
     return n;
 }
@@ -924,7 +929,7 @@ static void onlineLevelPick(s32 tile)
     FrontStageTile tiles[ONLINE_LEVEL_TILES];
     const s32 n = onlineLevelTiles(tiles);
     const s32 house = n > 0 && tiles[0].level == ONLINE_LEVEL_HOUSE;
-    const s32 idx = tile - house;
+    const s32 idx = tile >= 0 && tile < n ? tiles[tile].index : -1;
     s32 took;
 
     if (tile < 0 || tile >= n) return;

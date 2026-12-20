@@ -644,6 +644,70 @@ static void gevrCoopStartSpot(coord3d *pos, StandTile **stan, PadRecord *pad, s3
     }
 }
 
+/*
+ * A start pad with no floor tile under it: its stan link names a tile the
+ * stage's collision lacks, as a ROM hack's leftover multiplayer setup does on
+ * a level the hack rebuilt (Goldfinger 64's Facility, Caverns and Cradle,
+ * TND64's Archives, Jungle and Caverns, Mirror Mode's Statue and Cradle; none
+ * of them on the hack's own multiplayer menu). Rare's debug build asserts a
+ * start pad has one (bondviewLoadSetupIntroSection); the release build read
+ * the floor's height through the NULL. Such a pad is left out as the setup is
+ * read, as Dab's converter builds spawns only from pads on a floor
+ * (geconvert.c flooredPads), so every start, respawn, bot and spread uses the
+ * pads that have one. With none left, each stands on the floor nearest it,
+ * found by GoldenEye's own search for a stage with no start pads (stan.c
+ * sub_GAME_7F0AFB78, the else branch below), so the players still start
+ * apart. GoldenEye's and Mario Characters' start pads all have a floor.
+ */
+static PadRecord *s_gevrFloorless[GEVR_START_PADS_MAX];
+static s32 s_gevrFloorlessCount;
+static PadRecord s_gevrFlooredStartPads[GEVR_START_PADS_MAX];
+
+/* the setup intro's spawn pad: a start pad, or one with no floor tile set aside */
+static void gevrTakeStartPad(PadRecord *pad)
+{
+    if (pad->stan == NULL)
+    {
+        if (s_gevrFloorlessCount < GEVR_START_PADS_MAX)
+        {
+            s_gevrFloorless[s_gevrFloorlessCount++] = pad;
+        }
+    }
+    else if (startpadcount < GEVR_START_PADS_MAX)
+    {
+        g_Startpad[startpadcount++] = pad;
+    }
+}
+
+/* after the intro is read: the start pads with no floor tile left out, or with none left
+ * each on the floor nearest it */
+static void gevrFloorStartPads(void)
+{
+    s32 kept = startpadcount;
+    s32 i;
+
+    if (s_gevrFloorlessCount == 0)
+    {
+        return;
+    }
+    for (i = 0; kept == 0 && i < s_gevrFloorlessCount; i++)
+    {
+        PadRecord *pad = &s_gevrFlooredStartPads[i];
+
+        *pad = *s_gevrFloorless[i];
+        pad->stan = sub_GAME_7F0AFB78(&pad->pos.x, &pad->pos.y, &pad->pos.z, 30.0f);
+        if (pad->stan != NULL)
+        {
+            g_Startpad[startpadcount++] = pad;
+        }
+    }
+    if (get_cur_playernum() == 0)
+    {
+        sysLogPrintf(LOG_NOTE, "spawn: %d start pad(s) have no floor tile under them: %s", s_gevrFloorlessCount,
+                     kept ? "left out" : "each on the floor nearest it");
+    }
+}
+
 static void gevrAddOnlineStartPads(void)
 {
     extern bool netIsActive(void);
@@ -812,6 +876,9 @@ void bondviewLoadSetupIntroSection(void)
     g_ForceBondMoveOffset.f[2] = FLOAT_INIT;
     g_SurroundBondWithExplosionsFlag = 0;
     startpadcount = 0;
+#ifdef GEVR
+    s_gevrFloorlessCount = 0;
+#endif
     g_PlayerIsInTank = 0;
     g_WorldTankProp = 0;
     g_PlayerTankProp = NULL;
@@ -877,8 +944,12 @@ void bondviewLoadSetupIntroSection(void)
                     if (g_CurrentSetup.pads != NULL
                         && (check_ramrom_flags() == ((struct SetupIntroSpawn*)intro_record)->is_demo_playback))
                     {
+#ifdef GEVR
+                        gevrTakeStartPad(&g_CurrentSetup.pads[((struct SetupIntroSpawn*)intro_record)->index]);
+#else
                         g_Startpad[startpadcount] = &g_CurrentSetup.pads[((struct SetupIntroSpawn*)intro_record)->index];
                         startpadcount++;
+#endif
                     }
 
                     intro_record = (struct SetupIntroEmpty*)((uintptr_t)intro_record + sizeof(struct SetupIntroSpawn));
@@ -1114,6 +1185,7 @@ void bondviewLoadSetupIntroSection(void)
     }
 
 #ifdef GEVR
+    gevrFloorStartPads();
     gevrAddOnlineStartPads();
     if (get_cur_playernum() == 0)
     {

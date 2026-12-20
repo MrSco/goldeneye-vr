@@ -663,7 +663,12 @@ static void rowHordeMapValue(char *b, s32 n)
 static void rowHordeMapStep(s32 dir)
 {
     s32 idx = netStageIndexOf((u8)gevrNetConfigGet(CFG_HORDE_STAGE));
-    gevrNetConfigSet(CFG_HORDE_STAGE, gevrCycled(idx < 0 ? 0 : idx, dir, netHordeStageCount()));   /* the list position */
+    s32 tries = netHordeStageCount();
+    do
+    {
+        idx = gevrCycled(idx < 0 ? 0 : idx, dir, netHordeStageCount());
+    } while (!netHordeStageEligible(idx) && --tries > 0);   /* past a map the campaign lacks */
+    gevrNetConfigSet(CFG_HORDE_STAGE, idx);   /* the list position */
 }
 /* "Your House" (docs/house-mixed-reality.md): the run in the scanned home, the map
  * above its theme; shown once there is a scan (--house on the PC) */
@@ -1314,12 +1319,16 @@ static s32 gevrStageSelTiles(s32 slot, s32 vote, FrontStageTile *tiles)
         tiles[n].full = 0;
         tiles[n].mine = mine < 0;
         tiles[n].votes = 0;
+        tiles[n].index = -1;
         n++;
     }
-    for (i = 0; i < count && n < GEVR_STAGESEL_TILES; i++, n++)
+    for (i = 0; i < count && n < GEVR_STAGESEL_TILES; i++)
     {
         const NetMatchStage *stage = netStage(i);
         s32 votes = 0;
+
+        /* only the maps the campaign's cartridge has the setup for (net_match.c netStagePlayable) */
+        if (!(horde ? netHordeStageEligible(i) : netStageEligible(i))) continue;
 
         if (voting)
         {
@@ -1330,10 +1339,12 @@ static s32 gevrStageSelTiles(s32 slot, s32 vote, FrontStageTile *tiles)
         }
         tiles[n].level = (s32)netStageLevelId(stage->level_id);
         tiles[n].name = stage->name;
-        tiles[n].eligible = netStageEligible(i) != 0;
+        tiles[n].eligible = 1;
         tiles[n].full = netStageIsFull(stage->level_id) != 0;
         tiles[n].mine = i == mine;
         tiles[n].votes = (u8)votes;
+        tiles[n].index = (s16)i;
+        n++;
     }
     return n;
 }
@@ -1407,9 +1418,10 @@ static s32 gevrStageSelTick(s32 player_num)
     if (result > 0)
     {
         s32 pick = frontStageSelectShown(player_num);
+        s32 idx = pick >= 0 && pick < n ? tiles[pick].index : -1;   /* the list position; the No vote tile -1 */
 
-        if (vote) netSetVoteSlot(player_num, 0, pick - 1);   /* the first tile: no vote */
-        else gevrNetConfigSet(netHordeActive() ? CFG_HORDE_STAGE : CFG_STAGE, pick);   /* the setter takes the list position */
+        if (vote) netSetVoteSlot(player_num, 0, idx);
+        else if (idx >= 0) gevrNetConfigSet(netHordeActive() ? CFG_HORDE_STAGE : CFG_STAGE, idx);   /* the setter takes the list position */
         s_stageSelLeaving[player_num] = 1;
     }
     else if (result < 0)
@@ -3140,14 +3152,32 @@ static int gevrPausePveRow(const GevrMenuRow *r)
            r->step == rowDropWeaponStep || /* the host's Drop Weapon rule: Co-op & Horde */
            (r->step == rowFriendlyFireStep && r->visible == lobbyFriendlyFire);
 }
+/* The maps a map row lists: the stage list's that the campaign's cartridge has
+ * the setup for (net_match.c netStagePlayable), Horde's from its own entries;
+ * the count. A ROM hack's lacks some (Goldfinger 64 has no Statue setup). */
+static int gevrPauseMaps(int horde, int *list)
+{
+    int count = horde ? netHordeStageCount() : netStageCount(), n = 0, i;
+    for (i = 0; i < count && n < 64; i++)
+        if (horde ? netHordeStageEligible(i) : netStageEligible(i)) list[n++] = i;
+    return n;
+}
+/* a list position's place among those, -1 none */
+static int gevrPauseMapAt(int horde, int idx)
+{
+    int list[64], n = gevrPauseMaps(horde, list), k;
+    for (k = 0; k < n; k++) if (list[k] == idx) return k;
+    return -1;
+}
 /* field, choice count, and current index for the game's own named choices */
 static int gevrPauseChoiceInfo(const GevrMenuRow *r, int *selected)
 {
     const char *n=r->name; int field=-1,count=0;
-    if (!strcmp(n,"MAP")) { *selected=netStageIndexOf((u8)gevrNetConfigGet(CFG_STAGE)); return netStageCount(); }
-    if (!strcmp(n,"HORDE MAP")) { *selected=netStageIndexOf((u8)gevrNetConfigGet(CFG_HORDE_STAGE)); return netHordeStageCount(); }
+    int maps[64];
+    if (!strcmp(n,"MAP")) { *selected=gevrPauseMapAt(0,netStageIndexOf((u8)gevrNetConfigGet(CFG_STAGE))); return gevrPauseMaps(0,maps); }
+    if (!strcmp(n,"HORDE MAP")) { *selected=gevrPauseMapAt(1,netStageIndexOf((u8)gevrNetConfigGet(CFG_HORDE_STAGE))); return gevrPauseMaps(1,maps); }
     if (!strcmp(n,"STARTING WAVE")) { *selected=gevrNetConfigGet(CFG_HORDE_START_WAVE)-1; return NET_HORDE_MAX_START_WAVE; }
-    if (!strcmp(n,"NEXT MAP")) { *selected=netGetVote(0,netGetLocalSlot())+1; return netStageCount()+1; }
+    if (!strcmp(n,"NEXT MAP")) { *selected=gevrPauseMapAt(0,netGetVote(0,netGetLocalSlot()))+1; return gevrPauseMaps(0,maps)+1; }
     if (!strcmp(n,"NEXT WEAPONS")) { *selected=netGetVote(1,netGetLocalSlot())+1; return netWeaponSetCount()+1; }
     if (!strcmp(n,"PLAYERS")) { *selected=gevrNetConfigGet(CFG_MAX_PLAYERS)-2; return 7; }
     if (!strcmp(n,"BOT COUNT")) { *selected=gevrNetConfigGet(CFG_BOT_COUNT)-1; return MAX_PLAYER_COUNT-1; }
@@ -3224,12 +3254,17 @@ const char *gevrPauseChoice(int id,int index)
 {
     const GevrMenuRow *r=gevrPauseRow(id);if(!r)return ""; const char*n=r->name;int selected,count=gevrPauseChoiceInfo(r,&selected);
     if(index<0 || index>=count)return "";
-    if(!strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS")) {if(!index)return "No vote";index--;return !strcmp(n,"NEXT MAP")?netStageName(index):netWeaponSetName(index);}
+    if(!strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS")) {
+        int maps[64];
+        if(!index)return "No vote";index--;
+        if(!strcmp(n,"NEXT MAP")) {gevrPauseMaps(0,maps);return netStageName(maps[index]);}
+        return netWeaponSetName(index);
+    }
     if(!strcmp(n,"PLAYERS")) { const char*names[]={"2","3","4","5","6","7","8"};return names[index]; }
     if(!strcmp(n,"BOT COUNT")) { const char*names[]={"1","2","3","4","5","6","7"};return names[index]; }
     if(!strcmp(n,"BOTS"))return netBotModeName(index);
     if(!strcmp(n,"BOT DIFFICULTY"))return netBotDifficultyName(index);
-    if(!strcmp(n,"MAP") || !strcmp(n,"HORDE MAP"))return netStageName(index);
+    if(!strcmp(n,"MAP") || !strcmp(n,"HORDE MAP")) {int maps[64];gevrPauseMaps(!strcmp(n,"HORDE MAP"),maps);return netStageName(maps[index]);}
     if(!strcmp(n,"STARTING WAVE")) { static char wave[16];snprintf(wave,sizeof(wave),"%d",index+1);return wave; }
     if(!strcmp(n,"WEAPONS"))return netWeaponSetName(index);
     if(!strcmp(n,"SCENARIO"))return netScenarioName(index);
@@ -3260,11 +3295,17 @@ void gevrPauseSelect(int id,int index)
     const GevrMenuRow*r=gevrPauseRow(id);int current,count;
     if(!r || !gevrRowVisible(r) || !gevrRowEditable(r) || !r->step)return;
     count=gevrPauseChoiceInfo(r,&current);if(index<0 || index>=count || index==current)return;
-    if(!strcmp(r->name,"MAP") && !netStageEligible(index))return;
-    if(!strcmp(r->name,"NEXT MAP")) {if(index && !netStageEligible(index-1))return;netSetLocalVote(0,index-1);return;}
+    /* a map row's index is its place among the maps it lists (gevrPauseMaps) */
+    if(!strcmp(r->name,"MAP") || !strcmp(r->name,"HORDE MAP") || !strcmp(r->name,"NEXT MAP")) {
+        int maps[64];const int vote=!strcmp(r->name,"NEXT MAP");
+        gevrPauseMaps(!strcmp(r->name,"HORDE MAP"),maps);
+        if(vote) netSetLocalVote(0,index?maps[index-1]:-1);
+        else gevrNetConfigSet(strcmp(r->name,"MAP")?CFG_HORDE_STAGE:CFG_STAGE,maps[index]);
+        if(!vote) mpwatchPlayBeep();
+        return;
+    }
     if(!strcmp(r->name,"NEXT WEAPONS")) {netSetLocalVote(1,index-1);return;}
     if(!strcmp(r->name,"SCENARIO"))gevrNetConfigSet(CFG_SCENARIO,index);
-    else if(!strcmp(r->name,"HORDE MAP"))gevrNetConfigSet(CFG_HORDE_STAGE,index);
     else if(!strcmp(r->name,"STARTING WAVE"))gevrNetConfigSet(CFG_HORDE_START_WAVE,index+1);
     else if(!strcmp(r->name,"PLAYERS"))gevrNetConfigSet(CFG_MAX_PLAYERS,index+2);
     else if(!strcmp(r->name,"BOTS"))gevrNetConfigSet(CFG_BOT_MODE,index);

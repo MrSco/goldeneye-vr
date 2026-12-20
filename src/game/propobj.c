@@ -14828,6 +14828,15 @@ void doorFinishClose(DoorRecord* door)
 void doorSetOpenState(DoorRecord *door, s32 newstate)
 {
 #ifdef GEVR
+    /*
+     * A door the load did not reset is not in the world: its pad stands on no
+     * floor tile, so prop.c (proplvreset2's door setup, Rare's "not reset")
+     * left its prop NULL. A ROM hack's leftover multiplayer setup on a level
+     * it rebuilt has such doors (Goldfinger 64's Facility), and the door
+     * linked to one, an AI list or a script moved it and played its sound at
+     * the NULL prop. Nothing to move.
+     */
+    if (door->prop == NULL) return;
     /* Reject before doorStartClose/Open clears KEEP_OPEN and plays sound. */
     extern int gevrHordeDoorHeldOpen(const DoorRecord *door);
     if (gevrHordeDoorHeldOpen(door)) return;

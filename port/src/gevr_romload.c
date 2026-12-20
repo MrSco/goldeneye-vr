@@ -38,6 +38,9 @@
 #include "gevr_romlayout.h"
 #include "gevr_modpack.h"
 #include "gevr_texpack_preload.h"
+#include "net/net_match.h"
+
+extern s32 gevrStageSetupInRom(s32 stageId, s32 mp);   /* prop.c */
 
 extern int VrCampaign;
 extern int VrGexGuns;
@@ -383,6 +386,9 @@ s32 romdataInit(void)
 	}
 
 	s_RomLastError[0] = '\0';
+	/* the online stage list offers a map only where this cartridge has its
+	 * setup file (net_match.c netStagePlayable) */
+	netStageSetSetupCheck(gevrStageSetupInRom);
 	/* a mod campaign names its own cartridge (gevr_modpack.c) */
 	gevrModBoot();
 
@@ -548,6 +554,30 @@ s32 romdataFileGetNumForName(const char *name)
 	}
 
 	return -1;
+}
+
+/*
+ * A file the running campaign's cartridge holds: a row of that name in
+ * file_resource_table, bound to bytes. A hack keeps its own names (bindFiles,
+ * gevr_romcampaign.c), so a retail file it dropped is not found, and a row it
+ * left empty has no address. Unlike fileGetIndex this adds no row for a name
+ * it does not find.
+ */
+s32 gevrRomHasFile(const char *name)
+{
+	s32 i;
+
+	if (!name || !name[0]) {
+		return 0;
+	}
+	for (i = 1; i < file_entry_max; i++) {
+		const char *f = file_resource_table[i].filename;
+
+		if (f && !strcmp(f, name)) {
+			return file_resource_table[i].hw_address != NULL && resource_lookup_data_array[i].rom_size != 0;
+		}
+	}
+	return 0;
 }
 
 s32 romdataCheckGbcRom(void)

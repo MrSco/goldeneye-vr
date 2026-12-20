@@ -155,6 +155,18 @@ int netStageUsesMpSetup(unsigned level_id, int mode) {
     return mode == NET_MODE_DEATHMATCH ||
         (mode == NET_MODE_HORDE && netCoopMissionIndexOf((uint8_t)level_id) < 0);
 }
+/* The game's check that the campaign's cartridge has a setup file (prop.c
+ * gevrStageSetupInRom), set as the ROM loads (gevr_romload.c romdataInit).
+ * Unset, as in the tests that build this file alone: every stage. */
+static int (*s_setup_in_rom)(int level_id, int mp);
+void netStageSetSetupCheck(int (*check)(int level_id, int mp)) { s_setup_in_rom = check; }
+int netStagePlayable(unsigned code, int mode) {
+    const unsigned level = netStageLevelId(code);
+    /* prop.c proplvreset2's choice: a "(Full)" stage its mission's, the house its theme level's */
+    const int mp = !netStageIsFull(code) && netStageUsesMpSetup(level, mode);
+    if (code > UINT8_MAX || netStageIndexOf((uint8_t)level) < 0) return 0;
+    return !s_setup_in_rom || s_setup_in_rom((int)level, mp);
+}
 int netHordeStageCount(void) { return HORDE_STAGES; }
 int netHordeStageValid(unsigned stage) {
     /* "Your House": any Horde map as its theme */

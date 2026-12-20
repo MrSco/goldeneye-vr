@@ -144,6 +144,7 @@ void gevrVoiceListenerBasis(float forward[3], float up[3]);
 int gevrNetSlotLoadout(int slot, int k);
 unsigned char gevrNetItemAt(int idx);
 int netStageEligible(int idx);
+int netHordeStageEligible(int idx);   /* Horde's list: the same, its first entries */
 int netActiveDualWield(void);
 int netActiveCopiesPair(void);   /* flat screens: a second gun of a kind makes the pair (deathmatch only) */
 int netActiveFunFlags(void);

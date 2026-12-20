@@ -58,6 +58,7 @@ int netCouchCoopActive(void);
 int netPracticeHost(void);
 int netPracticeLaunch(void);
 int netPracticeActive(void);
+int netPracticeLoadStage(int code);   /* a test's: Practice's next round on that stage code */
 int netHordeSoloHost(void);   /* the folder's solo Horde: Practice's loopback, Horde's saved choices */
 int netHordeSoloLaunch(void);
 int netHordeSoloActive(void);
