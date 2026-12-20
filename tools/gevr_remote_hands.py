@@ -23,11 +23,7 @@ the result as port/src/gevr_remote_hands_data.h:
   sleeve   the watch laser's sleeves (one per outfit, switches 29-34) sit on its
            left arm; fitting that arm onto the PP7 hand puts the sleeve where
            a PP7 hand's would be. Its axis, wrist end and length along it are
-           measured: the remote code draws it whole, wrist to elbow, from
-           where each hand ends. Each sleeve is an open shell (first person
-           modelled the side its eye sees, cut along one plane of the model):
-           that plane is measured, and the remote code draws the sleeve a
-           second time mirrored across it, the half first person left out.
+           measured, so the remote code can shorten it about the wrist.
   reach    the PP7 hand's reach from that wrist end, to size the hands to the
            character's own (the rig's wrist to its farthest hand vertex).
   gun      the PP7 a guard holds (PchrwppkZ) fitted onto the PP7 in the first
@@ -278,10 +274,11 @@ def derive(rom):
 
     # each hand on the sleeve: its own lists that would stick out of the sleeve
     # (a sleeve of its own: wider than the shared one past the wrist) are hidden,
-    # and the sleeve, its whole length (a forearm, wrist to elbow), starts where
-    # the rest of the hand ends (the hands with no forearm of their own)
+    # and the sleeve reaches from where the rest of the hand ends (the hands
+    # with no forearm of their own) to past the longest forearm stub kept
     overlap = 0.1 * out["sleeve"]["radius"]
     radius = out["sleeve"]["radius"]
+    far = 0.0
     for key, model, want, ck, mirror, scaled in HANDS:
         if key == "SLEEVEARM":
             continue
@@ -305,16 +302,8 @@ def derive(rom):
             end = max(end, float(pr.max()))
         h["hide"] = hide
         h["start"] = min(0.0, end) - overlap
-        h["end"] = end
-
-    # the sleeves are open shells: first person modelled only the side its eye
-    # sees, cut along one plane of the watch laser's model (both long edges of
-    # the cut lie in it). Each sleeve's other half is the visible half mirrored
-    # across that plane, so the remote code draws it a second time, mirrored:
-    # the plane, n . p = d in the model's own coordinates, one a sleeve
-    out["seams"] = []
-    for sw in SLEEVE_SWITCHES:
-        out["seams"].append(seam_plane(wl, sw))
+        far = max(far, end)
+    out["sleeve"]["end"] = far + overlap
 
     # the guard's PP7 on the first-person PP7 (the gun's own parts: not the hand,
     # its sleeves, the magazine's switches or the muzzle flash)
@@ -328,43 +317,6 @@ def derive(rom):
     out["gun"] = {"s": s, "R": R, "t": t, "err": err,
                   "mid": float((pv[:, 1].min() + pv[:, 1].max()) / 2)}
     return out
-
-
-def open_edges(m, want):
-    """the wanted lists' edges only one triangle has (an open shell's border), as
-    pairs of model points"""
-    V = m["verts"]
-    parts = {p["node"] for p in m["parts"] if want(p)}
-    count, first = {}, {}
-    for t in m["tris"]:
-        if t["node"] not in parts:
-            continue
-        for a, b in ((0, 1), (1, 2), (2, 0)):
-            pa, pb = tuple(np.round(V[t["v"][a]]["pos"], 3)), tuple(np.round(V[t["v"][b]]["pos"], 3))
-            e = (min(pa, pb), max(pa, pb))
-            count[e] = count.get(e, 0) + 1
-    return [np.array(e, float) for e, n in count.items() if n == 1]
-
-
-def seam_plane(m, sw):
-    """the plane a sleeve (one list of switch sw) was cut along: its open edges that
-    run along it (not round its ends), a plane fitted through them: (n, d, worst
-    distance of a cut point from it)"""
-    edges = open_edges(m, lambda p: p["switch"] == sw)
-    pts = []
-    allp = np.array([q for e in edges for q in e])
-    c = allp.mean(0)
-    run = np.linalg.svd(allp - c)[2][0]          # the sleeve's long way
-    for e in edges:
-        dv = e[1] - e[0]
-        if abs(dv @ run) > 0.7 * np.linalg.norm(dv):
-            pts += [e[0], e[1]]
-    pts = np.array(pts)
-    c = pts.mean(0)
-    n = np.linalg.svd(pts - c)[2][2]
-    if n[np.argmax(np.abs(n))] < 0:
-        n = -n
-    return {"n": n, "d": float(c @ n), "worst": float(np.abs((pts - c) @ n).max()), "cut": pts}
 
 
 def rows(h):
@@ -405,21 +357,13 @@ def render(d):
     L.append("static const float s_raSleeveWrist[3] = { %s };" % ", ".join("%.6ff" % x for x in s["wrist"]))
     L.append("#define RA_SLEEVE_LENGTH %.6ff" % s["length"])
     L.append("#define RA_SLEEVE_RADIUS %.6ff" % s["radius"])
-    L.append("/* where each hand's sleeve starts on that axis (the rest of the hand ends there;")
-    L.append(" * the sleeve runs its whole length from there) and the size of the hand's lists")
-    L.append(" * that would stick out */")
+    L.append("/* where each hand's sleeve starts on that axis (the rest of the hand ends there),")
+    L.append(" * where every sleeve ends, and the size of the hand's lists that would stick out */")
     L.append("static const float s_raSleeveStart[RA_FIT_COUNT] = { %s };"
              % ", ".join("%.6ff" % d["hands"][k].get("start", 0.0) for k in keys))
+    L.append("#define RA_SLEEVE_END %.6ff" % s["end"])
     L.append("static const short s_raHandHide[RA_FIT_COUNT][2] = { %s };"
              % ", ".join("{ %s }" % ", ".join(str(x) for x in (d["hands"][k].get("hide", []) + [0, 0])[:2]) for k in keys))
-    L.append("/* each sleeve's cut (switches 29-34 of GwatchlaserZ), n . p = d in that model's")
-    L.append(" * own coordinates: the sleeve is an open shell, its other half itself mirrored")
-    L.append(" * across this plane */")
-    L.append("static const float s_raSleeveSeam[6][4] = {")
-    for sw, k in zip(SLEEVE_SWITCHES, d["seams"]):
-        L.append("    { %s }, /* switch %d: its cut within %.1f of the plane */"
-                 % (", ".join("%.6ff" % x for x in list(k["n"]) + [k["d"]]), sw, k["worst"]))
-    L.append("};")
     L.append("/* the PP7 hand's reach from that wrist end */")
     L.append("#define RA_PPK_REACH %.6ff" % d["reach"])
     g = d["gun"]
@@ -478,10 +422,8 @@ def main():
         print("%-10s err %.3f scale %.4f" % (k, h["err"], h["s"]))
         if k != "SLEEVEARM":
             print("           sleeve from %.1f, hides lists of %s vertices" % (h["start"], h["hide"]))
-    print("sleeve length %.1f radius %.1f, reach %.1f, gun err %.3f scale %.4f"
-          % (d["sleeve"]["length"], d["sleeve"]["radius"], d["reach"], d["gun"]["err"], d["gun"]["s"]))
-    for sw, k in zip(SLEEVE_SWITCHES, d["seams"]):
-        print("sleeve %d cut within %.2f of its plane" % (sw, k["worst"]))
+    print("sleeve length %.1f radius %.1f end %.1f, reach %.1f, gun err %.3f scale %.4f"
+          % (d["sleeve"]["length"], d["sleeve"]["radius"], d["sleeve"]["end"], d["reach"], d["gun"]["err"], d["gun"]["s"]))
     print("wrote", a.out)
     return 0
 

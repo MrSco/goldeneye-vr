@@ -63,13 +63,9 @@ void gevrRemoteArmsGripPoint(const float fitCm[3], float out[3]);
 /* PP7 model coordinates to world, unit world units a model unit (the character's hand size) */
 void gevrRemoteArmsHandFrame(const float pos[3], const float right[3], const float up[3], const float back[3],
                              int physicalLeft, float unit, const float grip[3], Mtxf *out);
-/* the sleeve along its axis: [0, length] from its wrist end onto [start, end] (the
- * floating hands draw it whole, end = start + length: moved, never shortened) */
+/* the sleeve shortened along its axis: [0, length] from its wrist end onto [start, end] */
 void gevrRemoteArmsSleeveSquash(const float axis[3], const float wrist[3], float length, float start, float end,
                                 Mtxf *out);
-/* the mirror across a plane n . p = d (plane: n, d): a first-person sleeve is an
- * open shell, its other half itself mirrored across the plane it was cut along */
-void gevrRemoteArmsSeamMirror(const float plane[4], Mtxf *out);
 /* a held gun's base: gunFit (gun to PP7 model) then the hand's frame, never mirrored
  * (turned across its middle, midY, instead), its rows scale long about that middle */
 void gevrRemoteArmsGunBase(const Mtxf *gunFit, float midY, const Mtxf *frame, float scale, Mtxf *out);

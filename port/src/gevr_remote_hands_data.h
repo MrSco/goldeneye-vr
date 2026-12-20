@@ -65,22 +65,11 @@ static const float s_raSleeveAxis[3] = { 0.016790f, -0.021676f, -0.999624f };
 static const float s_raSleeveWrist[3] = { -22.378737f, -91.951527f, -190.321745f };
 #define RA_SLEEVE_LENGTH 310.526524f
 #define RA_SLEEVE_RADIUS 63.525482f
-/* where each hand's sleeve starts on that axis (the rest of the hand ends there;
- * the sleeve runs its whole length from there) and the size of the hand's lists
- * that would stick out */
+/* where each hand's sleeve starts on that axis (the rest of the hand ends there),
+ * where every sleeve ends, and the size of the hand's lists that would stick out */
 static const float s_raSleeveStart[RA_FIT_COUNT] = { -6.352548f, -6.352548f, -51.893506f, -73.227143f, -6.352548f, 0.000000f };
+#define RA_SLEEVE_END 72.483748f
 static const short s_raHandHide[RA_FIT_COUNT][2] = { { 0, 0 }, { 0, 0 }, { 112, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
-/* each sleeve's cut (switches 29-34 of GwatchlaserZ), n . p = d in that model's
- * own coordinates: the sleeve is an open shell, its other half itself mirrored
- * across this plane */
-static const float s_raSleeveSeam[6][4] = {
-    { 0.007190f, 0.863445f, -0.504391f, 218.661531f }, /* switch 29: its cut within 0.7 of the plane */
-    { 0.001217f, 0.865841f, -0.500318f, 216.323338f }, /* switch 30: its cut within 0.8 of the plane */
-    { 0.001217f, 0.865841f, -0.500318f, 216.323338f }, /* switch 31: its cut within 0.8 of the plane */
-    { 0.001217f, 0.865841f, -0.500318f, 216.323338f }, /* switch 32: its cut within 0.8 of the plane */
-    { 0.027637f, 0.843556f, -0.536330f, 238.896432f }, /* switch 33: its cut within 3.5 of the plane */
-    { 0.007190f, 0.863445f, -0.504391f, 218.661531f }, /* switch 34: its cut within 0.7 of the plane */
-};
 /* the PP7 hand's reach from that wrist end */
 #define RA_PPK_REACH 157.362025f
 

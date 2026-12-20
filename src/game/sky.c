@@ -354,24 +354,6 @@ static Gfx *skyRenderView(Gfx *gdl);
 
 Gfx *skyRender(Gfx *gdl)
 {
-#if defined(GEVR) && defined(GEVR_PC)
-    {
-        /* test_remote_arms_whole.py: while the floating hands blink, the view is mid grey
-         * behind them (the rooms are left out, bg.c): every sleeve and skin differs from it */
-        extern int gevrRemoteArmsTestBare(void);
-
-        if (gevrRemoteArmsTestBare())
-        {
-            gDPSetCycleType(gdl++, G_CYC_FILL);
-            gdl = viSetFillColor(gdl, 128, 128, 128);
-            gDPFillRectangle(gdl++, viGetViewLeft(), viGetViewTop(),
-                    viGetViewLeft() + viGetViewWidth() - 1,
-                    viGetViewTop() + viGetViewHeight() - 1);
-            gDPPipeSync(gdl++);
-            return gdl;
-        }
-    }
-#endif
 #ifdef GEVR_FLAT
     extern s32 g_gevrStereo;
     extern int flatHighRefreshWanted(void);
