@@ -148,6 +148,7 @@ CAMPAIGNS = {'ge': (0, None, None), 'gf64': (1, 'goldfinger64.z64', 'GEVR_GF64_R
 KNOWN_ERRORS = [
     # the loader tries the game's folder before data/, where the ROM is
     (r'fsFileLoad: could not find file: \./ge\.z64', 'the ROM is read from data/ after ./'),
+    (r'crash: handler on \(gevr_crash\.txt\)', "Linux's crash handler says it is on at startup (crash.c)"),
 ]
 
 GOLDENEYE_INI = f"""[Video]

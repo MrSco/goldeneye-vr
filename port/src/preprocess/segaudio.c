@@ -110,6 +110,16 @@ static s32 dstEntries(u32 dstpos, u32 head, s32 count)
 
 static int bankHas(u32 srcpos, u32 bytes, const char *what)
 {
+	/* An N64 bank's items are word aligned: the CPU's loads take an address error on one that
+	 * is not, and the host would read it misaligned (undefined behaviour). An offset off a word
+	 * is no item of the bank; GoldenEye's and the built-in campaigns' banks have none. */
+	if (srcpos & 3) {
+		if (!s_srcSaid) {
+			s_srcSaid = 1;
+			sysLogHackData("a sound bank's %s at 0x%x is not word aligned; it is left out", what, srcpos);
+		}
+		return 0;
+	}
 	if (srcpos <= s_srcLen && bytes <= s_srcLen - srcpos) {
 		return 1;
 	}
