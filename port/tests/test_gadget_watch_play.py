@@ -87,8 +87,16 @@ def dial(im):
     h, w = a.shape[:2]
     step = max(1, w // 640)
     full = a.max(2) < 11
+    # the game's 16:9 view in the 4:3 window: the dial and its case are looked for there only.
+    # The watch sways down to within 2 px (of 640) of the bottom bar: its black counted as case
+    # (a busy run's 0 of 21 dials found), and touching the bar the dial would be part of its blob
+    rows, cols = a.max(2).max(1) > 8, a.max(2).max(0) > 8
+    view = np.outer(rows, cols)
     hh, ww = h // step, w // step
     m = full[:hh * step, :ww * step].reshape(hh, step, ww, step).mean((1, 3)) > 0.5
+    vrows = rows[:hh * step].reshape(hh, step).all(1)
+    m &= np.outer(vrows, cols[:ww * step].reshape(ww, step).all(1))
+    bottom = int(np.nonzero(vrows)[0].max()) if vrows.any() else hh - 1   # a dial cut there is no dial
     m[:hh // 2] = False
     m[:, int(ww * 0.8):] = False
     seen = np.zeros_like(m)
@@ -109,12 +117,18 @@ def dial(im):
             continue
         p = np.array(pts)
         bh, bw = int(np.ptp(p[:, 0])) + 1, int(np.ptp(p[:, 1])) + 1
-        if not (0.6 < bh / bw < 1.7 and len(p) / (bh * bw) > 0.5 and p[:, 0].max() < hh - 1):
+        # how much of its box the blob spans row by row (a disc: 0.79): the pack's ticks and
+        # numerals are holes in the black, which took the dark pixels' own share to 0.52
+        span = sum(int(np.ptp(p[p[:, 0] == y, 1])) + 1 for y in np.unique(p[:, 0])) / (bh * bw)
+        if not (0.6 < bh / bw < 1.7 and span > 0.5 and p[:, 0].max() < bottom):
             continue
         cx, cy, r = (p[:, 1].mean() + 0.5) * step, (p[:, 0].mean() + 0.5) * step, (bh + bw) / 4 * step
         yy, xx = np.mgrid[0:h, 0:w]
         d = np.hypot(xx - cx, yy - cy)
-        if a.max(2)[(d > r * 1.12) & (d < r * 1.32)].mean() > 70 and (best is None or len(p) > best[0]):
+        # the steel case: its brightest quarter. The thumb and the sleeve cover the lower case as
+        # the hand sways, which took the ring's mean to 68 (the threshold was 70); round the dial
+        # the quarter is 88-104, round the ground's shadows 62 at most (84 shots, 4 busy copies)
+        if np.percentile(a.max(2)[(d > r * 1.12) & (d < r * 1.32) & view], 75) > 75 and (best is None or len(p) > best[0]):
             best = (len(p), cx, cy, r)
     return best[1:] if best else None
 
@@ -187,8 +201,14 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
     at = folder / 'texture-packs' / (pack_id or 'none')
     hand = HAND_SHOTS if gadget in IN_HAND else []
     # START skips the intro once it reaches mode 3 (its last shot): a copy slowed by a cold pack
-    # (Linux reading the HD pack off /mnt/c) got there after SKIP and the press went to mode 2
-    script = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n'] + [f'{t} shot s{t}\n' for t in hand] +
+    # (Linux reading the HD pack off /mnt/c) got there after SKIP and the press went to mode 2.
+    # The hand shots wait for play (mode 4) and then for the pack's pictures of what it draws
+    # (pc_testinput.c packready): uploads are paced, and four copies on llvmpipe (each image
+    # 10-50 ms of CPU) still had the watch's queued five seconds into play, so every shot showed
+    # the cartridge's dial and no bezel art (0.00 red per mille, read as a lost ring)
+    script = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
+                      f'{SKIP + 200} wait intro-mode: 0 -> 4\n', f'{SKIP + 1000} packready\n'] +
+                     [f'{t} shot s{t}\n' for t in hand] +
                      [f'{PAUSE} pad start 100\n'] + [f'{t} shot s{t}\n' for t in PAUSE_SHOTS] +
                      [f'{PAUSE_SHOTS[-1] + 800} quit\n'])
     ini = '[VR]\nFrameRate=60\n' + (f'ActiveTexturePack={pack_id}\n' if pack_id else '')
@@ -248,6 +268,9 @@ def main():
         want_shots = len(PAUSE_SHOTS) + (len(HAND_SHOTS) if gadget in IN_HAND else 0)
         check(f'{tag}: the copy ran', len(shots) >= 0.8 * want_shots,   # a busy machine may drop a shot
               f'{len(shots)} of {want_shots} shots' + ('' if shots else ': ' + log[-400:]))
+        late = [line for line in log.splitlines() if 'input script:' in line and 'timed out' in line]
+        check(f'{tag}: the script waited for the game (play, the pack\'s pictures)', not late,
+              late[0] if late else 'every wait met')
         if gadget in IN_HAND:
             ref = Image.open(REFS / f'inhand_{gadget.lower()}_{key}.png').convert('RGB')
             ref_red, ref_ring = hand_measure(ref)

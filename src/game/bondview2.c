@@ -13270,6 +13270,10 @@ void bondviewWatchAnimationTick(void)
                 g_CurrentPlayer->watch_pause_time = 1;
                 g_CurrentPlayer->timer_1C4 = 0;
                 g_CurrentPlayer->field_21C = 1;
+#ifdef GEVR
+                /* a test script waits for it (test_watch_bezel_play: the watch up, its pictures in) */
+                sysLogPrintf(LOG_NOTE, "watch: open, game paused");
+#endif
             }
         }
 
