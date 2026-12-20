@@ -413,6 +413,76 @@ static void test_stair_treads(void)
     gevrHouseFree(&h);
 }
 
+/* the distance along a ray from (x, y, z) along (dx, 0, dz) to the nearest surface, or -1 */
+static float alongFrom(float x, float y, float z, float dx, float dz)
+{
+    const float o[3] = { x, y, z }, d[3] = { dx, 0.0f, dz };
+    return rayHit(o, d);
+}
+
+/* 2026-12-20 (test_house_figure_stairwell): a wall's and a floor's thickness are closed, as the
+ * real ones are. A dead guard's body thrown down the figures' house's stairwell and through the
+ * door to the kitchen dropped through the 12 cm between the two rooms' wall faces beside the door
+ * frame (nothing under a doorway's threshold, nothing over the walls' top, nothing across the
+ * door's sides) and out of the house; another lay in the bedroom's floor, in from the stairwell's
+ * side between the living room's ceiling (2.5) and the bedroom's floor (2.8). The class: every
+ * gap the scan leaves between a face and the face behind it, for the bodies and the shots. */
+static void test_thickness(void)
+{
+    GevrHouse h;
+    int pass;
+    build(&h, 1);
+    CHECK(addStairMesh(&h) == 0);
+    CHECK(gevrHouseFindStairs(&h) == 1);
+    for (pass = 0; pass < 2; pass++) {
+        const float d = pass ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP;
+        free(s_tris);
+        s_count = gevrHouseOccludersAt(&h, d, NULL, 0);
+        s_tris = malloc(sizeof(float) * 9 * (size_t)s_count);
+        CHECK(s_tris && gevrHouseOccludersAt(&h, d, s_tris, s_count) == s_count);
+        /* between the living room's wall (x 5) and the kitchen's (x 5.12): its top, the walls' */
+        CHECK(fabsf(hitY(5.06f, 4.0f, 0.8f, -1.0f) - (2.5f + d)) < 1e-3f);
+        /* the door through both (z 1.5..2.4, up to 2 m): its threshold the floors' surface, its
+         * head 2 m, and its sides: along the wall's thickness out of the doorway, the frame */
+        CHECK(fabsf(hitY(5.06f, 1.0f, 1.95f, -1.0f) + d) < 1e-3f);
+        CHECK(fabsf(hitY(5.06f, 1.0f, 1.95f, 1.0f) - 2.0f) < 1e-3f);
+        CHECK(fabsf(alongFrom(5.06f, 1.0f, 1.95f, 0.0f, -1.0f) - 0.45f) < 1e-3f);
+        CHECK(fabsf(alongFrom(5.06f, 1.0f, 1.95f, 0.0f, 1.0f) - 0.45f) < 1e-3f);
+        /* and through it nothing: from the living room to the kitchen's far wall (x 8) */
+        CHECK(fabsf(alongFrom(4.5f, 1.0f, 1.95f, 1.0f, 0.0f) - 3.5f) < 1e-3f);
+        /* the thickness's ends, at the house's front and back (z 0 and 4) */
+        CHECK(fabsf(alongFrom(5.06f, 1.0f, 0.8f, 0.0f, -1.0f) - 0.8f) < 1e-3f);
+        CHECK(fabsf(alongFrom(5.06f, 1.0f, 3.0f, 0.0f, 1.0f) - 1.0f) < 1e-3f);
+        /* the bedroom's floor over the living room: its edge over the kitchen's ceiling (x 5),
+         * from that ceiling up to the floor */
+        CHECK(fabsf(alongFrom(5.5f, 2.65f, 2.0f, -1.0f, 0.0f) - 0.5f) < 1e-3f);
+        CHECK(covered(2.0f, 2.65f, 0.0f) && covered(2.0f, 2.65f, 4.0f) && covered(0.0f, 2.65f, 2.0f));
+        /* the stairwell's sides and its end over the stair's foot in it (x 3.3..4.8, z 0.9..3.3) */
+        CHECK(fabsf(alongFrom(4.0f, 2.65f, 2.0f, 1.0f, 0.0f) - 0.8f) < 1e-3f);
+        CHECK(fabsf(alongFrom(4.0f, 2.65f, 2.0f, -1.0f, 0.0f) - 0.7f) < 1e-3f);
+        CHECK(fabsf(alongFrom(4.0f, 2.65f, 2.0f, 0.0f, 1.0f) - 1.3f) < 1e-3f);
+        CHECK(fabsf(alongFrom(3.45f, 2.65f, 2.0f, 0.0f, 1.0f) - 1.3f) < 1e-3f);
+        /* but not across the stair's top, where its walk comes up onto the bedroom's floor */
+        CHECK(!covered(4.0f, 2.65f, 0.9f) && !covered(3.45f, 2.6f, 0.9f));
+        /* nor under it, in the living room: the ceiling's hole and the floor's are one */
+        CHECK(fabsf(hitY(4.0f, 2.0f, 2.0f, 1.0f) - (5.3f + d)) < 1e-3f);
+    }
+    gevrHouseFree(&h);
+
+    /* one narrow room's two faces (a hall 0.5 m wide) are no wall's thickness: nothing between */
+    {
+        static const float hall[] = { 0, 0, 0.5f, 0, 0.5f, 3, 0, 3 };
+        gevrHouseInit(&h);
+        gevrHouseAddRoom(&h, 0.0f, 2.5f, hall, 4);
+        gevrHouseAddWall(&h, 0, 0, 0, 0, 3, 0, 2.5f, 0);
+        gevrHouseAddWall(&h, 0, 0.5f, 3, 0.5f, 0, 0, 2.5f, 0);
+        take(&h);
+        CHECK(alongFrom(0.25f, 1.0f, 1.5f, 0.0f, 1.0f) < 0.0f);
+        CHECK(alongFrom(0.25f, 1.0f, 1.5f, 0.0f, -1.0f) < 0.0f);
+        gevrHouseFree(&h);
+    }
+}
+
 int main(void)
 {
     test_walls_and_openings();
@@ -424,6 +494,7 @@ int main(void)
     test_short_buffer();
     test_stairwell();
     test_stair_treads();
+    test_thickness();
     free(s_tris);
     if (s_failed) return 1;
     printf("house_occlude_native: ok\n");

@@ -897,6 +897,16 @@ stops at a tile edge with no neighbour, before it reaches the house's surfaces. 
 along the stair's foot. `test_house_figure_stairwell` (PC) kills a guard at the stairwell's
 edge; his body falls down it, and on the old surfaces it lay over the stairwell at 2.79 m.
 
+**Thickness** (2026-12-20): the scan has a face on each side of a wall and a floor, and nothing
+between. Two rooms' wall faces back to back, up to 60 cm apart (`NAV_PAIR_GAP`, the doorway
+pairing), get the thickness's top and ends, and each opening through either face its sides,
+head and sill or threshold across it (`wallGaps`). An upper room's floor over a room's ceiling
+up to 1 m under it gets a face from that ceiling up to the floor along its outline and its
+stairwell's sides, but not where the stair's walk comes up (`slabs`). A body thrown down the
+stairwell toward the door had dropped through the 12 cm beside the door frame and out of the
+house, and another lay inside the bedroom's floor, in from the stairwell's side. Shots and the
+see-through mask take the same faces. Tests: `house_occlude_native` `test_thickness`.
+
 **Cost while unused** (review R7, 2026-12-05): the figures' house goes in at every solo load
 where the Diorama can be turned on, so it must cost nothing until a figure is put in it.
 - At the load it keeps only what a live switch needs: the rooms, walls, doors, furniture and
