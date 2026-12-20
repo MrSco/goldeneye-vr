@@ -272,6 +272,27 @@ void gevrRemoteArmsSleeveSquash(const float axis[3], const float wrist[3], float
     out->m[3][3] = 1.0f;
 }
 
+void gevrRemoteArmsSeamMirror(const float plane[4], Mtxf *out)
+{
+    /* p' = p - 2 (n . p - d) n, n the plane's unit normal */
+    const float len = sqrtf(plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]);
+    float n[3];
+
+    memset(out, 0, sizeof(*out));
+    out->m[3][3] = 1.0f;
+    if (!(len > 1e-6f)) {
+        out->m[0][0] = out->m[1][1] = out->m[2][2] = 1.0f;
+        return;
+    }
+    for (int i = 0; i < 3; i++)
+        n[i] = plane[i] / len;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++)
+            out->m[i][j] = (i == j ? 1.0f : 0.0f) - 2.0f * n[i] * n[j];
+        out->m[3][i] = 2.0f * (plane[3] / len) * n[i];
+    }
+}
+
 void gevrRemoteArmsGunBase(const Mtxf *gunFit, float midY, const Mtxf *frame, float scale, Mtxf *out)
 {
     Mtxf g;
@@ -412,6 +433,7 @@ typedef struct RemoteChrSlot {
     float weight[3];
     RemoteHandSlot hand[2];
     RemoteHandSlot sleeve[2];
+    RemoteHandSlot sleeveBack[2];   /* the sleeve's other half: itself mirrored across its cut */
     Mtxf frame[2];  /* each hand's frame this frame (gevrRemoteArmsHandFrame), for its gun too */
     int framed[2];
     int fit[2];     /* each hand's s_raHandFit row, -1 GE-X's own hand */
@@ -1298,9 +1320,9 @@ static int raPrepareWatchArm(RemoteHandSlot *hs, const Mtxf *frame, const Mtxf *
     mirror = gevrRemoteArmsDet3(&A) < 0.0f;
 
     /* the arm's own joints (Bean's skin hangs its forearm on them) drawn to a point
-     * inside the sleeve's far end, as the body's arms are capped */
+     * inside the sleeve, halfway up it, as the body's arms are capped */
     for (i = 0; i < 3; i++)
-        end[i] = s_raSleeveWrist[i] + s_raSleeveAxis[i] * RA_SLEEVE_END * 0.5f;
+        end[i] = s_raSleeveWrist[i] + s_raSleeveAxis[i] * (s_raSleeveStart[RA_FIT_WATCHARM] + RA_SLEEVE_LENGTH * 0.5f);
     raMtxPoint(frame, end, endW);
     memset(&sq, 0, sizeof(sq));
     for (i = 0; i < 3; i++) {
@@ -1454,19 +1476,23 @@ static int raPrepareViewmodelHand(RemoteHandSlot *hs, GevrRemoteHandModel kind, 
     return 1;
 }
 
-/* the shared sleeve on a hand: the sleeve's arm laid on the PP7 hand, the sleeve
- * shortened along its axis from where that hand ends to RA_SLEEVE_END, in the
- * remote player's outfit (raApplyCuff) */
-static int raPrepareSleeve(RemoteHandSlot *hs, s32 slot, int fitIndex, const Mtxf *frame, const Mtxf *w2v)
+/* the shared sleeve on a hand: the sleeve's arm laid on the PP7 hand, the whole
+ * sleeve (wrist to elbow) moved along its axis to start where that hand ends, in
+ * the remote player's outfit (raApplyCuff). The sleeve is an open shell (first
+ * person modelled the side its eye sees, cut along one plane): back, if not NULL,
+ * gets its other half, the same sleeve mirrored across that cut (s_raSleeveSeam) */
+static int raPrepareSleeve(RemoteHandSlot *hs, RemoteHandSlot *back, s32 slot, int fitIndex, const Mtxf *frame,
+                           const Mtxf *w2v)
 {
     Mtxf fit, sq, tmp, A, viewA;
     Mtxf *rwmtx;
+    s32 shown = -1;
 
     if (fitIndex < 0 || fitIndex >= RA_FIT_COUNT || !raLoadSleeve())
         return 0;
     raFitMtx(s_raHandFit[RA_FIT_SLEEVEARM], &fit);
     gevrRemoteArmsSleeveSquash(s_raSleeveAxis, s_raSleeveWrist, RA_SLEEVE_LENGTH, s_raSleeveStart[fitIndex],
-                               RA_SLEEVE_END, &sq);
+                               s_raSleeveStart[fitIndex] + RA_SLEEVE_LENGTH, &sq);
     gevrRemoteArmsMul(&fit, &sq, &tmp);
     gevrRemoteArmsMul(&tmp, frame, &A);
     rwmtx = raPoseModel(&s_sleeveHdr, &A, w2v, &viewA);
@@ -1477,6 +1503,28 @@ static int raPrepareSleeve(RemoteHandSlot *hs, s32 slot, int fitIndex, const Mtx
     sub_GAME_7F05EA94(&hs->model, 1);
     raApplyCuff(&hs->model, &s_sleeveHdr, RA_SLEEVE_SWITCH, slot);
     raFinishHand(hs, &s_sleeveHdr, rwmtx, &A, GEVR_RHAND_NONE);
+
+    for (s32 i = 0; i < 6; i++) {
+        ModelNode *sw = s_sleeveHdr.Switches[RA_SLEEVE_SWITCH + i];
+        s32 *vis = sw != NULL ? (s32 *)modelGetNodeRwData(&hs->model, sw) : NULL;
+        if (vis && *vis)
+            shown = i;
+    }
+    if (back && shown >= 0) {
+        Mtxf mirror, rest;
+        Mtxf *backmtx;
+
+        gevrRemoteArmsSeamMirror(s_raSleeveSeam[shown], &mirror);
+        gevrRemoteArmsMul(&mirror, &A, &rest);
+        backmtx = raPoseModel(&s_sleeveHdr, &rest, w2v, &viewA);
+        if (backmtx) {
+            modelInit(&back->model, &s_sleeveHdr, (s32 *)back->rw);
+            sub_GAME_7F05E978(&back->model, 1);
+            sub_GAME_7F05EA94(&back->model, 1);
+            raApplyCuff(&back->model, &s_sleeveHdr, RA_SLEEVE_SWITCH, slot);
+            raFinishHand(back, &s_sleeveHdr, backmtx, &rest, GEVR_RHAND_NONE);
+        }
+    }
     return 1;
 }
 
@@ -1719,6 +1767,8 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
     rc->hand[1].valid = 0;
     rc->sleeve[0].valid = 0;
     rc->sleeve[1].valid = 0;
+    rc->sleeveBack[0].valid = 0;
+    rc->sleeveBack[1].valid = 0;
     rc->framed[0] = rc->framed[1] = 0;
     rc->hid = 0;
     rc->capped = NULL;
@@ -1757,6 +1807,7 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
         rc->framed[role] = 0;
         rc->fit[role] = -1;
         rc->sleeve[role].valid = 0;
+        rc->sleeveBack[role].valid = 0;
         if (weight[role + 1] <= 0.0f)
             continue;
 
@@ -1792,10 +1843,10 @@ void gevrRemoteArmsPrepare(ChrRecord *chr)
                 ? GEVR_RHAND_GRIP : GEVR_RHAND_FIST;
             ok = raPrepareViewmodelHand(&rc->hand[role], fallback, style, &rc->frame[role], w2v, &fitIndex);
         }
-        /* GE-X's hand has its own sleeve; every other one wears the shared short one */
+        /* GE-X's hand has its own sleeve; every other one wears the shared one, whole */
         if (ok && rc->hand[role].kind != GEVR_RHAND_GEX) {
             rc->fit[role] = fitIndex;
-            raPrepareSleeve(&rc->sleeve[role], slot, fitIndex, &rc->frame[role], w2v);
+            raPrepareSleeve(&rc->sleeve[role], &rc->sleeveBack[role], slot, fitIndex, &rc->frame[role], w2v);
         }
     }
 
@@ -1914,17 +1965,19 @@ Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 wit
         return gdl;
     if (!withalpha) {
         const int drawn = (rc->hand[0].valid ? 1 : 0) | (rc->hand[1].valid ? 2 : 0) | (rc->hid ? 4 : 0)
-                        | (rc->sleeve[0].valid ? 8 : 0) | (rc->sleeve[1].valid ? 16 : 0);
+                        | (rc->sleeve[0].valid ? 8 : 0) | (rc->sleeve[1].valid ? 16 : 0)
+                        | (rc->sleeveBack[0].valid ? 32 : 0) | (rc->sleeveBack[1].valid ? 64 : 0);
 
         if (rc->loggedDraw != drawn + 1) {
             rc->loggedDraw = drawn + 1;
-            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, sleeves %d, rig arms capped %d" /* hand and sleeve masks: 1 right, 2 left */, slot,
-                         drawn & 3, (drawn >> 3) & 3, (drawn & 4) != 0);
+            sysLogPrintf(LOG_NOTE, "remote arms: player %d drawn, hands %d, sleeves %d, rig arms capped %d, "
+                         "sleeves closed %d" /* hand and sleeve masks: 1 right, 2 left */, slot,
+                         drawn & 3, (drawn >> 3) & 3, (drawn & 4) != 0, (drawn >> 5) & 3);
         }
     }
 
-    for (int part = 0; part < 4; part++) {
-        RemoteHandSlot *hs = part < 2 ? &rc->hand[part] : &rc->sleeve[part - 2];
+    for (int part = 0; part < 6; part++) {
+        RemoteHandSlot *hs = part < 2 ? &rc->hand[part] : part < 4 ? &rc->sleeve[part - 2] : &rc->sleeveBack[part - 4];
         ModelRenderData rd;
 
         if (!hs->valid || !hs->mtx || hs->numMatrices <= 0)
