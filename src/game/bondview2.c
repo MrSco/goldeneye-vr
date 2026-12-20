@@ -1273,6 +1273,81 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: %d frames of %d ms more", g_gevrHitchFrames, g_gevrHitchMs);
             continue;
         }
+        /*
+         * A sweep of every stage a campaign has (test_campaign_level_sweep.py). "stages" logs
+         * the campaign's solo stages (its mission folder, as installFolder bound it, then
+         * Cuba) and the Deathmatch list's maps, LEVELIDs and stage codes; "stage<N>" loads
+         * stage N next: solo at 00 Agent as the briefing's START would, or, while Practice
+         * plays, its next round on map code N; "practice[N]": Practice on map code N (or its
+         * saved map) with its saved bots (the Multiplayer folder's START, gevrOnlinePractice),
+         * from a solo stage.
+         */
+        if (strcasecmp(word, "stages") == 0)
+        {
+            char line[400];
+            s32 n = 0, e;
+
+            line[0] = '\0';
+            for (e = 0; e < (s32) ARRAYCOUNT(mission_folder_setup_entries)
+                        && mission_folder_setup_entries[e].folder_text_preset != 0; e++)
+            {
+                if (mission_folder_setup_entries[e].type == MISSION_PART && mission_folder_setup_entries[e].stage_id >= 0
+                    && n < (s32) sizeof(line) - 8)
+                {
+                    n += snprintf(line + n, sizeof(line) - n, " %d", mission_folder_setup_entries[e].stage_id);
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: stages: solo%s %d", line, LEVELID_CUBA);
+            n = 0;
+            line[0] = '\0';
+            for (e = 0; e < netStageCount(); e++)
+            {
+                if (!netStageIsFull(netStage(e)->level_id) && n < (s32) sizeof(line) - 8)
+                {
+                    n += snprintf(line + n, sizeof(line) - n, " %d", netStage(e)->level_id);
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: stages: mp%s", line);
+            continue;
+        }
+        if (strncasecmp(word, "stage", 5) == 0 && word[5] >= '0' && word[5] <= '9')
+        {
+            extern int netPracticeLoadStage(int code);
+            extern int netPracticeActive(void);
+            const s32 stage = atoi(word + 5);
+
+            if (netPracticeActive())
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: stage %d (practice): %s", stage,
+                             netPracticeLoadStage(stage) ? "loading" : "not a listed map");
+                continue;
+            }
+            if (netIsActive() || stage <= 0 || stage == LEVELID_TITLE || stage >= 0x40)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: stage %d: refused", stage);
+                continue;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: stage %d (solo): loading", stage);
+            set_solo_and_ptr_briefing(stage);
+            set_selected_difficulty(DIFFICULTY_00);
+            lvlSetSelectedDifficulty(DIFFICULTY_00);
+            set_missionstate(MISSION_STATE_0);   /* as the speedrun restart (gevr_speedrun.c) */
+            bossSetLoadedStage(stage);
+            continue;
+        }
+        if (strncasecmp(word, "practice", 8) == 0)
+        {
+            extern int gevrOnlinePractice(void);
+            extern int VrMpStage;
+
+            if (word[8] >= '0' && word[8] <= '9')
+            {
+                VrMpStage = atoi(word + 8);   /* the Practice page's Map row */
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: practice on %d: %s", VrMpStage,
+                         gevrOnlinePractice() ? "loading" : "could not start");
+            continue;
+        }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */
         if (strcasecmp(word, "relaunch") == 0)
         {

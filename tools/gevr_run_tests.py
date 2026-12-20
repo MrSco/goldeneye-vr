@@ -253,6 +253,10 @@ ASSETS = {
     # first; its boot screen draws with a tile it never declared, which stopped 0.6.4 with "Bad size
     # for RGBA texture in tile 0: 00" (test_texture_formats_play)
     "GEVR_RICKROLL_PATCH": "RickRollEye 64 2.0.zip",
+    # GoldenEye X 6a (data/gex.z64, gevr_gex.c) and the XBLA Community Edition updater (the Mods
+    # page's, gevr_bean_ce.c): the GE-X and CE art sets every stage plays on (test_campaign_level_sweep)
+    "GEVR_GEX_ROM": "gex-6a.z64",
+    "GEVR_CE_PATCH": "CommunityEditionUpdaterV6.zip",
 }
 
 

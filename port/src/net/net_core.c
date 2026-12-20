@@ -1649,6 +1649,17 @@ int netPracticeHost(void) {
     return 1;
 }
 
+/* A test's (bondview2.c "stage<N>" in Practice, test_campaign_level_sweep.py): the next
+ * round on the Deathmatch list's stage code, straight into play as Practice's Restart
+ * match loads it. 0 when Practice is not hosting or the code is not a listed stage. */
+int netPracticeLoadStage(int code) {
+    if (!s_practice || !netIsHost() || netStageIndexOf((uint8_t)code) < 0) return 0;
+    s_lobby_state.config.stage = (uint8_t)code;
+    netLatchRoundSettings();
+    netBeginRoundReset(true);
+    return 1;
+}
+
 int netPracticeLaunch(void) {
     if (!s_practice || !netIsHost()) return 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
