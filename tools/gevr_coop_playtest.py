@@ -1202,16 +1202,18 @@ def main():
             # swing in any watch still fails it
             n = samples = aiming = jumps = snaps = 0
             fastest = 0.0
+            deepest = -1500.0
             for attempt in range(3):
                 since = len(host.lines)
                 m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
-                          rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
+                          rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+) in a player (\S+)', 30)
                 n = max(n, int(m.group(1)))
                 samples += int(m.group(2))
                 aiming += int(m.group(3))
                 fastest = max(fastest, float(m.group(4)))
                 jumps += int(m.group(5))
                 snaps += int(m.group(6))
+                deepest = max(deepest, float(m.group(7)))
                 for line in host.lines[since:]:
                     if 'cheathook: aimwatch' in line:
                         log('  ' + line[line.index('cheathook'):])
@@ -1221,9 +1223,15 @@ def main():
             # slow frames hold more ticks, not faster turns; the aim frames' own snaps (the game
             # resets the twist outside them) are not turns
             detail = (f'{n} guards firing, {aiming} of {samples} samples aiming, fastest {fastest:.2f} deg a tick, '
-                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps')
+                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps; a guard {deepest:.1f} deep '
+                      f'in its body at most')
             scheck(f'13. {label}: guards fire at it', n >= 1 and aiming >= 60, detail)
             scheck(f'13. {label}: their torsos turn smoothly, no swing', aiming >= 60 and jumps == 0 and fastest < 20.0, detail)
+            # every player's body blocks a guard, as Bond's does (stan.c gevrNetInsidePlayerProp): on the
+            # host the guest's once did not, and a guard stood in the guest he fired at, his aim at a
+            # target in his own body swinging 40 degrees a tick (2026-12-20). One stopped against it
+            # touches it (0 deep); the bug's stood 3 to 40 deep
+            scheck(f'13. {label}: no guard stands in its body', deepest <= 1.0, detail)
 
         watch('the client, the host facing away', 1)
         warp(host, hx, hy, hz, (hang + 180.0) % 360.0)
