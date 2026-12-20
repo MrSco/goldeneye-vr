@@ -120,7 +120,12 @@ def dial(im):
         # how much of its box the blob spans row by row (a disc: 0.79): the pack's ticks and
         # numerals are holes in the black, which took the dark pixels' own share to 0.52
         span = sum(int(np.ptp(p[p[:, 0] == y, 1])) + 1 for y in np.unique(p[:, 0])) / (bh * bw)
-        if not (0.6 < bh / bw < 1.7 and span > 0.5 and p[:, 0].max() < bottom):
+        # cut by the view's bottom: a dial may graze it (the HD pack's black bezel joins the dial's
+        # black, and the swaying hand took that blob to the last row: 18 of 21 shots missed, a
+        # cut 2-5 of 38 wide), but one cut deeper is no dial (a chord a quarter of it wide)
+        edge = p[p[:, 0] >= bottom]
+        cut = len(edge) and int(np.ptp(edge[:, 1])) + 1 > 0.25 * bw
+        if not (0.6 < bh / bw < 1.7 and span > 0.5 and not cut):
             continue
         cx, cy, r = (p[:, 1].mean() + 0.5) * step, (p[:, 0].mean() + 0.5) * step, (bh + bw) / 4 * step
         yy, xx = np.mgrid[0:h, 0:w]
