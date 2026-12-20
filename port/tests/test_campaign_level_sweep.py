@@ -9,11 +9,14 @@ whose shipped data tripped one would now die. This sweep proves none does.
 
 Each run is one hidden, silent copy of the game on one campaign and art set, booted on Dam
 (--boot-stage 33), driven by the cheat hooks (bondview2.c): "stages" logs the campaign's own
-solo stages (its mission folder, then Cuba) and the Deathmatch list's maps; "stage<N>" loads
+solo stages (its mission folder, then Cuba) and the Deathmatch list's maps, those its
+cartridge has the setup for (every map list offers them, net_core.c netStageEligible) and
+those it lacks; "stage<N>" loads
 each solo stage at 00 Agent, its guards spawning, animating and running their AI lists, its
 music bank and textures and props loaded and drawn, and plays it PLAY seconds ("chrs" logs
 the guards); then "practice<N>" starts Practice (three bots) on the first map and "stage<N>"
-takes it through every other, the bots fighting PLAY seconds on each. A copy that dies (a
+takes it through every other, the bots fighting PLAY seconds on each, then asks it for each
+map the campaign lacks, which Practice must refuse ("not offered"). A copy that dies (a
 fatal or a crash) is started again on the next stage (Practice on the next map), so one bad
 stage hides no other.
 
@@ -26,9 +29,13 @@ Fails on: a "FATAL" line (sysFatalError, sysFatalUnlessHack, the crash handler),
 exits before its sweep ends, a "hack data:" line, a stage that does not load
 (or loads another), a solo stage with no guard (other than Cuba, the credits), the art set
 not in use. A "hack note:" line (the cartridge's own way, which plays on: Mario Characters'
-level table and animation count) is listed, not failed. KNOWN_V064's Practice maps in
-Goldfinger 64, TND64 and Mirror crash as v0.6.4 did (owner to decide): each must crash just
-that way, and one that plays now fails until it is dropped from the list.
+level table and animation count) is listed, not failed. Also fails on: a campaign offering a
+map its cartridge has no setup for, or hiding one it has (LACKS: the hacks' own file tables;
+v0.6.4 offered them and crashed), Practice taking a map the campaign lacks, a start with no
+floor tile under it, and GoldenEye or Mario Characters leaving out a start pad (their pads all
+stand on a floor: those campaigns play exactly as before), or a door not reset. A hack's map
+whose start pads or doors have no floor under them (its leftover multiplayer setup on a level
+it rebuilt) is listed.
 GEVR_TEST_HACK_FALLBACK is never set: these are the shipped campaigns' own rules.
 GEVR_SWEEP_RUNS (names, comma separated) plays only those runs: a check's own proof.
 Windows hidden and silent; nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -72,22 +79,18 @@ BAD_RX = re.compile(r'FATAL[: ].*|hack data: .*|Crash!.*')
 # the cartridge's own way, played on (system.h): listed, not a failure
 NOTE_RX = re.compile(r'hack note: .*')
 FRAME = "stage: loading: first frame waited"
-# Practice in a built-in hack campaign on a map the hack has no multiplayer for: it crashes as
-# v0.6.4 did (the same code; the Practice page offers every map in a hack, Deathmatch only), on
-# the Practice page and in this sweep alike. Not one of system.h's checks: no fatal message, an
-# access violation. The owner decides (2026-12-19 sweep): until then each must crash just so,
-# and one that plays now fails as fixed. NO_SETUP: the hack has no Ump_setup file for the map
-# (lv.c lvlStageLoad -> prop.c proplvreset2 reads its NULL setup); OFF_FLOOR: the map's start pad
-# is on no floor tile of the hack's level (bondview_r.c bondviewLoadSetupIntroSection ->
-# stan.c stanGetPositionYValue(NULL)).
-NO_SETUP, OFF_FLOOR = "no Ump_setup in the hack", "start pad on no floor tile"
-KNOWN_V064 = {
-    ("Goldfinger 64", 22): NO_SETUP, ("Goldfinger 64", 24): NO_SETUP, ("Goldfinger 64", 27): NO_SETUP,
-    ("Goldfinger 64", 34): OFF_FLOOR, ("Goldfinger 64", 39): OFF_FLOOR, ("Goldfinger 64", 41): OFF_FLOOR,
-    ("TND64", 22): NO_SETUP, ("TND64", 23): NO_SETUP, ("TND64", 27): NO_SETUP, ("TND64", 34): NO_SETUP,
-    ("TND64", 24): OFF_FLOOR, ("TND64", 37): OFF_FLOOR, ("TND64", 39): OFF_FLOOR,
-    ("Mirror", 22): OFF_FLOOR, ("Mirror", 41): OFF_FLOOR,
-}
+# The Deathmatch maps a campaign's cartridge has no setup file for, which no list offers
+# (net_match.c netStagePlayable), as the game reads its file table (2026-12-19). Goldfinger 64:
+# no multiplayer setup for Statue, Archives, Bunker II, Stack or Basement. TND64: none for
+# Statue, Bunker II or Facility; Caverns' a row with no bytes; no mission setup for Control,
+# Jungle (a row with no bytes) or Aztec. None is on the hack's own multiplayer menu (front.c
+# multi_stage_setups in each cartridge). v0.6.4 offered them in Practice: most crashed, and
+# Goldfinger 64's Stack and Basement played on whatever setup memory held.
+LACKS = {"Goldfinger 64": [22, 24, 27, 45, 46], "TND64": [22, 23, 27, 28, 34, 37, 39]}
+# a start with no floor tile under its start pads (bondview_r.c gevrFloorStartPads)
+FLOORLESS_RX = re.compile(r'spawn: (\d+) start pad\(s\) have no floor tile under them: (.*)')
+# doors on no floor tile, not reset and taken out of their links (prop.c gevrUnlinkUnresetDoors)
+UNRESET_RX = re.compile(r'setup: (\d+) door\(s\) on no floor tile')
 ASSETS = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
 
 
@@ -97,14 +100,9 @@ def stage_part(log, kind, stage):
     return log[at:] if at >= 0 else ""
 
 
-def crash_kind(part):
-    """a stage's crash as KNOWN_V064 names it: an access violation and nothing else (no fatal
-    message, no hack data), the hack's missing setup before it or not; None for anything else"""
-    fatals = re.findall(r'FATAL: (.*)', part)
-    if not fatals or any(not (f.startswith("Crashed: ") and "CODE=0xc0000005" in f) and f.strip() != "Crash!"
-                         for f in fatals) or "hack data:" in part:
-        return None
-    return NO_SETUP if re.search(r"rom: 'Ump_setup\w+Z' is not in file_resource_table", part) else OFF_FLOOR
+def null_starts(part):
+    """the starts on no floor tile in a stage's log: bondview_r.c's spawn probe, start_stan NULL"""
+    return [m for m in re.findall(r'start_stan=(\S+)', part) if m.strip("0x") in ("", "(nil)") or m == "(nil)"]
 
 
 def asset(var, name):
@@ -163,10 +161,10 @@ class Sweep:
         self.campaign, self.romvar, self.romfile, self.art = RUNS[name]
         self.root, self.extras = root / re.sub(r'\W+', '-', name), extras
         self.results = {}       # ("solo"|"mp", stage) -> (ok, detail)
-        self.lists = None       # (solo, mp)
+        self.lists = None       # (solo, mp, the maps the cartridge lacks)
         self.problems = []      # outside any stage
         self.notes = {}         # "hack note:" lines, the cartridge's own way (system.h): listed
-        self.crashes = {}       # ("mp", stage) -> crash_kind
+        self.floorless = {}     # ("solo"|"mp", stage) -> its start pads with no floor tile
         self.copies = 0
         self.links = []
         self.secs = 0.0
@@ -207,7 +205,8 @@ class Sweep:
         if self.lists is None:
             return None
         return [("solo", s) for s in self.lists[0] if ("solo", s) not in self.results] + \
-               [("mp", s) for s in self.lists[1] if ("mp", s) not in self.results]
+               [("mp", s) for s in self.lists[1] if ("mp", s) not in self.results] + \
+               [("lacks", s) for s in self.lists[2] if ("lacks", s) not in self.results]
 
     def _run(self):
         while self.copies < 40:
@@ -223,7 +222,6 @@ class Sweep:
 
     def fail(self, key, log, bad, code=None):
         self.results[key] = (False, "; ".join(dict.fromkeys(bad))[:400] if bad else "the copy exited (%s) on it" % code)
-        self.crashes[key] = crash_kind(stage_part(log, *key))
 
     def copy(self, n):
         folder, cmd, env, flags = self.folder(n)
@@ -273,9 +271,11 @@ class Sweep:
                         mark = 1
                     m = re.search(r'cheathook: stages: solo([\d ]*)\n', log)
                     p = re.search(r'cheathook: stages: mp([\d ]*)\n', log)
-                    if m and p and self.lists is None:
+                    q = re.search(r'cheathook: stages: mp-lacks([\d ]*)\n', log)
+                    if m and p and q and self.lists is None:
                         self.lists = (list(dict.fromkeys(int(x) for x in m.group(1).split())),
-                                      list(dict.fromkeys(int(x) for x in p.group(1).split())))
+                                      list(dict.fromkeys(int(x) for x in p.group(1).split())),
+                                      list(dict.fromkeys(int(x) for x in q.group(1).split())))
                     if self.lists is None:
                         continue
                 if current is None:
@@ -287,17 +287,35 @@ class Sweep:
                     kind, stage = left[0]
                     if kind == "solo" and practice:
                         break   # a new copy plays solo again
+                    if kind == "lacks" and not practice:
+                        # Practice on its first map, to ask it for the maps the campaign lacks
+                        kind, stage = "mp", self.lists[1][0]
+                        self.results.pop(("mp", stage), None)
                     # Practice starts on the map itself: one that fails at once is that map's
                     cheat(("practice%d" if kind == "mp" and not practice else "stage%d") % stage)
                     practice = practice or kind == "mp"
                     current = (kind, stage, frames, time.time(), None)
                     continue
                 kind, stage, before, sent, loaded = current
+                if kind == "lacks":
+                    # a map the campaign lacks: Practice must not take it (net_core.c netPracticeLoadStage)
+                    if "cheathook: stage %d (practice): not offered" % stage in log:
+                        self.results[(kind, stage)] = (True, "not offered")
+                        current = None
+                    elif "cheathook: stage %d (practice): loading" % stage in log:
+                        self.results[(kind, stage)] = (False, "Practice took it")
+                        current = None
+                        break
+                    elif time.time() - sent > LOAD_WAIT:
+                        self.results[(kind, stage)] = (False, "no answer in %.0f s" % LOAD_WAIT)
+                        current = None
+                        break
+                    continue
                 if loaded is None:
                     if frames > before:
                         current = (kind, stage, before, sent, time.time())
                         cheat("invincible chrs" if kind == "solo" else "chrs")
-                    elif "cheathook: stage %d (practice): not a listed map" % stage in log or \
+                    elif "cheathook: stage %d (practice): not offered" % stage in log or \
                             "cheathook: practice on %d: could not start" % stage in log:
                         self.results[(kind, stage)] = (False, "refused")
                         current = None
@@ -311,8 +329,18 @@ class Sweep:
                 part = stage_part(log, kind, stage)
                 guards = len(set(re.findall(r'cheathook: chrs: chr (\d+) body', part)))
                 switched = "stage: switching to %d\n" % stage in part
-                ok = switched and (guards > 0 or kind == "mp" or stage == CUBA)
+                floor = FLOORLESS_RX.search(part)
+                if floor:
+                    self.floorless[(kind, stage)] = "%s start pad(s), %s" % floor.groups()
+                doors = UNRESET_RX.search(part)
+                if doors:
+                    what = self.floorless.get((kind, stage))
+                    self.floorless[(kind, stage)] = (what + "; " if what else "") + \
+                        "%s door(s), out of their links" % doors.group(1)
+                nulls = null_starts(part)
+                ok = switched and (guards > 0 or kind == "mp" or stage == CUBA) and not nulls
                 self.results[(kind, stage)] = (ok, "%d chrs" % guards if ok else
+                                               "%d start(s) on no floor tile" % len(nulls) if nulls else
                                                "no guard" if switched else "another stage loaded")
                 current = None
         finally:
@@ -395,40 +423,37 @@ def main():
         if not ok:
             failed.append(label)
 
-    known_seen = []
     for s in sweeps:
         if s.lists is None:
             check("%s: the stages were listed" % s.name, False, "; ".join(s.problems))
             continue
         bad = 0
-        for kind, stages in (("solo", s.lists[0]), ("mp", s.lists[1])):
+        lacks = LACKS.get(s.name, []) if s.art == "n64" else []
+        if sorted(s.lists[2]) != sorted(lacks):
+            bad += 1
+            check("%s: the maps offered are those its cartridge has the setup for" % s.name, False,
+                  "lacks %s, want %s" % (sorted(s.lists[2]), sorted(lacks)))
+        for kind, stages in (("solo", s.lists[0]), ("mp", s.lists[1]), ("lacks", s.lists[2])):
             row = []
             for st in stages:
                 ok, detail = s.results.get((kind, st), (False, "not played"))
-                known = KNOWN_V064.get((s.name, st)) if kind == "mp" else None
-                row.append("%d%s" % (st, "" if ok else "*" if known else "!"))
-                if known and ok:
+                row.append("%d%s" % (st, "" if ok else "!"))
+                if not ok:
                     bad += 1
-                    check("%s: map %d plays now, v0.6.4's crash (%s) is fixed: drop it from KNOWN_V064"
-                          % (s.name, st, known), False)
-                elif known and s.crashes.get((kind, st)) != known:
-                    bad += 1
-                    check("%s: map %d crashes as v0.6.4 did (%s)" % (s.name, st, known), False,
-                          "%s: %s" % (s.crashes.get((kind, st)) or "not that crash", detail))
-                elif known:
-                    known_seen.append("%s map %d: %s" % (s.name, st, known))
-                elif not ok:
-                    bad += 1
-                    check("%s: %s stage %d" % (s.name, kind, st), False, detail)
-            print("     %s %s: %s" % (s.name, kind, " ".join(row)), flush=True)
+                    check("%s: %s %s %d" % (s.name, kind, "map" if kind != "solo" else "stage", st), False, detail)
+            print("     %s %s: %s" % (s.name, {"lacks": "not offered (Practice refused)"}.get(kind, kind),
+                                     " ".join(row) or "none"), flush=True)
+        for (kind, st), what in sorted(s.floorless.items()):
+            print("     %s %s %d: no floor tile under %s" % (s.name, kind, st, what), flush=True)
+        if s.floorless and s.campaign in (0, 4):
+            bad += 1
+            check("%s: every start pad and door stands on a floor, as before" % s.name, False,
+                  ", ".join("%s %d" % k for k in sorted(s.floorless)))
         for note in s.notes:
             print("     %s: %s" % (s.name, note), flush=True)
         check("%s: %d solo stages and %d maps, no fatal, crash or hack line (%d copies, %.0f s)"
               % (s.name, len(s.lists[0]), len(s.lists[1]), s.copies, s.secs), not bad and not s.problems,
               "; ".join(s.problems))
-    if known_seen:
-        print("KNOWN v0.6.4 crashes, Practice in a hack campaign (owner to decide; * above): %d\n     %s"
-              % (len(known_seen), "\n     ".join(known_seen)))
     print("run time %.0f s" % (time.time() - start))
     if failed:
         print("run folder kept: %s" % temp)
