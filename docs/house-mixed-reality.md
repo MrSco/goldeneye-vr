@@ -905,7 +905,11 @@ up to 1 m under it gets a face from that ceiling up to the floor along its outli
 stairwell's sides, but not where the stair's walk comes up (`slabs`). A body thrown down the
 stairwell toward the door had dropped through the 12 cm beside the door frame and out of the
 house, and another lay inside the bedroom's floor, in from the stairwell's side. Shots and the
-see-through mask take the same faces. Tests: `house_occlude_native` `test_thickness`.
+see-through mask take the same faces. Tests: `house_occlude_native` `test_thickness`;
+`test_house_figure_stairwell` logs the body's path (`GEVR_RAGDOLL_PATH`), judges that it went
+down through the stairwell to the ground floor wherever it ends there (a guard who stepped aside
+before the kill may roll on through the door to the kitchen), and throws it the two ways that
+found the gaps (`GEVR_FIGURE_THROW`).
 
 **Cost while unused** (review R7, 2026-12-05): the figures' house goes in at every solo load
 where the Diorama can be turned on, so it must cost nothing until a figure is put in it.
