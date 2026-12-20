@@ -39,10 +39,14 @@ Bean watch laser/detonator pressing hand rebuilt in Blender (three loose
 pieces joined, knuckles, release skin; also Floating arms' Bean point); file select keeps the cartridge's 30 s
 attract timeout, but pointer, VR controller (laser, buttons, movement), mouse, keys and touch count as activity, and it
 waits under its open Options panel (pawps: folder theme cut to the intro music; head pose doesn't count; every menu
-idled 70 s in both art sets, the theme never falls through). Full suite owed
-after the last merges (Windows + Linux). Owed: protocol bump to 36
-at release; headset checks of drop controls, bezel in VR, hack modal on
-Quest, Floating arms and the Bean pressing hand. Follow-ups: GE-X short
+idled 70 s in both art sets, the theme never falls through). Full suite
+2026-12-20: Windows 369/371 then fixed (Horde door prop, server hook); Linux
+356/362 then fixed (misaligned bank item, crash-handler note, gradlew +x, a
+texpack quit hang on glibc, gadget test waits for the intro); open: Linux
+llvmpipe (software GL) drops the HD bezel ring on the in-hand watch laser /
+detonator (GPU Mesa, Windows and Quest fine; agent on it). Headset 2026-12-20:
+Game Options 9 rows fit, HD bezel clean in VR; drop chord and hack modal not
+injectable on device (PC-tested). Owed: protocol bump to 36 at release. Follow-ups: GE-X short
 sleeve in Floating arms (plan in raPrepareGexHand), N64 mip LOD decision.
 
 **Owed on devices (not checked before release):** a signed iCloud build on two
