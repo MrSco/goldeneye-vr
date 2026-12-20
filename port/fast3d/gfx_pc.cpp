@@ -1067,6 +1067,7 @@ struct TpJob {
     uint32_t uw, uh;   // the tile it was drawn with
 };
 static std::unordered_map<int, std::vector<TpJob>> s_tpPending;
+static std::atomic<int> s_tpBusy{0};   /* gevrTexpackBusy (below) */
 static std::vector<std::pair<int, TpJob>> s_tpUploads;
 /* issue #52: texture cache traffic, logged every 5 s while there is any (gevr_texpack_frame) */
 static unsigned s_gevrTcMisses, s_gevrTcEvictions, s_gevrTcHdUploads, s_gevrTcRefused;
@@ -2209,6 +2210,7 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
     if (img == nullptr) {
         // not decoded yet: the native texture now, the pack's once it is (gevr_texpack_frame)
         s_tpPending[id].push_back(job);
+        s_tpBusy.store(1, std::memory_order_relaxed);
         return false;
     }
     /*
@@ -2227,6 +2229,7 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
         return true;
     }
     s_tpUploads.push_back({ id, job });
+    s_tpBusy.store(1, std::memory_order_relaxed);
     return false;
 }
 
@@ -2267,6 +2270,17 @@ extern "C" const char *fsFullPath(const char *relPath);
  */
 static std::atomic<int> s_tpUserOff{0};
 static bool s_tpIndexed = false;
+/*
+ * A test script's "packready" (port/pc/pc_testinput.c): 1 while the pack, switched on, has a
+ * picture drawn last frame whose image is still decoding or queued for upload, so the frame
+ * shows the game's own picture there. Uploads are paced (gevr_texpack_frame, issue #52), and
+ * a busy computer's frames come far apart: on llvmpipe, four copies of the game each took
+ * 10-50 ms an image, and a watch held from the start of Dam showed the cartridge's dial for
+ * five seconds of play (test_gadget_watch_play). Raised as a draw finds its image missing (so
+ * a check in the next frame sees it, however far apart frames are), cleared at a frame's start
+ * once the queues are empty; 1 too while a chosen pack is still indexing. Read by any thread.
+ */
+extern "C" int gevrTexpackBusy(void) { return s_tpBusy.load(std::memory_order_relaxed); }
 extern "C" int gevrTexpackState(void) {
     /* a hack campaign: no pack, as Dab's Mod; Mirror Mode keeps GoldenEye's pictures */
     if (!gevrRomRetailArt()) return -1;
@@ -2372,7 +2386,11 @@ static void gevr_texpack_frame(void) {
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
         }
     }
-    if (!s_tpActive) return;
+    if (!s_tpActive) {
+        /* a pack chosen and still indexing: what is drawn is the game's own until it is done */
+        s_tpBusy.store(!s_tpIndexed && gevrTexpackState() == 1, std::memory_order_relaxed);
+        return;
+    }
     int ids[32];
     int n;
     while ((n = gevrtp::takeDone(ids, 32)) > 0) {
@@ -2430,6 +2448,8 @@ static void gevr_texpack_frame(void) {
         rendering_state.textures[0] = nullptr;   // unit 0 was rebound
         rdp.textures_changed[0] = true;
     }
+    /* what the frame before drew asked for its images there (gevr_texpack_import): all in now */
+    s_tpBusy.store(!s_tpUploads.empty() || !s_tpPending.empty(), std::memory_order_relaxed);
     gevrtp::trim((size_t)160 << 20);
 
     {

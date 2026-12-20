@@ -77,6 +77,11 @@
  *                            after it no longer wait: the game is not where the
  *                            script thinks (a restarted copy plays its script
  *                            again from the start, from wherever it is).
+ *   15000 packready          the clock stops, as at a wait, until the texture pack
+ *                            has every picture drawn in place: none decoding or
+ *                            queued for upload (gfx_pc.cpp gevrTexpackBusy). Uploads
+ *                            are paced, and a busy computer's frames come far apart:
+ *                            a shot of pack art waits for it. At once with no pack.
  *
  * The clock is the wall clock, and a busy computer's frames come far apart, so
  * the player keeps a script's order and its presses whole (tiHold): commands
@@ -145,7 +150,9 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH };
+extern int gevrTexpackBusy(void);   /* gfx_pc.cpp: a picture drawn still shows the game's own ("packready") */
+
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH, TI_PACKREADY };
 
 struct ticmd {
 	u32 at;
@@ -326,6 +333,7 @@ static void tiReadLines(FILE *f, u32 base)
 			c->a = i;
 			c->b = ++s_waitText[i].waits;   /* the k-th wait on it takes its k-th line */
 		}
+		else if (!strcmp(word, "packready")) { c->kind = TI_PACKREADY; }
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "touch")) {
@@ -522,6 +530,22 @@ static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
 		sysLogPrintf(LOG_NOTE, "input script: %u ms: waited %u ms for text %d's line %d", now, late, c->a + 1, c->b);
 		return 0;
 	}
+	case TI_PACKREADY: {
+		const s32 busy = gevrTexpackBusy();
+		u32 late;
+		if (busy && !s_waitsOff && waited < TI_WAIT_MS) return 1;
+		if (busy && !s_waitsOff) {
+			sysLogPrintf(LOG_WARNING, "input script: %u ms: packready timed out after %u ms; "
+					"the waits after it don't wait", now, waited);
+			s_waitsOff = 1;
+		}
+		late = now > c->at ? now - c->at : 0;
+		for (s32 i = s_next; i < s_count; i++) s_cmds[i].at += late;
+		/* held: how long the pack kept it (0: ready the first frame it was due); waited: the shift */
+		sysLogPrintf(LOG_NOTE, "input script: %u ms: waited %u ms for the texture pack's pictures (held %u ms)",
+				now, late, waited);
+		return 0;
+	}
 	}
 	return 0;
 }
@@ -593,6 +617,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
 		case TI_WAIT: break;   /* tiHold waited for its line */
+		case TI_PACKREADY: break;   /* tiHold waited for the pack */
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
 		case TI_MOUSE: s_mouseX = c->a; s_mouseY = c->b; break;

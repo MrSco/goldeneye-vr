@@ -8,11 +8,16 @@ played on the hidden PC build:
      comes by itself about 4 s in), and the commands after it keep their spacing from it;
   d. no script presses the title's STARTs by time alone: each waits for its screen
      (test_boot_straight.title_starts; test_online_folder n failed so on the full suite,
-     2026-12-18: the first intro still up at 6000 ms, every press a screen short).
+     2026-12-18: the first intro still up at 6000 ms, every press a screen short);
+  e. "packready": the script stops until the texture pack has the pictures drawn in place (at
+     once with no pack; with the HD+AI pack not before it is switched on), as
+     test_gadget_watch_play and test_watch_bezel_play wait before their shots of pack art.
 
-Needs a PC build and the ROM for a to c, found as test_split_playtest.py finds them.
+Needs a PC build and the ROM for a to c and e, found as test_split_playtest.py finds them, and
+the HD+AI pack (GEVR_HD_PACK) for e.
 Nothing goes online (GEVR_TEST_LOOPBACK).
 """
+import os
 import re
 import shutil
 import sys
@@ -20,6 +25,7 @@ import tempfile
 from pathlib import Path
 
 from test_boot_straight import run
+from test_death_texture_memory import link, unlink
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +77,35 @@ def main():
           and shot is not None and int(shot.group(1)) - int(waited.group(1)) >= 100
           and 'timed out' not in game and game.count('after menu=1 sched') == 1,   # the game's line alone: the
           f'{waited.group(0) if waited else "no wait logged"}; exit {code}')         # player never echoes a text
+
+    # e. packready: no pack, at once; the HD+AI pack chosen, not before it is switched on (its
+    # index built) and its pictures are in, and the commands after it keep their spacing
+    script = '1000 wait after menu=1 sched\n1100 packready\n1200 shot ready\n1700 quit\n'
+    code, log = run(build, rom, temp / 'nopack', script)
+    game = (temp / 'nopack' / 'gevr.log').read_text(errors='replace') if (temp / 'nopack' / 'gevr.log').exists() else ''
+    ready = re.search(r"input script: (\d+) ms: waited (\d+) ms for the texture pack's pictures \(held (\d+) ms\)", game)
+    check('e. packready, no pack: at once (no frame held)', ready is not None and int(ready.group(3)) == 0
+          and (temp / 'nopack' / 'shots' / 'ready.bmp').exists(), f'{ready.group(0) if ready else "no packready logged"}; exit {code}')
+    hd = os.environ.get('GEVR_HD_PACK')
+    if not hd or not (Path(hd) / 'GOLDENEYE').is_dir():
+        check('e. packready with the HD+AI pack', False, 'needs GEVR_HD_PACK (gevr_run_tests.py gives it)')
+    else:
+        at = temp / 'pack' / 'texture-packs' / 'ge007-hd-ai'
+        link(hd, at)
+        try:
+            code, log = run(build, rom, temp / 'pack', script,
+                            {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nActiveTexturePack=ge007-hd-ai\n'})
+        finally:
+            unlink(at)   # first: a delete must never reach the pack
+        game = (temp / 'pack' / 'gevr.log').read_text(errors='replace') if (temp / 'pack' / 'gevr.log').exists() else ''
+        ready = re.search(r"input script: (\d+) ms: waited (\d+) ms for the texture pack's pictures \(held (\d+) ms\)", game)
+        shot = re.search(r'input script: (\d+) ms: command 6', game)   # TI_SHOT's number
+        on = game.find('texpack: switched on')
+        check('e. packready with the HD+AI pack: after the pack is on, then the shot 100 ms on',
+              ready is not None and 0 <= on < ready.start() and 'timed out' not in game
+              and shot is not None and int(shot.group(1)) - int(ready.group(1)) >= 100
+              and (temp / 'pack' / 'shots' / 'ready.bmp').exists(),
+              f'{ready.group(0) if ready else "no packready logged"}; switched on {"before" if 0 <= on < (ready.start() if ready else -1) else "not before"}; exit {code}')
     if failed:
         print(f'FAIL: {", ".join(failed)} (logs in {temp})')
         return 1
