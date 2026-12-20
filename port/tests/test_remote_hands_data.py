@@ -1,4 +1,4 @@
-"""Floating VR hands (#423): every hand model on one frame, one size, one sleeve.
+"""Floating VR hands (#423): every hand model on one frame, one size, one whole sleeve.
 
 A remote VR player's floating hands borrow the first-person hand models (the
 fist, the taser's and PP7's grip hands, the watch laser's pointing hand, the
@@ -24,8 +24,10 @@ the ROM:
      remote code draws sticks out of the sleeve past the wrist, the sleeve
      starts no later than the hand ends (no gap), and every forearm stub ends
      inside it;
-  e. the sleeve is short: no longer than the hand (the watch arm's own sleeve
-     was twice as long), so it ends well short of the chest;
+  e. the sleeve is a whole forearm: drawn at its full length (squashed to a
+     quarter of it, a stub at the wrist, the forearm was missing, #423), as
+     long against the PP7 hand's reach as the characters' own forearms are
+     against their hands (the bodies' elbow to wrist joint, within 15%);
   f. the hidden lists (a hand's own sleeve) are found by a vertex count no
      other list of that model has;
   g. the held gun on the hand: the guard's PP7 lies on the first-person PP7
@@ -36,6 +38,12 @@ the ROM:
   i. the PP7 hand keeps every list first person shows with the hand (gun.c
      sub_GAME_7F05E978: switches 8-13 and 35): Bean draws its hand on switch
      35's list, and without it the floating Bean grip hand was gone.
+  k. every outfit's sleeve closed all round: the watch laser's sleeves are
+     open shells (first person modelled only the side it sees, cut along one
+     plane: the outline round each cross-section leaves a gap of over 90
+     degrees), so from anywhere else half the sleeve was missing (#423); with
+     itself mirrored across its measured cut (gevr_remote_arms.c draws both)
+     no gap round any cross-section is wider than 30 degrees;
   j. every hand the right way round on the PP7's: the first-person hands share
      their skin textures (the back of the hand 0x705, the palm side 0x702, the
      knuckles' 0x706), and each of those surfaces faces the way the PP7's does
@@ -83,6 +91,94 @@ def surface_dir(m, want, ck, h, mirror, tex):
     return n / size if size > 0 else None
 
 
+# the bodies whose forearms the sleeve is held to: Bond in each outfit, a guard, Jaws
+FOREARM_BODIES = ('CdjbondZ', 'CsuitbondZ', 'CboilerbondZ', 'CsnowbondZ', 'CtimberbondZ', 'CgreyguardZ', 'CjawsZ')
+
+
+def forearms(rom, name):
+    """a body's forearms against its hands (right, left): each arm's elbow to wrist
+    joint, over its hand's reach (the farthest vertex on the wrist joint's matrix,
+    as gevr_remote_arms.c raRigHandUnit sizes the floating hands)"""
+    m = rh.load(rom, name)
+    groups = {g['node']: g for g in m['groups']}
+    children = {}
+    for g in m['groups']:
+        children.setdefault(g['parent'], []).append(g)
+
+    def depth(g):
+        n = 0
+        while g['parent'] is not None:
+            g = groups[g['parent']]
+            n += 1
+        return n
+
+    def height(g):
+        y = 0.0
+        while g is not None:
+            y += g['origin'][1]
+            g = groups.get(g['parent'])
+        return y
+    # the hands: the joints at the end of a chain of three under the torso (the
+    # legs' chains hang below the hips, the head is one under the torso)
+    leaves = [g for g in m['groups'] if g['node'] not in {c['parent'] for c in m['groups']}]
+    hands = sorted((g for g in leaves if depth(g) == 4 and height(g) > 0), key=lambda g: g['origin'][0] * -1)
+    out = []
+    for g in hands:
+        nodes = {p['node'] for p in m['parts'] if groups[p['group']]['mtx'] == g['mtx']}
+        reach = max(float(np.linalg.norm(v['local'])) for v in m['verts'] if v['node'] in nodes)
+        out.append(float(np.linalg.norm(g['origin'])) / reach)
+    return tuple(out)
+
+
+def section_outline(T, ax, c, at, n):
+    """where the triangles T cross the plane at distance at along ax from c, as 2D
+    points (across the cut n, along it)"""
+    w = np.cross(ax, n)
+    pts = []
+    for t in T:
+        a = (t - c) @ ax - at
+        q = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if (a[i] > 0) != (a[j] > 0):
+                q.append(t[i] + a[i] / (a[i] - a[j]) * (t[j] - t[i]))
+        if len(q) == 2:
+            for f in np.linspace(0, 1, 6):
+                p = q[0] + f * (q[1] - q[0]) - c
+                pts.append((p @ n, p @ w))
+    return np.array(pts)
+
+
+def widest_gap(Q):
+    """the widest angle round the outline's middle with no outline in it, degrees"""
+    mid = Q.mean(0)
+    a = np.sort(np.degrees(np.arctan2(Q[:, 1] - mid[1], Q[:, 0] - mid[0])))
+    return float(np.diff(np.r_[a, a[0] + 360]).max())
+
+
+def sleeve_gaps(m, sw, seam):
+    """a sleeve's widest gap round each cross-section from end to end, on its own and
+    with itself mirrored across its cut"""
+    V = m['verts']
+    n, dd = np.asarray(seam['n'], float), seam['d']
+    nodes = {p['node'] for p in m['parts'] if p['switch'] == sw}
+    T = np.array([[V[i]['pos'] for i in t['v']] for t in m['tris'] if t['node'] in nodes], float)
+    M = T - 2 * ((T @ n - dd)[..., None] * n)
+    P = T.reshape(-1, 3)
+    c = P.mean(0)
+    ax = np.linalg.svd(P - c)[2][0]
+    ax = ax - (ax @ n) * n        # the cut runs along the sleeve
+    ax /= np.linalg.norm(ax)
+    along = (P - c) @ ax
+    own, both = [], []
+    for f in np.linspace(0.05, 0.95, 10):
+        at = along.min() + f * np.ptp(along)
+        q = section_outline(T, ax, c, at, n)
+        own.append(widest_gap(q))
+        both.append(widest_gap(np.r_[q, section_outline(M, ax, c, at, n)]))
+    return own, both
+
+
 def main():
     rom_path = find_rom()
     if not rom_path:
@@ -99,7 +195,7 @@ def main():
           f'{len(have)} numbers, worst difference {worst:.2g}')
 
     axis, wrist = d['sleeve']['axis'], d['sleeve']['wrist']
-    radius, end = d['sleeve']['radius'], d['sleeve']['end']
+    radius, length = d['sleeve']['radius'], d['sleeve']['length']
     ppk = rh.load(rom, 'GwppkZ')
     skin = rh.tris_of(ppk, rh.HANDS[0][2], 'model').reshape(-1, 3)
     pr = (skin - wrist) @ axis
@@ -150,18 +246,38 @@ def main():
                 out.append(part['node'])
         hand_end = max(ends)
         start = h['start']
+        end = start + length    # drawn whole from where the hand ends (gevr_remote_arms.c raPrepareSleeve)
         check(f'd. {key}: nothing sticks out of the sleeve', not out, f'lists {out}')
         check(f'd. {key}: the sleeve starts where the hand ends (no gap)', start <= min(0.0, hand_end),
               f'sleeve from {start:.0f}, the hand to {hand_end:.0f}')
         check(f'd. {key}: the forearm ends inside the sleeve', hand_end < end,
               f'to {hand_end:.0f}, the sleeve to {end:.0f}')
-        # e
-        check(f'e. {key}: the sleeve no longer than the hand', end - start <= d['reach'],
-              f'{end - start:.0f} long, the hand {d["reach"]:.0f}')
 
-    # e: the guard is real (the sleeve as the watch arm wore it, its full length)
-    check('e. (the full sleeve would be longer than the hand)', d['sleeve']['length'] > d['reach'],
-          f'{d["sleeve"]["length"]:.0f}')
+    # e: the code draws it whole, and whole is a forearm
+    ra = (ROOT / 'port/src/gevr_remote_arms.c').read_text(encoding='utf-8')
+    prep = ra[ra.index('static int raPrepareSleeve('):]
+    prep = prep[:prep.index('\n}\n')]
+    check('e. the floating hands draw the sleeve at its whole length',
+          re.search(r'gevrRemoteArmsSleeveSquash\([^;]*s_raSleeveStart\[fitIndex\] \+ RA_SLEEVE_LENGTH', prep)
+          is not None and 'RA_SLEEVE_END' not in ra)
+    ratios = {}
+    for body in FOREARM_BODIES:
+        ratios[body] = forearms(rom, body)
+    mine = length / d['reach']
+    lo = min(r for pair in ratios.values() for r in pair)
+    hi = max(r for pair in ratios.values() for r in pair)
+    check('e. the sleeve is as long as a forearm', 0.85 * lo <= mine <= 1.15 * hi,
+          f'{mine:.2f} hands long, the bodies\' forearms '
+          + ', '.join(f'{b} {r[0]:.2f}/{r[1]:.2f}' for b, r in ratios.items()))
+
+    # k
+    wl = rh.load(rom, 'GwatchlaserZ')
+    for sw, seam in zip(rh.SLEEVE_SWITCHES, d['seams']):
+        own, both = sleeve_gaps(wl, sw, seam)
+        check(f'k. sleeve {sw}: open on its own (the cartridge\'s half shell)', min(own) > 90,
+              f'gaps {min(own):.0f}..{max(own):.0f} degrees')
+        check(f'k. sleeve {sw}: closed all round with its mirror image', max(both) <= 30,
+              f'gaps {min(both):.0f}..{max(both):.0f} degrees')
 
     # g
     g = d['gun']
@@ -182,7 +298,6 @@ def main():
     per = re.search(r'\[4\] = \{ (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f \}',
                     src[src.index('float VrGunOffPer['):].split('[1] = {', 1)[1])
     bean = [float(x) for x in per.groups()]
-    ra = (ROOT / 'port/src/gevr_remote_arms.c').read_text(encoding='utf-8')
     fit = re.search(r's_raGripFit\[2\]\[3\] = \{ \{ ([^}]*) \}, \{ ([^}]*) \} \};', ra)
     mine = [[float(x.strip().rstrip('f')) for x in grp.split(',')] for grp in fit.groups()]
     check('h. the frame\'s grip fit is first person\'s default', mine == [ge, bean], f'{mine} against {[ge, bean]}')
