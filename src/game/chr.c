@@ -3398,7 +3398,18 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 gDPNoOpTag(mrData.gdl++, 0x56620000 | (u8)chrfadealpha);
             }
 #endif
+#ifdef GEVR_PC
+            {
+                /* #423 tests: a view in this player's eyes (bondview2.c g_gevrTestEyes) sees no body of theirs */
+                extern s32 g_gevrTestEyes;
+
+                if (!(g_gevrTestEyes >= 0 && chr->prop != NULL && chr->prop->type == PROP_TYPE_VIEWER
+                      && getPlayerPointerIndex(chr->prop) == g_gevrTestEyes))
+                    drawjointlist(&mrData, chr->field_20);
+            }
+#else
             drawjointlist(&mrData, chr->field_20);
+#endif
 #ifdef GEVR
             {
                 /* other players' first-person gun models (gevr_heldgun.c) */
