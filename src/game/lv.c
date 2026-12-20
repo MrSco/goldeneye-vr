@@ -887,8 +887,21 @@ static void gevrViewPass(s32 playernum, s32 hand)
     }
     else
     {
+        /* the copy's tracer, which its undrawn gun never makes here (gunfire.c
+         * gevrCopyBeamEnd), from where bondview2.c gevrRemoteCopyShot fires it */
+        extern void gevrCopyBeamBegin(s32 hand);
+        extern void gevrCopyBeamEnd(s32 hand, const coord3d *origin);
+        coord3d shotfrom;
+        coord3d shotdir;
+
+        if (!netGetRemoteAim(playernum, hand, &shotfrom, &shotdir))
+        {
+            shotfrom = pl->prop->pos;
+        }
         g_gevrShotHand = hand;
+        gevrCopyBeamBegin(hand);
         chraiCheckUseHeldItem(hand);
+        gevrCopyBeamEnd(hand, &shotfrom);
         g_gevrShotHand = -1;
     }
     gevrSetCopyTrace(FALSE);
