@@ -391,6 +391,8 @@ s32 gevrDropActiveWeapon(s32 playernum, s32 hand)
 
     if (!gevrDropWeaponEnabled()) return 0;
     if (playernum < 0 || playernum >= MAX_PLAYER_COUNT) return 0;
+    /* this machine's own players only: a teammate's copy here has no say over its inventory */
+    if (netIsActive() && !netSlotIsLocalHuman(playernum)) return 0;
     pl = g_playerPointers[playernum];
     if (!gevrCanDropWeapon(pl, hand)) return 0;
 

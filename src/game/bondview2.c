@@ -16263,7 +16263,7 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
 #ifdef GEVR
         {
             extern s32 inputConsumeDropWeapon(s32 player);
-            extern s32 inputConsumeVrDropWeapon(s32 hand);
+            extern s32 inputConsumeVrDropWeapon(s32 player, s32 hand);
             extern s32 gevrDropActiveWeapon(s32 playernum, s32 hand);
             s32 pnum = get_cur_playernum();
             if (!moveData.detonating && inputConsumeDropWeapon(pnum))
@@ -16272,11 +16272,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             }
             if (!moveData.detonating && g_gevrStereo)
             {
-                if (inputConsumeVrDropWeapon(GUNRIGHT))
+                if (inputConsumeVrDropWeapon(pnum, GUNRIGHT))
                 {
                     gevrDropActiveWeapon(pnum, GUNRIGHT);
                 }
-                if (inputConsumeVrDropWeapon(GUNLEFT))
+                if (inputConsumeVrDropWeapon(pnum, GUNLEFT))
                 {
                     gevrDropActiveWeapon(pnum, GUNLEFT);
                 }
