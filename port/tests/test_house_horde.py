@@ -168,6 +168,16 @@ def main():
     # where Bond walks during the burst (2026-12-08: 8 of 16 by the kitchen window, then 10 when
     # a door's slice drew a little longer), so the test is the rule, not a share.
     ways = set(used)
+    # the level's pads round the house share one count (gevr_horde.c hordeSpawnFrom): each
+    # goes as the wave's level spawns over two for each door linked to the level's floor
+    linked = re.search(r'doors out join it, (\d+) linked', log)
+    joined = int(linked.group(1)) if linked else 0
+    check('the house log says how many doors are linked', linked is not None)
+    first = int(pads.group(2)) if pads else 0
+    def uses(w):
+        if joined > 0 and int(w) < first:
+            return sum(c for v, c in count.items() if int(v) < first) // (2 * joined)
+        return count.get(w, 0)
     count = {}
     jumped = []
     wave = None
@@ -189,7 +199,7 @@ def main():
             jumped.append(('?', line))
             continue
         pad, passed = got.group(1), int(got.group(2))
-        fewer = sum(1 for w in ways if w != pad and count.get(w, 0) < count.get(pad, 0))
+        fewer = sum(1 for w in ways if w != pad and uses(w) < uses(pad))
         if fewer > passed:
             jumped.append((pad, line))
         count[pad] = count.get(pad, 0) + 1
