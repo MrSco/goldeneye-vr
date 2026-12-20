@@ -359,7 +359,7 @@ const char *gevrHintKeys(s32 slot, const char *fmt);
 s32 inputConsumePrevWeapon(s32 player);
 // rising-edge check for CK_DROP_WEAPON / Touch DROP / VR drop (consumed once per press)
 s32 inputConsumeDropWeapon(s32 player);
-s32 inputConsumeVrDropWeapon(s32 hand);
+s32 inputConsumeVrDropWeapon(s32 player, s32 hand);
 void inputQueueDropWeapon(s32 player);   // the cheat hook's "dropgun": a press of Drop weapon
 
 // raw input & capture-mode suppression for the launcher/pause keybind UI

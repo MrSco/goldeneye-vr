@@ -160,6 +160,22 @@ static inline int gevrDropLeftReachStep(int left_reach, int at_rest, int dropper
     return gevrDropInReach(dx, dy, dz) ? 0 : 1;
 }
 
+/* A hand's weapon switch states, mirrored from bondconstants.h GUN_ANIMATION_STATE_IDS
+ * (gevr_weapondrop.c asserts they match). */
+enum {
+    GEVR_DROP_GUN_SWITCH_LOWER = 5,
+    GEVR_DROP_GUN_SWITCH_RAISE = 8
+};
+
+/* Is a weapon switch under way in a hand: queued (current_animation, the hand's next state)
+ * or lowering, swapping, holding or raising (action_state)? The drop waits for it. Never
+ * the hand's weapon_animation_trigger, which the game leaves set after a switch (#409). */
+static inline int gevrDropHandSwitching(int current_animation, int action_state)
+{
+    return current_animation == GEVR_DROP_GUN_SWITCH_LOWER
+        || (action_state >= GEVR_DROP_GUN_SWITCH_LOWER && action_state <= GEVR_DROP_GUN_SWITCH_RAISE);
+}
+
 /* Contextual touch DROP button visibility: shown ONLY during gameplay when Drop Weapon
  * is enabled for the active mode and the local player holds a droppable weapon. */
 static inline int gevrTouchDropVisible(int in_menu, int drop_enabled, int can_drop_held)

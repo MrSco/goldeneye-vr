@@ -2834,7 +2834,7 @@ static u8 s_prevWeaponHeld[INPUT_MAX_SLOT_PADS];
 static u8 s_prevWeaponPending[INPUT_MAX_SLOT_PADS];
 static u8 s_dropWeaponHeld[INPUT_MAX_SLOT_PADS];
 static u8 s_dropWeaponPending[INPUT_MAX_SLOT_PADS];
-static u8 s_vrDropPending[2];
+static u8 s_vrDropPending[INPUT_MAX_SLOT_PADS][2];   /* #409: by player, as s_dropWeaponPending: only its own tick takes it */
 static unsigned s_vrDropHeldHide;   /* #409: reload bits (1 gun hand, 2 off hand) a waiting Grip+B/Y press hides */
 static unsigned s_vrDropTapReplay;  /* #409: reload bits of a Grip+B/Y let go before 0.45 s: one press, once */
 static bool s_vrWheelDropped;       /* #409: the weapon wheel dropped its hand's weapon: its release chooses nothing */
@@ -2867,13 +2867,15 @@ void inputQueueDropWeapon(s32 player)
     }
 }
 
-s32 inputConsumeVrDropWeapon(s32 hand)
+/* the headset's Grip+B/Y or wheel Drop for this player's hand: every machine ticks each
+ * player (remote copies too), so a press is its own player's, never the next tick's (#409) */
+s32 inputConsumeVrDropWeapon(s32 player, s32 hand)
 {
-    if (hand < 0 || hand > 1) {
+    if (player < 0 || player >= INPUT_MAX_SLOT_PADS || hand < 0 || hand > 1) {
         return 0;
     }
-    const s32 hit = s_vrDropPending[hand] != 0;
-    s_vrDropPending[hand] = 0;
+    const s32 hit = s_vrDropPending[player][hand] != 0;
+    s_vrDropPending[player][hand] = 0;
     return hit;
 }
 
@@ -4205,7 +4207,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 const int wc = gevrWeaponPanelLeft ? 0 : 1;
                 const s32 wHand = gevrWeaponPanelLeft ? GUNLEFT : GUNRIGHT;
                 if (btns[wc] && !s_dropBtnWas[wc] && gevrCanDropWeapon(mePl, wHand)) {
-                    s_vrDropPending[wHand] = 1;
+                    s_vrDropPending[localSlot][wHand] = 1;   /* mePl: localSlot is a player's */
                     gevrWeaponPanelOpen = 0;
                     s_vrWheelDropped = true;
                     s_dropChordWait[wc] = true;   /* swallowed until let go */
@@ -4229,7 +4231,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         if (!s_dropChordFired[c] && dtNow - s_dropChordAt[c] >= GEVR_DROP_VR_CHORD_MS) {
                             s_dropChordFired[c] = true;
                             if (gevrCanDropWeapon(mePl, hand)) {
-                                s_vrDropPending[hand] = 1;
+                                s_vrDropPending[localSlot][hand] = 1;
                                 if (vr_haptics_ready()) trigger_haptic_vibration_freq_c(c, 0.55f, 0.08f, 160.0f);
                                 LOGI("input: VR drop chord fired (ctrl %d, hand %d)\n", c, (int)hand);
                             }

@@ -182,6 +182,14 @@ int main(void)
     check(gevrTouchDropVisible(0, 1, 0) == 0, "hidden when holding unarmed/gadget");
     check(gevrTouchDropVisible(1, 0, 0) == 0, "hidden when all off");
 
+    /* 7. The drop waits for a weapon switch under way, and only that (owner 2026-12-20: never
+     * the hand's switch flag, which the game leaves set after a switch) */
+    check(gevrDropHandSwitching(GEVR_DROP_GUN_SWITCH_LOWER, 0), "a queued switch: wait");
+    for (int st = GEVR_DROP_GUN_SWITCH_LOWER; st <= GEVR_DROP_GUN_SWITCH_RAISE; st++)
+        check(gevrDropHandSwitching(0, st), "lowering, swapping, holding, raising: wait");
+    check(!gevrDropHandSwitching(0, 0), "idle after a switch: drop");
+    check(!gevrDropHandSwitching(0, 1) && !gevrDropHandSwitching(0, 4), "firing, recoil: drop");
+
     printf("PASS: weapon drop rules, zero-duping ammo, dual-wield downgrade, the dropper's walk-away rule & touch visibility\n");
     return 0;
 }

@@ -153,6 +153,46 @@ with tempfile.TemporaryDirectory(prefix='gevr-drop-binds-') as tmp:
         print(run.stdout, end='', flush=True)
         check(f'{name}: harness', run.returncode == 0, run.stderr.strip())
 
+# 3. A long-used ini (the owner's Quest goldeneye.ini, 2026-12-20, written before Drop weapon had
+# a line): its binds take neither G nor the right stick click from Drop weapon (the yield above
+# gives up only a key another action's line names), and every name in it is one the loader knows.
+OLD_INI = '''
+ACCEPT_BUTTON=JOY1_A
+A_BUTTON=Q, MOUSE_WHEEL_DN, JOY1_A, JOY1_X
+B_BUTTON=E, R, JOY1_B, JOY1_Y
+CANCEL_BUTTON=JOY1_B
+CROUCH=C, LEFT_CTRL
+D_CBUTTONS=S, JOY1_DPAD_DOWN
+L_CBUTTONS=A, JOY1_DPAD_LEFT
+L_TRIG=F, X, JOY1_LSHOULDER
+PREV_WEAPON=MOUSE_WHEEL_UP
+RESTART_MISSION=BACKSPACE
+R_CBUTTONS=D, JOY1_DPAD_RIGHT
+R_TRIG=MOUSE_RIGHT, Z, JOY1_LTRIGGER, JOY1_RSHOULDER
+START_BUTTON=RETURN, TAB, JOY1_START
+STICK_XNEG=LEFT
+STICK_XPOS=RIGHT
+STICK_YNEG=DOWN
+STICK_YPOS=UP
+U_CBUTTONS=W, JOY1_DPAD_UP
+Z_TRIG=MOUSE_LEFT, SPACE, JOY1_RTRIGGER
+'''
+ck_names = re.findall(r'"([A-Z_0-9]+)"', inputc[inputc.index('static const char *ckNames[CK_TOTAL_COUNT] = {'):])
+ck_names = ck_names[:ck_names.index('DROP_WEAPON') + 1] if 'DROP_WEAPON' in ck_names else ck_names
+ck_names += ['CK_%04X' % (1 << b) for b in range(7, 16)]   # the unnamed buttons' lines (CK_0080..CK_8000)
+old = {k: [t.strip() for t in v.split(',')] for k, v in (l.split('=', 1) for l in OLD_INI.strip().split('\n'))}
+unknown = [k for k in old if k not in ck_names]
+check('3. the old ini\'s actions are all the loader\'s', not unknown and 'DROP_WEAPON' in ck_names, ', '.join(unknown))
+taken = [f'{k}={t}' for k, keys in old.items() for t in keys if t in ('G', 'JOY1_RSTICK')]
+check('3. the old ini binds neither G nor R3 elsewhere: both stay Drop weapon\'s on a flat game', not taken, ', '.join(taken))
+check('3. it has no DROP_WEAPON line: the defaults load', 'DROP_WEAPON' not in old)
+
+# 4. The headset's two gestures (Grip+B/Y held, the wheel's B) read the Touch buttons themselves,
+# never a bind, so no ini line can take them (test_drop_weapon_vr.py plays them)
+vr = inputc[inputc.index("/* Co-op & Horde Drop Weapon (#409), the headset's two ways:"):inputc.index('        const bool lclick')]
+check('4. the headset gestures read no bind', 'inputBind' not in vr and 'get_button_state(1, "b")' in vr
+      and 'get_button_state(0, "y")' in vr)
+
 if failed:
     print(f'{len(failed)} failed: ' + ', '.join(failed))
     sys.exit(1)

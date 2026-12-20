@@ -74,7 +74,9 @@ are checked for every run): --level and --difficulty pick the mission.
               the host; the client drops it back and the host takes it; the host's
               rule off, nobody may drop, back on, the client drops again; each
               dropper's drop against a wall: not taken back standing still, taken
-              walking away and back; a teammate in the toss's way takes one at once
+              walking away and back; a teammate in the toss's way takes one at once;
+              each drops its KF7, takes it back, drops it again, three times, with the
+              game's own weapon switches between (owner 2026-12-20), no round made or lost
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -882,6 +884,76 @@ def main():
         rests = line_at(host, rf'drop: drop {did} rests at', since['host'])
         scheck('5. a teammate takes a drop at once (in flight, before it rests)', rests is None or given < rests,
                f'given at line {given}, rests at line {rests}')
+        pause(2.0)
+
+        # 6. drop, take it back, drop again, three times each (owner, 2026-12-20: on the PC, the gun
+        # taken back could not be dropped again; in VR nothing dropped after a weapon switch). Only
+        # the game's own switches between drops - the drop's to the next gun, the A tap back to
+        # the KF7 (gun.c gunRequestHandWeaponChange) - never the hold cheat, whose equip cleared
+        # the switch flag the drop misread. Every round stays someone's: none made, none lost.
+
+        def drop_soon(c, p, item, secs=10):
+            """c's player may drop item within secs (its switch over): asks candrop, never presses"""
+            rx = rf'cheathook: candrop: player {p} may drop (\d+) \(item (-?\d+)\)'
+            end = time.time() + secs
+            while True:
+                m = cheat(c, 'candrop', rx)
+                if m.group(1) == '1' and int(m.group(2)) == item:
+                    return True, m.group(0)
+                if time.time() > end:
+                    return False, m.group(0)
+                pause(0.3)
+
+        def again_and_again(dropper, other, p, label, times=3):
+            warp(other, *back, hang)
+            warp(dropper, *wall)
+            cheat(dropper, 'hold4 hold8 ammo3_40 ammo1_20', r'cheathook: ammo type 1 -> \d+')   # a PP7 carried, the KF7 in hand
+            ready_to_drop(dropper, p, 8)
+            total0, other0 = all_rounds(dropper, 3), all_rounds(other, 3)
+            for n in range(1, times + 1):
+                if n > 1:
+                    pause(1.0)   # a pickup's own switch to the KF7, if it makes one, is under way
+                    for _ in range(6):   # A, the game's next-weapon tap (advance_through_inventory), to the KF7
+                        m = cheat(dropper, 'candrop', rf'cheathook: candrop: player {p} may drop \d+ \(item (-?\d+)\)')
+                        if int(m.group(1)) == 8:
+                            break
+                        dropper.script('0 pad a 120')
+                        pause(1.5)
+                    ok, said = drop_soon(dropper, p, 8)
+                    scheck(f'6. {label} took its KF7 back: it may drop it again (drop {n})', ok, said)
+                    if not ok:
+                        return
+                since = {c.name: len(c.lines) for c in copies}
+                may, d = dropgun(dropper, p)
+                if d is None:
+                    scheck(f'6. {label} drops the KF7 (drop {n})', False, f'may {may[0]}, item {may[1]}')
+                    return
+                rounds = d[2]
+                did, at = drop_spot(host, since, p, rounds)
+                mid = all_rounds(dropper, 3)
+                scheck(f'6. {label}\'s drop {n} carries {rounds} rounds, all from its own', mid == total0 - rounds,
+                       f'rifle rounds {total0} -> {mid}')
+                left_rx = rf'drop: drop {did}: player {p} left its reach'
+                warp(dropper, *away, hang)
+                wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 20)
+                if dropper is client:
+                    wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 20)
+                warp(dropper, *wall)
+                if dropper is host:
+                    wait(f'{label} takes drop {did} back', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 20)
+                    wait('the client\'s copy goes', lambda: client.find(rf'drop: drop {did} taken by player 0: this copy goes',
+                                                                           since['client']), 20)
+                else:
+                    wait(f'{label} takes drop {did} back', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 20)
+                    wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
+                pause(1.0)
+                total, oth = all_rounds(dropper, 3), all_rounds(other, 3)
+                scheck(f'6. {label} took drop {n} back: every rifle round its own again, none made',
+                       total == total0 and oth == other0, f'{label} {total0} -> {total}, the other {other0} -> {oth}')
+
+        warp(host, hx, hy, hz, hang)
+        again_and_again(host, client, 0, 'the host')
+        again_and_again(client, host, 1, 'the client')
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
