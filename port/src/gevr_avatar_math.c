@@ -13,6 +13,12 @@ static int norm(float *v, int n) {
 }
 static float clamp(float x,float lo,float hi) { return fmaxf(lo,fminf(x,hi)); }
 static float angle(float d) { return remainderf(d,360.0f); }
+/* GoldenEye's own atan2f (src/game/math_atan2f.c) replaces the C library's in
+ * the linked game: 0..2pi, through a 16-bit acosf table. A small turn one way
+ * read as nearly a whole turn the other, so the remote elbows spun the long
+ * way round and the forearms flipped to their twist limit (#423, the PC
+ * watching the Quest player, 2026-12-19). Angles here take libm's double atan2. */
+static float arc(float y,float x) { return (float)atan2((double)y,(double)x); }
 
 int gevrPoseValidate(GevrAvatarPose *p) {
     if(p->flags & ~15u)return 0;
@@ -193,7 +199,7 @@ int gevrArmTrack(const float reach[3],float upper,float lower,int right,
         memcpy(next,dir,sizeof(next));
         memcpy(dir,state->direction,sizeof(dir));
         float cosine=dot3(next,dir);
-        float error=atan2f(project(next,dir),cosine);
+        float error=arc(project(next,dir),cosine);
         if(!norm(next,3))memcpy(next,state->pole,sizeof(next));
         turn(dir,next,fminf(error,15*clamp(dt,0,.05f)*distance/minimum));
     }
@@ -210,7 +216,7 @@ int gevrArmTrack(const float reach[3],float upper,float lower,int right,
         /* A projected pole vanishes and changes sign at parallel reach.
          * Ease out its influence there and steer along the circle, so even
          * opposite poles cannot cancel or flip in a single sample. */
-        float error=atan2f(dot3(pole,tangent),dot3(pole,old));
+        float error=arc(dot3(pole,tangent),dot3(pole,old));
         float speed=clamp(error*16,-7,7)*clamp(confidence*4,0,1);
         turn(old,tangent,speed*clamp(dt,0,.05f));
         memcpy(pole,old,sizeof(old));
@@ -237,20 +243,26 @@ int gevrArmTrack(const float reach[3],float upper,float lower,int right,
     float *fore=pose->axis[1],*up=pose->up[1],forward[3],palm[3];
     for(int k=0;k<3;k++) {forward[k]=-grip[1][k];palm[k]=-grip[2][k];}
     float x=dot3(forward,up),y=dot3(forward,hinge),z=dot3(forward,fore);
-    float radius=sqrtf(x*x+y*y),bend=atan2f(radius,z);
+    float radius=sqrtf(x*x+y*y),bend=arc(radius,z);
     if(radius>.0001f) {x/=radius;y/=radius;}
     else {x=1;y=0;}
     float lift[3],flat[3];
     for(int k=0;k<3;k++)lift[k]=x*up[k]+y*hinge[k];
     float along=dot3(palm,lift),depth=dot3(palm,fore);
     for(int k=0;k<3;k++)flat[k]=palm[k]+((z-1)*along-radius*depth)*lift[k];
-    float roll=atan2f(dot3(flat,hinge),dot3(flat,up));
+    float roll=arc(dot3(flat,hinge),dot3(flat,up));
     float swing[2]={x*fminf(bend,1.22f),y*fminf(bend,1.22f)};
+    float measured=roll;
     if(state->valid) {
         float step=clamp(dt,0,.05f)*12;
-        /* Stay on the same side of the roll seam through small grip jitter. */
-        if(fabsf(roll)>2.85f && roll*state->roll<0)roll=-roll;
-        roll=state->roll+clamp(roll-state->roll,-step,step);
+        /* One wrist read either side of the roll's +-pi seam: unwrap it next to
+         * the last reading, and only 40 degrees past the seam (further than a
+         * wrist turns) take the short way round. Grip jitter at the seam then
+         * never sends the forearm from one twist limit to the other. */
+        roll=state->measured+remainderf(roll-state->measured,6.28318531f);
+        if(fabsf(roll)>3.14159265f+.7f)roll-=copysignf(6.28318531f,roll);
+        measured=roll;
+        roll=state->roll+clamp(clamp(roll,-2,2)-state->roll,-step,step);
         float dx=swing[0]-state->swing[0],dy=swing[1]-state->swing[1];
         float scale=fminf(1,step/fmaxf(.00001f,sqrtf(dx*dx+dy*dy)));
         swing[0]=state->swing[0]+dx*scale;
@@ -260,6 +272,7 @@ int gevrArmTrack(const float reach[3],float upper,float lower,int right,
     memcpy(state->direction,dir,sizeof(dir));
     memcpy(state->pole,pole,sizeof(old));
     memcpy(state->swing,swing,sizeof(swing));
+    state->measured=measured;
     state->roll=clamp(roll,-2,2);
     if(armed) {
         /* This frame also drives the barrel. Preserve exact captured aim. */
@@ -298,5 +311,58 @@ float gevrAvatarChestTwist(const float left[3],const float right[3],float bodyYa
     /* a body at yaw y has its right at (-cos y, 0, -sin y) (gevr_avatar.c's level frame) */
     float x=right[0]-left[0],z=right[2]-left[2];
     if(!isfinite(x) || !isfinite(z) || x*x+z*z<1e-6f)return 0;
-    return angle(atan2f(-z,-x)*(180.0f/3.14159265358979323846f)-bodyYaw);
+    return angle(arc(-z,-x)*(180.0f/3.14159265358979323846f)-bodyYaw);
+}
+
+/* The scripted sweep's keys: the hand relative to the head (cm, torso axes),
+ * the controller's aim turned left (yaw), raised (pitch) and rolled, degrees,
+ * held for some seconds, then eased to the next key. */
+static const struct SweepKey {float pos[3],yaw,pitch,roll,hold,move;} s_sweep[]={
+    {{20,-30,-35},0,0,0,.5f,1.2f},      /* ready, ahead of the chest */
+    {{26,-62,-8},0,-55,0,0,1.2f},       /* lowered to the side */
+    {{22,-58,4},0,-80,90,0,1.2f},       /* at the hip, palm in */
+    {{18,-50,18},0,-60,0,.3f,1.2f},     /* behind the hip */
+    {{20,-30,-35},0,0,0,0,1.2f},
+    {{-14,-38,-28},55,-10,0,0,1.2f},    /* across the body, low */
+    {{-12,-12,-26},45,25,0,.3f,1.2f},   /* across the chest */
+    {{20,-30,-35},0,0,0,0,2.0f},
+    {{20,-30,-35},0,0,180,.3f,2.0f},    /* the wrist rolled half a turn */
+    {{20,-30,-35},0,0,-180,.3f,2.0f},   /* and half a turn the other way */
+    {{20,-30,-35},0,0,0,0,1.2f},
+    {{14,22,-10},0,80,0,.3f,1.2f},      /* above the head */
+    {{10,10,12},0,60,0,.3f,1.2f},       /* behind the head */
+};
+float gevrPoseTestSweep(float t,int right,float hand[3],float grip[3][3]) {
+    const int n=(int)(sizeof(s_sweep)/sizeof(*s_sweep));
+    float length=0;
+    for(int i=0;i<n;i++)length+=s_sweep[i].hold+s_sweep[i].move;
+    t=fmodf(fmaxf(t,0),length);
+    int i=0;float u=0;
+    for(;i<n;i++) {
+        if(t<s_sweep[i].hold) {u=0;break;}
+        t-=s_sweep[i].hold;
+        if(t<s_sweep[i].move) {u=t/s_sweep[i].move;break;}
+        t-=s_sweep[i].move;
+    }
+    if(i>=n) {i=n-1;u=1;}
+    const struct SweepKey *a=&s_sweep[i],*b=&s_sweep[(i+1)%n];
+    float s=u*u*(3-2*u),mirror=right?1.f:-1.f;
+    for(int k=0;k<3;k++)hand[k]=a->pos[k]+(b->pos[k]-a->pos[k])*s;
+    hand[0]*=mirror;
+    float rad=3.14159265f/180;
+    float yaw=mirror*(a->yaw+(b->yaw-a->yaw)*s)*rad,pitch=(a->pitch+(b->pitch-a->pitch)*s)*rad;
+    float roll=mirror*(a->roll+(b->roll-a->roll)*s)*rad;
+    /* the controller's +X right, +Y back, +Z down (gevr_avatar.c capture), rolled
+     * about its aim (-Z), raised about +X, turned about +Y */
+    static const float rest[3][3]={{1,0,0},{0,0,1},{0,-1,0}};
+    for(int r=0;r<3;r++) {
+        float v[3],w[3];
+        float c=cosf(roll),sn=sinf(roll);
+        v[0]=c*rest[r][0]-sn*rest[r][1];v[1]=sn*rest[r][0]+c*rest[r][1];v[2]=rest[r][2];
+        c=cosf(pitch);sn=sinf(pitch);
+        w[0]=v[0];w[1]=v[1]*c-v[2]*sn;w[2]=v[1]*sn+v[2]*c;
+        c=cosf(yaw);sn=sinf(yaw);
+        grip[r][0]=w[0]*c+w[2]*sn;grip[r][1]=w[1];grip[r][2]=-w[0]*sn+w[2]*c;
+    }
+    return length;
 }

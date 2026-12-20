@@ -113,6 +113,62 @@ static void rollLimits(void) {
         assert(dotArm(previous.axis[0],arm.axis[0])>.999f);
     }
 }
+/* The angle between two rotations (rows are their axes). */
+static float turned(const float a[3][3],const float b[3][3]) {
+    float trace=0;for(int i=0;i<3;i++)trace+=dotArm(a[i],b[i]);
+    return acos(fmax(-1,fmin(1,(trace-1)*.5)));
+}
+static void boneRows(const float axis[3],const float up[3],float out[3][3]) {
+    memcpy(out[0],axis,3*sizeof(float));memcpy(out[1],up,3*sizeof(float));
+    out[2][0]=axis[1]*up[2]-axis[2]*up[1];out[2][1]=axis[2]*up[0]-axis[0]*up[2];out[2][2]=axis[0]*up[1]-axis[1]*up[0];
+}
+/* The scripted sweep (gevrPoseTestSweep, the fake avatar's GEVR_TEST_FAKE_AVATAR_SWEEP)
+ * at the game's 60 Hz: hands lowering to the sides, hips and behind them, crossing,
+ * the wrist rolled half a turn each way, above and behind the head, all smooth.
+ * Neither the elbow nor either bone's twist may move much more in a frame than
+ * the tracked hand did: an elbow swinging round on its own, or a forearm flipping
+ * from one twist limit to the other, is the #423 spinning (PC watching the Quest,
+ * 2026-12-19). Built twice by test_avatar.py: with libm and with the game's own
+ * atan2f/acosf (0..2pi), which replace libm's in the linked game. */
+static void sweep(void) {
+    const float upper=30,lower=25,dt=1.f/60;
+    float length=gevrPoseTestSweep(0,1,(float[3]){0},(float[3][3]){{0}});
+    assert(length>15 && length<40);
+    for(int armed=0;armed<2;armed++)for(int side=0;side<2;side++) {
+        GevrArmState state={0};GevrArmPose arm;
+        float shoulder[3]={side?17.f:-17.f,-24,4};
+        float prevReach[3],prevGrip[3][3],prevElbow[3],prevBone[2][3][3];
+        float worst=-1,worstAt=0,worstIn=0,worstOut=0,most[3]={0};
+        int frames=(int)(2*length/dt); /* twice round: the loop's seam is smooth too */
+        for(int f=0;f<=frames;f++) {
+            float hand[3],grip[3][3],reach[3],elbow[3],bone[2][3][3];
+            gevrPoseTestSweep(f*dt,side,hand,grip);
+            for(int k=0;k<3;k++)reach[k]=hand[k]+grip[1][k]*4-shoulder[k];
+            assert(gevrArmTrack(reach,upper,lower,side,grip,armed,dt,&state,&arm));
+            for(int k=0;k<3;k++)elbow[k]=upper*arm.axis[0][k];
+            for(int b=0;b<2;b++) {frame(arm.axis[b],arm.up[b]);boneRows(arm.axis[b],arm.up[b],bone[b]);}
+            if(f) {
+                /* the hand's motion this frame as an angle: its travel over the arm's
+                 * length plus the controller's turn */
+                float in=distance(prevReach,reach)/(upper+lower)+turned(prevGrip,grip);
+                float out[3]={distance(prevElbow,elbow)/upper,turned(prevBone[0],bone[0]),turned(prevBone[1],bone[1])};
+                for(int j=0;j<3;j++) {
+                    if(out[j]>most[j])most[j]=out[j];
+                    /* three times the hand's motion, plus a degree a frame for
+                     * the pole and roll easing */
+                    float excess=out[j]-(3*in+.0175f);
+                    if(excess>worst) {worst=excess;worstAt=f*dt;worstIn=in;worstOut=out[j];}
+                }
+            }
+            memcpy(prevReach,reach,sizeof(reach));memcpy(prevGrip,grip,sizeof(grip));
+            memcpy(prevElbow,elbow,sizeof(elbow));memcpy(prevBone,bone,sizeof(bone));
+        }
+        printf("avatar sweep: %s %s arm, most a frame: elbow %.4f, upper twist %.4f, forearm %.4f rad; closest to the limit %+.4f at %.2f s (hand %.4f, arm %.4f)\n",
+               armed?"armed":"empty",side?"right":"left",most[0],most[1],most[2],worst,worstAt,worstIn,worstOut);
+        fflush(stdout);
+        assert(worst<=0);
+    }
+}
 static void rotations(void) {
     for(int i=0;i<500;i++) {
         float q[4]={sinf(i*.1f),cosf(i*.2f),sinf(i*.3f),cosf(i*.4f)},m[3][3],q2[4],n[3][3];
@@ -192,4 +248,4 @@ static void chestTwist(void) {
     assert(fabsf(fabsf(gevrAvatarChestTwist(r0,l0,0))-180)<1e-3f);
     assert(gevrAvatarChestTwist(l0,l0,0)==0 && gevrAvatarChestTwist(l0,(float[3]){20,40,0},0)==0 && up[1]>0);
 }
-int main(void) {chestTwist();arms();gestures();rollLimits();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}
+int main(void) {chestTwist();arms();gestures();sweep();rollLimits();rotations();protocol();history();puts("avatar: solver, rotations, protocol, interpolation/reset checks passed");return 0;}

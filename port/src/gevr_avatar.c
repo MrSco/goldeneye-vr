@@ -12,6 +12,7 @@
 #include "dyn.h"
 #include "system.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern int g_gevrStereo, VrLeftHandedMode;
@@ -275,6 +276,12 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
         memset(history->arm,0,sizeof(history->arm));
     float dt=(now-history->time)*1e-6f;
     history->time=now;history->model=m;history->lefty=lefty;
+#ifdef GEVR_PC
+    /* test_remote_ik_sweep_play.py: each solved arm a frame, in the torso's axes */
+    static int s_ikLog=-1;
+    if(s_ikLog<0) {const char *env=getenv("GEVR_TEST_AVATAR_IK_LOG");s_ikLog=env && env[0]=='1';}
+    float logReach[2][3],logGrip[2][4],logBones[2][2];int logged=0;
+#endif
     for(int side=0;side<2;side++) { /* 0 anatomical left, 1 anatomical right */
         int role=(side==0?GUNLEFT:GUNRIGHT)^((pose.flags&GEVR_POSE_LEFT_HANDED)?1:0);
         GevrArmState *state=&history->arm[side];
@@ -294,6 +301,12 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
         GevrArmPose arm;
         if(!gevrArmTrack(reach,sqrtf(dot(a,a)),sqrtf(dot(b,b)),side,localGrip,
                          chr->weapons_held[role]!=NULL,dt,state,&arm))continue;
+#ifdef GEVR_PC
+        if(s_ikLog) {
+            memcpy(logReach[side],reach,sizeof(reach));gevrPoseMatrixQuat(localGrip,logGrip[side]);
+            logBones[side][0]=sqrtf(dot(a,a));logBones[side][1]=sqrtf(dot(b,b));logged|=1<<side;
+        }
+#endif
         float orig[3][3];
         boneFrame(nodes[el]->Data->Group.Origin.f,arm.axis[0],arm.up[0],level,want);
         basis(&sm,orig);desired(sh,want,orig,weight[role+1]);
@@ -307,6 +320,23 @@ void gevrAvatarApply(ChrRecord *chr,ModelRenderData *data) {
     }
     s_build.model=m;
     modelUpdateMatrices(data,m); /* regenerates auxiliary bend matrices and all descendants */
+#ifdef GEVR_PC
+    /* what draws: the built shoulder and elbow joints, back in the torso's axes */
+    for(int side=0;side<2;side++) {
+        if(!(logged&(1<<side)))continue;
+        Mtxf sm,em;worldMatrix(m,nodes[4+side],&sm);worldMatrix(m,nodes[6+side],&em);
+        float e[3],elbow[3],bone[2][3][3],local[3][3],q[2][4];
+        for(int k=0;k<3;k++)e[k]=em.m[3][k]-sm.m[3][k];
+        rotate(inv,e,elbow);basis(&sm,bone[0]);basis(&em,bone[1]);
+        for(int b=0;b<2;b++) {for(int i=0;i<3;i++)rotate(inv,bone[b][i],local[i]);gevrPoseMatrixQuat(local,q[b]);}
+        sysLogPrintf(LOG_NOTE,"avatar ik: player %d side %d t %llu bones %.3f %.3f reach %.3f %.3f %.3f grip %.6f %.6f %.6f %.6f"
+                     " elbow %.3f %.3f %.3f upper %.6f %.6f %.6f %.6f forearm %.6f %.6f %.6f %.6f",
+                     slot,side,(unsigned long long)now,logBones[side][0],logBones[side][1],
+                     logReach[side][0],logReach[side][1],logReach[side][2],
+                     logGrip[side][0],logGrip[side][1],logGrip[side][2],logGrip[side][3],
+                     elbow[0],elbow[1],elbow[2],q[0][0],q[0][1],q[0][2],q[0][3],q[1][0],q[1][1],q[1][2],q[1][3]);
+    }
+#endif
     s_build.model=NULL;g_ModelJointPositionedFunc=jointCallback;*root=savedRoot;
 }
 

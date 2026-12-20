@@ -91,6 +91,19 @@ checks both wrist positions/orientations, auxiliary matrices, left-handed gun
 attachments, level scale 1.0/0.2, several headings, capture and collision-pose
 retention. No ROM or headset is used by those checks.
 
+The solver's checks are also built with the game's own `atan2f`/`acosf`/`asinf`
+(`src/game/math_atan2f.c`: 0..2pi, a 16-bit table), which replace libm's in the
+linked game. Signed angles in the solver take libm's double `atan2`: with the
+game's, the elbows spun the long way round and the forearms flipped between
+their twist limits (#423, 2026-12-19). A scripted sweep (`gevrPoseTestSweep`:
+hands to the sides, hips and behind them, across the body, the wrist half a turn
+each way, above and behind the head) fails any frame where the elbow or a bone's
+twist moves more than three times the hand did, plus a degree a frame. The same
+sweep drives a fake remote player in the PC game
+(`GEVR_TEST_FAKE_AVATAR=1 GEVR_TEST_FAKE_AVATAR_SWEEP=1`, the host logging each
+built arm with `GEVR_TEST_AVATAR_IK_LOG=1`): `test_remote_ik_sweep_play.py`.
+`test_game_inverse_trig.py` reviews every port call of the game's inverse trig.
+
 Before release, test on two headsets: looking away while pointing, wrist roll,
 empty offhand, dual wield, supported rifles, left-handed mode, overhead and
 cross-body reach, crouch/stairs, 360-degree and stick turns, recenter,

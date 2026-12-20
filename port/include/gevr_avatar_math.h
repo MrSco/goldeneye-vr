@@ -39,6 +39,7 @@ void gevrPoseQuatLerp(const float a[4], const float b[4], float t, float out[4])
  * Keep one zero-initialized state per physical arm, independent of the camera. */
 typedef struct GevrArmState {
     float direction[3], pole[3], roll, swing[2];
+    float measured; /* the last wrist roll read, unwrapped across the +-pi seam */
     int valid;
 } GevrArmState;
 typedef struct GevrArmPose {
@@ -59,6 +60,13 @@ float gevrPoseGestureTrigger(uint8_t packed);
  * (-180..180): the anatomical shoulder line, left to right in the world, against
  * the right a body at bodyYaw has. 0 when the line is vertical. */
 float gevrAvatarChestTwist(const float left[3], const float right[3], float bodyYaw);
+/* Tests (avatar_math_native.c, GEVR_TEST_FAKE_AVATAR_SWEEP): a smooth scripted
+ * hand path at t seconds, looping. The hand relative to the head in torso axes
+ * (+X right, +Y up, +Z back), the grip's rows its +X right, +Y back, +Z down;
+ * the left hand mirrored. Hands lower to the sides, hips and behind them,
+ * cross the body, roll the wrist half a turn each way and go above and behind
+ * the head. Returns the loop's length in seconds. */
+float gevrPoseTestSweep(float t, int right, float hand[3], float grip[3][3]);
 #ifdef __cplusplus
 }
 #endif

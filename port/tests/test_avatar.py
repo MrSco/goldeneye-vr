@@ -29,6 +29,13 @@ if __name__ == "__main__":
         sources = [ROOT / p for p in ("port/tests/avatar_math_native.c", "port/src/gevr_avatar_math.c", "port/src/net/netbuf.c")]
         subprocess.run(["gcc", *flags, *map(str, sources), "-lm", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+        # As the game links it: GoldenEye's own atan2f (0..2 pi) and table acosf/asinf
+        # over the C library's. With those the remote elbows spun the long way round
+        # (#423) while the libm build above passed.
+        game = [ROOT / "src/game" / name for name in ("math_atan2f.c", "math_asinfacosf.c", "math_asinacos.c")]
+        binary = Path(temp) / "avatar_game_math"
+        subprocess.run(["gcc", *flags, "-Wno-incompatible-pointer-types", *map(str, sources + game), "-lm", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
         # the player state's send buffer is the sized one, with headroom (net_core.c asserts it)
         core = (ROOT / "port/src/net/net_core.c").read_text(encoding="utf-8")
         send = core[core.index("void netSendOwnedMove("):]
