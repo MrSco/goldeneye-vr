@@ -1361,8 +1361,13 @@ static void gevrCheatProbe(s32 inlevel)
             {
                 VrMpStage = atoi(word + 8);   /* the Practice page's Map row */
             }
+#ifndef GEVR_HEADLESS
             sysLogPrintf(LOG_NOTE, "cheathook: practice on %d: %s", VrMpStage,
                          gevrOnlinePractice() ? "loading" : "could not start");
+#else
+            /* the dedicated server has no Practice page (port/vr is left out) */
+            sysLogPrintf(LOG_NOTE, "cheathook: practice on %d: not on the server", VrMpStage);
+#endif
             continue;
         }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */

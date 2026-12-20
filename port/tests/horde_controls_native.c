@@ -31,7 +31,8 @@ int main(void) {
     assert(fabsf(world.x-5150)<0.01f && fabsf(world.y-110)<0.01f && fabsf(world.z+2900)<0.01f);
     D_800364CC=0;assert(!gevrHordeGripWorld(hand,&world));
     /* A linked/auto-close request cannot clear KEEP_OPEN or start a sound. */
-    DoorRecord door={0};door.openstate=DOORSTATE_STATIONARY;door.openPosition=door.maxFrac=1;
+    /* a door in the world: the load reset it (propobj.c skips a door with no prop) */
+    static PropRecord doorprop;DoorRecord door={0};door.prop=&doorprop;door.openstate=DOORSTATE_STATIONARY;door.openPosition=door.maxFrac=1;
     door.flags|=PROPFLAG_DOOR_KEEPOPEN;held=1;
     for(int i=0;i<100;i++) {
         doorSetOpenState(&door,DOORSTATE_CLOSING);doorSetOpenState(&door,DOORSTATE_OPENING);
@@ -42,6 +43,10 @@ int main(void) {
     assert(closes==1 && door.openstate==DOORSTATE_CLOSING && !(door.flags&PROPFLAG_DOOR_KEEPOPEN));
     door.openstate=DOORSTATE_STATIONARY;doorSetOpenState(&door,DOORSTATE_OPENING);
     assert(opens==1 && door.openstate==DOORSTATE_OPENING);
+    /* a door the load never reset (no floor under its pad) is not moved */
+    {DoorRecord unreset={0};unreset.openstate=DOORSTATE_STATIONARY;int o=opens,c=closes;
+     doorSetOpenState(&unreset,DOORSTATE_OPENING);doorSetOpenState(&unreset,DOORSTATE_CLOSING);
+     assert(opens==o && closes==c && unreset.openstate==DOORSTATE_STATIONARY);}
     ChrRecord chr={0};chr.maxdamage=10;chr.flinchcnt=-1;boss=1;
     chrSetHiddenToRandom(&chr);assert(chr.flinchcnt==-1 && !randoms);
     boss=0;chrSetHiddenToRandom(&chr);assert(chr.flinchcnt==1 && randoms==2);

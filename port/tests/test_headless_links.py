@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 KEPT = {'port/vr/vr_settings.cpp', 'port/vr/vr_mr.cpp', 'port/vr/vr_settings_defaults.c', 'port/vr/vr_log.c'}
 GUARDED = {
     'gevrLoadingBoot': 'main.c, non-headless graphics startup only',
+    'gevrOnlinePractice': 'bondview2.c, the practice<N> test hook, not on the server',
     'gevrLauncherWebInit': 'main.c, GEVR_WEB only',
     'gevrLauncherWebStep': 'main.c, GEVR_WEB only',
     'gevrVrGripPose': 'bondview2.c, a headset path the server drops',
