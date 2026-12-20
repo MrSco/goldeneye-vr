@@ -209,7 +209,11 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
     script = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
                       f'{SKIP + 200} wait intro-mode: 0 -> 4\n', f'{SKIP + 1000} packready\n'] +
                      [f'{t} shot s{t}\n' for t in hand] +
-                     [f'{PAUSE} pad start 100\n'] + [f'{t} shot s{t}\n' for t in PAUSE_SHOTS] +
+                     # the pause shots likewise wait for the watch to be all the way up (bondview2.c
+                     # logs it) and its pictures in: fixed times after START caught none of the page
+                     # with the machine loaded (Linux full suite 2026-12-20: 0 shots in three runs)
+                     [f'{PAUSE} pad start 100\n', f'{PAUSE + 100} wait watch: open, game paused\n',
+                      f'{PAUSE + 200} packready\n'] + [f'{t} shot s{t}\n' for t in PAUSE_SHOTS] +
                      [f'{PAUSE_SHOTS[-1] + 800} quit\n'])
     ini = '[VR]\nFrameRate=60\n' + (f'ActiveTexturePack={pack_id}\n' if pack_id else '')
     try:
