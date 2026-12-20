@@ -882,8 +882,9 @@ Checked:
 
 **Stairs** (review R4, 2026-12-05): the surfaces are the walk tiles' house. Where a stair comes
 up through a floor, that floor and the ceiling under it are cut on the stair's grid
-(`roomSurface`: the cells under its top step, as `gevrHouseStairLeaves` cuts the upper floor's
-tiles), and the stair's walk is its tiles' own slope (`stairWalk`). The rooms' whole outlines
+(`roomSurface`: the cells under its top step and over its foot, as `gevrHouseStairLeaves` cuts
+the upper floor's tiles; until 2026-12-20 the surfaces still cut over the foot, and a body fell
+through floor a guard stood on), and the stair's walk is its tiles' own slope (`stairWalk`). The rooms' whole outlines
 had left a slab no one sees over the stairwell: a body pushed off the landing lay on it, and a
 shot or a spray down the stairwell stopped there. Stepped treads were tried and dropped, because
 a guard stands on the tiles' slope with his feet inside the treads, and a body dying there was

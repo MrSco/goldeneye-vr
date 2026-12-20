@@ -189,7 +189,9 @@ static int stairwell(const GevrHouse *h, float floorY, int upper, float x, float
     for (s = 0; s < h->stairCount; s++) {
         const GevrHouseStair *st = &h->stairs[s];
         if (fabsf((upper ? st->hi : st->lo) - floorY) >= 0.5f) continue;
-        if (stairCellAt(h, s, x, z, &v) && v < st->hi - GEVR_HOUSE_STAIR_STEP) return 1;
+        /* not over its foot, a tread a step off the lower floor: the floor above runs over it
+         * (gevrHouseStairLeaves since 2026-12-08; here the bodies fell through it till 12-20) */
+        if (stairCellAt(h, s, x, z, &v) && v < st->hi - GEVR_HOUSE_STAIR_STEP && v > st->lo + GEVR_HOUSE_STAIR_STEP) return 1;
     }
     return 0;
 }

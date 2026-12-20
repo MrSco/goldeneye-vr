@@ -367,6 +367,25 @@ static void test_stairwell(void)
             const float t = rayHit(o, dz);
             CHECK(t > 0.5f && t < 1.5f);
         }
+        /* the bedroom's floor is open where its walk is, no more (gevrHouseStairLeaves: not over
+         * the stair's foot, z 3.3..3.6, which the bodies fell through till 2026-12-20, and the living
+         * room's ceiling under it whole), over every cell of the stair's grid */
+        {
+            const GevrHouseStair *st = &h.stairs[0];
+            int i, j, open = 0;
+            for (j = 0; j < st->nz; j++)
+                for (i = 0; i < st->nx; i++) {
+                    const float x = st->x0 + ((float)i + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+                    const float z = st->z0 + ((float)j + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+                    const int leaves = gevrHouseStairLeaves(&h, 2.8f, x, z);
+                    const float y = hitY(x, 3.2f, z, -1.0f);   /* under the bed's top (x 1.5..3.5, 3.3 m) */
+                    open += leaves;
+                    CHECK(leaves ? y < 2.8f - d - 0.1f : fabsf(y - (2.8f - d)) < 1e-3f);
+                }
+            CHECK(open == 40);   /* the flight: 8 rows of 5 */
+            CHECK(fabsf(hitY(4.0f, 4.0f, 3.45f, -1.0f) - (2.8f - d)) < 1e-3f);
+            CHECK(fabsf(hitY(4.0f, 1.0f, 3.45f, 1.0f) - (2.5f + d)) < 1e-3f);
+        }
     }
     gevrHouseFree(&h);
 }
