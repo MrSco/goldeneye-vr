@@ -107,7 +107,10 @@ def merged(flavor):
 
 def check_manifests():
     gradlew = str(ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew"))
-    subprocess.run([gradlew, "processQuest1ReleaseMainManifest", "processQuestReleaseMainManifest", "--console=plain", "-q"],
+    subprocess.run([gradlew, "processQuest1ReleaseMainManifest", "processQuestReleaseMainManifest", "--console=plain", "-q",
+                    # no daemon left behind: it keeps this run's TEMP, which the runner deletes, and
+                    # the next APK build on this machine failed in mergeQuestReleaseJavaResource
+                    "--no-daemon"],
                    cwd=ANDROID, env=gradle_env(), check=True)
     q1, q1pkg = merged("quest1")
     q, qpkg = merged("quest")
