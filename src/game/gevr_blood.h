@@ -11,6 +11,13 @@
 
 /* chrHandleBulletHit: a shot that wounded chr at hitpos (world units) */
 void gevrBloodChrHit(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotdir);
+/* Accepted guard damage, locally or from the co-op host. Pose is sampled
+ * only while the game's joint matrices are fresh floats. */
+void gevrBloodWound(ChrRecord *chr, int part, int fatal, const coord3d *dir, const coord3d *offset, unsigned seed);
+void gevrBloodForgetChr(ChrRecord *chr);
+void gevrBloodPose(ChrRecord *chr);
+void gevrBloodFlush(void);
+Gfx *gevrBloodDraw(Gfx *gdl);
 /* chraiFistAttackHandler, gevrChopHit: a blade's or a gun butt's blow (dir in world axes) */
 void gevrBloodMeleeHit(ChrRecord *chr, s32 hitpart, const coord3d *dir);
 /* lvlTick, once a frame: growth, drips and pools */

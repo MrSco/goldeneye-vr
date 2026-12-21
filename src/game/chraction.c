@@ -2590,6 +2590,12 @@ coord3d D_80030A44 = {0, 0, 0};
 bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, bool isPlayer)
 {
 #ifdef GEVR
+    const coord3d centre = {0};
+    return gevrHandleShotAt(self, hitpart, vector, weaponid, isPlayer, &centre);
+}
+
+s32 gevrHandleShotAt(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, s32 isPlayer, const coord3d *offset)
+{
     /* Reject friendly hits before grunts, blood and flinch reactions. */
     extern int netDamageAllowed(int attacker, int target);
     if (self->prop->type == PROP_TYPE_VIEWER &&
@@ -2604,7 +2610,7 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     /* Co-op (#94): a guard is hurt on the host, which runs it (net_coop.c) */
     if (self->prop->type == PROP_TYPE_CHR && isPlayer)
     {
-        s32 elsewhere = gevrCoopGuardHitElsewhere(self, hitpart, vector, weaponid);
+        s32 elsewhere = gevrCoopGuardHitElsewhere(self, hitpart, vector, weaponid, offset);
         if (elsewhere)
         {
             /* reported: the shooter hears the guard's grunt now, sees its hurt from the host */
@@ -2831,6 +2837,8 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
             {
                 extern void gevrHordeNotifyGuardHit(ChrRecord *chr, int attacker, int hitpart);
                 gevrHordeNotifyGuardHit(self, get_cur_playernum(), hitpart);
+                if (weaponid != ITEM_FIST && weaponid != ITEM_UNARMED && weaponid != ITEM_KNIFE && weaponid != ITEM_TASER)
+                    gevrCoopGuardWound(self, hitpart, vector, offset);
             }
 #endif
 

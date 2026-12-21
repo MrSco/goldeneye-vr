@@ -40,7 +40,8 @@ extern void *g_gevrCoopGuardViewToWorld;
 int gevrCoopGuardDamageBlocked(void);
 extern int g_gevrCoopGuardTick;             /* the host is running a guard as its target player */
 int gevrCoopForwardGuardDamage(float damage, float vx, float vz); /* bondview2.c record_damage_kills */
-int gevrCoopGuardHitElsewhere(struct ChrRecord *chr, int hitpart, struct coord3d *vector, int weaponid);   /* 2 reported */
+int gevrCoopGuardHitElsewhere(struct ChrRecord *chr, int hitpart, struct coord3d *vector, int weaponid, const struct coord3d *offset);   /* 2 reported */
+void gevrCoopGuardWound(struct ChrRecord *chr, int part, const struct coord3d *dir, const struct coord3d *offset);
 void gevrCoopChrSpawned(struct ChrRecord *chr, struct AIRecord *ailist, int spawnflags);   /* chraction.c chrSpawnAtCoord */
 void gevrCoopChrIdentityChanged(struct ChrRecord *chr); /* cloning assigns/reassigns IDs after the initial spawn */
 void gevrCoopChrRemoved(struct ChrRecord *chr);   /* chr.c chrTick, CHRHIDDEN_REMOVE */

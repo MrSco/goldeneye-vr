@@ -77,6 +77,7 @@ are checked for every run): --level and --difficulty pick the mission.
               walking away and back; a teammate in the toss's way takes one at once;
               each drops its KF7, takes it back, drops it again, three times, with the
               game's own weapon switches between (owner 2026-12-20), no round made or lost
+  blood       client and host each shoot a different guard, both screens see each wound once
   tracers     each player fires a KF7 with the other looking on from behind its shoulder: the
               watcher's copy of the shooter makes its body's tracer, the watcher's view draws it
               and its pixels are on the watcher's screen along the shot (owner 2026-12-20: only
@@ -191,10 +192,11 @@ class Copy:
         self.played = False   # the intro reached 4 (play) on this stage: a level's own cutscene may follow at once
         self._pressed = 0.0
 
-    def start(self, env):
+    def start(self, env, blood=False):
         out = open(self.dir / 'out.txt', 'wb')
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'] +
+                                     (['--blood-probe'] if blood else []),
                                      cwd=self.dir, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
 
     def alive(self):
@@ -425,7 +427,7 @@ def main():
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
-                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers'),
+                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'blood'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -550,7 +552,7 @@ def main():
             c.press('start', every=2.0)
 
     def join(c):
-        c.start(env)
+        c.start(env, args.scenario == 'blood')
         c.hook('gevr_net.txt', 'join 127.0.0.1')
         wait(f'{c.name} is in the host\'s match', lambda: c.find(r'net: Connected! Assigned local slot'), 40)
 
@@ -1481,6 +1483,25 @@ def main():
         spread = math.sqrt(sum((c - mean) ** 2 for c in across) / len(across))
         return len(hits), max(along) - min(along), spread
 
+    def blood():
+        """The client shoots one guard and the host another. Each gets one burst on both copies."""
+        invincible()
+        warp(host, 20167, 60, 16893, 180)
+        warp(client, 20227, 60, 16893, 180)
+        cheat(host, 'spawn3', 'cheathook: spawn 3: 3 guards')
+        pause(2)
+        for shooter in (client, host):
+            marks = [len(c.lines) for c in copies]
+            shooter.script('0 capture', '300 move 0 -42 1', '800 shot before', '1000 click 90', '1150 shot hit')
+            pause(4)
+            events = [[m.groups() for m in c.findall(r'blood: pulse part=(\d+) neck=(\d+) tick=0 ', start)]
+                      for c, start in zip(copies, marks)]
+            hits = [[m.groups() for m in c.findall(r'blood hit: part=(\d+) fatal=(\d+) seed=(\d+)', start)]
+                    for c, start in zip(copies, marks)]
+            scheck(f'{shooter.name} hit seen once on both screens',
+                   len(hits[0]) == 1 and hits[0] == hits[1] and events == [[('8', '1')]] * 2,
+                   f'{hits}, bursts {events}')
+
     def tracers():
         """a teammate's shots draw their tracer on the other screen, both ways (owner 2026-12-20:
         "can't see coop teammates shot tracers... just their bullet impacts")"""
@@ -2021,7 +2042,7 @@ def main():
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
-                 'tracers': tracers}
+                 'tracers': tracers, 'blood': blood}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -2032,7 +2053,7 @@ def main():
     stopped = None
     try:
         # into a co-op match: A hosts, B joins (gevr_net.txt, the launcher's Host and Direct IP)
-        host.start(env)
+        host.start(env, args.scenario == 'blood')
         host.hook('gevr_net.txt', 'host coop')
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)

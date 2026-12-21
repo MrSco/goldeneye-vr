@@ -92,7 +92,7 @@ typedef enum {
     NET_MSG_CHR_SPAWN = 37,     /* Host -> all: a guard the host's AI spawned */
     NET_MSG_CHR_REMOVE = 38,    /* Host -> all: a guard the host removed */
     NET_MSG_COOP_DAMAGE = 39,   /* Host -> all: a guard hurt a player (the target slot, the damage, its direction) */
-    NET_MSG_COOP_HIT = 40,      /* Client -> host: my player hit a guard (its host slot, the part, the gun, the direction) */
+    NET_MSG_COOP_HIT = 40,      /* Client -> host: my player hit a guard (its host slot, the part, the gun, the direction, 3-byte wound offset) */
     NET_MSG_COOP_MISSION = 41,  /* Host -> all: the stage flags, the alarm and every objective's status */
     NET_MSG_COOP_EVENT = 42,    /* Client -> host: what my player did that the objectives count (NET_COOP_EVENT_*) */
     NET_MSG_COOP_TEXT = 43,     /* Host -> all: a mission script's message (top or bottom, the text id) */
@@ -154,6 +154,7 @@ typedef enum {
     NET_MSG_HOUSE = 75,         /* Host -> all: u32 id, u32 total (0: no house round), u32 offset, u8 0, u16 len, bytes */
     /* Next protocol (#409): Co-op & Horde player-dropped weapons (gevr_weapondrop.c, net_coop.c) */
     NET_MSG_PLAYER_DROP = 76,   /* Client -> host: REQ, TAKE_REQ; host -> all: SPAWN, REST, TAKEN, LIES, LEFT */
+    NET_MSG_COOP_WOUND = 77,   /* Host -> all: guard slot, generation, hit part, lethal, direction, 3-byte wound offset, cosmetic seed */
 } NetMsgType;
 
 /* A player's look (src/game/gevr_look.c): an outfit and a head over their

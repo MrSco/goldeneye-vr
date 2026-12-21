@@ -439,6 +439,17 @@ static void cutPiecesRest(void)
         const int piece=b->body[skel[n]];
         float a[3],c[3];
         assert(rdCut(b,piece));
+        if (skel[n]==2) {
+            /* Moving just the severed head cannot drag the jet off the torso. */
+            coord3d before, after;
+            int room = 0;
+            unsigned serial = gevrRagdollWound(&sourceChr,0,HIT_HEAD,&before,&room);
+            assert(serial==b->serial);
+            b->joints[piece].m[3][0] += 500;
+            assert(gevrRagdollWound(NULL,serial,HIT_HEAD,&after,&room)==serial);
+            assert(!memcmp(before.f,after.f,sizeof(before.f)));
+            b->joints[piece].m[3][0] -= 500;
+        }
         for(int t=0;t<60*15;t++){g_GlobalTimer++;gevrRagdollTick(1);}
         pdphysRagdollGetPartPos(b->handle,piece,a);
         for(int t=0;t<60*5;t++){g_GlobalTimer++;gevrRagdollTick(1);}
