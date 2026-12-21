@@ -118,6 +118,23 @@ settles there when let go. Ours:
   animation plays on, Bond firing or a guard mid-stride: `chr.c` gevrHeldAnim,
   `test_pluck_animates`. A spectator's plucked player already was a live copy.
 
+### Pinched by the head
+
+Owner, 2026-12-21, after the same demo's pluck: a figure is held by the top of his head
+between the fingertips and hangs there (`vr_mr.cpp` mr_pinch_pose), solo's plucked figures,
+an online pluck's copy and a spectator's held player alike:
+- The pinch is 4 cm ahead of the grip along the pointer; his middle is a weight on a line
+  half his height long (Verlet, damped), so a moving hand swings him and a still one lets him
+  hang straight again; never more than 75 degrees from hanging.
+- He turns about the vertical with the hand, keeping his turn from the grab; tilting the
+  hand no longer tilts him (until 2026-12-21 he turned 1:1 with it, a statue in the fist).
+- Online, a copy let go over the other hand's open, level palm stands on it and rides it;
+  that hand closing on him pinches him up again, the palm tilted lets him go. Elsewhere a
+  let-go copy is gone, as before. Solo's figures land on a palm as below.
+- **Tests** (`test_mixed_reality`): he hangs his height below the pinch, upright with the hand
+  turned over, swings on a sweep and settles; the copy stands on either palm, rides it, is
+  pinched up again and goes when the palm tilts.
+
 ### Standing on your palm
 
 Mario stands on a flat palm held under him and falls off when it tilts
