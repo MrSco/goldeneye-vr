@@ -13,7 +13,11 @@ time: while they aim, no turn of 20 degrees or more a game tick between two
 frames in a row (the game's sway turns under one; the bug's swing was 80 in
 a frame). A slow frame holds more ticks, so a busy computer does not fail it;
 the twist's reset outside the firing animation's aim frames, and its return,
-are the game's own and not counted.
+are the game's own and not counted. And no guard stands in the body of the
+player he fires at: every player's body blocks a guard, a guest's on the host
+too (stan.c gevrNetInsidePlayerProp). It once did not; a guard walked into
+the guest and his aim at a target in his own body swung 40 degrees a tick
+(1 run in 4 or 5 failed, 2026-12-20).
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
 GEVR_GE_ROM, or the main checkout's. Windows only. About a minute and a half.
 """

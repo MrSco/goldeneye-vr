@@ -1079,7 +1079,13 @@ s32 get_ammo_type_for_weapon(ITEM_IDS weapon);                       /* gunfire.
  * animation's aim frames the game sets the twist to nothing
  * (chraction.c chrlvResetAimend) and back to the aim inside them, at once
  * (the drawn twist eases there over ten ticks, chr.c): those snaps are
- * counted apart, not as turns.
+ * counted apart, not as turns. It also keeps how deep each one's body (a
+ * circle his width wide, as his move tests it: chr.c sub_GAME_7F01F614)
+ * reaches into player N's collision shape (collision_bounds): every
+ * player's body blocks a guard, a guest's on the host too (stan.c
+ * gevrNetInsidePlayerProp), so one stopped against it touches, 0 deep.
+ * Inside one, his aim at a target in his own body swung to the aim limit
+ * and back (2026-12-20).
  */
 #define GEVR_AIMWATCH_GUARDS 16
 #define GEVR_AIMWATCH_FAST (20.0f / 57.29578f)   /* a tick: the sway turns under 1, a body or target 7 at most seen */
@@ -1094,9 +1100,37 @@ static struct
     {
         ChrRecord *chr;
         s32 entity, samples, aiming, jumps, snaps, lastframe, lasttimer, lastaiming;
-        f32 last, lo, hi, rate;
+        f32 last, lo, hi, rate, deepest;
     } g[GEVR_AIMWATCH_GUARDS];
 } s_gevrAimWatch;
+
+/* how deep a circle at x, z, this wide, reaches into a player's collision shape
+ * (bondviewUpdatePlayerCollisionBounds' four corners); below 0: that far clear */
+static f32 gevrAimWatchDepth(const struct rect4f *shape, f32 x, f32 z, f32 width)
+{
+    f32 nearest = 3.4e38f;
+    s32 i, outside = 0;
+
+    for (i = 0; i < 4; i++)
+    {
+        const struct coord2d *a = &shape->points[i];
+        const struct coord2d *b = &shape->points[(i + 1) % 4];
+        f32 ex = b->x - a->x, ez = b->y - a->y;   /* a corner's y is its z */
+        f32 len = ex * ex + ez * ez;
+        f32 t = len > 0.0f ? ((x - a->x) * ex + (z - a->y) * ez) / len : 0.0f;
+        f32 cx, cz, d;
+
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        cx = a->x + ex * t - x;
+        cz = a->y + ez * t - z;
+        d = sqrtf(cx * cx + cz * cz);
+        if (d < nearest) nearest = d;
+        if (ex * (z - a->y) - ez * (x - a->x) > 0.0f) outside |= 1;   /* left of this edge */
+        else outside |= 2;
+    }
+    /* inside a convex shape: on the same side of every edge */
+    return outside == 3 ? width - nearest : width + nearest;
+}
 
 static void gevrAimWatchTick(s32 inlevel)
 {
@@ -1137,6 +1171,13 @@ static void gevrAimWatchTick(s32 inlevel)
             memset(&s_gevrAimWatch.g[k], 0, sizeof(s_gevrAimWatch.g[k]));
             s_gevrAimWatch.g[k].chr = chr;
             s_gevrAimWatch.g[k].entity = -1;
+            s_gevrAimWatch.g[k].deepest = -1500.0f;
+        }
+        {
+            f32 depth = gevrAimWatchDepth(&g_playerPointers[s_gevrAimWatch.slot]->collision_bounds,
+                                          chr->prop->pos.x, chr->prop->pos.z, chr->chrwidth);
+
+            if (depth > s_gevrAimWatch.g[k].deepest) s_gevrAimWatch.g[k].deepest = depth;
         }
         a = chr->aimendsideback;
         /* chrlvResetAimend leaves all four at nothing; an aim's own are never all exactly that */
@@ -1187,23 +1228,27 @@ static void gevrAimWatchTick(s32 inlevel)
     {
         s32 samples = 0, aiming = 0, jumps = 0, snaps = 0;
         f32 worst = 0.0f;
+        f32 deepest = -1500.0f;
 
         for (k = 0; k < s_gevrAimWatch.n; k++)
         {
             sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d aiming %d range %.1f..%.1f deg "
-                         "fastest %.2f deg/tick jumps %d snaps %d",
+                         "fastest %.2f deg/tick jumps %d snaps %d in a player %.1f",
                          s_gevrAimWatch.slot, (s32) (s_gevrAimWatch.g[k].chr - g_ChrSlots), s_gevrAimWatch.g[k].samples,
                          s_gevrAimWatch.g[k].aiming, (double) (s_gevrAimWatch.g[k].lo * 57.29578f),
                          (double) (s_gevrAimWatch.g[k].hi * 57.29578f), (double) (s_gevrAimWatch.g[k].rate * 57.29578f),
-                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps);
+                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps, (double) s_gevrAimWatch.g[k].deepest);
             samples += s_gevrAimWatch.g[k].samples;
             aiming += s_gevrAimWatch.g[k].aiming;
             jumps += s_gevrAimWatch.g[k].jumps;
             snaps += s_gevrAimWatch.g[k].snaps;
             if (s_gevrAimWatch.g[k].rate > worst) worst = s_gevrAimWatch.g[k].rate;
+            if (s_gevrAimWatch.g[k].deepest > deepest) deepest = s_gevrAimWatch.g[k].deepest;
         }
-        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d",
-                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps);
+        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d "
+                     "in a player %.1f",
+                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps,
+                     (double) deepest);
     }
 }
 
