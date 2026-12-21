@@ -135,6 +135,9 @@ struct beanSwap {
 	struct beanSkin *skin;
 	int deferredMatrix;
 	int watchArm;
+	/* the watch arm's bare piece without its watch (its hand's picture only), posed in its
+	 * place while the Diorama's other hand, the same arm mirrored, draws (gevrBeanSetWatchless) */
+	struct beanSkin *noWatch;
 	void *spent;   /* DAB fpRound: the rocket launcher drawn with nothing in its tube */
 	/* a gun's removable magazine (gevr_beanmag.h, gunMagazine()): the body with
 	 * the magazine out, the magazine itself, and where it sits; NULL without one */
@@ -310,6 +313,7 @@ static void swapAdd(void *node, void *original, void *ours, int origType)
 	s_swap[s_nswap].skin = s_emittedSkin;
 	s_swap[s_nswap].deferredMatrix = 0;
 	s_swap[s_nswap].watchArm = s_registrationWatchArm;
+	s_swap[s_nswap].noWatch = NULL;
 	s_swap[s_nswap].spent = NULL;
 	s_swap[s_nswap].open = s_swap[s_nswap].magazine = s_swap[s_nswap].ghost[0] = s_swap[s_nswap].ghost[1] = NULL;
 	s_swap[s_nswap].magInfo = NULL;
@@ -1848,6 +1852,10 @@ static int watchTriangleWanted(const struct gevrBeanTri *t, int cuff)
 	static const int sleeve[12] = {-1, -1, -1, -1, 1, 4, 5, 0, 3, -1, -1, -1};
 	if (cuff == -2)
 		return 1;
+	/* -3: the bare arm without the watch - its hand's picture (3) alone (owner,
+	 * 2026-12-21, the Diorama's mirrored hand: "it looks stupid with two watches") */
+	if (cuff == -3)
+		return t->tex == 3;
 	if (t->tex < 0 || t->tex >= 12)
 		return cuff == -1;
 	/* The release draws texture 9: its authored green/white light quad. */
@@ -3017,6 +3025,10 @@ static const struct beanSkinVert *beanSkinReal(struct beanSkin *skin, int v)
 	return at && at[v] >= 0 ? &skin->stub[at[v]].real : &skin->verts[v];
 }
 
+/* the watch arm drawn without its watch while set (bondview2.c gevrMrRenderWatchArm, the
+ * Diorama's mirrored hand): its bare piece poses its noWatch skin */
+static int s_beanWatchless;
+void gevrBeanSetWatchless(int on) { s_beanWatchless = on != 0; }
 #include "gevr_bean_pose.inc.h"
 #include "gevr_bean_bodyhit.inc.h"
 #include "gevr_bean_preview.inc.h"
@@ -3599,6 +3611,19 @@ static void applyMesh(ModelFileHeader *header, const struct gevrBeanMesh *mesh, 
 						keepAlloc(watchG);
 						keepAlloc(watchV);
 						registerPrimary(dls[i].node, watchG, 0);
+						if (cuff < 0) {
+							/* the same bare piece without the watch, for the mirrored hand */
+							struct beanSwap *bare = swapOf(dls[i].node);
+							void *plainG = NULL, *plainV = NULL;
+							s_emittedSkin = NULL;
+							if (bare && emitSkinned(mesh, sk, hasHead, R, scale, grp, ng, header, -3, 0, &plainG, &plainV)
+							    && s_emittedSkin) {
+								keepAlloc(plainG);
+								keepAlloc(plainV);
+								bare->noWatch = s_emittedSkin;
+							}
+							s_emittedSkin = NULL;
+						}
 					}
 					continue;
 				}

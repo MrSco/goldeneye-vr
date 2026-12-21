@@ -539,7 +539,7 @@ static Gfx *beanPhotoOver(struct beanSkin *skin, Model *model, int anchorIndex, 
 void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 {
 	struct beanSwap *swap = activeSwap(node);
-	struct beanSkin *skin = swap ? swap->skin : NULL;
+	struct beanSkin *skin = swap ? (s_beanWatchless && swap->noWatch ? swap->noWatch : swap->skin) : NULL;
 	if (swap && swap->original && !current)
 		return NULL;
 	if (gevrBeanIsEnabled() && swap && swap->deferredMatrix && !skin) {

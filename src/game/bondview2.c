@@ -5422,7 +5422,12 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
     }
     if (!watch)
     {
+        /* N64: the watch's own lists put aside; Bean: its arm is one skinned mesh whose
+         * bare piece carries the strap and case, so that piece draws its hand alone
+         * (gevr_bean.c noWatch; owner, 2026-12-21: "it looks stupid with two watches") */
+        extern void gevrBeanSetWatchless(int on);
         hidden = gevrWatchArmHideWatch();
+        gevrBeanSetWatchless(1);
     }
 
     er = g_CurrentPlayer->tileColor.r < 190 ? 190 : g_CurrentPlayer->tileColor.r;
@@ -5452,6 +5457,10 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
         gDPNoOpTag(gdl++, 0x56580001); /* VR_CULL_MIRROR_END */
     }
     gevrWatchArmShowWatch(hidden);
+    {
+        extern void gevrBeanSetWatchless(int on);
+        gevrBeanSetWatchless(0);
+    }
     if (watch)
     {
         gdl = gevrRenderWatchStatus(gdl, &matrices[0]);
