@@ -979,6 +979,21 @@ static void test_spectator_read_only_and_overview() {
         }
         check(fall >= 2 && caught && squeezed <= 2 && toy_slot(5) < 0,
               "...and the other hand closing on him as he falls catches him at once");
+        {
+            /* one copy of a figure at a time (owner, 2026-12-21: "don't make duplicate copies of
+             * the same character... If you pull out the same one and it's already out, just
+             * replace it with the new one"): let him go, a toy, then pluck him again from the table */
+            s_gripPos[1][0] = 0.0f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.80f;
+            for (int k = 0; k < 10; k++) frame(0, 1, false);
+            frame(0, 0, false);
+            const bool toy = toy_slot(5) >= 2 && vr_mr_copy_held(1) == -1;
+            for (int k = 0; k < 30; k++) frame(0, 0, true);
+            for (int k = 0; k < 12 && vr_mr_copy_held(1) != 5; k++) frame(0, 1, true);
+            int copies = 0;
+            for (int s = 0; s < VR_MR_COPY_SLOTS; s++) copies += vr_mr_copy_held(s) == 5;
+            check(toy && vr_mr_copy_held(1) == 5 && copies == 1,
+                  "Plucking a figure already out as a toy takes the new one and the toy goes: never two of him");
+        }
         vr_mr_room_clear();
         std::memcpy(s_gripPos, savedPos, sizeof(savedPos));
         std::memcpy(s_gripQuat, savedQuat, sizeof(savedQuat));

@@ -168,6 +168,9 @@ mr_toys_step) is a toy in the room, in slots 2 to 5 after the hands' two (`VR_MR
   plucks any figure. The other hand may not be holding a figure.
 - Lying still for 2.5 s (or 20 s after he was let go), he shrinks away in half a second,
   his panel gone with him. Six copies at most: a seventh takes the oldest toy's place.
+- One copy of a figure at a time (owner: "don't make duplicate copies of the same character...
+  If you pull out the same one and it's already out, just replace it with the new one"):
+  plucking him from the table again takes the new copy, and his toy, or him on the other palm, goes.
 - He tumbles whole: one body, not a ragdoll's loose limbs, which keep the game's animation.
 - **Tests** (`test_mixed_reality`): let go, he falls, lies down, never sinks through what he lands
   on and shrinks away; a throw carries him on, tumbling; tossed over the other palm he lands

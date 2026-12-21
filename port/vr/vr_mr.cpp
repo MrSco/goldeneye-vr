@@ -3185,6 +3185,15 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                     if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - holdTip[0]), s_headPos[2] - holdTip[2]);
                     mr_quat_from_yaw(yaw, q);
                     mr_statue_grab(gquat, q, s_copyRel[h]);
+                    /* one copy of a figure at a time (owner, 2026-12-21: "don't make duplicate copies
+                     * of the same character... If you pull out the same one and it's already out, just
+                     * replace it with the new one"): his toy, or him on the other palm, goes */
+                    for (int s = 0; s < VR_MR_COPY_SLOTS; s++) {
+                        if (s != h && s_copyEntity[s] == c.entityId) {
+                            MR_LOGI("mr_room: a new copy of figure %d replaces the one in slot %d", c.entityId, s);
+                            mr_copy_drop(s);
+                        }
+                    }
                     s_copyEntity[h] = c.entityId;
                     s_copyAge[h] = 0.0f;
                     mr_pinch_grab(s_copyPinch[h], holdTip, gquat, q, MR_COPY_H(h));
