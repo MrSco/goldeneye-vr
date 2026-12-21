@@ -193,11 +193,13 @@ static float s_specHeldFeet[3];
  * spectator's, never the figure itself. The guard or player plays on in the game for
  * everyone and on the table below; only this hand holds one more, animating as they do
  * (chr.c gevrMrCopyHeldRender), with a panel of their health and stats. Let go anywhere,
- * the copy is gone: nothing lands in the room, as a solo pluck's would. */
-static int   s_copyEntity = -1, s_copyHand = -1;
-static float s_copyRel[4]  = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_copyQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_copyFeet[3];
+ * the copy is gone: nothing lands in the room, as a solo pluck's would. One per hand. */
+static int   s_copyEntity[2] = { -1, -1 };
+static float s_copyRel[2][4];
+static float s_copyQuat[2][4];
+static float s_copyFeet[2][3];
+static float s_copyAge[2];
+static bool mr_copy_any(void) { return s_copyEntity[0] >= 0 || s_copyEntity[1] >= 0; }
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -386,6 +388,7 @@ static unsigned s_dioSceneVer   = 0u;
 static bool     s_dioSnapValid  = false;   /* while it moves: a table top close under it */
 static float    s_dioSnapY      = 0.0f;
 static bool     s_dioSliding    = false;   /* one hand on the base ring slides it along the table */
+static int      s_dioSlideHand  = 0;       /* the hand doing it */
 static float    s_dioSlideLast[3] = {};
 static constexpr float MR_DIO_SNAP_RANGE = 0.30f;   /* a table this close under (or over) it takes it */
 
@@ -566,10 +569,15 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
  * the player names all the time", as the browser's): each frame cleared, then one per
  * player, a dark panel facing the head, its foot at `at` (play space). The one pointed at
  * or followed carries their stats on a second line. */
-extern "C" void vr_mr_spectator_tags_clear(void) { s_specTagCount = 0; }
+extern "C" void vr_mr_spectator_tags_clear(void) {
+    /* a player's held copies keep their panels (vr_mr_copy_tags_begin): the spectator's hands
+     * run idle each input frame and cleared them between ticks, a flicker (owner, 2026-12-21) */
+    if (!s_specStereo && mr_copy_any()) return;
+    s_specTagCount = 0;
+}
 extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
                                         float health, float armour) {
-    if ((!s_specStereo && s_copyHand < 0) || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
+    if ((!s_specStereo && !mr_copy_any()) || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
     MrSpecTag &t = s_specTags[s_specTagCount++];
     for (int i = 0; i < 3; i++) t.at[i] = at[i];
     snprintf(t.name, sizeof(t.name), "%s", name);
@@ -868,24 +876,27 @@ extern "C" void vr_mr_spectator_held(int slot, int hand) {
     mr_statue_pose(gpos, gq, s_specHeldRel, VR_MR_HELD_FIGURE_M, s_specHeldQuat, s_specHeldFeet);
 }
 
-/* An online pluck's copy (s_copyEntity): let go, or the figure gone from the game */
-static void mr_copy_drop(void) {
-    if (s_copyHand >= 0 && !s_specStereo) s_specTagCount = 0;   /* its panel */
-    s_copyEntity = s_copyHand = -1;
+/* An online pluck's copy in a hand (s_copyEntity): let go, or the figure gone from the game */
+static void mr_copy_drop(int hand) {
+    if (hand < 0 || hand > 1) return;
+    s_copyEntity[hand] = -1;
+    if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
 }
-extern "C" void vr_mr_copy_release(void) { mr_copy_drop(); }
-extern "C" int vr_mr_copy_held(void) { return s_copyEntity; }
-extern "C" int vr_mr_copy_held_view_mtx(int *entityId, float outMtx[16]) {
-    if (s_copyEntity < 0 || !outMtx) return 0;
-    mr_figure_view_mtx(s_copyFeet, s_copyQuat, 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
-    if (entityId) *entityId = s_copyEntity;
+static void mr_copy_drop_all(void) { mr_copy_drop(0); mr_copy_drop(1); }
+extern "C" void vr_mr_copy_release(int hand) { if (hand < 0) mr_copy_drop_all(); else mr_copy_drop(hand); }
+extern "C" int vr_mr_copy_held(int hand) { return hand >= 0 && hand <= 1 ? s_copyEntity[hand] : -1; }
+extern "C" int vr_mr_copy_held_view_mtx(int hand, int *entityId, float outMtx[16]) {
+    if (hand < 0 || hand > 1 || s_copyEntity[hand] < 0 || !outMtx) return 0;
+    mr_figure_view_mtx(s_copyFeet[hand], s_copyQuat[hand], 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
+    if (entityId) *entityId = s_copyEntity[hand];
     return 1;
 }
-/* its panel over its head, each frame: the name, a line of stats, health and armour (0..1) */
-extern "C" void vr_mr_copy_tag(const char *name, const char *stats, float health, float armour) {
-    if (s_copyEntity < 0) return;
-    if (!s_specStereo) s_specTagCount = 0;
-    const float at[3] = { s_copyFeet[0], s_copyFeet[1] + VR_MR_HELD_FIGURE_M + 0.03f, s_copyFeet[2] };
+/* their panels over their heads, each tick: begun once, then one per hand holding a copy
+ * (the name, a line of stats, health and armour 0..1) */
+extern "C" void vr_mr_copy_tags_begin(void) { if (!s_specStereo) s_specTagCount = 0; }
+extern "C" void vr_mr_copy_tag(int hand, const char *name, const char *stats, float health, float armour) {
+    if (hand < 0 || hand > 1 || s_copyEntity[hand] < 0) return;
+    const float at[3] = { s_copyFeet[hand][0], s_copyFeet[hand][1] + VR_MR_HELD_FIGURE_M + 0.03f, s_copyFeet[hand][2] };
     vr_mr_spectator_tag_add(at, name, stats, VR_MR_TAG_HELD, -1, health, armour);
 }
 
@@ -2108,7 +2119,7 @@ static float s_actorHoldQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
 static float s_actorGrabRelQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
 static bool  s_actorUseQuat[VR_MR_ROOM_MAX_ACTORS] = {};
 static unsigned int s_roomClearCount = 0u;
-static float s_offHandCurl       = 0.0f; /* 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
+static float s_handCurl[2]       = { 0.0f, 0.0f }; /* each hand: 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]) {
     const float qi[4] = { -q[0], -q[1], -q[2], q[3] };
@@ -2209,7 +2220,7 @@ extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
 }
 
 extern "C" void vr_mr_room_clear(void) {
-    mr_copy_drop();
+    mr_copy_drop_all();
     std::memset(s_roomActors, 0, sizeof(s_roomActors));
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) s_roomActors[i].heldHand = -1;
     s_candCount = 0;
@@ -2227,7 +2238,7 @@ extern "C" void vr_mr_room_clear(void) {
         s_actorGrabRelQuat[i][0] = s_actorGrabRelQuat[i][1] = s_actorGrabRelQuat[i][2] = 0.0f;
         s_actorGrabRelQuat[i][3] = 1.0f;
     }
-    s_offHandCurl = 0.0f;
+    s_handCurl[0] = s_handCurl[1] = 0.0f;
     std::memset(s_actorOnPalm, 0, sizeof(s_actorOnPalm));
     s_palm[0].has = s_palm[0].prevHas = s_palm[0].valid = false;
     s_palm[1].has = s_palm[1].prevHas = s_palm[1].valid = false;
@@ -2377,7 +2388,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
 
 
     if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
-        mr_copy_drop();
+        mr_copy_drop_all();
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
         s_palm[0].valid = s_palm[1].valid = false;
@@ -2387,15 +2398,14 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     }
 
     const int grips[2] = { leftGrip ? 1 : 0, rightGrip ? 1 : 0 };
-    const bool bothGrips = (grips[0] && grips[1]) || vr_mr_is_grabbing();
+    /* both grips move the table, unless a hand already holds a figure (owner, 2026-12-21:
+     * "we should be able to pluck with both hands"): a figure in each hand is two plucks */
+    const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1))
+                           || vr_mr_is_grabbing();
 
-    /* 1. Off-hand (hand 0: left by default, right in left-handed mode) plucks/grabs;
-     *    main hand (hand 1) stays 100% free for aiming / crosshairs (R_TRIG). */
-    s_hoverKind[1] = 0;
-    s_hoverIdx[1] = -1;
-    s_hoverDrawRay[1] = false;
-    s_heldOverReturn[1] = false;
-    for (int h = 0; h < 1; h++) {
+    /* 1. Either hand plucks (owner, 2026-12-21: both hands drawn, both pluck). The main
+     *    hand's trigger still aims and fires; its grip takes a figure only when it is on one. */
+    for (int h = 0; h < 2; h++) {
         s_hoverKind[h] = 0;
         s_hoverIdx[h] = -1;
         s_hoverDrawRay[h] = false;
@@ -2437,15 +2447,16 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         s_prevTipValid[h] = true;
 
         /* online: the copy in this hand turns with it; let go (or both grips), it is gone */
-        if (s_copyHand == h) {
+        if (s_copyEntity[h] >= 0) {
+            s_copyAge[h] += dt;
             if (!grips[h] || bothGrips) {
-                MR_LOGI("mr_room: let go of the copy (id=%d)", s_copyEntity);
-                mr_copy_drop();
+                MR_LOGI("mr_room: let go of the copy (id=%d, hand %d)", s_copyEntity[h], h);
+                mr_copy_drop(h);
                 if (!bothGrips) mr_queue_haptic(h, 0.25f, 0.03f);
                 s_gripHoldTime[h] = 0.0f;
                 s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
             } else {
-                mr_statue_pose(holdTip, gquat, s_copyRel, VR_MR_HELD_FIGURE_M, s_copyQuat, s_copyFeet);
+                mr_statue_pose(holdTip, gquat, s_copyRel[h], VR_MR_HELD_FIGURE_M, s_copyQuat[h], s_copyFeet[h]);
             }
             s_prevGrip[h] = grips[h];
             continue;
@@ -2506,8 +2517,8 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             continue;
         }
 
-        /* one hand on the base ring slides the Diorama along the table */
-        if (s_dioSliding) {
+        /* one hand on the base ring slides the Diorama along the table (that hand's alone) */
+        if (s_dioSliding && s_dioSlideHand == h) {
             if (bothGrips) {
                 s_dioSliding = false;   /* the two-grip grab takes over */
             } else if (!grips[h]) {
@@ -2635,6 +2646,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             const float dy = holdTip[1] - s_dioPos[1];
             if (std::fabs(rdist - mr_base_ring_radius()) < 0.08f && dy > -0.06f && dy < 0.12f) {
                 s_dioSliding = true;
+                s_dioSlideHand = h;
                 s_dioAutoPlaced = false;
                 for (int k = 0; k < 3; k++) s_dioSlideLast[k] = holdTip[k];
                 s_gripPluckDone[h] = true;
@@ -2682,10 +2694,10 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                     float yaw = 0.0f, q[4];
                     if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - holdTip[0]), s_headPos[2] - holdTip[2]);
                     mr_quat_from_yaw(yaw, q);
-                    mr_statue_grab(gquat, q, s_copyRel);
-                    s_copyEntity = c.entityId;
-                    s_copyHand = h;
-                    mr_statue_pose(holdTip, gquat, s_copyRel, VR_MR_HELD_FIGURE_M, s_copyQuat, s_copyFeet);
+                    mr_statue_grab(gquat, q, s_copyRel[h]);
+                    s_copyEntity[h] = c.entityId;
+                    s_copyAge[h] = 0.0f;
+                    mr_statue_pose(holdTip, gquat, s_copyRel[h], VR_MR_HELD_FIGURE_M, s_copyQuat[h], s_copyFeet[h]);
                     mr_queue_haptic(h, 0.65f, 0.06f);
                     MR_LOGI("mr_room: a copy of %s (id=%d) in hand %d, the game keeps it", c.isBond ? "Bond" : "a figure", c.entityId, h);
                 } else if (bestKind == 1) {
@@ -2717,19 +2729,11 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         s_prevGrip[h] = grips[h];
     }
 
-    /* Smoothly animate the 3D gloved off-hand curl (open -> hover pinch -> closed fist) */
-    {
-        bool offHolding = false;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == 0) {
-                offHolding = true;
-                break;
-            }
-        }
-        if (s_copyHand == 0) offHolding = true;
-        const float targetCurl = (offHolding || grips[0] || s_grabbing) ? 1.0f : (s_hoverKind[0] != 0 ? 0.42f : 0.0f);
+    /* Smoothly animate each gloved hand's curl (open -> hover pinch -> closed fist) */
+    for (int h = 0; h < 2; h++) {
+        const float targetCurl = (vr_mr_hand_holding(h) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
         const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
-        s_offHandCurl += (targetCurl - s_offHandCurl) * rate;
+        s_handCurl[h] += (targetCurl - s_handCurl[h]) * rate;
     }
 
     mr_update_palms(grips, dt);
@@ -2938,8 +2942,18 @@ extern "C" int vr_mr_diorama_base(float pos[3], int *onTable) {
     return 1;
 }
 
+/* a hand holding a figure: a room actor, or an online copy */
+extern "C" int vr_mr_hand_holding(int hand) {
+    if (hand < 0 || hand > 1) return 0;
+    if (s_copyEntity[hand] >= 0) return 1;
+    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == hand) return 1;
+    }
+    return 0;
+}
+
 extern "C" int vr_mr_pluck_grip_busy(void) {
-    if (s_dioSliding || s_copyHand >= 0) return 1;
+    if (s_dioSliding || mr_copy_any()) return 1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) return 1;
     }
@@ -2953,7 +2967,8 @@ extern "C" int vr_mr_pluck_grip_busy(void) {
  * spectator plucks with either hand (owner, 2026-12-03: "whichever hand I have it activated
  * on, that one should have the arm model showing the gripping... the same R model, just
  * flipped and mirrored without the watch"): each of its hands also while it points (its
- * laser) or holds a player. Solo's main hand holds the gun: no arm of this kind.
+ * laser) or holds a player. A player's two hands both, over the table or holding a figure
+ * (owner, 2026-12-21: "we should probably draw both hands"; Bond on the table holds the gun).
  */
 extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!vr_mr_active() || hand < 0 || hand > 1) {
@@ -2964,10 +2979,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
         return 0;
     }
     const bool working = (s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand))
-                         || s_copyHand == hand;   /* an online pluck's copy, wherever the hand is */
-    if (hand == 1 && !s_specStereo) {
-        return 0;
-    }
+                         || vr_mr_hand_holding(hand);   /* a figure or a copy, wherever the hand is */
     if (!working && !mr_point_in_return_zone(gpos)) {
         return 0;
     }
@@ -2978,7 +2990,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     }
     if (grippingOut) {
         *grippingOut = (s_specStereo && s_specHeldSlot >= 0 && s_specHeldHand == hand)
-                    || (hand == 0 && s_offHandCurl > 0.55f) ? 1 : 0;
+                    || s_handCurl[hand] > 0.55f ? 1 : 0;
     }
     return 1;
 }
@@ -3664,10 +3676,11 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
         mr_draw_spectator_tags(vp0, vp1);
         mr_draw_spectator_board(vp0, vp1);
 
-        if (s_hoverKind[0] != 0) {
-            drawRingFace(s_hoverPos[0], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);
-            if (s_hoverDrawRay[0]) {
-                drawBeam(s_hoverRayA[0], s_hoverPos[0], 0.0018f, 0.98f, 0.82f, 0.25f, 0.48f);
+        for (int h = 0; h < 2; h++) {
+            if (s_hoverKind[h] == 0) continue;
+            drawRingFace(s_hoverPos[h], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);
+            if (s_hoverDrawRay[h]) {
+                drawBeam(s_hoverRayA[h], s_hoverPos[h], 0.0018f, 0.98f, 0.82f, 0.25f, 0.48f);
             }
         }
     }

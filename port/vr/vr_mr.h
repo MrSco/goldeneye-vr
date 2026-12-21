@@ -157,14 +157,18 @@ int  vr_mr_diorama_roof_cut(void);
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
 void vr_mr_spectator_held(int slot, int hand);
 int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
-/* an online player's pluck (co-op, Horde): a live copy in the off hand, the figure itself
- * left in the game (chr.c gevrMrCopyTick, gevrMrCopyHeldRender). Its entity id (0 this
- * player's Bond, guard slot + 1, VR_MR_COPY_PLAYER + player) or -1; its panel each frame */
+/* an online player's pluck (co-op, Horde): a live copy in a hand, the figure itself left
+ * in the game (chr.c gevrMrCopyTick, gevrMrCopyHeldRender), one per hand. A hand's copy's
+ * entity id (0 this player's Bond, guard slot + 1, VR_MR_COPY_PLAYER + player) or -1;
+ * release one hand's (-1 both); their panels each tick: begin, then one per hand */
 #define VR_MR_COPY_PLAYER 900
-int  vr_mr_copy_held(void);
-void vr_mr_copy_release(void);
-int  vr_mr_copy_held_view_mtx(int *entityId, float outMtx[16]);
-void vr_mr_copy_tag(const char *name, const char *stats, float health, float armour);
+int  vr_mr_copy_held(int hand);
+void vr_mr_copy_release(int hand);
+int  vr_mr_copy_held_view_mtx(int hand, int *entityId, float outMtx[16]);
+void vr_mr_copy_tags_begin(void);
+void vr_mr_copy_tag(int hand, const char *name, const char *stats, float health, float armour);
+/* a hand holding a figure: a plucked room actor or an online copy */
+int  vr_mr_hand_holding(int hand);
 /* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
  * 4 at the arena's floor; from the hand to where it ends (play space) */
 void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);

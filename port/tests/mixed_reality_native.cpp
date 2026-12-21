@@ -403,13 +403,17 @@ static void test_pluck_room_diorama() {
     s_gripPos[1][1] = bondPlay[1];
     s_gripPos[1][2] = bondPlay[2] + 0.06f;
 
-    /* Main-hand (right) grip alone must NEVER pluck (stays free for crosshair aim R_TRIG) */
+    /* The main hand's grip plucks too (owner, 2026-12-21: "we should be able to pluck with
+     * both hands"); its trigger still aims. Let go over the table, he goes back. */
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
         vr_mr_pluck_input(0, 1, 0.016f);
     }
-    check(vr_mr_room_actor_count() == 0, "Main-hand grip never plucks (reserved for aiming)");
+    check(vr_mr_room_bond_active() == 1 && vr_mr_hand_holding(1) == 1, "The main hand's grip plucks Bond");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.016f);
+    check(vr_mr_room_actor_count() == 0, "...let go over the table, he is back in the level");
 
     /* Squeezing off-hand grip 2 frames before main-hand grip (realistic two-hand grab)
      * must NOT pluck a character — debounce lets two-hand Window/Diorama resize win. */
@@ -631,34 +635,52 @@ static void test_spectator_read_only_and_overview() {
           "Online, a pluck takes nobody out of the game: no room actor, Bond not plucked");
     /* ...but a copy in the hand (owner, 2026-12-21: "only the one plucking sees anything
      * different"): the hand holds it, its arm drawn, its panel over it */
-    check(vr_mr_copy_held() == 0, "Online, the off hand's pluck holds a copy of Bond");
+    check(vr_mr_copy_held(0) == 0 && vr_mr_copy_held(1) == -1, "Online, the off hand's pluck holds a copy of Bond");
     float copyMtx[16];
     int copyId = -1;
-    check(vr_mr_copy_held_view_mtx(&copyId, copyMtx) == 1 && copyId == 0, "...placed in the hand like a held figure");
+    check(vr_mr_copy_held_view_mtx(0, &copyId, copyMtx) == 1 && copyId == 0, "...placed in the hand like a held figure");
     float armScale = 0.0f;
     int armGrip = 0;
     check(vr_mr_hand_state(0, &armScale, &armGrip) == 1 && armGrip == 1, "...the off hand's arm drawn, gripping");
-    check(vr_mr_pluck_grip_busy() == 1, "...the grip busy while it holds the copy");
-    vr_mr_copy_tag("Guard", "HEALTH 50%", 0.5f, 0.0f);
+    check(vr_mr_pluck_grip_busy() == 1 && vr_mr_hand_holding(0) == 1, "...the grip busy while it holds the copy");
+    vr_mr_copy_tags_begin();
+    vr_mr_copy_tag(0, "Guard", "HEALTH 50%", 0.5f, 0.0f);
     check(vr_mr_spectator_tag_count() == 1, "...with its panel of health and stats");
+    /* the flicker (owner, 2026-12-21): a player's input frame runs the spectator's hands
+     * idle, which cleared every panel between the ticks that add them */
+    vr_mr_spectator_tags_clear();
+    check(vr_mr_spectator_tag_count() == 1, "...and the spectator's idle hands leave its panel up");
     s_gripPos[0][0] = 0.6f; s_gripPos[0][2] = -0.2f;   /* carried off the table */
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_input(1, 0, 0.016f);
-    check(vr_mr_copy_held() == 0 && vr_mr_room_actor_count() == 0, "...held off the table it is still only a copy");
+    check(vr_mr_copy_held(0) == 0 && vr_mr_room_actor_count() == 0, "...held off the table it is still only a copy");
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_input(0, 0, 0.016f);
-    check(vr_mr_copy_held() == -1 && vr_mr_room_actor_count() == 0 && vr_mr_spectator_tag_count() == 0,
+    check(vr_mr_copy_held(0) == -1 && vr_mr_room_actor_count() == 0 && vr_mr_spectator_tag_count() == 0,
           "...let go, the copy and its panel are gone and nothing lands in the room");
-    /* a guard's copy, then the Diorama switched off: gone */
+    /* a guard's copy in the off hand, Bond's in the main hand (owner, 2026-12-21: "we should be
+     * able to pluck with both hands"): the second grip is a pluck, not the table's two-grip move */
     s_gripPos[0][0] = 0.0f; s_gripPos[0][2] = -0.80f;
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
         vr_mr_pluck_input(1, 0, 0.016f);
     }
-    check(vr_mr_copy_held() == 5 && vr_mr_room_is_plucked(5) == 0, "Online, a guard's copy; the guard plays on");
+    check(vr_mr_copy_held(0) == 5 && vr_mr_room_is_plucked(5) == 0, "Online, a guard's copy; the guard plays on");
+    s_gripPos[1][0] = 0.0f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.80f;
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 1, 0.016f);
+    }
+    check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == 0, "...and the main hand plucks too: a copy in each hand");
+    check(vr_mr_hand_state(1, &armScale, &armGrip) == 1 && armGrip == 1, "...the main hand's arm drawn, gripping");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(1, 0, 0.016f);
+    check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == -1, "...each hand lets go of its own");
     vr_mr_room_clear();
-    check(vr_mr_copy_held() == -1, "...a cleared room lets the copy go");
+    check(vr_mr_copy_held(0) == -1 && vr_mr_copy_held(1) == -1, "...a cleared room lets the copies go");
+    s_gripPos[1][0] = 0.25f; s_gripPos[1][1] = 1.2f; s_gripPos[1][2] = -0.5f;
 
     vr_mr_set_read_only(0);
     vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);

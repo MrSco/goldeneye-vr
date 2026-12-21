@@ -4768,7 +4768,7 @@ static void gevrMrCopyTick(void)
 
     if (!vr_mr_diorama_active() || g_CurrentPlayer->bonddead || gevrSpectating())
     {
-        vr_mr_copy_release();
+        vr_mr_copy_release(-1);
         return;
     }
 
@@ -4806,20 +4806,22 @@ static void gevrMrCopyTick(void)
         }
     }
 
-    /* the copy's panel: a player's name, place in the scores and vitals; a guard's health */
+    /* each copy's panel: a player's name, kills, deaths, points and vitals; a guard's health */
+    vr_mr_copy_tags_begin();
+    for (h = 0; h < 2; h++)
     {
-        const s32 id = vr_mr_copy_held();
+        const s32 id = vr_mr_copy_held(h);
         s32 player;
         PropRecord *prop;
         char stats[32];
         f32 health = -1.0f, armour = -1.0f;
-        if (id < 0) return;
+        if (id < 0) continue;
         prop = gevrMrCopyProp(id, &player);
         if (prop == NULL)
         {
             sysLogPrintf(LOG_NOTE, "mr_room: the copy's figure (id %d) is gone from the game: let go", id);
-            vr_mr_copy_release();
-            return;
+            vr_mr_copy_release(h);
+            continue;
         }
         if (player >= 0)
         {
@@ -4828,7 +4830,7 @@ static void gevrMrCopyTick(void)
             gevrPausePlayerStats(player, &pts, &kills, &losses);
             gevrSpecPlayerVitals(player, &health, &armour);
             snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", kills, losses, pts);
-            vr_mr_copy_tag(name != NULL && name[0] ? name : "Player", stats, health, armour);
+            vr_mr_copy_tag(h, name != NULL && name[0] ? name : "Player", stats, health, armour);
         }
         else
         {
@@ -4837,7 +4839,7 @@ static void gevrMrCopyTick(void)
             if (health < 0.0f) health = 0.0f;
             if (health > 1.0f) health = 1.0f;
             snprintf(stats, sizeof(stats), "HEALTH %d%%", (int)(health * 100.0f + 0.5f));
-            vr_mr_copy_tag("Guard", stats, health, 0.0f);
+            vr_mr_copy_tag(h, "Guard", stats, health, 0.0f);
         }
     }
 }
@@ -4881,7 +4883,7 @@ void gevrMrRoomTick(void)
         gevrMrCopyTick();
         return;
     }
-    vr_mr_copy_release();
+    vr_mr_copy_release(-1);
     /* a pluck lands in the level's figure house (gevr_house_level.c: the scan, else the play
      * area); a level without one (a house too big for the stage) plucks nothing */
     extern int gevrHouseLevelFigures(void);
@@ -5196,20 +5198,22 @@ Gfx *gevrSpecHeldRender(Gfx *gdl)
     return gevrMrLiveCopyRender(gdl, pl->prop, &base);
 }
 
-/* an online player's plucked copy (gevrMrCopyTick): a guard or a player, as above */
+/* an online player's plucked copies (gevrMrCopyTick), one per hand: a guard or a player, as above */
 Gfx *gevrMrCopyHeldRender(Gfx *gdl)
 {
     extern s32 g_gevrStereo;
-    s32 id = -1, player;
-    Mtxf base;
-    PropRecord *prop;
+    s32 h;
 
-    if (!g_gevrStereo || !vr_mr_copy_held_view_mtx(&id, &base.m[0][0]))
+    for (h = 0; h < 2 && g_gevrStereo; h++)
     {
-        return gdl;
+        s32 id = -1, player;
+        Mtxf base;
+        PropRecord *prop;
+        if (!vr_mr_copy_held_view_mtx(h, &id, &base.m[0][0])) continue;
+        prop = gevrMrCopyProp(id, &player);
+        if (prop != NULL) gdl = gevrMrLiveCopyRender(gdl, prop, &base);
     }
-    prop = gevrMrCopyProp(id, &player);
-    return prop != NULL ? gevrMrLiveCopyRender(gdl, prop, &base) : gdl;
+    return gdl;
 }
 
 static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep)

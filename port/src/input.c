@@ -4519,8 +4519,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 /* a spectator's hand holding the board beside the table (vr_mr.cpp
                  * vr_mr_spectator_board_hold): the other grip does not take the table too */
                 extern int vr_mr_spectator_board_held(void);
+                /* nor while a hand holds a plucked figure: a figure in each hand is two plucks */
+                extern int vr_mr_hand_holding(int hand);
                 const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip")
-                    && vr_mr_spectator_board_held() < 0;
+                    && vr_mr_spectator_board_held() < 0 && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1);
                 vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
                 if (mrAdjusting) {
                     vr_mr_grab_roof_height(left.y, dt);
@@ -4681,7 +4683,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         if (mrDioramaCtrl && !panelOnTurnStick) {
             gevrMrAimStickX = right.x;
             gevrMrAimStickY = right.y;
-            gevrMrDioramaPitchHold = (rightGrip && !leftGrip && !fitting) ? 1 : 0;
+            extern int vr_mr_hand_holding(int hand);
+            gevrMrDioramaPitchHold = (rightGrip && !leftGrip && !fitting && !vr_mr_hand_holding(1)) ? 1 : 0;   /* its grip holds a figure */
         } else if (g_gevrStereo && !menu && !adjusting && !panelOnTurnStick && !mrAiming) {
             const float dz = 0.15f;
             float x = right.x;
@@ -4714,7 +4717,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
              * plucked characters & Diorama spin without moving the tabletop. Online too:
              * there a pluck holds a copy and the game keeps the figure (chr.c gevrMrCopyTick). */
             g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && leftGrip) ? 1 : 0;
-            g_gevrMrRawGrips[1] = 0;
+            g_gevrMrRawGrips[1] = (!menu && !fitting && !adjusting && rightGrip) ? 1 : 0;   /* both hands pluck (owner, 2026-12-21) */
             {
                 static bool offResetWas = false;
                 const bool offReset = mrFlatCtrl && !menu && !fitting && !adjusting
