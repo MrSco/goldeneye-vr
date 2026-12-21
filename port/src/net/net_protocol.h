@@ -274,6 +274,8 @@ enum {
     NET_CHR_FLIP = 8,           /* the animation is mirrored (model gunhand) */
     NET_CHR_NO_TRANSLATE = 16,  /* CHRFLAG_IGNORE_ANIM_TRANSLATION */
     NET_CHR_INVINCIBLE = 32,    /* CHRFLAG_INVINCIBLE */
+    NET_CHR_BEAM_RIGHT = 64,    /* its right gun's shot made a tracer since the last packet: beam[0] */
+    NET_CHR_BEAM_LEFT = 128,    /* and the left's: beam[1] (protocol 36) */
 };
 enum {
     NET_COOP_EVENT_ROOM = 1,    /* s32 room: entered */
@@ -297,7 +299,8 @@ enum {
 };
 #define NET_COOP_TANK_BYTES 25  /* u8 flags, f32 x y z, hull yaw, turret yaw, turret pitch */
 #define NET_CHR_NO_ANIM 0xFFFF
-#define NET_CHR_STATE_BYTES 52
+#define NET_CHR_STATE_BYTES 52      /* and 12 for each NET_CHR_BEAM_* hand */
+#define NET_CHR_STATE_MAX_BYTES (NET_CHR_STATE_BYTES + 24)
 #define NET_CHR_STATES_PER_PACKET 20
 typedef struct {
     u16 slot;
@@ -314,6 +317,7 @@ typedef struct {
     u8 weapon[2];               /* the held guns' ITEM_IDS, 0 none */
     u8 fade;                    /* fadealpha */
     u8 damage;                  /* damage / maxdamage, x 100 (0 unhurt .. 100 dead) */
+    coord3d beam[2];            /* NET_CHR_BEAM_*: where that tracer's shot went (its hit), on the wire only then */
 } NetChrState;
 static inline void netbufWriteChrState(struct netbuf *b, const NetChrState *c) {
     netbufWriteU16(b,c->slot);netbufWriteU64(b,c->generation);netbufWriteU8(b,c->flags);netbufWriteU8(b,c->actiontype);
@@ -322,6 +326,8 @@ static inline void netbufWriteChrState(struct netbuf *b, const NetChrState *c) {
     netbufWriteF32(b,c->frame);netbufWriteF32(b,c->speed);
     for(int i=0;i<4;i++)netbufWriteS16(b,c->aim[i]);
     netbufWriteU8(b,c->weapon[0]);netbufWriteU8(b,c->weapon[1]);netbufWriteU8(b,c->fade);netbufWriteU8(b,c->damage);
+    if(c->flags&NET_CHR_BEAM_RIGHT)netbufWriteCoord(b,&c->beam[0]);
+    if(c->flags&NET_CHR_BEAM_LEFT)netbufWriteCoord(b,&c->beam[1]);
 }
 static inline int netbufReadChrState(struct netbuf *b, NetChrState *c) {
     c->slot=netbufReadU16(b);c->generation=netbufReadU64(b);c->flags=netbufReadU8(b);c->actiontype=netbufReadU8(b);
@@ -330,6 +336,12 @@ static inline int netbufReadChrState(struct netbuf *b, NetChrState *c) {
     c->frame=netbufReadF32(b);c->speed=netbufReadF32(b);
     for(int i=0;i<4;i++)c->aim[i]=netbufReadS16(b);
     c->weapon[0]=netbufReadU8(b);c->weapon[1]=netbufReadU8(b);c->fade=netbufReadU8(b);c->damage=netbufReadU8(b);
+    for(int i=0;i<2;i++){
+        if(!(c->flags&(i?NET_CHR_BEAM_LEFT:NET_CHR_BEAM_RIGHT))){c->beam[i].x=c->beam[i].y=c->beam[i].z=0.0f;continue;}
+        netbufReadCoord(b,&c->beam[i]);
+        if(!isfinite(c->beam[i].x)||!isfinite(c->beam[i].y)||!isfinite(c->beam[i].z)||fabsf(c->beam[i].x)>=1.0e6f||
+           fabsf(c->beam[i].y)>=1.0e6f||fabsf(c->beam[i].z)>=1.0e6f)return 0;
+    }
     return !b->error && isfinite(c->pos.x) && isfinite(c->pos.y) && isfinite(c->pos.z) && fabsf(c->pos.x) < 1.0e6f &&
         fabsf(c->pos.y) < 1.0e6f && fabsf(c->pos.z) < 1.0e6f && isfinite(c->ground) && fabsf(c->ground) < 1.0e6f &&
         isfinite(c->frame) && fabsf(c->frame) < 1.0e5f && isfinite(c->speed) && fabsf(c->speed) < 100.0f &&

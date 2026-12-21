@@ -7504,6 +7504,9 @@ void chrlvFireWeaponRelated(ChrRecord *self, s32 hand)
                         if (sp264 != 0)
                         {
                             CapBeamLengthAndDecideIfRendered(&self->beams[hand], chrlvWeaponNumber(prop_selfchr), &sp240, &sp258);
+#ifdef GEVR
+                            gevrCoopGuardBeam(self, hand, &sp258);   /* its tracer on the other screens (net_coop.c) */
+#endif
                         }
                     }
                 }
