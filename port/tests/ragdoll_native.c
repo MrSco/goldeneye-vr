@@ -30,6 +30,8 @@ int rdHouseRoomWalled(int room) { (void)room; return 0; }
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby) { (void)include; (void)nearby; }
 int rdHouseFigureRoom(int room) { (void)room; return 0; }
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how) { (void)serial; (void)world; (void)how; }
+void rdHousePathLog(unsigned serial, float age, const float world[3]) { (void)serial; (void)age; (void)world; }
+int rdHouseTestThrow(float v[3]) { (void)v; return 0; }
 int vr_mr_active(void) { return 0; }
 
 int VrRagdolls, VrDismemberment, VrBodiesStay, VrDismemberChance=40;

@@ -797,6 +797,7 @@ void gevrRagdollCapture(ChrRecord *chr)
         float factor=fminf(60,600/sqrtf(fall));
         for(int k=0;k<3;k++)velocity[k]=chr->fallspeed.f[k]*factor;
     }
+    rdHouseTestThrow(velocity);   /* a play test's throw, in the figures' house */
     slot->torso=rdTorsoLength(slot);
     slot->dk=cheatIsActive(CHEAT_DK_MODE);   /* chr.c: every chr, without BUGFIX_R1 */
     pdphysRagdollPart parts[RD_PARTS];
@@ -1133,6 +1134,7 @@ void gevrRagdollTick(int ticks60)
         const int asleep=pdphysRagdollIsAsleep(b->handle);
         float before[3];memcpy(before,b->joints[b->root].m[3],sizeof(before));
         if(!(b->asleep && asleep))pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
+        if(!asleep && b->age<12.0f && rdHouseFigureRoom(b->rooms[0]))rdHousePathLog(b->serial,b->age,b->joints[b->root].m[3]);
         if(b->asleep && !asleep)rdRewakeLog(b);
         if(!b->asleep && asleep) {
             b->rewakefrom=b->age;

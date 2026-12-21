@@ -98,6 +98,17 @@ static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x
  * overlap, for competitive players whose copies lag their owners
  * (2026-09-30: two players stood locked at 34 apart until one died).
  * World and guard collision run as ever.
+ *
+ * Only a player's own move passes: the mover marks itself so its own body
+ * is not in the way (field_AC 0: bondviewUpdateGuardTankFlagsRelated, as
+ * bondview2.c's walk, spawn and camera do). A guard's move, or his path
+ * test, runs with some player current and that player unmarked: on the
+ * co-op host his walk in the host's pass, his AI as the player he acts on
+ * (chr.c set_cur_player). Every player blocks him there, as Bond does on
+ * the cartridge; before, he walked into every player but the current one,
+ * and on the host stood inside the guest he fired at, his torso aim at a
+ * target in his own body swinging to the aim limit and back (40 degrees a
+ * tick, test_coop_guard_aim, 2026-12-20).
  */
 static s32 gevrNetInsidePlayerProp(struct PropRecord *prop, f32 dest_x, f32 dest_z, const char *where)
 {
@@ -105,7 +116,8 @@ static s32 gevrNetInsidePlayerProp(struct PropRecord *prop, f32 dest_x, f32 dest
     (void)dest_z;
     (void)where;
     if (prop->type != PROP_TYPE_VIEWER || !netIsActive()
-        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop == prop)
+        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop == prop
+        || g_CurrentPlayer->field_AC != 0)
     {
         return 0;
     }

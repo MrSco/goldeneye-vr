@@ -20,7 +20,7 @@ typedef uint64_t u64;
 #define LOG_NOTE 0
 struct pos { float x, y, z; };
 typedef struct PropRecord { int type; struct pos pos; } PropRecord;
-struct player { PropRecord *prop; struct { struct pos collision_position; float collision_radius; } field_488; };
+struct player { PropRecord *prop; int field_AC; struct { struct pos collision_position; float collision_radius; } field_488; };
 static struct player local, *g_CurrentPlayer = &local;
 static int online = 1, occupied = 1, coop = 1;
 static int netIsActive(void) { return online; }
@@ -50,6 +50,20 @@ int main(void) {
     assert(gevrNetInsidePlayerProp(&other, 0, 10, "volume"));
     assert(gevrNetInsidePlayerProp(&other, 0, -10, "volume"));
     coop = 1;
+    /* Only a player's own move passes (it marks itself, field_AC 0). A
+       guard's move or path test runs with a player current and unmarked:
+       on the co-op host his walk in the host's pass, his AI as the guest
+       he fires at. Every player blocks him, in co-op and competitive play;
+       he stood inside the guest before, his torso aim swinging (2026-12-20). */
+    local.field_AC = 1;
+    other.pos.z = 34;
+    assert(!gevrNetInsidePlayerProp(&other, 0, 10, "volume"));
+    other.pos.z = 100;
+    assert(!gevrNetInsidePlayerProp(&other, 0, 70, "line"));
+    coop = 0;
+    assert(!gevrNetInsidePlayerProp(&other, 0, 70, "line"));
+    coop = 1;
+    local.field_AC = 0;
     other.type = 2;
     assert(!gevrNetInsidePlayerProp(&other, 0, 10, "line"));
     other.type = 1; occupied = 0;

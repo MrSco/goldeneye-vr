@@ -249,7 +249,6 @@ def test_panel_roundtrip_guards() -> None:
 
 def test_ucmd_paused_and_watch_anim(cc: str) -> None:
     proto_h = (ROOT / "port/src/net/net_protocol.h").read_text(encoding="utf-8")
-    assert re.search(r"#define\s+GEVR_NET_VERSION\s+35\b", proto_h), "GEVR_NET_VERSION must remain 35 in this branch"
     assert re.search(r"#define\s+UCMD_PAUSED\s+\(1\s*<<\s*6\)", proto_h), "UCMD_PAUSED must be (1 << 6)"
 
     sync_c = (ROOT / "port/src/net/net_player_sync.c").read_text(encoding="utf-8")

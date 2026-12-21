@@ -189,7 +189,9 @@ static int stairwell(const GevrHouse *h, float floorY, int upper, float x, float
     for (s = 0; s < h->stairCount; s++) {
         const GevrHouseStair *st = &h->stairs[s];
         if (fabsf((upper ? st->hi : st->lo) - floorY) >= 0.5f) continue;
-        if (stairCellAt(h, s, x, z, &v) && v < st->hi - GEVR_HOUSE_STAIR_STEP) return 1;
+        /* not over its foot, a tread a step off the lower floor: the floor above runs over it
+         * (gevrHouseStairLeaves since 2026-12-08; here the bodies fell through it till 12-20) */
+        if (stairCellAt(h, s, x, z, &v) && v < st->hi - GEVR_HOUSE_STAIR_STEP && v > st->lo + GEVR_HOUSE_STAIR_STEP) return 1;
     }
     return 0;
 }
@@ -407,6 +409,215 @@ static int onStairTread(const GevrHouse *h, const float *a, const float *b, cons
     return 0;
 }
 
+/* The thickness between two rooms' wall faces (gevr_house_nav.c pairs door frames this far apart
+ * into one doorway) and between a room's ceiling and the floor over it. The scan has a face on
+ * each side and nothing between, so a body fell into it (2026-12-20, the figures' house: thrown
+ * down the stairwell and through the door to the kitchen, one dropped through the threshold
+ * beside the door frame and out of the house; one lay inside the bedroom's floor, in from the
+ * stairwell's side): closed as the real wall and floor are, each opening's sides, head and
+ * threshold across a wall's thickness. */
+#define OCCLUDE_WALL_GAP 0.60f   /* NAV_PAIR_GAP */
+#define OCCLUDE_SLAB     1.00f   /* a ceiling at most this far under a floor is the floor's underside */
+
+static void slotPoint(const float a0[2], const float u[2], const float n[2], float s, float off, float y, float p[3])
+{
+    p[0] = a0[0] + u[0] * s + n[0] * off;
+    p[1] = y;
+    p[2] = a0[1] + u[1] * s + n[1] * off;
+}
+
+/* the slot from s0 to s1 along u, 0..g across along n: a level quad at y */
+static void slotLevel(const float a0[2], const float u[2], const float n[2], float s0, float s1, float g, float y, Out *o)
+{
+    float p[4][3];
+    slotPoint(a0, u, n, s0, 0.0f, y, p[0]);
+    slotPoint(a0, u, n, s1, 0.0f, y, p[1]);
+    slotPoint(a0, u, n, s1, g, y, p[2]);
+    slotPoint(a0, u, n, s0, g, y, p[3]);
+    emitQuad(o, p[0], p[1], p[2], p[3]);
+}
+
+/* ...and across it at s, from y0 to y1 */
+static void slotAcross(const float a0[2], const float u[2], const float n[2], float s, float g, float y0, float y1, Out *o)
+{
+    float p[4][3];
+    if (y1 - y0 < 1e-3f) return;
+    slotPoint(a0, u, n, s, 0.0f, y0, p[0]);
+    slotPoint(a0, u, n, s, g, y0, p[1]);
+    slotPoint(a0, u, n, s, g, y1, p[2]);
+    slotPoint(a0, u, n, s, 0.0f, y1, p[3]);
+    emitQuad(o, p[0], p[1], p[2], p[3]);
+}
+
+/* wall w's openings within s0..s1 of the slot (measured from a0 along u): each one's sides across
+ * the slot, its head and its sill or threshold, the passage through the wall's thickness */
+static void slotOpenings(const GevrHouse *h, const GevrHouseWall *w, const float a0[2], const float u[2], const float n[2],
+                         float s0, float s1, float g, float ylo, float yhi, float drop, Out *o)
+{
+    const float dx = w->x1 - w->x0, dz = w->z1 - w->z0, len = sqrtf(dx * dx + dz * dz);
+    const float wu[2] = { dx / len, dz / len };
+    int i;
+    for (i = 0; i < h->openingCount; i++) {
+        const GevrHouseOpening *op = &h->openings[i];
+        const float ax = op->x0 - w->x0, az = op->z0 - w->z0, bx = op->x1 - w->x0, bz = op->z1 - w->z0;
+        float ta = (op->x0 - a0[0]) * u[0] + (op->z0 - a0[1]) * u[1], tb = (op->x1 - a0[0]) * u[0] + (op->z1 - a0[1]) * u[1];
+        float ya = op->y0, yb = op->y1, bottom, top;
+        if (op->closed) continue;   /* a breach not yet blown: the real wall still stands */
+        if (op->room >= 0 && w->room >= 0 && op->room != w->room) continue;   /* the other face's, a wall's thickness off */
+        if (fabsf(ax * wu[1] - az * wu[0]) > OCCLUDE_ON_WALL || fabsf(bx * wu[1] - bz * wu[0]) > OCCLUDE_ON_WALL) continue;
+        if (ta > tb) { const float t = ta; ta = tb; tb = t; }
+        if (ta < s0) ta = s0;
+        if (tb > s1) tb = s1;
+        if (ya < ylo) ya = ylo;
+        if (yb > yhi) yb = yhi;
+        if (tb - ta < 0.01f || yb - ya < 0.01f) continue;
+        bottom = ya < ylo + 0.05f ? ylo - drop : ya;   /* a door's threshold is the floor's surface */
+        top = yb > yhi - 0.05f ? yhi + drop : yb;
+        slotLevel(a0, u, n, ta, tb, g, bottom, o);
+        if (yb <= yhi - 0.05f) slotLevel(a0, u, n, ta, tb, g, top, o);
+        slotAcross(a0, u, n, ta, g, bottom, top, o);
+        slotAcross(a0, u, n, tb, g, bottom, top, o);
+    }
+}
+
+/* Two rooms' wall faces back to back, a wall's thickness apart: the thickness's top and ends,
+ * and the passages through it (slotOpenings). Not two faces of one narrow room facing each
+ * other: the slot between them is in neither room. */
+static void wallGaps(const GevrHouse *h, float drop, Out *o)
+{
+    int i, j;
+    for (i = 0; i < h->wallCount; i++) {
+        const GevrHouseWall *a = &h->walls[i];
+        const float dx = a->x1 - a->x0, dz = a->z1 - a->z0, len = sqrtf(dx * dx + dz * dz);
+        float u[2], n[2];
+        const float a0[2] = { a->x0, a->z0 };
+        if (a->invisible || len < 0.05f) continue;
+        u[0] = dx / len; u[1] = dz / len;
+        for (j = i + 1; j < h->wallCount; j++) {
+            const GevrHouseWall *b = &h->walls[j];
+            const float bdx = b->x1 - b->x0, bdz = b->z1 - b->z0, blen = sqrtf(bdx * bdx + bdz * bdz);
+            float g0, g1, g, s0, s1, tb0, tb1, ylo, yhi, mid[3];
+            if (b->invisible || blen < 0.05f || b->room == a->room) continue;
+            if (fabsf((bdx * u[0] + bdz * u[1]) / blen) < 0.99f) continue;   /* not parallel */
+            n[0] = -u[1]; n[1] = u[0];
+            g0 = (b->x0 - a->x0) * n[0] + (b->z0 - a->z0) * n[1];
+            g1 = (b->x1 - a->x0) * n[0] + (b->z1 - a->z0) * n[1];
+            g = 0.5f * (g0 + g1);
+            if (fabsf(g0 - g1) > 0.05f || fabsf(g) < 0.01f || fabsf(g) > OCCLUDE_WALL_GAP) continue;
+            if (g < 0.0f) { n[0] = -n[0]; n[1] = -n[1]; g = -g; }   /* n: from a to b */
+            tb0 = (b->x0 - a->x0) * u[0] + (b->z0 - a->z0) * u[1];
+            tb1 = (b->x1 - a->x0) * u[0] + (b->z1 - a->z0) * u[1];
+            s0 = fmaxf(0.0f, fminf(tb0, tb1));
+            s1 = fminf(len, fmaxf(tb0, tb1));
+            ylo = fmaxf(a->y0, b->y0);
+            yhi = fminf(a->y1, b->y1);
+            if (s1 - s0 < 0.05f || yhi - ylo < 0.1f) continue;
+            slotPoint(a0, u, n, 0.5f * (s0 + s1), 0.5f * g, 0.0f, mid);
+            if ((a->room >= 0 && a->room < h->roomCount && inOutline(&h->rooms[a->room], mid[0], mid[2]))
+                || (b->room >= 0 && b->room < h->roomCount && inOutline(&h->rooms[b->room], mid[0], mid[2])))
+                continue;
+            slotLevel(a0, u, n, s0, s1, g, yhi + drop, o);
+            slotAcross(a0, u, n, s0, g, ylo - drop, yhi + drop, o);
+            slotAcross(a0, u, n, s1, g, ylo - drop, yhi + drop, o);
+            slotOpenings(h, a, a0, u, n, s0, s1, g, ylo, yhi, drop, o);
+            slotOpenings(h, b, a0, u, n, s0, s1, g, ylo, yhi, drop, o);
+        }
+    }
+}
+
+/* the ceiling under (x, z) at most OCCLUDE_SLAB under the floor at floorY: its height, or NAN */
+static float ceilingUnder(const GevrHouse *h, float floorY, float x, float z)
+{
+    float best = NAN;
+    int i;
+    for (i = 0; i < h->roomCount; i++) {
+        const GevrHouseRoom *r = &h->rooms[i];
+        if (r->ceilY >= floorY || floorY - r->ceilY > OCCLUDE_SLAB || !inOutline(r, x, z)) continue;
+        if (!(best == best) || r->ceilY > best) best = r->ceilY;
+    }
+    return best;
+}
+
+/* the floor's edge from (x0, z0) to (x1, z1), floor up at floorY, its underside a ceiling under
+ * it (on either side of the edge): a face from that ceiling up to the floor */
+static void slabEdge(const GevrHouse *h, float floorY, float x0, float z0, float x1, float z1, float drop, Out *o)
+{
+    const float dx = x1 - x0, dz = z1 - z0, len = sqrtf(dx * dx + dz * dz);
+    const float mx = 0.5f * (x0 + x1), mz = 0.5f * (z0 + z1);
+    float c, nx, nz;
+    if (len < 0.01f) return;
+    nx = -dz / len * 0.02f;
+    nz = dx / len * 0.02f;
+    c = ceilingUnder(h, floorY, mx + nx, mz + nz);
+    if (!(c == c)) c = ceilingUnder(h, floorY, mx - nx, mz - nz);
+    if (c == c && floorY - drop - (c + drop) > 1e-3f) {
+        const float a[3] = { x0, c + drop, z0 }, b[3] = { x1, c + drop, z1 };
+        const float d[3] = { x1, floorY - drop, z1 }, e[3] = { x0, floorY - drop, z0 };
+        emitQuad(o, a, b, d, e);
+    }
+}
+
+/* Each room's floor over a room under it: its outline's edges cut where the rooms under it end
+ * (slabEdge), and its stairwell's sides but where the stair's walk comes up through them */
+static void slabs(const GevrHouse *h, float drop, Out *o)
+{
+    int r, k, s, i;
+    for (r = 0; r < h->roomCount; r++) {
+        const GevrHouseRoom *up = &h->rooms[r];
+        for (k = 0; k < up->polyCount; k++) {
+            const float *a = up->poly[k], *b = up->poly[(k + 1) % up->polyCount];
+            float ts[2 + GEVR_HOUSE_MAX_ROOMS * GEVR_HOUSE_MAX_POLY];
+            int nt = 0, q, e;
+            ts[nt++] = 0.0f;
+            ts[nt++] = 1.0f;
+            for (q = 0; q < h->roomCount; q++) {
+                const GevrHouseRoom *lo = &h->rooms[q];
+                if (lo->ceilY >= up->floorY || up->floorY - lo->ceilY > OCCLUDE_SLAB) continue;
+                for (e = 0; e < lo->polyCount; e++) {
+                    const float *c = lo->poly[e], *d = lo->poly[(e + 1) % lo->polyCount];
+                    const float rx = b[0] - a[0], rz = b[1] - a[1], sx = d[0] - c[0], sz = d[1] - c[1];
+                    const float den = rx * sz - rz * sx;
+                    float t, v;
+                    if (fabsf(den) < 1e-9f) continue;
+                    t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / den;
+                    v = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / den;
+                    if (t > 0.0f && t < 1.0f && v >= 0.0f && v <= 1.0f) ts[nt++] = t;
+                }
+            }
+            nt = uniqueSorted(ts, nt);
+            for (q = 0; q + 1 < nt; q++)
+                slabEdge(h, up->floorY, a[0] + (b[0] - a[0]) * ts[q], a[1] + (b[1] - a[1]) * ts[q],
+                         a[0] + (b[0] - a[0]) * ts[q + 1], a[1] + (b[1] - a[1]) * ts[q + 1], drop, o);
+        }
+        for (s = 0; s < h->stairCount; s++) {
+            const GevrHouseStair *st = &h->stairs[s];
+            const float cell = GEVR_HOUSE_STAIR_CELL;
+            if (fabsf(st->hi - up->floorY) >= 0.5f) continue;
+            for (i = 0; i < st->nx * st->nz; i++) {
+                const int ci = i % st->nx, cj = i / st->nx;
+                const float cx = st->x0 + ((float)ci + 0.5f) * cell, cz = st->z0 + ((float)cj + 0.5f) * cell;
+                const float va = st->y[i];
+                int side;
+                if (!(va == va) || !stairwell(h, up->floorY, 1, cx, cz) || !inOutline(up, cx, cz)) continue;
+                for (side = 0; side < 4; side++) {
+                    const int ox = side == 0 ? 1 : side == 1 ? -1 : 0, oz = side == 2 ? 1 : side == 3 ? -1 : 0;
+                    const float nx = cx + (float)ox * cell, nz = cz + (float)oz * cell;
+                    float vb, ex0, ez0, ex1, ez1;
+                    if (stairwell(h, up->floorY, 1, nx, nz) || !inOutline(up, nx, nz)) continue;
+                    /* the walk comes up here: onto the stair's top step, or a step onto the floor */
+                    if (stairCellAt(h, s, nx, nz, &vb) ? vb >= st->hi - GEVR_HOUSE_STAIR_STEP
+                                                       : fabsf(up->floorY - va) <= GEVR_HOUSE_STAIR_STEP + 0.05f) continue;
+                    ex0 = cx + 0.5f * cell * (float)(ox ? ox : -1);
+                    ez0 = cz + 0.5f * cell * (float)(oz ? oz : -1);
+                    ex1 = cx + 0.5f * cell * (float)(ox ? ox : 1);
+                    ez1 = cz + 0.5f * cell * (float)(oz ? oz : 1);
+                    slabEdge(h, up->floorY, ex0, ez0, ex1, ez1, drop, o);
+                }
+            }
+        }
+    }
+}
+
 /* the walls, floors, ceilings and furniture, the floors drop under the scanned ones and the
  * ceilings drop over */
 int gevrHouseOccludersAt(const GevrHouse *h, float drop, float *tris, int maxTris)
@@ -424,6 +635,8 @@ int gevrHouseOccludersAt(const GevrHouse *h, float drop, float *tris, int maxTri
         roomSurface(h, &h->rooms[i], h->rooms[i].ceilY + drop, 0, &o);
     }
     if (h->stairCount > 0) stairWalk(h, drop, &o);
+    wallGaps(h, drop, &o);
+    slabs(h, drop, &o);
     for (i = 0; i < h->boxCount; i++) boxSurfaces(&h->boxes[i], &o);
     return o.count;
 }
