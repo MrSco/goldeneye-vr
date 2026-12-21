@@ -516,8 +516,14 @@ static void test_pluck_room_diorama() {
               && nearf(collar[2], s_gripPos[0][2] - 0.04f, 1e-3f), "...his collar held at the pinch");
         check(nearf(feet[1], collar[1] - 0.30f * 0.82f, 0.01f) && nearf(feet[0], collar[0], 1e-3f),
               "...hanging straight down from it by the collar until his body reports");
-        check(vr_mr_copy_held_view_mtx(0, nullptr, m) == 0, "...a body in the hand, not the live figure standing");
+        check(vr_mr_copy_held_view_mtx(0, nullptr, m) == 1,
+              "...until a body reports (none could be made: no figures' house), drawn hanging there, never an empty hand");
         check(vr_mr_figure_take_fresh(0) == 1 && vr_mr_figure_take_fresh(0) == 0, "...a fresh pluck, once: a new body for him");
+        {
+            const float up[3] = { 0.0f, 1.0f, 0.0f };
+            vr_mr_figure_body(0, feet, collar, up, 0.0f, 0);
+            check(vr_mr_copy_held_view_mtx(0, nullptr, m) == 0, "...his body reported: the body in the hand, not the live figure standing");
+        }
         check(vr_mr_figure_state(2, nullptr, nullptr, nullptr, nullptr) == VR_MR_FIG_NONE, "...and no toy");
     }
     {
@@ -697,8 +703,15 @@ static void test_spectator_read_only_and_overview() {
     check(vr_mr_copy_held(0) == 0 && vr_mr_copy_held(1) == -1, "Online, the off hand's pluck holds a copy of Bond");
     float copyMtx[16];
     int copyId = -1;
-    check(vr_mr_copy_held_view_mtx(0, &copyId, copyMtx) == 0 && vr_mr_figure_state(0, &copyId, nullptr, nullptr, nullptr) == VR_MR_FIG_HELD
-          && copyId == 0, "...held as a solo pluck is: the game's ragdoll by the collar, not a statue");
+    check(vr_mr_figure_state(0, &copyId, nullptr, nullptr, nullptr) == VR_MR_FIG_HELD && copyId == 0,
+          "...held as a solo pluck is: the game's ragdoll by the collar, not a statue");
+    {
+        float cf[3];
+        const float up[3] = { 0.0f, 1.0f, 0.0f };
+        vr_mr_copy_pose(0, cf, nullptr);
+        vr_mr_figure_body(0, cf, cf, up, 0.0f, 0);
+        check(vr_mr_copy_held_view_mtx(0, &copyId, copyMtx) == 0, "...its body reported, no statue drawn over it");
+    }
     float armScale = 0.0f;
     int armGrip = 0;
     check(vr_mr_hand_state(0, &armScale, &armGrip) == 1 && armGrip == 1, "...the off hand's arm drawn, gripping");
