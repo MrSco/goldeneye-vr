@@ -171,12 +171,16 @@ typedef struct Row {
 static const char *blockedCurved(void) { return vr_screen_curve_supported() ? NULL : "Not on this headset"; }
 static const char *blockedPassthrough(void) { return vr_passthrough_supported() ? NULL : "Not on this headset"; }
 /* Unified Play mode: 0 Flat screen, 1 Stereo VR, 2 Diorama (the mixed reality Window was
- * scrapped 2026-12-01). The Diorama everywhere, online too (owner, 2026-12-21; before, only
- * solo or a permanent spectator), but not in a split screen: one table cannot stand for
- * several views (input.c's view cycle, the same rule). */
+ * scrapped 2026-12-01). The Diorama solo, in online co-op and Horde (owner, 2026-12-21) and for a
+ * permanent spectator; never where players fight each other (its X-ray of the walls is an
+ * edge there), nor a split screen (one table cannot stand for several views). input.c's
+ * view cycle keeps the same rule. */
 static const char *const s_playModeNames[] = { "Flat screen", "Stereo VR", "Diorama" };
 extern int gevrLocalViewCount(void);
-static int mrAllowedNow(void) { return gevrLocalViewCount() <= 1 || netLocalIsPermanentSpectator(); }
+static int mrAllowedNow(void) {
+    if (netLocalIsPermanentSpectator()) return 1;
+    return gevrLocalViewCount() <= 1 && (!netIsActive() || gevrNetConfigPve());
+}
 static int playModePositions(void) { return mrAllowedNow() ? 3 : 2; }
 static int playModeGet(void) {
     if (!VrPlayMode) return 0;

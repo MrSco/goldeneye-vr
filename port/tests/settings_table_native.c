@@ -357,20 +357,31 @@ int main(void)
             check(VrMrDioramaScale == 180.0f, "Diorama scale reaches 1:180 max");
             gevrSettingSet(ds, gevrSettingDefault(ds));
         }
-        /* The Diorama everywhere, online too (owner, 2026-12-21): an online player keeps it,
-         * and the spectator's own controls stay a spectator's */
-        s_net = 1; s_permSpec = 0;
-        check(gevrSettingPositions(pm) == 3 && gevrSettingIndex(pm) == 2, "Online player keeps the Diorama");
+        /* Online co-op keeps the Diorama (owner, 2026-12-21); the spectator's own controls
+         * stay a spectator's */
+        s_net = 1; s_permSpec = 0; s_coop = 1;
+        check(gevrSettingPositions(pm) == 3 && gevrSettingIndex(pm) == 2, "Online co-op keeps the Diorama");
         check(gevrSettingShown(find("Diorama scale")) == 1 && gevrSettingShown(find("Clean HUD")) == 0,
-              "Online player sees Diorama scale, not the spectator's Clean HUD");
-        /* but not in a split screen: one table cannot stand for several views */
+              "Online co-op sees Diorama scale, not the spectator's Clean HUD");
+        /* and Horde, the other co-op mode */
+        s_coop = 0; s_horde = 1;
+        check(gevrSettingPositions(pm) == 3 && gevrSettingIndex(pm) == 2, "Online Horde keeps the Diorama");
+        /* but where players fight each other, no: its X-ray of the walls is an edge there */
+        s_horde = 0;
+        check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Online PvP locked to Flat/Stereo VR");
+        check(gevrSettingShown(find("Diorama scale")) == 0 && gevrSettingShown(find("Clean HUD")) == 0,
+              "Online PvP hides Diorama & spectator controls");
+        gevrSettingSet(pm, 2);
+        check(VrMixedReality == 0, "Online PvP cannot force Diorama via Play mode");
+        /* nor a split screen, co-op or not: one table cannot stand for several views */
+        s_coop = 1; gevrSettingSet(pm, 2);
         s_views = 2;
         check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Split screen locked to Flat/Stereo VR");
         check(gevrSettingShown(find("Diorama scale")) == 0, "Split screen hides the Diorama's rows");
         gevrSettingSet(pm, 0);
         gevrSettingSet(pm, 2);
         check(VrMixedReality == 0, "Split screen cannot force Diorama via Play mode");
-        s_views = 1;
+        s_views = 1; s_coop = 0;
         s_permSpec = 1;
         check(gevrSettingPositions(pm) == 3, "Permanent spectator unlocks the Diorama");
         gevrSettingSet(pm, 2);

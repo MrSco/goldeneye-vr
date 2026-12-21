@@ -283,9 +283,10 @@ extern "C" int vr_mr_mode(void) {
     /* a spectator in a player's eyes sees what they see, never the viewer's own
      * Diorama round them (vr_mr_spectator_eyes) */
     if (s_specEyes) return GEVR_MR_OFF;
-    /* Not in a split screen (input.c: one table cannot stand for several views).
-     * Online it plays as anywhere else since 2026-12-21 (owner: the Diorama
-     * everywhere); before, it was kept out of every online game. */
+    /* Never where online players fight each other: the dollhouse's X-ray of
+     * ceilings and walls is an edge in PvP. Since 2026-12-21 online co-op and Horde have it
+     * (owner), as solo does; never a split screen (one table cannot stand for
+     * several views). input.c decides; the saved preference stays intact. */
     if (s_mrBlockedMp != 0) return GEVR_MR_OFF;
     if (VrPlayMode == 0) return GEVR_MR_OFF;
     /* the Diorama only: a saved Window (scrapped 2026-12-01) plays as Stereo VR */

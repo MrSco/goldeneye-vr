@@ -4340,15 +4340,18 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && !spoilt && now - downat >= 1000) {
                     extern int VrMixedReality;
                     extern void vr_mr_recenter(void);
-                    /* The Diorama in every mode, online too (owner, 2026-12-21: co-op had
-                     * only Stereo and Flat). Only a split screen keeps the two: one table
-                     * cannot stand for several views. */
+                    /* The Diorama solo and in online co-op and Horde (owner, 2026-12-21: co-op had only
+                     * Stereo and Flat). Not where players fight each other: its X-ray of the
+                     * walls is an edge there. Nor in a split screen: one table cannot stand for
+                     * several views. A permanent spectator keeps it anywhere. */
                     extern int gevrLocalViewCount(void);
-                    const bool mpBlocked = gevrLocalViewCount() > 1;
+                    extern int gevrNetConfigPve(void);
+                    const bool mpBlocked = !netLocalIsPermanentSpectator()
+                        && (gevrLocalViewCount() > 1 || (netIsActive() && !gevrNetConfigPve()));
                     const char *modeName;
                     const char *toastLabel;
                     if (mpBlocked) {
-                        /* a split screen: toggle only between Stereo VR and Flat screen */
+                        /* PvP or a split screen: toggle only between Stereo VR and Flat screen */
                         VrPlayMode = VrPlayMode ? 0 : 1;
                         modeName = VrPlayMode ? "stereo" : "screen";
                         toastLabel = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
@@ -4504,7 +4507,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 extern int gevrLocalWatches(void);
                 const bool permSpec = netIsActive() && gevrLocalWatches();
                 extern int gevrLocalViewCount(void);
-                const bool mrAllowed = permSpec || gevrLocalViewCount() <= 1;   /* the cycle's rule, above */
+                extern int gevrNetConfigPve(void);
+                /* the cycle's rule, above: solo or online co-op or Horde, one view; a spectator anywhere */
+                const bool mrAllowed = permSpec
+                    || (gevrLocalViewCount() <= 1 && (!netIsActive() || gevrNetConfigPve()));
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
                 vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */
