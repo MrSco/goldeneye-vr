@@ -5715,6 +5715,58 @@ int inputPadVrState(float sticks[4], float triggers[2], unsigned int *buttons)
     return 1;
 }
 
+int inputWatchPadState(int player, float sticks[4], float triggers[2], unsigned int *buttons)
+{
+    static const SDL_GameControllerAxis axes[4] = {
+        SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY,
+    };
+    const s32 slot = inputPlayerSlot(player);
+    SDL_GameController *pad = slot >= 0 && slot < INPUT_MAX_CONTROLLERS ? pads[slot] : NULL;
+    s32 i;
+    if (!pad || !SDL_GameControllerGetAttached(pad)) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        const f32 v = SDL_GameControllerGetAxis(pad, axes[i]) / 32767.f;
+        sticks[i] = (i & 1) ? -v : v;   // SDL's y is down-positive
+    }
+    for (i = 0; i < 2; i++) {
+        f32 *s = &sticks[i * 2];
+        const f32 len = sqrtf(s[0] * s[0] + s[1] * s[1]);
+        const f32 dead = 0.15f;
+        const f32 k = len <= dead ? 0.f : (len > 1.f ? 1.f : (len - dead) / (1.f - dead)) / len;
+        s[0] *= k;
+        s[1] *= k;
+    }
+    triggers[0] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.f;
+    triggers[1] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.f;
+    *buttons = 0;
+    for (i = 0; i < SDL_CONTROLLER_BUTTON_MAX && i < 30; i++) {
+        if (SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)i)) {
+            *buttons |= 1u << i;
+        }
+    }
+    return 1;
+}
+
+int inputPadButtonCks(int player, int button, unsigned int *cks, int max)
+{
+    s32 n = 0;
+    if (player < 0 || player >= MAXCONTROLLERS || button < 0 || button >= INPUT_MAX_CONTROLLER_BUTTONS) {
+        return 0;
+    }
+    for (u32 ck = 0; ck < CK_TOTAL_COUNT && n < max; ++ck) {
+        for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+            const u32 vk = binds[player][ck][i];
+            if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN && (s32)((vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS) == button) {
+                cks[n++] = ck;
+                break;
+            }
+        }
+    }
+    return n;
+}
+
 /* The settings' Vibration row (gevr_settings.c): one shot's buzz at the new strength */
 void inputRumbleTest(s32 idx)
 {

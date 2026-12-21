@@ -19953,6 +19953,23 @@ void bondviewSelectCuff(Model *model, ModelFileHeader *header, s32 switchindex)
 }
 
 
+#ifdef GEVR
+/*
+ * Whether this frame's pause watch is drawn as the XBLA release's (Bean's arm
+ * and watch). The release draws its watch otherwise than GoldenEye: the dial
+ * lit, not darkened to GoldenEye's open env colour 0xcd; the green face
+ * half as bright (options.c draw_background_health_and_armor); and no hands
+ * while the watch is open. Measured on the release in Xenia (Dam, all five
+ * pages, 2026-12-21). The N64 look and GE-X's arm stay GoldenEye's.
+ */
+static s32 s_gevrPauseWatchBean;
+
+s32 gevrPauseWatchIsBean(void)
+{
+    return s_gevrPauseWatchBean;
+}
+#endif
+
 /**
  * Address: 7F087E74
  */
@@ -20119,13 +20136,33 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
         matrix_4x4_multiply_in_place(matrices, &matrices[2]);
         matrix_4x4_set_position_and_rotation_around_y((f32 *) objheader->Switches[2]->Data, secondsAngle, &matrices[3]);
         matrix_4x4_multiply_in_place(matrices, &matrices[3]);
+#ifdef GEVR
+        {
+            extern int gevrBeanDrawsModel(const void *header);   /* port/src/gevr_bean.c */
+
+            s_gevrPauseWatchBean = gevrBeanDrawsModel(objheader);
+            /* the release's open watch has no hands: Bean's hands are skinned to
+             * these three matrices (gevr_bean.c SKEL_HOUR..SECOND), and a
+             * zero-scale matrix draws nothing */
+            if (s_gevrPauseWatchBean
+                && ((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12)))
+            {
+                memset(&matrices[1], 0, sizeof(Mtxf) * 3);
+            }
+        }
+#endif
         
         renderdata.flags = 3;
         renderdata.zbufferenabled = 0;
         renderdata.gdl = gdl;
         renderdata.PropType = PROP_TYPE_WEAPON;
     
+#ifdef GEVR
+        if (((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12))
+            && !s_gevrPauseWatchBean)
+#else
         if ((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12))
+#endif
         {
             renderdata.envcolour.word = 0xcd;
         }
