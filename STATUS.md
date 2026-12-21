@@ -29,6 +29,15 @@ notes. No game data is shipped; building publishes nothing.
 
 **Next numbers:** versionCode 154, TestFlight iOS 164 / visionOS 39 / tvOS 26.
 
+**0.6.6 batch (t3/prepare-release-0-6-6, unmerged):** Diorama figures on the
+game's ragdoll (held, thrown, standing when set down gently, the level on the
+table solid as drawn; docs/mixed-reality.md), the update dialog + Options dot.
+Four-model code review 2026-12-21: every confirmed finding fixed with a test
+(table collision follows Bond, square/Dollhouse clip, prop doubles, toy order,
+furniture, spectator hands and grips, house in every online headset mode, held
+fallback draw, wrist twist, table rooms/bounds, Ragdolls-off rebuilds). APK on
+the headset; owner headset round owed; release steps (vc 154, protocol 37) not run.
+
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
 (done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
