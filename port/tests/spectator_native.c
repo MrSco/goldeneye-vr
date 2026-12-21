@@ -512,6 +512,12 @@ int main(void) {
             CHECK(held < 0 && s_panelCalls > 0 && s_panelsHeld == 1,
                   "their panel is the figures' own (chr.c gevrMrFigurePanels), not a second one of ours");
             CHECK(tagOf("Alpha") >= 0, "the table's names stay");
+            /* the other grip squeezed while holding: still held (a player's pluck's rule; input.c
+             * moves no table while a hand holds a figure), not dropped as a stray toy */
+            gevrSpecVrHands(0, 0, 1, 1);
+            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the other grip while holding a player: still held, not dropped");
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_heldSlot == 1 && s_heldHand == 1, "...and the other grip let go: still held");
         }
         const int jumped = s_jumpLogged;
         s_hand[1][0] = s_head[0]; s_hand[1][1] = s_head[1]; s_hand[1][2] = s_head[2] - 0.1f;
