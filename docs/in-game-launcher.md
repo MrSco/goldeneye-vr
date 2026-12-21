@@ -442,6 +442,17 @@ and options live in the game's menus. One release at the end.
        that doesn't count): the solo briefing's START asks it in the panel
        (`front.c`, `gevrUnrankedAsk`); "Start anyway" or "Turn off and
        start" starts the mission, B stays at the briefing.
+     - The update offer (owner, 2026-12-21): the boot's update check
+       answering "available" while the game is at the title raises a
+       notice once a run (`gevrUpdateOfferTick`; not in a run Restart Game
+       began). OK is Options' Update and the notice then shows its
+       progress (the update line) with Close; Cancel, B or Resume let it
+       be until the next start. While an update waits, the file select's
+       Options has a red dot (`front.c`, `gevrUpdateWaiting`). None on iOS.
+       Logs: "notice: an update to offer", "notice: update vX accepted" /
+       "declined". `gevr_run_tests.py` points every test at a dead update
+       URL so a newer release never pops it over a play test. Test:
+       `test_update_offer.py`.
      - The update line and Send debug log sit under Options' pages. The
        panel's header says "Options"; its leave button in a mission is
        "Back to title" (a restart to the title, `GEVR_RESUME_TITLE`).
