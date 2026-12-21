@@ -258,6 +258,50 @@ static void figureChecks(void)
     assert(head[1]<90 && feet[1]>-5);   /* down on the floor */
     for(int t=0;t<900;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
     assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==1);   /* no fade at 5.5 s */
+    {
+        /* what he lands on besides the level: a palm's box 150 up, then the table's level (a
+         * mesh) 100 up; each taken away, he falls on to the floor (owner, 2026-12-21: "the map
+         * itself should provide a surface for the ragdoll toy models to fall and be placed onto") */
+        const int room=1;
+        const float half[3]={60,5,60},boxAt[3]={0,145,0},rot[4]={0,0,0,1};
+        assert(gevrRagdollFigureBox(0,boxAt,rot,half,&room,1,0));
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+        gevrRagdollFigureLetGo(s,600);
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        float low;
+        fprintf(stderr,"figure on the palm's box: feet %.0f %.0f %.0f head %.0f %.0f %.0f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2]);
+        /* a palm is narrower than he is tall: he lies across it, his head on its top (150) */
+        assert(head[1]>150 && head[1]<190 && fabsf(head[0])<60 && fabsf(head[2])<60);
+        assert(gevrRagdollFigureBox(0,NULL,NULL,NULL,NULL,0,0));
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<90);   /* the box gone: on the floor */
+        const float slab[18]={-300,100,-300, 300,100,-300, 300,100,300, -300,100,-300, 300,100,300, -300,100,300};
+        /* lifted above it first: a surface blocks him from below too */
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigureMesh(slab,2,NULL,&room,1));
+        for(int t=0;t<10;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+        gevrRagdollFigureLetGo(s,600);
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure on the table's level: feet %.0f %.0f %.0f head %.0f %.0f %.0f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2]);
+        assert(low>92 && low<135);   /* on the mesh, 100 */
+        for(int t=1;t<=60;t++) {   /* the table lifted 30 under him: he rides up with it */
+            const float to[3]={-300,100+t*0.5f,-300};
+            assert(gevrRagdollFigureMeshMove(to,rot,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1);
+        }
+        for(int t=0;t<120;t++) { const float to[3]={-300,130,-300};gevrRagdollFigureMeshMove(to,rot,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure on the lifted level: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>122 && low<165);
+        const int otherRoom=2;
+        assert(gevrRagdollFigureMesh(slab,2,NULL,&otherRoom,1));   /* another room's: not his */
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<90);
+        assert(gevrRagdollFigureMesh(NULL,0,NULL,NULL,0));
+    }
     /* deaths with Ragdolls on fill every other slot, never his */
     VrRagdolls=1;VrBodiesStay=RD_BODIES;
     for(int i=0;i<RD_BODIES+4;i++)capture(0);
