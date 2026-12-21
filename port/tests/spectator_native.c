@@ -21,6 +21,7 @@
 #include <PR/ultratypes.h>
 #include "gevr_spectator.h"
 #include "input.h"
+#include "../vr/vr_mr.h"   /* the one pluck's entity ids and figure states */
 
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
@@ -132,28 +133,47 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
     s_boardArmour[s_boardRows] = armour;
     s_boardStyle[s_boardRows++] = style;
 }
-/* the plucked player in the hand's figure slot (vr_mr_spectator_held), and the figures'
- * panels, chr.c's (gevrMrFigurePanels): the held one's last called with */
-static int s_heldSlot = -1, s_heldHand = -1, s_panelsHeld = -1, s_panelCalls;
-/* and the hands' own step (vr_mr.cpp vr_mr_spectator_hands): its last ok, grips and claimed
- * hands, and whether it came before the held player this frame (its speeds the let-go's) */
-static int s_handsOk = -1, s_handsGrips = -1, s_handsClaimed = -1, s_handsCalls, s_handsBeforeHeld;
-void vr_mr_spectator_hands(int ok, int gripL, int gripR, int claimed, float dt) {
-    (void)dt;
-    s_handsOk = ok;
-    s_handsGrips = (gripL ? 1 : 0) | (gripR ? 2 : 0);
-    s_handsClaimed = claimed;
-    s_handsCalls++;
-    s_handsBeforeHeld = 1;
+/* The one pluck (vr_mr.cpp vr_mr_pluck_input from chr.c gevrMrRoomTick; mixed_reality_native
+ * drives the real one with a spectator's hands). Here what each hand's pluck points at is the
+ * test's (s_ptId, its ring at s_ptAt), and pluck() is its grip after the spectator's step: a grip
+ * pressed on a figure pointed at, by a hand the spectator has not made busy, takes a copy into
+ * that fist; let go, it is put down. The figures' panels are chr.c's (gevrMrFigurePanels). */
+static int s_ptId[2] = { -1, -1 }, s_fist[2] = { -1, -1 }, s_busy[2], s_active = 1, s_releases, s_pluckGripWas[2];
+static float s_ptAt[2][3];
+static int s_panelCalls;
+int vr_mr_pluck_pointed(int hand, float at[3]) {
+    if (s_fist[hand] >= 0 || s_ptId[hand] < 0) return -1;   /* a fist points at nothing */
+    memcpy(at, s_ptAt[hand], sizeof(float) * 3);
+    return s_ptId[hand];
 }
-void vr_mr_spectator_held(int slot, int hand, float dt) {
-    (void)dt;
-    s_heldSlot = hand >= 0 ? slot : -1;
-    s_heldHand = slot >= 0 ? hand : -1;
-    if (!s_handsBeforeHeld) s_handsBeforeHeld = -1;   /* held with no hands' step before it */
-    else if (s_handsBeforeHeld > 0) s_handsBeforeHeld = 0;
+int vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw) {
+    (void)collar; (void)feet; (void)yaw;
+    if (slot < 0 || slot > 1 || s_fist[slot] < 0) return VR_MR_FIG_NONE;
+    *entityId = s_fist[slot];
+    return VR_MR_FIG_HELD;
 }
-void gevrMrFigurePanels(void) { s_panelCalls++; s_panelsHeld = s_heldSlot; }
+void vr_mr_copy_release(int slot) { s_releases++; if (slot >= 0 && slot < 2) s_fist[slot] = -1; }
+void vr_mr_pluck_hand_busy(int hand, int busy) { s_busy[hand] = busy; }
+int vr_mr_pluck_active_hand(void) { return s_active; }
+void gevrMrFigurePanels(void) { s_panelCalls++; }
+static void pluck(int gripL, int gripR) {
+    const int g[2] = { gripL, gripR };
+    for (int h = 0; h < 2; h++) {
+        if (g[h] && !s_pluckGripWas[h] && !s_busy[h] && s_fist[h] < 0 && s_fist[1 - h] < 0 && s_ptId[h] >= 0) s_fist[h] = s_ptId[h];
+        else if (!g[h]) s_fist[h] = -1;
+        s_pluckGripWas[h] = g[h];
+    }
+}
+/* a spectator's frame at the table: their step (input.c), then the room's tick's pluck */
+static void hands(int trigL, int trigR, int gripL, int gripR) {
+    gevrSpecVrHands(trigL, trigR, gripL, gripR);
+    pluck(gripL, gripR);
+}
+/* the right hand's pluck pointed at a player (slot) with its ring on their chest, or at no one */
+static void aim(int slot) {
+    s_ptId[1] = slot >= 0 ? VR_MR_COPY_PLAYER + slot : -1;
+    s_ptAt[1][0] = 3.0f; s_ptAt[1][1] = 3.4f; s_ptAt[1][2] = 0.0f;
+}
 /* the tag over a player's head this frame, or NULL */
 static int tagOf(const char *name) {
     for (int i = 0; i < s_tagCount; i++) if (!strcmp(s_tags[i].name, name)) return i;
@@ -486,52 +506,51 @@ int main(void) {
         for (int i = 0; i < 240; i++) frame();
     }
 
-    /* 8. a headset: the Diorama whatever the Play mode, a figure brought to the face */
+    /* 8. a headset: the Diorama whatever the Play mode; the hands the one pluck's (owner,
+     * 2026-12-21: "everything's the same, except for slight variations"), a player plucked a
+     * copy in the fist, and brought to the face their eyes */
     {
         g_gevrStereo = 1;
         frame();
         CHECK(s_mrStereo == 1 && s_mrFlat == 0 && gevrSpecDioramaWanted(), "a headset's spectator gets the table");
         CHECK(!gevrSpecWantsPointer(), "no mouse pointer in a headset");
-        /* the right hand on Bravo's chest (play metres: world / 100) */
+        /* the right hand by Bravo, the pluck's ring on him (play metres: world / 100) */
         s_handOk = 1;
         s_hand[1][0] = 3.0f; s_hand[1][1] = (360 + 300) * 0.5f / 100.0f + 0.2f; s_hand[1][2] = 0.0f;
         s_hand[0][0] = 10; s_hand[0][1] = 10; s_hand[0][2] = 10;
-        gevrSpecVrHands(0, 0, 0, 0);
-        CHECK(gevrSpecHandHover(1) == 1, "the hand touching a figure has it");
-        CHECK(s_handsOk == 1 && s_handsClaimed == 0 && s_handsBeforeHeld == 0,
-              "at the table, each frame the hands' own step (palms, toys, speeds) runs before the held player");
-        gevrSpecVrHands(0, 0, 0, 1);
-        CHECK(s_handsClaimed == 2 && s_handsGrips == 2, "the hand holding a player is the spectator's: its grip catches no toy");
+        aim(1);
+        hands(0, 0, 0, 0);
+        CHECK(gevrSpecHandHover(1) == 1 && gevrSpecVrPointed() == 1, "the player the pluck's ring is on is the one pointed at");
+        CHECK(!s_busy[0] && !s_busy[1], "the spectator leaves both hands to the pluck");
+        CHECK(s_ptrMode[1] == 0, "and draws no line of its own to them (the pluck's ring and ray are theirs)");
         {
             /* owner, 2026-12-02: the plucked player shows in the hand, their stats over them;
-             * the one on the table plays on. 2026-12-21: "no duplication of code": the hand's
-             * figure slot as any pluck's, the panel the figures' own (chr.c), none of ours */
+             * the one on the table plays on. 2026-12-21: "no duplication of code": the pluck's
+             * copy in the fist, the panel the figures' own (chr.c), none of ours */
+            const int panels = s_panelCalls;
+            hands(0, 0, 0, 1);
+            hands(0, 0, 0, 1);
             int held = -1;
             for (int i = 0; i < s_tagCount; i++) if (s_tags[i].style == 4 /* VR_MR_TAG_HELD */) held = i;
-            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the grip on a figure puts them in that hand's figure slot");
-            CHECK(held < 0 && s_panelCalls > 0 && s_panelsHeld == 1,
-                  "their panel is the figures' own (chr.c gevrMrFigurePanels), not a second one of ours");
+            CHECK(s_fist[1] == VR_MR_COPY_PLAYER + 1 && gevrSpecHandHover(1) == 1, "the grip plucks a copy of them into that fist");
+            CHECK(held < 0 && s_panelCalls > panels, "their panel is the figures' own (chr.c gevrMrFigurePanels), not a second one of ours");
             CHECK(tagOf("Alpha") >= 0, "the table's names stay");
-            /* the other grip squeezed while holding: still held (a player's pluck's rule; input.c
-             * moves no table while a hand holds a figure), not dropped as a stray toy */
-            gevrSpecVrHands(0, 0, 1, 1);
-            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the other grip while holding a player: still held, not dropped");
-            gevrSpecVrHands(0, 0, 0, 1);
-            CHECK(s_heldSlot == 1 && s_heldHand == 1, "...and the other grip let go: still held");
+            hands(0, 0, 0, 1);
+            CHECK(s_fist[1] == VR_MR_COPY_PLAYER + 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "held where it was taken: still at the table");
         }
-        const int jumped = s_jumpLogged;
+        const int jumped = s_jumpLogged, releases = s_releases;
         s_hand[1][0] = s_head[0]; s_hand[1][1] = s_head[1]; s_hand[1][2] = s_head[2] - 0.1f;
-        gevrSpecVrHands(0, 0, 0, 1);
+        hands(0, 0, 0, 1);
         CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_jumpLogged > jumped,
               "brought to the face, into that player's eyes");
-        CHECK(s_heldSlot == -1, "and the copy in the hand is gone");
-        CHECK(s_handsOk == 0, "...and the hands off the table forgotten (palms, speeds)");
+        CHECK(s_releases == releases + 1 && s_fist[1] < 0, "and the copy in the fist is let go (vr_mr_copy_release)");
+        hands(0, 0, 0, 0);
         gevrSpecBack();
         CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
         /* owner, 2026-12-10: "you should also be able to grab with a grip and move the hud
          * panel around": the hand pointing at the board (Bravo further along its pointer)
-         * takes the board with its grip, not Bravo; held, the other grip takes neither the
-         * table nor a figure, and the trigger follows no one; let go, its place is saved */
+         * takes the board with its grip, and the pluck is told that hand is busy, so it plucks
+         * no one; held, the trigger follows no one; let go, its place is saved */
         {
             static const float level[4] = LEVEL_Q;
             float keep[3];
@@ -539,54 +558,52 @@ int main(void) {
             s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.8f;   /* 80 cm before Bravo */
             memcpy(s_quat[1], level, sizeof(level));
             s_boardHit = 1; s_boardAlong = 0.4f;
-            gevrSpecVrHands(0, 0, 0, 0);
-            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f,
-                  "the board in front of a figure: the pointer ends on the board, no figure pointed at");
-            gevrSpecVrHands(0, 0, 0, 1);
-            CHECK(s_boardHand == 1 && s_heldSlot == -1 && gevrSpecView() == GEVR_SPEC_DIORAMA,
+            hands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f && s_busy[1],
+                  "the board in front of a figure: the pointer ends on the board, the hand the board's");
+            hands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_fist[1] < 0 && gevrSpecView() == GEVR_SPEC_DIORAMA,
                   "a grip on the board takes the board, and plucks no one");
-            CHECK(s_handsClaimed == 2, "...the hand on the board is the spectator's too");
             s_hand[1][0] += 0.2f;
-            gevrSpecVrHands(0, 0, 0, 1);
-            CHECK(s_boardHand == 1 && s_boardMoves == 1, "held, it goes with the pointer");
+            hands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_boardMoves == 1 && s_busy[1], "held, it goes with the pointer, the hand still busy");
             const int following = netSpectatorFollowing(), arena = gevrSpecArena();
-            gevrSpecVrHands(0, 1, 1, 1);
-            CHECK(s_boardHand == 1 && s_heldSlot == -1 && s_boardMoves == 2 && netSpectatorFollowing() == following
-                  && gevrSpecArena() == arena, "the other grip and the trigger while it is held: still the board's, no figure, no follow");
-            gevrSpecVrHands(0, 0, 0, 1);
+            hands(0, 1, 0, 1);
+            CHECK(s_boardHand == 1 && s_fist[1] < 0 && s_boardMoves == 2 && netSpectatorFollowing() == following
+                  && gevrSpecArena() == arena, "the trigger while it is held: still the board's, no figure, no follow");
+            hands(0, 0, 0, 1);
             const int saves = s_saves;
-            gevrSpecVrHands(0, 0, 0, 0);
-            CHECK(s_boardHand == -1 && s_saves == saves + 1, "let go, it stays where it was put (saved)");
+            s_boardHit = 0;
+            hands(0, 0, 0, 0);
+            CHECK(s_boardHand == -1 && s_saves == saves + 1 && !s_busy[1], "let go, it stays where it was put (saved), the hand the pluck's again");
             /* a figure nearer than the board along the pointer: the figure's */
+            s_boardHit = 1;
             s_hand[1][0] = 3.0f;
             s_boardAlong = 2.0f;
-            gevrSpecVrHands(0, 0, 0, 0);
-            CHECK(gevrSpecHandHover(1) == 1, "a figure nearer than the board is the one pointed at");
-            gevrSpecVrHands(0, 0, 0, 1);
-            CHECK(s_boardHand == -1 && s_heldSlot == 1, "and the grip plucks it, not the board");
-            gevrSpecVrHands(0, 0, 0, 0);
+            hands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == 1 && !s_busy[1], "a figure nearer than the board is the one pointed at");
+            hands(0, 0, 0, 1);
+            CHECK(s_boardHand == -1 && s_fist[1] == VR_MR_COPY_PLAYER + 1, "and the grip plucks it, not the board");
+            hands(0, 0, 0, 0);
             /* a grip already held when the pointer comes onto the board takes nothing */
             s_boardHit = 0;
-            s_hand[1][1] = 10.0f;   /* pointing at no one */
-            gevrSpecVrHands(0, 0, 0, 1);
+            aim(-1);
+            hands(0, 0, 0, 1);
             s_boardHit = 1; s_boardAlong = 0.4f;
-            gevrSpecVrHands(0, 0, 0, 1);
+            hands(0, 0, 0, 1);
             CHECK(s_boardHand == -1, "only a grip pressed on the board takes it");
-            gevrSpecVrHands(0, 0, 0, 0);
+            hands(0, 0, 0, 0);
             s_boardHit = 0;
+            aim(1);
             memcpy(s_hand[1], keep, sizeof(keep));
         }
-        /* both grips are the table's own move: no figure taken */
-        s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
-        gevrSpecVrHands(0, 0, 1, 1);
-        CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA && s_heldSlot == -1, "both grips take no figure");
-        gevrSpecVrHands(0, 0, 0, 0);
+        hands(0, 0, 0, 0);
         g_gevrStereo = 0;
     }
 
-    /* 8b. a headset's pointer, as the browser's mouse (owner, 2026-12-02): the hand
-     * points along its grip's -Y; the trigger follows (and the card has their stats),
-     * the grip plucks and a pull toward the face goes into their eyes */
+    /* 8b. a headset's pointer, as the browser's mouse (owner, 2026-12-02): the hand points
+     * as the pluck's do (its ring on the figure); the trigger follows (and the card has their
+     * stats), the grip plucks and a pull toward the face goes into their eyes */
     {
         static const float level[4] = LEVEL_Q, flat[4] = { 0, 0, 0, 1 };
         g_gevrStereo = 1;
@@ -597,10 +614,10 @@ int main(void) {
         /* 80 cm in front of Bravo's chest (feet 3.0 m up, head 3.85), held level */
         s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.8f;
         memcpy(s_quat[1], level, sizeof(level));
-        gevrSpecVrHands(0, 0, 0, 0);
+        aim(1);
+        hands(0, 0, 0, 0);
         CHECK(gevrSpecHandHover(1) == 1, "a hand pointing at a figure across the table has it");
-        CHECK(s_ptrMode[1] == 2 && fabsf(s_ptrEnd[1][2]) < 0.02f && fabsf(s_ptrEnd[1][1] - 3.5f) < 0.02f,
-              "its line is drawn to the figure");
+        CHECK(s_ptrMode[1] == 0, "the pluck's ring and ray show it, no line of the spectator's own");
         {
             const int t = tagOf(netGetSlotName(1));
             CHECK(gevrSpecVrPointed() == 1 && t >= 0 && s_tags[t].style == 1 /* VR_MR_TAG_POINTED */
@@ -614,23 +631,26 @@ int main(void) {
         /* the same hand laid flat (its -Y now straight down): -Z, the old axis, would
          * still have pointed at Bravo; the real pointing axis does not */
         memcpy(s_quat[1], flat, sizeof(flat));
-        gevrSpecVrHands(0, 0, 0, 0);
+        aim(-1);
+        hands(0, 0, 0, 0);
         CHECK(gevrSpecHandHover(1) == -1 && (s_ptrMode[1] == 1 || s_ptrMode[1] == 4) && tagsWithStyle(1) == 0
               && s_tagCount == 3, "pointing down at the floor points at no one: the active hand's faint laser, the names plain");
-        /* the other controller pressed last: its laser instead (the menu laser's rule) */
-        s_ptrHand = 0;
-        gevrSpecVrHands(0, 0, 0, 0);
-        CHECK(s_ptrMode[1] == 0 && (s_ptrMode[0] == 1 || s_ptrMode[0] == 4), "the laser follows the active hand");
-        s_ptrHand = 1;
+        /* the other hand the pluck's pointing one: its laser instead */
+        s_active = 0;
+        hands(0, 0, 0, 0);
+        CHECK(s_ptrMode[1] == 0 && (s_ptrMode[0] == 1 || s_ptrMode[0] == 4), "the laser follows the pluck's pointing hand");
+        s_active = 1;
         memcpy(s_quat[1], level, sizeof(level));
-        gevrSpecVrHands(0, 0, 0, 0);
+        aim(1);
+        hands(0, 0, 0, 0);
         /* the trigger follows, and the card has their numbers */
-        gevrSpecVrHands(0, 1, 0, 0);
+        hands(0, 1, 0, 0);
         CHECK(!gevrSpecArena() && netSpectatorFollowing() == 1, "the trigger on a figure follows that player");
         {
             /* pointing elsewhere: the one followed keeps its gold tag and stats */
             s_hand[1][1] = 10.0f;
-            gevrSpecVrHands(0, 0, 0, 0);
+            aim(-1);
+            hands(0, 0, 0, 0);
             const int t = tagOf(netGetSlotName(1));
             CHECK(t >= 0 && s_tags[t].style == 2 /* VR_MR_TAG_FOLLOWED */ && strstr(s_tags[t].stats, "PTS"),
                   "the player followed is named in gold with their stats");
@@ -648,7 +668,7 @@ int main(void) {
                 s_feet[0] = 0; s_pos[0][1] = 60;
                 for (int k = 1; k < 3; k++) { s_feet[k] = 300; s_pos[k][1] = 360; }
                 for (int k = 0; k < 240; k++) frame();
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
                 const int have = gevrSpecFloorText(ft, sizeof(ft));
                 int same = s_boardFloor[0] != 0 && strlen(s_boardFloor) == strlen(ft);
                 for (size_t c = 0; same && ft[c]; c++)
@@ -660,7 +680,7 @@ int main(void) {
                 CHECK(strstr(s_boardTips, "FOLLOWING BRAVO") && strstr(s_boardTips, "GRIP + PULL, X: EYES")
                       && strstr(s_boardTips, "#2 OF 3"), "following: the board has their card and the controls");
                 gevrSpecFocus(-1);
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
                 CHECK(strstr(s_boardTips, "THE WHOLE ARENA\n") && strstr(s_boardTips, "POINT + TRIGGER: FOLLOW")
                       && strstr(s_boardTips, "MENU: PLAY NEXT ROUND"), "the arena: the board has the table's controls");
                 CHECK(!strstr(s_boardTips, "FLOOR") && !strstr(s_boardTips, "STICK CLICK"),
@@ -673,16 +693,16 @@ int main(void) {
                 CHECK(strstr(s_boardTips, "POINT AT THIS BOARD + GRIP: MOVE IT\n") != NULL, "and that a grip moves the board itself");
                 VrLeftHandedMode = 1;
                 s_roofCut = 2;
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
                 CHECK(strstr(s_boardTips, "L-STICK: SIZE") && strstr(s_boardTips, "R-STICK: VIEW CUT SIZE") && strstr(s_boardTips, "A: ROOFS (VIEW)"),
                       "left-handed, the sticks named on their own hands; the View roofs' cut named");
                 s_roofCut = 0;
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
                 CHECK(!strstr(s_boardTips, "STICK: ROOF") && !strstr(s_boardTips, "CUT SIZE") && strstr(s_boardTips, "A: ROOFS (OFF)"),
                       "roofs off: no roof stick to tell");
                 VrLeftHandedMode = 0;
                 s_roofCut = 1;
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
                 s_notified[0] = 0;
                 gevrSpecFloorNext();
                 CHECK(s_notified[0] == 0, "a floor stepped in a headset: the board's line says it, no toast as well");
@@ -710,7 +730,7 @@ int main(void) {
                 gevrSpecFocus(1);
                 memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
                 for (int k = 0; k < 240; k++) frame();
-                gevrSpecVrHands(0, 0, 0, 0);
+                hands(0, 0, 0, 0);
             }
             /* owner, 2026-12-09: "why can't we see the health of players in spectator diorama
              * views?... (armor too)": each row and each tag carries both, clamped to 0..1 */
@@ -721,10 +741,11 @@ int main(void) {
                   && fabsf(s_tags[tagOf("Bravo")].armour - 0.5f) < 1e-4f && tagOf("Alpha") >= 0
                   && s_tags[tagOf("Alpha")].health == 1.0f, "every tag carries its player's health and armour");
             VrMrSpectatorCleanHud = 1;
-            gevrSpecVrHands(0, 0, 0, 0);
+            hands(0, 0, 0, 0);
             CHECK(s_tagCount == 0 && s_boardRows < 0, "the clean HUD names no one but the figure pointed at, and no board");
             VrMrSpectatorCleanHud = 0;
             s_hand[1][1] = 3.5f;
+            aim(1);
         }
         {
             char card[128];
@@ -732,26 +753,38 @@ int main(void) {
                   && strstr(card, "PC") && strstr(card, "30 MS"), "their card: place, points, kills, device and ping");
             CHECK(strstr(card, "HEALTH 40  ARMOR 50") != NULL, "and their health and armour");
         }
-        gevrSpecVrHands(0, 0, 0, 0);
+        hands(0, 0, 0, 0);
         /* the trigger off the players: the whole arena again */
         s_hand[1][1] = 10.0f;
-        gevrSpecVrHands(0, 0, 0, 0);
-        gevrSpecVrHands(0, 1, 0, 0);
+        aim(-1);
+        hands(0, 0, 0, 0);
+        hands(0, 1, 0, 0);
         CHECK(gevrSpecArena(), "the trigger off the players: the whole arena");
-        gevrSpecVrHands(0, 0, 0, 0);
+        {
+            /* the trigger of the hand that isn't pointing, at no one: nothing (it was the
+             * whole arena from either hand before the pluck's one pointing hand) */
+            gevrSpecFocus(1);
+            hands(1, 0, 0, 0);
+            CHECK(!gevrSpecArena() && netSpectatorFollowing() == 1, "the other hand's trigger at no one changes nothing");
+            hands(0, 0, 0, 0);
+            hands(0, 1, 0, 0);
+        }
+        hands(0, 0, 0, 0);
         /* grip, then pull a hand's length toward the face: their eyes */
         s_hand[1][1] = 3.5f;
-        gevrSpecVrHands(0, 0, 0, 0);
-        gevrSpecVrHands(0, 0, 0, 1);
-        CHECK(s_ptrMode[1] == 3 && gevrSpecView() == GEVR_SPEC_DIORAMA, "the grip takes hold, still at the table");
+        aim(1);
+        hands(0, 0, 0, 0);
+        hands(0, 0, 0, 1);
+        hands(0, 0, 0, 1);
+        CHECK(s_fist[1] == VR_MR_COPY_PLAYER + 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "the grip takes hold, still at the table");
         {
             float d[3] = { s_head[0] - s_hand[1][0], s_head[1] - s_hand[1][1], s_head[2] - s_hand[1][2] };
             const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             for (int i = 0; i < 3; i++) s_hand[1][i] += d[i] / l * 0.10f;
-            gevrSpecVrHands(0, 0, 0, 1);
+            hands(0, 0, 0, 1);
             CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "a little nearer: still holding");
             for (int i = 0; i < 3; i++) s_hand[1][i] += d[i] / l * 0.10f;
-            gevrSpecVrHands(0, 0, 0, 1);
+            hands(0, 0, 0, 1);
         }
         CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_ptrMode[1] == 0,
               "pulled toward the face, into that player's eyes");
@@ -771,7 +804,7 @@ int main(void) {
               "back from the screen: the headset's table straight away");
         g_gevrStereo = 1;
         s_vrReady = 0;
-        gevrSpecVrHands(0, 0, 0, 0);
+        hands(0, 0, 0, 0);
         /* the arena framed as the browser frames it: the players' ground, not the stage */
         gevrSpecFocus(-1);
         VrMrDioramaScale = 60.0f;
