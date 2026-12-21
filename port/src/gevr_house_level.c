@@ -299,21 +299,18 @@ extern int getPlayerCount(void);         /* player.c */
  * 0.5.34). Nothing of it draws or runs until a figure lands in it. Online too, in a headset
  * (owner, 2026-12-21: "turn the house on online since its just for the player in diorama's
  * view"): co-op, Horde, a spectator; this machine's alone, without the pads and furniture a
- * solo house has (gevr_house_setup.c), so nothing of it differs from the others' games. Never
- * split screen (no Diorama there). GEVR_HOUSE_FIGURES: the PC rig's, which has no Diorama
- * ("live": as a headset with the Diorama off at the load) */
+ * solo house has (gevr_house_setup.c), so nothing of it differs from the others' games. In
+ * every mode: a PvP player can come to watch mid-round (out of the round in Search and destroy
+ * or You Only Live Twice, gevrSlotOut), long after the load, and a spectator's pluck is the
+ * game's ragdoll there. Never split screen (no Diorama there). GEVR_HOUSE_FIGURES: the PC
+ * rig's, which has no Diorama ("live": as a headset with the Diorama off at the load) */
 extern int gevrVrReady(void);            /* vr_openxr.cpp: a headset session */
 extern int gevrLocalViewCount(void);     /* split screen's views */
-extern int gevrNetConfigPve(void);       /* online co-op or Horde */
-extern int gevrLocalWatches(void);       /* this machine's player watches */
 static int houseFiguresWanted(void)
 {
     const char *e = getenv("GEVR_HOUSE_FIGURES");
     if (gevrLocalViewCount() > 1) return 0;
-    if (netIsActive()) {
-        if (!gevrNetConfigPve() && !gevrLocalWatches()) return 0;
-        return gevrVrReady() || (e && strcmp(e, "live") != 0);
-    }
+    if (netIsActive()) return gevrVrReady() || (e && strcmp(e, "live") != 0);
     if (getPlayerCount() > 1) return 0;
     if (e && strcmp(e, "live") != 0) return 1;
     return vr_mr_diorama_chosen() || vr_mr_diorama_reachable();
