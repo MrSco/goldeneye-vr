@@ -410,6 +410,76 @@ def check_radar(path):
 TITLE_RX = re.compile(r'\((\d+) game \+ (\d+) redraw\)')
 
 
+TRACER_MADE = r"tracer: player {s} hand 0's shot \(item {i}\) makes its body's beam"
+TRACER_DRAWN = (r"tracer: player {w}'s view draws player {s} hand 0's beam \(item {i}\), "
+                r"screen (\S+) (\S+) to (\S+) (\S+)")
+
+
+def tracer_px(rgb):
+    """a tracer's orange (gunfire.c sub_GAME_7F061E18's flare, white vertices: about 185 120 45
+    at its head, measured on a held beam), not the level's grey, sky or dim hazard stripes"""
+    r, g, b = rgb
+    return r >= 140 and r - b >= 100 and g >= 60
+
+
+def tracer_streak(path, line, base):
+    """the tracer on the shot at path: the pixels within 6 of the shot's screen line (its last
+    8 left out, the hit's sparks) that are a tracer's orange, with nothing of that colour within
+    4 pixels on any baseline shot (the level's own stripes). A tracer is a thin streak lying
+    along the line; a body crossing it (the shooter's own collar near its gun) spreads across
+    the band: (count, length along the line, spread across it as a standard deviation)"""
+    w, h, px = read_bmp(path)
+    ax, ay, bx, by = ((line[0] + 1) * 0.5 * w, (1 - line[1]) * 0.5 * h,
+                      (line[2] + 1) * 0.5 * w, (1 - line[3]) * 0.5 * h)
+    length = math.hypot(bx - ax, by - ay)
+    if length < 40:
+        return 0, 0.0, 0.0
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    # only the stretch on the screen (and the band's 6 beside it): a beam cut just in front of
+    # the eye ends thousands of pixels off it
+    k0, k1 = 0.0, float(int(length) - 8)
+    for p0, du, lo, hi in ((ax, ux, -3, w + 3), (ay, uy, -3, h + 3)):
+        if abs(du) < 1e-9:
+            if not lo <= p0 <= hi:
+                return 0, 0.0, 0.0
+            continue
+        ta, tb = (lo - p0) / du, (hi - p0) / du
+        k0, k1 = max(k0, min(ta, tb)), min(k1, max(ta, tb))
+    if k1 <= k0:
+        return 0, 0.0, 0.0
+    olds = [read_bmp(p)[2] for p in base]
+    seen = set()
+    hits = []
+    for k in range(int(k0), int(math.ceil(k1))):
+        for d in range(-6, 7):
+            x, y = int(round(ax + ux * k - uy * d)), int(round(ay + uy * k + ux * d))
+            if (x, y) in seen or not (4 <= x < w - 4 and 4 <= y < h - 4):
+                continue
+            seen.add((x, y))
+            if tracer_px(px(x, y)) and not any(tracer_px(o(x + i, y + j)) for o in olds
+                                               for i in range(-4, 5) for j in range(-4, 5)):
+                hits.append(((x - ax) * ux + (y - ay) * uy, -(x - ax) * uy + (y - ay) * ux))
+    if not hits:
+        return 0, 0.0, 0.0
+    along = [a for a, _ in hits]
+    across = [c for _, c in hits]
+    mean = sum(across) / len(across)
+    spread = math.sqrt(sum((c - mean) ** 2 for c in across) / len(across))
+    return len(hits), max(along) - min(along), spread
+
+
+def tracer_seen(frames, lines, base):
+    """the frames with a tracer's streak along one of the shot lines (tracer_streak: 12 pixels or
+    more, 12 long, 1.5 spread at most), and each line's best (pixels, length, spread)"""
+    seen, best = [], []
+    for line in lines:
+        streaks = [tracer_streak(p, line, base) for p in frames]
+        seen += [p.name for p, (n, along, across) in zip(frames, streaks)
+                 if n >= 12 and along >= 12 and across <= 1.5 and p.name not in seen]
+        best.append(max(streaks, default=(0, 0.0, 0.0)))
+    return seen, best
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('exe_dir', help='the folder with GoldenEyeVR.exe and its DLLs (a build folder)')
@@ -1439,49 +1509,6 @@ def main():
         scheck('11. Horde\'s chase is the XBLA release\'s, byte for byte', game[0x12] == xbla, f'{len(game[0x12])} bytes')
         scheck('11. the campaigns\' chase is the XBLA release\'s, byte for byte', game[0x0D] == xbla,
                f'{len(game[0x0D])} bytes')
-
-    TRACER_MADE = r"tracer: player {s} hand 0's shot \(item {i}\) makes its body's beam"
-    TRACER_DRAWN = (r"tracer: player {w}'s view draws player {s} hand 0's beam \(item {i}\), "
-                    r"screen (\S+) (\S+) to (\S+) (\S+)")
-
-    def tracer_px(rgb):
-        """a tracer's orange (gunfire.c sub_GAME_7F061E18's flare, white vertices: about 185 120 45
-        at its head, measured on a held beam), not the level's grey, sky or dim hazard stripes"""
-        r, g, b = rgb
-        return r >= 140 and r - b >= 100 and g >= 60
-
-    def tracer_streak(path, line, base):
-        """the tracer on the shot at path: the pixels within 6 of the shot's screen line (its last
-        8 left out, the hit's sparks) that are a tracer's orange, with nothing of that colour within
-        4 pixels on any baseline shot (the level's own stripes). A tracer is a thin streak lying
-        along the line; a body crossing it (the shooter's own collar near its gun) spreads across
-        the band: (count, length along the line, spread across it as a standard deviation)"""
-        w, h, px = read_bmp(path)
-        ax, ay, bx, by = ((line[0] + 1) * 0.5 * w, (1 - line[1]) * 0.5 * h,
-                          (line[2] + 1) * 0.5 * w, (1 - line[3]) * 0.5 * h)
-        length = math.hypot(bx - ax, by - ay)
-        if length < 40:
-            return 0, 0.0, 0.0
-        ux, uy = (bx - ax) / length, (by - ay) / length
-        olds = [read_bmp(p)[2] for p in base]
-        seen = set()
-        hits = []
-        for k in range(int(length) - 8):
-            for d in range(-6, 7):
-                x, y = int(round(ax + ux * k - uy * d)), int(round(ay + uy * k + ux * d))
-                if (x, y) in seen or not (4 <= x < w - 4 and 4 <= y < h - 4):
-                    continue
-                seen.add((x, y))
-                if tracer_px(px(x, y)) and not any(tracer_px(o(x + i, y + j)) for o in olds
-                                                   for i in range(-4, 5) for j in range(-4, 5)):
-                    hits.append(((x - ax) * ux + (y - ay) * uy, -(x - ax) * uy + (y - ay) * ux))
-        if not hits:
-            return 0, 0.0, 0.0
-        along = [a for a, _ in hits]
-        across = [c for _, c in hits]
-        mean = sum(across) / len(across)
-        spread = math.sqrt(sum((c - mean) ** 2 for c in across) / len(across))
-        return len(hits), max(along) - min(along), spread
 
     def blood():
         """The client shoots one guard and the host another. Each gets one burst on both copies."""

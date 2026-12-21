@@ -2085,8 +2085,11 @@ void gevrCopyBeamEnd(s32 hand, const coord3d *origin)
     {
         if (why == NULL)
         {
-            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes its body's beam, %.0f long, %s",
-                         pn, hand, item, chr->beams[hand].unk1c, chr->beams[hand].unk00 >= 0 ? "drawn" : "skipped by the game's chance");
+            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes its body's beam, %.0f long, %s "
+                         "(gun %.0f %.0f %.0f, shot from %.0f %.0f %.0f to %.0f %.0f %.0f)",
+                         pn, hand, item, chr->beams[hand].unk1c, chr->beams[hand].unk00 >= 0 ? "drawn" : "skipped by the game's chance",
+                         start.x, start.y, start.z, origin->x, origin->y, origin->z,
+                         hand_ptr->item_related.x, hand_ptr->item_related.y, hand_ptr->item_related.z);
         }
         else
         {
