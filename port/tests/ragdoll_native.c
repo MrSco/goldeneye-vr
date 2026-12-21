@@ -246,7 +246,7 @@ static void figureChecks(void)
     assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
     assert(feet[1]<30 && head[1]>140 && up[1]>0.95f);   /* made as he stood */
     const float collar[3]={0,400,0};
-    for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+    for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));g_GlobalTimer++;gevrRagdollTick(1); }
     assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
     printf("figure held: feet %.0f %.0f %.0f head %.0f %.0f %.0f up %.2f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2],up[1]);
     assert(fabsf(head[0])<30 && fabsf(head[2])<30 && head[1]>380 && head[1]<460);   /* the head at the collar */
@@ -265,7 +265,7 @@ static void figureChecks(void)
         const int room=1;
         const float half[3]={60,5,60},boxAt[3]={0,145,0},rot[4]={0,0,0,1};
         assert(gevrRagdollFigureBox(0,boxAt,rot,half,&room,1,0));
-        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));g_GlobalTimer++;gevrRagdollTick(1); }
         gevrRagdollFigureLetGo(s,600);
         for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
         assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
@@ -284,8 +284,8 @@ static void figureChecks(void)
         /* lifted first, then the view: what the table shows blocks him from below too */
         #define DROP_ON() do { \
             gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0); \
-            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); } \
-            for(int t=0;t<10;t++) { assert(gevrRagdollFigureHold(s,collar));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); } \
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));g_GlobalTimer++;gevrRagdollTick(1); } \
+            for(int t=0;t<10;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); } \
             gevrRagdollFigureLetGo(s,600); \
             for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); } \
             assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still)); \
@@ -345,7 +345,7 @@ static void figureChecks(void)
         clip[9]=300;
         /* another room's view: not his */
         const int otherRoom=2;
-        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));g_GlobalTimer++;gevrRagdollTick(1); }
         gevrRagdollFigureLetGo(s,600);
         for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&otherRoom,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
         assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<60);
@@ -356,6 +356,19 @@ static void figureChecks(void)
         for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
         assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<60);
         #undef DROP_ON
+    }
+    {
+        /* the wrist twisted a quarter about the line he hangs on: he turns to it, still hanging
+         * (owner: "they should follow my wrist twist") */
+        for(int t=0;t<300;t++) { assert(gevrRagdollFigureHold(s,collar,NULL));g_GlobalTimer++;gevrRagdollTick(1); }   /* hung up again */
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        const float y0=yaw;
+        float to=y0+1.5707963f,err;
+        for(int t=0;t<180;t++) { assert(gevrRagdollFigureHold(s,collar,&to));g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        err=fmodf(yaw-to+31.415927f,6.2831853f); if(err>3.1415927f)err-=6.2831853f;
+        fprintf(stderr,"figure twisted: yaw %.2f -> %.2f (to %.2f, off %.2f) up %.2f head %.0f\n",y0,yaw,to,err,up[1],head[1]);
+        assert(fabsf(err)<0.25f && up[1]>0.8f && head[1]>380);
     }
     /* deaths with Ragdolls on fill every other slot, never his */
     VrRagdolls=1;VrBodiesStay=RD_BODIES;

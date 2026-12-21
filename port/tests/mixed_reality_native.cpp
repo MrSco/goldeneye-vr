@@ -524,6 +524,25 @@ static void test_pluck_room_diorama() {
             vr_mr_figure_body(0, feet, collar, up, 0.0f, 0);
             check(vr_mr_copy_held_view_mtx(0, nullptr, m) == 0, "...his body reported: the body in the hand, not the live figure standing");
         }
+        {
+            /* the hand turned a quarter about the vertical: his heading for the ragdoll turns a
+             * quarter with it (owner: "they should follow my wrist twist"), whatever his body's */
+            float y0 = 0.0f, y1 = 0.0f;
+            vr_mr_figure_state(0, nullptr, nullptr, nullptr, &y0);
+            const float qs[4] = { s_gripQuat[0][0], s_gripQuat[0][1], s_gripQuat[0][2], s_gripQuat[0][3] };
+            const float s = 0.70710678f;   /* (0, s, 0, s) * q */
+            s_gripQuat[0][0] = s * qs[0] + s * qs[2];
+            s_gripQuat[0][1] = s * qs[3] + s * qs[1];
+            s_gripQuat[0][2] = s * qs[2] - s * qs[0];
+            s_gripQuat[0][3] = s * qs[3] - s * qs[1];
+            vr_mr_figure_state(0, nullptr, nullptr, nullptr, &y1);
+            float dy = std::fmod(y1 - y0 + 31.415927f, 6.2831853f);
+            if (dy > 3.1415927f) dy -= 6.2831853f;
+            check(nearf(std::fabs(dy), 1.5707963f, 0.02f), "...the wrist turned a quarter about the vertical: his heading turns a quarter (the ragdoll turns to it)");
+            std::memcpy(s_gripQuat[0], qs, sizeof(qs));
+            vr_mr_figure_state(0, nullptr, nullptr, nullptr, &y1);
+            check(nearf(y1, y0, 1e-3f), "...turned back, back");
+        }
         check(vr_mr_figure_state(2, nullptr, nullptr, nullptr, nullptr) == VR_MR_FIG_NONE, "...and no toy");
     }
     {
