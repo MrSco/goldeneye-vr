@@ -182,50 +182,42 @@ static char  s_specBoardTitle[24], s_specBoardClock[16], s_specBoardFloor[16];
 /* the view's controls under the standings (vr_mr_spectator_board_tips): the table's one HUD */
 static char  s_specBoardTips[16][48];
 static int   s_specBoardTipCount;
-/* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
- * them in that hand, as they move in the match (chr.c gevrSpecHeldRender), held as a
- * statue (mr_statue_pose): its turn against the hand from the grab, its waist in the palm */
-static int   s_specHeldSlot = -1, s_specHeldHand = -1;
-static float s_specHeldRel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_specHeldQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_specHeldFeet[3];
-/* An online player's pluck (co-op, Horde; owner, 2026-12-21): a copy in the hand, as a
- * spectator's, never the figure itself. The guard or player plays on in the game for
- * everyone and on the table below; only this hand holds one more, animating as they do
- * (chr.c gevrMrCopyHeldRender), with a panel of their health and stats. One per hand
- * (slots 0 and 1); let go, he is a toy (slots 2 on, below), never a figure in the room. */
-static_assert(VR_MR_COPY_SLOTS == 6, "the copies' initialisers below");
-static int   s_copyEntity[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };
-static float s_copyRel[VR_MR_COPY_SLOTS][4];
-static float s_copyQuat[VR_MR_COPY_SLOTS][4];
-static float s_copyFeet[VR_MR_COPY_SLOTS][3];
-/* a copy let go over the other hand's open, level palm stands on it (owner, 2026-12-21,
- * the pluck demo's figure on the open hand): that hand's slot, carried and turned with it;
- * the hand closed on him picks him up again, the palm tilted lets him go */
-static int   s_copyOnPalm[2] = { 0, 0 };
-static float s_copyPalmYawRel[2];
-static float s_copyAge[VR_MR_COPY_SLOTS];
 /*
- * A let-go copy is a toy (owner, 2026-12-21: "they shouldn't just immediately disappear after
- * you let them go... You should be able to throw them around and have them fade out... I want
- * to be able to pluck them and then toss them to one hand and grab them with the other... have
- * him land on my hand"): slots 2 on, free in the room. Thrown with the hand's speed, he flies
- * and tumbles, falls over where he lands (the table, the floor) and lies there; on an open
- * level palm he lands standing (that hand's slot then). Either hand closing on him catches
- * him, in the air or lying down; the pointing hand plucks him as any figure. Lying still a
- * while, he shrinks away. One body tumbling whole: his limbs keep the game's animation.
+ * The figures out of the table (owner, 2026-12-21), one way for every player: a figure plucked
+ * solo, online or by a spectator is in one of these slots. Slots 0 and 1 are the hands': held
+ * at the pinch, or standing on that hand's open palm. Slots 2 on are let go (toys): free, or
+ * standing where he was put down. Held or free he is the game's own ragdoll (gevr_ragdoll.c,
+ * through gevr_house_figures.c), at life size in the figures' house: he hangs by his collar
+ * from the pinch, and let go he falls, tumbles and lies where he lands until a hand picks him
+ * up again (owner: "ragdoll while plucked with grip but if placed on other hand or surface
+ * gently, they stand up and play animations like normal. if they get dropped then they go
+ * ragdoll until they are placed up right nicely"). Standing he plays as the game plays him:
+ * online and a spectator's, a live copy of the figure, who plays on in the game for everyone
+ * (chr.c gevrMrCopyHeldRender); solo the same on a palm, and put down on the room's floor he
+ * is a room actor, his own chr on the game's AI there (step 7). Solo a figure in a slot is out
+ * of the level (vr_mr_room_is_plucked); online never.
  */
-static float s_toyMid[VR_MR_COPY_SLOTS][3];     /* his middle */
-static float s_toyVel[VR_MR_COPY_SLOTS][3];
-static float s_toyOmega[VR_MR_COPY_SLOTS][3];   /* his spin, radians a second about a play-space axis */
-static float s_toyRest[VR_MR_COPY_SLOTS];       /* seconds lying still */
-static float s_toyScale[VR_MR_COPY_SLOTS] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };   /* 1; 0 as he goes */
+static_assert(VR_MR_COPY_SLOTS == 6, "the slots' initialisers below");
+static int   s_copyEntity[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };
+static float s_copyQuat[VR_MR_COPY_SLOTS][4];   /* standing: upright facing s_figYaw; else his body's */
+static float s_copyFeet[VR_MR_COPY_SLOTS][3];
+static float s_copyAge[VR_MR_COPY_SLOTS];
+static int   s_figStand[VR_MR_COPY_SLOTS];      /* standing: a hand's slot on its palm, a toy's where put down */
+static float s_figYaw[VR_MR_COPY_SLOTS];        /* his heading (mr_quat_from_yaw's) */
+static float s_figPalmYawRel[2];                /* on a palm: his heading against the hand's */
+/* his body as the game's ragdoll last reported it (vr_mr_figure_body): his head and his up */
+static int   s_figBody[VR_MR_COPY_SLOTS];
+static float s_figHead[VR_MR_COPY_SLOTS][3];
+static float s_figUp[VR_MR_COPY_SLOTS][3];
+static int   s_figStill[VR_MR_COPY_SLOTS];
+static int   s_figFresh[VR_MR_COPY_SLOTS];   /* plucked anew: a new body, not the old one's */
+static int   s_specHand = -1;                   /* the hand a spectator holds a player in (vr_mr_spectator_held) */
 #define VR_MR_TOY_FIRST    2
-#define VR_MR_TOY_REST_S   2.5f    /* lying still this long, he shrinks away */
-#define VR_MR_TOY_SHRINK_S 0.5f
-#define VR_MR_TOY_LIFE_S   20.0f   /* and never kept longer than this */
 #define VR_MR_TOY_CATCH_M  0.10f   /* a closing hand's pinch this near his body catches him */
 #define VR_MR_TOY_CATCH_S  0.35f   /* ...this soon after the grip closed */
+#define VR_MR_PLACE_MPS    0.6f    /* put down: the hand slower than this as it lets go, */
+#define VR_MR_PLACE_UP     0.8f    /* him upright (his up within 37 degrees of the vertical), */
+#define VR_MR_PLACE_GAP_M  0.04f   /* and his feet this near what is under them */
 static float s_gripSqueezeAge[2] = { 1.0f, 1.0f };   /* seconds since each grip last closed */
 /* each plucked figure's drawn height against a 30 cm Bond's (1), by entity id: chr.c measures
  * his posed model as it draws him (gevrMrLiveCopyRender). Jaws is taller, Oddjob shorter:
@@ -590,10 +582,11 @@ extern "C" void vr_mr_spectator_session(int on) {
 extern "C" float *vr_mr_diorama_scale_ref(void) { return &mr_scale(); }
 extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 
+static void mr_copy_drop_all(void);
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; s_specHeldSlot = s_specHeldHand = -1; }
+    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; mr_copy_drop_all(); }
     /* the headset's table and the flat one are placed differently: a switch between
      * them places and fits it again; a trip into a player's eyes (both off) and back
      * keeps the table as the spectator left it */
@@ -844,67 +837,15 @@ extern "C" int vr_mr_spectator_board_held(void) { return s_specBoardRows >= 0 ? 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]);
 
 /*
- * A figure held like a statue (owner, 2026-12-03, of the spectator's plucked player: "it
- * should be like an animated statue that I hold, so I should be able to twist and turn it
- * around, just like we do in diorama mode in single player... the same system used
- * everywhere"): solo's plucked characters (vr_mr_pluck_input) and a spectator's plucked
- * player (vr_mr_spectator_held). At the grab, the figure's turn against the hand is kept
- * (mr_statue_grab); after it, the figure turns with the hand 1:1 and its waist stays at the
- * grip's centre (mr_statue_pose), where the arm's palm is pinned (bondview2.c
- * gevrMrRenderWatchArm): in the hand. Until then a spectator's copy stood upright on the
- * grip, so on the back of the hand, and only followed it about.
- */
-static void mr_statue_grab(const float gquat[4], const float figureQuat[4], float rel[4]) {
-    const float gInv[4] = { -gquat[0], -gquat[1], -gquat[2], gquat[3] };
-    mr_quat_mul(gInv, figureQuat, rel);
-    mr_quat_norm(rel);
-}
-
-static void mr_statue_pose(const float grip[3], const float gquat[4], const float rel[4], float heightM,
-                           float quat[4], float feet[3]) {
-    mr_quat_mul(gquat, rel, quat);
-    mr_quat_norm(quat);
-    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
-    float up[3];
-    mr_quat_rotate(quat, upLocal, up);
-    for (int k = 0; k < 3; k++) feet[k] = grip[k] - up[k] * heightM * 0.5f;
-}
-
-/*
- * A figure pinched by the collar (owner, 2026-12-21, after a mixed-reality pluck demo: "it
- * would be really nice if when you plucked it was like similar to the pluck from the mario mr
- * project"; then: "it should dangle like you're picking them up by the collar, the character's
- * collar"): held at the collar between the hand's thumb and index, his head above the
- * fingers, the rest of him hanging free. He is a pendulum on the pinch: his middle a weight
- * under gravity on a rod from the collar (Verlet, damped), so a moving hand swings him and a
- * still one lets him hang straight down, however the hand is turned. His heading follows the
- * hand's twist about the vertical from the grab ("they should follow my wrist twist"): a wrist
- * turned about the line he hangs on turns him. The collar is his own: a figure's drawn height
- * (heightM, a tall one's measured, vr_mr_copy_set_tall) puts it lower or higher on him (owner:
- * "it'll be different based on each character model's height... Jaws versus Oddjob versus
- * Bond"). Solo's plucked figures, an online pluck's copy and a spectator's held player alike.
- * Let go over an open level palm, he stands on it (MrPalm).
+ * The pinch (owner, 2026-12-21, after a mixed-reality pluck demo: "always pinch him... by the
+ * index and thumb of the hand model"; "it should dangle like you're picking them up by the
+ * collar, the character's collar"): a held figure's collar is at the drawn hand's thumb and
+ * index, the game's ragdoll hanging from it (gevr_ragdoll.c gevrRagdollFigureHold). Until his
+ * body reports he hangs straight down from it. The collar is his own: a figure's drawn height
+ * (a tall one's measured, vr_mr_copy_set_tall) puts it lower or higher on him (owner: "Jaws
+ * versus Oddjob versus Bond").
  */
 #define MR_COLLAR_FRAC 0.82f   /* the collar's height, of his height */
-/* The game's own ragdoll's physics, at the figure's size (owner, 2026-12-21: "match the ragdoll
- * physics that's in the game... they're kind of heavy and they drop pretty fast compared to
- * the physics and the ragdoll in the game"). The game's (pdphysics.cpp, Jolt) is the real
- * world's 9.81 m/s/s on a man 1.8 m tall; a figure of heightM falls as that ragdoll looks to,
- * his height in the same time: gravity scaled by heightM / 1.8 (a 30 cm Bond 1.6 m/s/s). Its
- * damping too: linear 0.1, angular 0.6 a second; friction 0.8, no bounce. */
-#define MR_RAGDOLL_G         9.81f
-#define MR_RAGDOLL_MAN_M     1.80f
-#define MR_RAGDOLL_LIN_DAMP  0.1f
-#define MR_RAGDOLL_ANG_DAMP  0.6f
-static inline float mr_figure_g(float heightM) { return MR_RAGDOLL_G * heightM / MR_RAGDOLL_MAN_M; }
-#define MR_MIDDLE_FRAC 0.55f   /* his middle's (the weight's) */
-struct MrPinch {
-    float bob[3], prev[3];
-    float grabQ[4];   /* the hand's turn at the grab */
-    float grabYaw;    /* his heading at the grab */
-    float yaw;        /* his heading as last posed */
-    float pinch[3];   /* the pinch as last posed */
-};
 
 /* the hand's heading about the vertical: its pointing axis, or its +Z when that points up or down */
 static bool mr_hand_heading(const float q[4], float &yaw) {
@@ -939,60 +880,20 @@ static void mr_pinch_point(const float grip[3], const float gquat[4], float out[
     for (int k = 0; k < 3; k++) out[k] = grip[k] + fwd[k] * s_pinchReachM;
 }
 
-/* a grab always pinches him the same way (owner, 2026-12-21: "always pinch him... by the index
- * and thumb of the hand model, and then the user will just naturally turn their hand to hold
- * them"): hanging straight down from the fingers by his collar, facing the head (else his own
- * heading), however he lay, stood or hung before */
-static void mr_pinch_grab(MrPinch &p, const float grip[3], const float gquat[4], const float figureQuat[4], float heightM) {
-    float pinch[3];
-    mr_pinch_point(grip, gquat, pinch);
-    float yaw = mr_quat_yaw(figureQuat, 0.0f);
-    const float hx = s_headPos[0] - pinch[0], hz = s_headPos[2] - pinch[2];
-    if (s_headValid && hx * hx + hz * hz > 1e-4f) yaw = mr_atan2(-hx, hz);
-    for (int k = 0; k < 4; k++) p.grabQ[k] = gquat[k];
-    p.grabYaw = p.yaw = yaw;
-    const float L = heightM * (MR_COLLAR_FRAC - MR_MIDDLE_FRAC);
-    for (int k = 0; k < 3; k++) p.bob[k] = p.prev[k] = p.pinch[k] = pinch[k];
-    p.bob[1] = p.prev[1] = pinch[1] - L;
+/* a held figure before his body reports: hanging straight down from the pinch by his collar */
+static void mr_fig_hang(int slot, const float pinch[3]) {
+    for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = pinch[k];
+    s_copyFeet[slot][1] -= MR_COPY_H(slot) * MR_COLLAR_FRAC;
 }
 
-static void mr_pinch_pose(MrPinch &p, const float grip[3], const float gquat[4], float heightM, float dt,
-                          float quat[4], float feet[3]) {
-    float pinch[3];
-    mr_pinch_point(grip, gquat, pinch);
-    if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
-    const float L = heightM * (MR_COLLAR_FRAC - MR_MIDDLE_FRAC);
-    /* a hand that jumped (tracking lost and found): he hangs afresh, not flung over the top */
-    const float jx = pinch[0] - p.pinch[0], jy = pinch[1] - p.pinch[1], jz = pinch[2] - p.pinch[2];
-    if (jx * jx + jy * jy + jz * jz > 0.15f * 0.15f) {
-        for (int k = 0; k < 3; k++) p.bob[k] = p.prev[k] = pinch[k];
-        p.bob[1] = p.prev[1] = pinch[1] - L;
-    }
-    for (int k = 0; k < 3; k++) p.pinch[k] = pinch[k];
-    /* balanced on end over the fingers he does not stay: the least push off it */
-    if (p.bob[1] > pinch[1] && std::fabs(p.bob[0] - pinch[0]) + std::fabs(p.bob[2] - pinch[2]) < 1e-4f) p.bob[0] += 1e-3f;
-    /* the weight: carried on by its own speed, damped, pulled down; then back on its rod */
-    const float keep = std::exp(-dt * 1.5f);   /* the air's and his joints' */
-    const float g = mr_figure_g(heightM);
-    for (int k = 0; k < 3; k++) {
-        const float was = p.bob[k];
-        p.bob[k] += (p.bob[k] - p.prev[k]) * keep + (k == 1 ? -g * dt * dt : 0.0f);
-        p.prev[k] = was;
-    }
-    float up[3] = { pinch[0] - p.bob[0], pinch[1] - p.bob[1], pinch[2] - p.bob[2] };
-    float len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+/* a turn standing his up on up (the least turn from upright), facing yaw */
+static void mr_quat_up_yaw(const float upIn[3], float yaw, float quat[4]) {
+    float up[3] = { upIn[0], upIn[1], upIn[2] };
+    const float len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
     if (len < 1e-5f) { up[0] = 0.0f; up[1] = 1.0f; up[2] = 0.0f; }
     else for (int k = 0; k < 3; k++) up[k] /= len;
-    for (int k = 0; k < 3; k++) p.bob[k] = pinch[k] - up[k] * L;
-    /* his heading: the grab's, turned as the hand has turned about the vertical since */
-    const float inv[4] = { -p.grabQ[0], -p.grabQ[1], -p.grabQ[2], p.grabQ[3] };
-    float dq[4];
-    mr_quat_mul(gquat, inv, dq);
-    const float twist = 2.0f * mr_atan2(dq[1], dq[3]);
-    p.yaw = p.grabYaw + twist;
     float yq[4];
-    mr_quat_from_yaw(p.yaw, yq);
-    /* upright turned to his heading, then swung by the least turn taking up to his */
+    mr_quat_from_yaw(yaw, yq);
     const float ax[3] = { up[2], 0.0f, -up[0] };   /* (0, 1, 0) x up */
     const float axl = std::sqrt(ax[0] * ax[0] + ax[2] * ax[2]);
     float swing[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -1003,12 +904,7 @@ static void mr_pinch_pose(MrPinch &p, const float grip[3], const float gquat[4],
     }
     mr_quat_mul(swing, yq, quat);
     mr_quat_norm(quat);
-    for (int k = 0; k < 3; k++) feet[k] = pinch[k] - up[k] * heightM * MR_COLLAR_FRAC;
 }
-
-static MrPinch s_specPinch;
-static MrPinch s_copyPinch[2];
-static MrPinch s_actorPinch[VR_MR_ROOM_MAX_ACTORS];
 
 /* a figure's model-to-view matrix (row-major, GoldenEye's: v' = v * M): its feet in the play
  * space, turned by quat (GoldenEye's character axes), or upright facing yaw when quat is
@@ -1048,74 +944,202 @@ static void mr_figure_view_mtx(const float feet[3], const float *quat, float yaw
     outMtx[15] = 1.0f;
 }
 
-/* A plucked player in the spectator's hand (owner, 2026-12-02: "it should just leave a
- * copy playing as is but also show you a copy in your hand that is just animating the
- * same way they are in the game at the time with their stats next to them on a panel"):
- * slot -1 none; else the hand holding them, each tick. A new grab (another player or
- * hand) takes them upright, facing the head, as a solo pluck does (mr_alloc_room_actor);
- * then they turn with the hand. */
-extern "C" void vr_mr_spectator_held(int slot, int hand) {
-    float gpos[3], gq[4];
-    if (!s_specStereo || slot < 0 || hand < 0 || hand > 1 || !gevrVrGripPosePlay(hand, gpos, gq)) {
-        s_specHeldSlot = s_specHeldHand = -1;
-        return;
-    }
-    if (slot != s_specHeldSlot || hand != s_specHeldHand) {
-        float yaw = 0.0f, q[4];
-        if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - gpos[0]), s_headPos[2] - gpos[2]);
-        mr_quat_from_yaw(yaw, q);
-        mr_statue_grab(gq, q, s_specHeldRel);
-        mr_pinch_grab(s_specPinch, gpos, gq, q, VR_MR_HELD_FIGURE_M);
-        s_specHeldSlot = slot;
-        s_specHeldHand = hand;
-    }
-    mr_pinch_pose(s_specPinch, gpos, gq, VR_MR_HELD_FIGURE_M, 1.0f / 60.0f, s_specHeldQuat, s_specHeldFeet);
-}
-
-/* An online pluck's copy (s_copyEntity), a hand's or a toy's: gone, or its figure gone from the game */
+/* a figure slot emptied: gone, back on the table, or his figure gone from the game */
 static void mr_copy_drop(int slot) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS) return;
     s_copyEntity[slot] = -1;
-    if (slot < 2) s_copyOnPalm[slot] = 0;
-    s_toyScale[slot] = 1.0f;
+    s_figStand[slot] = 0;
+    s_figBody[slot] = 0;
+    s_figFresh[slot] = 0;
+    if (slot == s_specHand) s_specHand = -1;
     if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
 }
 static void mr_copy_drop_all(void) { for (int i = 0; i < VR_MR_COPY_SLOTS; i++) mr_copy_drop(i); }
+
+/* a figure into another slot, all of him: his body goes on as it was */
+static void mr_fig_move(int from, int to) {
+    if (from == to || from < 0 || to < 0 || from >= VR_MR_COPY_SLOTS || to >= VR_MR_COPY_SLOTS) return;
+    s_copyEntity[to] = s_copyEntity[from];
+    s_copyAge[to] = s_copyAge[from];
+    s_figStand[to] = s_figStand[from];
+    s_figYaw[to] = s_figYaw[from];
+    s_figBody[to] = s_figBody[from];
+    s_figStill[to] = s_figStill[from];
+    s_figFresh[to] = s_figFresh[from];
+    s_figFresh[from] = 0;
+    for (int k = 0; k < 4; k++) s_copyQuat[to][k] = s_copyQuat[from][k];
+    for (int k = 0; k < 3; k++) {
+        s_copyFeet[to][k] = s_copyFeet[from][k];
+        s_figHead[to][k] = s_figHead[from][k];
+        s_figUp[to][k] = s_figUp[from][k];
+    }
+    if (from == s_specHand) s_specHand = -1;
+    s_copyEntity[from] = -1;
+    s_figStand[from] = 0;
+    s_figBody[from] = 0;
+}
+
+/* standing at feet facing yaw: no body, the live figure drawn there */
+static void mr_fig_stand(int slot, const float feet[3], float yaw) {
+    s_figStand[slot] = 1;
+    s_figBody[slot] = 0;
+    s_figYaw[slot] = yaw;
+    mr_quat_from_yaw(yaw, s_copyQuat[slot]);
+    for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = feet[k];
+}
+
+/* a toy's slot: an empty one, else the oldest toy's (he goes) */
+static int mr_toy_slot(void) {
+    int best = -1;
+    for (int i = VR_MR_TOY_FIRST; i < VR_MR_COPY_SLOTS; i++) {
+        if (s_copyEntity[i] < 0) return i;
+        if (best < 0 || s_copyAge[i] > s_copyAge[best]) best = i;
+    }
+    if (best >= 0) {
+        MR_LOGI("mr_room: the oldest toy (id=%d, slot %d) goes for a new one", s_copyEntity[best], best);
+        mr_copy_drop(best);
+    }
+    return best;
+}
+
+/* hand h's figure let go, not put down: free, his body falling on from the hand */
+static void mr_fig_let_go(int h) {
+    if (h < 0 || h > 1 || s_copyEntity[h] < 0) return;
+    const int t = mr_toy_slot();
+    if (t < 0) { mr_copy_drop(h); return; }
+    mr_fig_move(h, t);
+    s_figStand[t] = 0;
+    s_copyAge[t] = 0.0f;
+    MR_LOGI("mr_room: let go of figure %d (hand %d): free (slot %d), the game's ragdoll", s_copyEntity[t], h, t);
+}
+
+/* a fresh pluck into hand h: no other copy of him (owner, 2026-12-21: "don't make duplicate
+ * copies of the same character... If you pull out the same one and it's already out, just
+ * replace it with the new one"), hanging from the pinch facing the head */
+static void mr_fig_pluck(int h, int entityId, const float pinch[3]) {
+    for (int s = 0; s < VR_MR_COPY_SLOTS; s++) {
+        if (s != h && s_copyEntity[s] == entityId) {
+            MR_LOGI("mr_room: a new copy of figure %d replaces the one in slot %d", entityId, s);
+            mr_copy_drop(s);
+        }
+    }
+    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+    float yaw = 0.0f;
+    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - pinch[0]), s_headPos[2] - pinch[2]);
+    s_copyEntity[h] = entityId;
+    s_copyAge[h] = 0.0f;
+    s_figStand[h] = 0;
+    s_figBody[h] = 0;
+    s_figYaw[h] = yaw;
+    mr_quat_from_yaw(yaw, s_copyQuat[h]);
+    s_figFresh[h] = 1;
+    mr_fig_hang(h, pinch);
+}
+
 extern "C" void vr_mr_copy_release(int slot) { if (slot < 0) mr_copy_drop_all(); else mr_copy_drop(slot); }
 extern "C" int vr_mr_copy_held(int slot) { return slot >= 0 && slot < VR_MR_COPY_SLOTS ? s_copyEntity[slot] : -1; }
+/* a standing figure's model-to-view matrix (the live copy's); 0 for one that is a body */
 extern "C" int vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]) {
-    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !outMtx) return 0;
-    mr_figure_view_mtx(s_copyFeet[slot], s_copyQuat[slot], 0.0f, VR_MR_HELD_FIGURE_M * s_toyScale[slot], outMtx);
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !s_figStand[slot] || !outMtx) return 0;
+    mr_figure_view_mtx(s_copyFeet[slot], nullptr, s_figYaw[slot], VR_MR_HELD_FIGURE_M, outMtx);
     if (entityId) *entityId = s_copyEntity[slot];
     return 1;
 }
-extern "C" int vr_mr_copy_pose(int slot, float feet[3], float quat[4], float *scale) {
+extern "C" int vr_mr_copy_pose(int slot, float feet[3], float quat[4]) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return 0;
     if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
     if (quat) for (int k = 0; k < 4; k++) quat[k] = s_copyQuat[slot][k];
-    if (scale) *scale = s_toyScale[slot];
     return 1;
 }
-/* their panels, each tick: begun once, then one per copy (the name, a line of stats, health
- * and armour 0..1); over a hand's copy's head, over a toy's middle, none as he shrinks away */
+/* their panels, each tick: begun once, then one per figure (the name, a line of stats, health
+ * and armour 0..1), over his head, standing or a body */
 extern "C" void vr_mr_copy_tags_begin(void) { if (!s_specStereo) s_specTagCount = 0; }
 extern "C" void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour) {
-    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_toyScale[slot] < 1.0f) return;
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return;
     float at[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot) + 0.03f, s_copyFeet[slot][2] };
-    if (slot >= VR_MR_TOY_FIRST) {
-        for (int k = 0; k < 3; k++) at[k] = s_toyMid[slot][k];
-        at[1] += 0.18f;
+    if (s_figBody[slot] && !s_figStand[slot]) {
+        for (int k = 0; k < 3; k++) at[k] = s_figHead[slot][k];
+        at[1] += 0.07f;
     }
     vr_mr_spectator_tag_add(at, name, stats, VR_MR_TAG_HELD, -1, health, armour);
 }
 
-/* the held copy's model-to-view matrix, as a room actor's (vr_mr_room_actor_view_mtx).
- * 0 with none held. */
-extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
-    if (s_specHeldSlot < 0 || !s_specStereo || !outMtx) return 0;
-    mr_figure_view_mtx(s_specHeldFeet, s_specHeldQuat, 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
-    if (slot) *slot = s_specHeldSlot;
+/* For the game's ragdoll (gevr_house_figures.c), each tick: what each slot's figure is, his
+ * collar's place held (the pinch now), and where he stands or was last (play metres) */
+extern "C" int vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return VR_MR_FIG_NONE;
+    if (entityId) *entityId = s_copyEntity[slot];
+    if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
+    if (yaw) *yaw = s_figYaw[slot];
+    if (s_figStand[slot]) return VR_MR_FIG_STAND;
+    if (slot >= VR_MR_TOY_FIRST) return VR_MR_FIG_FREE;
+    if (collar) {
+        float gpos[3], gq[4];
+        if (gevrVrGripPosePlay(slot, gpos, gq)) {
+            mr_pinch_point(gpos, gq, collar);
+        } else {
+            for (int k = 0; k < 3; k++) collar[k] = s_copyFeet[slot][k];
+            collar[1] += MR_COPY_H(slot) * MR_COLLAR_FRAC;
+        }
+    }
+    return VR_MR_FIG_HELD;
+}
+
+/* once, after a fresh pluck into the slot: his old body (a toy of him) goes, a new one is made */
+extern "C" int vr_mr_figure_take_fresh(int slot) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || !s_figFresh[slot]) return 0;
+    s_figFresh[slot] = 0;
     return 1;
+}
+
+/* ...and his body back (play metres): his feet, head and up, his facing, and whether he lies still */
+extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float head[3], const float up[3], float yaw, int still) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !feet || !head || !up) return;
+    s_figBody[slot] = 1;
+    s_figStill[slot] = still ? 1 : 0;
+    s_figYaw[slot] = yaw;
+    for (int k = 0; k < 3; k++) {
+        s_copyFeet[slot][k] = feet[k];
+        s_figHead[slot][k] = head[k];
+        s_figUp[slot][k] = up[k];
+    }
+    mr_quat_up_yaw(up, yaw, s_copyQuat[slot]);
+}
+
+/* A spectator's plucked player (owner, 2026-12-02: "it should just leave a copy playing as is
+ * but also show you a copy in your hand"; 2026-12-21: "make sure we're handling spectator
+ * mode... no duplication of code"): gevr_spectator.c's grip on a player is hand slot `hand`
+ * holding them as any pluck does, the game's ragdoll by the collar; let go, they fall as a toy.
+ * Each tick: slot (the player) and hand, or -1 for none. */
+static void mr_hand_track(int h, const float at[3], float dt);
+static void mr_fig_put_down(int h, const float holdTip[3]);
+extern "C" void vr_mr_spectator_held(int slot, int hand, float dt) {
+    float gpos[3], gq[4];
+    const int entityId = slot >= 0 ? VR_MR_COPY_PLAYER + slot : -1;
+    const bool ok = s_specStereo && entityId >= 0 && hand >= 0 && hand <= 1 && gevrVrGripPosePlay(hand, gpos, gq);
+    if (ok) mr_hand_track(hand, gpos, dt);
+    if (s_specHand >= 0 && (!ok || hand != s_specHand || s_copyEntity[s_specHand] != entityId)) {
+        /* let go: put down as any hand puts a figure down (upright and gently, he stands;
+         * else he falls, a toy); off the table (a player's eyes), he goes */
+        const int was = s_specHand;
+        float wp[3], wq[4];
+        s_specHand = -1;
+        if (s_copyEntity[was] >= 0 && !s_figStand[was]) {
+            if (s_specStereo && gevrVrGripPosePlay(was, wp, wq)) mr_fig_put_down(was, wp);
+            else mr_copy_drop(was);
+        }
+    }
+    if (!ok) return;
+    float pinch[3];
+    mr_pinch_point(gpos, gq, pinch);
+    if (s_specHand == hand && s_copyEntity[hand] == entityId) {
+        s_copyAge[hand] += dt > 0.0f && dt < 0.1f ? dt : 1.0f / 60.0f;
+        if (!s_figBody[hand]) mr_fig_hang(hand, pinch);   /* as pluck_input's held hand */
+        return;
+    }
+    mr_fig_pluck(hand, entityId, pinch);
+    s_specHand = hand;
+    MR_LOGI("mr_room: the spectator's hand %d holds player %d", hand, slot);
 }
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
@@ -2310,6 +2334,15 @@ static int              s_candCount = 0;
 static float s_prevTip[2][3];
 static bool  s_prevTipValid[2] = { false, false };
 static float s_handVel[2][3]   = {};
+/* a hand's speed (play metres a second), smoothed: a put-down is gentle under VR_MR_PLACE_MPS */
+static void mr_hand_track(int h, const float at[3], float dt) {
+    if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
+    for (int k = 0; k < 3; k++) {
+        s_handVel[h][k] = s_prevTipValid[h] ? s_handVel[h][k] * 0.55f + (at[k] - s_prevTip[h][k]) / dt * 0.45f : 0.0f;
+        s_prevTip[h][k] = at[k];
+    }
+    s_prevTipValid[h] = true;
+}
 static int   s_prevGrip[2]     = { 0, 0 };
 static int   s_hoverKind[2]    = { 0, 0 }; /* 0 none, 1 candidate, 2 room actor, 3 a toy, 4 the copy on the other palm */
 static int   s_hoverIdx[2]     = { -1, -1 };
@@ -2323,10 +2356,6 @@ static float s_hapticDur[2]    = { 0.0f, 0.0f };
 static bool  s_heldOverReturn[2] = { false, false };
 static float s_gripHoldTime[2]   = { 0.0f, 0.0f };
 static bool  s_gripPluckDone[2]  = { false, false };
-static float s_actorHoldAge[VR_MR_ROOM_MAX_ACTORS] = {};
-static float s_actorHoldQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
-static float s_actorGrabRelQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
-static bool  s_actorUseQuat[VR_MR_ROOM_MAX_ACTORS] = {};
 static unsigned int s_roomClearCount = 0u;
 static float s_handCurl[2]       = { 0.0f, 0.0f }; /* each hand: 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
 /* playing (input.c: a stick pushed or a trigger held), and how long since: the hands point and
@@ -2351,7 +2380,10 @@ static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float 
     mr_quat_rotate(qi, v, out);
 }
 
-static int s_actorOnPalm[VR_MR_ROOM_MAX_ACTORS] = {};   /* 0 none, else the hand + 1 */
+/* a hand closed on a figure (not one standing on its palm) */
+static bool mr_hand_fist(int h) {
+    return h >= 0 && h <= 1 && s_copyEntity[h] >= 0 && !s_figStand[h];
+}
 
 /* each frame: where the palms are, and which can carry a figure */
 static void mr_update_palms(const int grips[2], float dt) {
@@ -2379,52 +2411,17 @@ static void mr_update_palms(const int grips[2], float dt) {
         }
         for (int k = 0; k < 4; k++) p.q[k] = gq[k];
         p.has = true;
-        bool holding = false;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) holding = true;
-        }
-        p.valid = !grips[h] && !holding && !s_grabbing && p.n[1] >= MR_PALM_LEVEL_NY;
+        p.valid = !grips[h] && !mr_hand_fist(h) && !s_grabbing && p.n[1] >= MR_PALM_LEVEL_NY;
     }
 }
 
-/* a figure on a palm moves and turns with the hand */
-static void mr_carry_on_palm(int i, GevrMrRoomActor &a) {
-    const int h = s_actorOnPalm[i] - 1;
-    if (h < 0 || h > 1) return;
-    const MrPalm &p = s_palm[h];
-    if (!p.has || !p.prevHas) return;
-    const float rel[3] = { a.pos[0] - p.prevC[0], a.pos[1] - p.prevC[1], a.pos[2] - p.prevC[2] };
-    float loc[3], now[3];
-    mr_quat_inv_rotate(p.prevQ, rel, loc);
-    mr_quat_rotate(p.q, loc, now);
-    a.pos[0] = p.c[0] + now[0];
-    a.pos[1] = p.c[1] + now[1];
-    a.pos[2] = p.c[2] + now[2];
-    /* the turn about the vertical: the controller's pointing axis, or its +Z when that
-     * points up or down */
-    auto heading = [](const float q[4], float &yaw) -> bool {
-        const float axes[2][3] = { { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
-        for (int k = 0; k < 2; k++) {
-            float v[3];
-            mr_quat_rotate(q, axes[k], v);
-            if (v[0] * v[0] + v[2] * v[2] > 0.09f) { yaw = mr_atan2(-v[0], v[2]); return true; }
-        }
-        return false;
-    };
-    float y0, y1;
-    if (heading(p.prevQ, y0) && heading(p.q, y1)) {
-        float d = y1 - y0;
-        while (d >  MR_PI) d -= 2.0f * MR_PI;
-        while (d < -MR_PI) d += 2.0f * MR_PI;
-        a.yaw += d;
-    }
-}
-
-/* after a figure settles: is it standing on a palm? */
-static void mr_note_palm(int i, const GevrMrRoomActor &a, float stepUp) {
-    float py = 0.0f;
-    const int ph = mr_palm_support(a.pos[0], a.pos[2], a.pos[1], stepUp, py);
-    s_actorOnPalm[i] = (ph >= 0 && std::fabs(py - a.pos[1]) < 0.01f) ? ph + 1 : 0;
+/* the palms for the game's ragdoll to land on (gevr_house_figures.c): hand h's open palm, its
+ * middle and turn (play space), when it can carry a figure */
+extern "C" int vr_mr_palm_pose(int hand, float c[3], float n[3]) {
+    if (hand < 0 || hand > 1 || !s_palm[hand].has || !s_palm[hand].valid) return 0;
+    for (int k = 0; k < 3; k++) c[k] = s_palm[hand].c[k];
+    for (int k = 0; k < 3; k++) n[k] = s_palm[hand].n[k];
+    return 1;
 }
 
 static void mr_queue_haptic(int hand, float amp, float dur) {
@@ -2435,168 +2432,89 @@ static void mr_queue_haptic(int hand, float amp, float dur) {
     }
 }
 
-/* a hand closed on a figure: a held room actor, or a copy pinched (not one on its palm) */
-static bool mr_hand_fist(int h) {
-    if (h < 0 || h > 1) return false;
-    if (s_copyEntity[h] >= 0 && !s_copyOnPalm[h]) return true;
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) return true;
-    }
-    return false;
+/* a figure between a hand's pinch and his body, feet to head (or his height up, standing) */
+static float mr_fig_reach(int slot, const float p[3]) {
+    float top[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot), s_copyFeet[slot][2] };
+    if (s_figBody[slot] && !s_figStand[slot]) for (int k = 0; k < 3; k++) top[k] = s_figHead[slot][k];
+    const float *a = s_copyFeet[slot];
+    const float ab[3] = { top[0] - a[0], top[1] - a[1], top[2] - a[2] };
+    const float abab = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const float s = abab > 1e-9f ? mr_clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / abab, 0.0f, 1.0f) : 0.0f;
+    const float d[3] = { p[0] - a[0] - ab[0] * s, p[1] - a[1] - ab[1] * s, p[2] - a[2] - ab[2] * s };
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 }
 
-/* a toy's slot: an empty one, else the oldest toy's */
-static int mr_toy_slot(void) {
-    int best = -1;
-    for (int i = VR_MR_TOY_FIRST; i < VR_MR_COPY_SLOTS; i++) {
-        if (s_copyEntity[i] < 0) return i;
-        if (best < 0 || s_copyAge[i] > s_copyAge[best]) best = i;
-    }
-    return best;
-}
-
-/* the copy in hand h let go, or slid off its palm: a toy with that speed, tumbling head over
- * heels along the throw; the hand's slot freed */
-static void mr_copy_toss(int h, const float vel[3]) {
-    const int t = mr_toy_slot();
-    if (h < 0 || h > 1 || t < 0 || s_copyEntity[h] < 0) { mr_copy_drop(h); return; }
-    const float y[3] = { 0.0f, 1.0f, 0.0f };
-    float up[3], v[3] = { vel[0], vel[1], vel[2] };
-    const float sp = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (sp > 3.0f) for (int k = 0; k < 3; k++) v[k] *= 3.0f / sp;   /* his gravity a sixth: not across the house */
-    s_copyEntity[t] = s_copyEntity[h];
-    s_copyAge[t] = 0.0f;
-    s_toyRest[t] = 0.0f;
-    s_toyScale[t] = 1.0f;
-    for (int k = 0; k < 4; k++) s_copyQuat[t][k] = s_copyQuat[h][k];
-    mr_quat_rotate(s_copyQuat[t], y, up);
-    for (int k = 0; k < 3; k++) {
-        s_copyFeet[t][k] = s_copyFeet[h][k];
-        s_toyMid[t][k] = s_copyFeet[h][k] + up[k] * MR_COPY_H(t) * 0.5f;
-        s_toyVel[t][k] = v[k];
-    }
-    /* the spin: about up x the throw, his head leading */
-    float *w = s_toyOmega[t];
-    w[0] = v[2] * 2.5f; w[1] = 0.0f; w[2] = -v[0] * 2.5f;
-    const float wl = std::sqrt(w[0] * w[0] + w[2] * w[2]);
-    if (wl > 12.0f) { w[0] *= 12.0f / wl; w[2] *= 12.0f / wl; }
-    MR_LOGI("mr_room: let go of the copy (id=%d, hand %d): a toy (slot %d) at %.2f m/s", s_copyEntity[t], h, t, sp);
-    s_copyEntity[h] = -1;
-    s_copyOnPalm[h] = 0;
-}
-
-/* a toy, or the copy standing on the other hand's palm, into hand h: pinched as any grab */
-static void mr_copy_take(int h, int from, const float grip[3], const float gquat[4], float dt) {
+/* a toy, or the figure standing on the other hand's palm, into hand h: pinched as any grab,
+ * his body going on from where it is (a standing one's made where he stands) */
+static void mr_fig_take(int h, int from) {
     if (h < 0 || h > 1 || from < 0 || from >= VR_MR_COPY_SLOTS || from == h || s_copyEntity[from] < 0) return;
-    s_copyEntity[h] = s_copyEntity[from];
+    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+    mr_fig_move(from, h);
+    s_figStand[h] = 0;
     s_copyAge[h] = 0.0f;
-    s_copyOnPalm[h] = 0;
-    s_toyScale[h] = 1.0f;
-    for (int k = 0; k < 4; k++) s_copyQuat[h][k] = s_copyQuat[from][k];
-    s_copyEntity[from] = -1;
-    if (from < 2) s_copyOnPalm[from] = 0;
-    s_toyScale[from] = 1.0f;
-    mr_pinch_grab(s_copyPinch[h], grip, gquat, s_copyQuat[h], MR_COPY_H(h));
-    mr_pinch_pose(s_copyPinch[h], grip, gquat, MR_COPY_H(h), dt, s_copyQuat[h], s_copyFeet[h]);
     mr_queue_haptic(h, 0.55f, 0.05f);
-    MR_LOGI("mr_room: hand %d took the copy (id=%d) from %s %d", h, s_copyEntity[h], from < 2 ? "the palm of hand" : "toy slot", from);
+    MR_LOGI("mr_room: hand %d took figure %d from %s %d", h, s_copyEntity[h], from < 2 ? "the palm of hand" : "toy slot", from);
 }
 
-/* the toys, each tick after the palms: flying, landing, lying, shrinking away */
-static void mr_toys_step(const int grips[2], float dt) {
-    const float y[3] = { 0.0f, 1.0f, 0.0f };
-    for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
-        if (s_copyEntity[t] < 0) continue;
-        float *m = s_toyMid[t], *v = s_toyVel[t], *w = s_toyOmega[t], *q = s_copyQuat[t];
-        s_copyAge[t] += dt;
-        if (s_toyRest[t] >= VR_MR_TOY_REST_S || s_copyAge[t] >= VR_MR_TOY_LIFE_S || m[1] < s_sceneFloorY - 2.0f) {
-            s_toyScale[t] -= dt / VR_MR_TOY_SHRINK_S;
-            if (s_toyScale[t] <= 0.0f) {
-                MR_LOGI("mr_room: the toy (id=%d, slot %d) shrank away", s_copyEntity[t], t);
-                mr_copy_drop(t);
-                continue;
-            }
-        }
-        const float half = MR_COPY_H(t) * 0.5f * s_toyScale[t];
-        float up[3];
-        mr_quat_rotate(q, y, up);
-        const float lowWas = m[1] - std::fabs(up[1]) * half - 0.02f;
-        /* flying: gravity, and his spin turning him */
-        const float g = mr_figure_g(MR_COPY_H(t));
-        v[1] -= g * dt;
-        const float lin = std::exp(-dt * MR_RAGDOLL_LIN_DAMP);
-        for (int k = 0; k < 3; k++) { v[k] *= lin; m[k] += v[k] * dt; }
-        const float wl = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-        if (wl > 1e-4f) {
-            const float a = wl * dt, s = std::sin(a * 0.5f) / wl;
-            const float dq[4] = { w[0] * s, w[1] * s, w[2] * s, std::cos(a * 0.5f) };
-            float nq[4];
-            mr_quat_mul(dq, q, nq);
-            mr_quat_norm(nq);
-            for (int k = 0; k < 4; k++) q[k] = nq[k];
-        }
-        mr_quat_rotate(q, y, up);
-        const float low = m[1] - std::fabs(up[1]) * half - 0.02f;   /* his lowest point */
-        /* an open level palm under him: he lands standing on it, that hand's now */
-        bool onPalm = false;
-        for (int o = 0; o < 2 && !onPalm; o++) {
-            const MrPalm &pm = s_palm[o];
-            if (!pm.valid || grips[o] || s_copyEntity[o] >= 0 || s_toyScale[t] < 1.0f) continue;
-            const float dx = m[0] - pm.c[0], dz = m[2] - pm.c[2];
-            if (dx * dx + dz * dz > (MR_PALM_RADIUS + 0.04f) * (MR_PALM_RADIUS + 0.04f)) continue;
-            if (low > pm.c[1] + 0.03f || std::max(low, lowWas) < pm.c[1] - 0.06f || v[1] > 0.5f) continue;
-            float yaw = mr_quat_yaw(q, 0.0f), py = 0.0f;
-            const float hx = s_headPos[0] - pm.c[0], hz = s_headPos[2] - pm.c[2];
-            if (s_headValid && hx * hx + hz * hz > 1e-4f) yaw = mr_atan2(-hx, hz);   /* he lands facing you */
-            s_copyEntity[o] = s_copyEntity[t];
-            s_copyAge[o] = 0.0f;
-            s_copyOnPalm[o] = 1;
-            s_copyPinch[o].yaw = yaw;
-            s_copyPalmYawRel[o] = mr_hand_heading(pm.q, py) ? yaw - py : 0.0f;
-            mr_quat_from_yaw(yaw, s_copyQuat[o]);
-            for (int k = 0; k < 3; k++) s_copyFeet[o][k] = pm.c[k];
-            s_copyEntity[t] = -1;
-            mr_queue_haptic(o, 0.35f, 0.04f);
-            MR_LOGI("mr_room: the toy (id=%d) landed on hand %d's palm", s_copyEntity[o], o);
-            onPalm = true;
-        }
-        if (onPalm) continue;
-        /* the room under him: he lands, bounces a little, slides to a stop, falls over, lies */
-        const float sup = mr_scene_support_room(m[0], m[2], std::max(low, lowWas), 0.02f);
-        if (low <= sup) {
-            m[1] += sup - low;
-            if (v[1] < 0.0f) v[1] = 0.0f;   /* no bounce (the game's restitution 0) */
-            const float fr = std::exp(-dt * 8.0f * 0.8f);   /* its friction 0.8 */
-            v[0] *= fr;
-            v[2] *= fr;
-            /* falling over: his up tipped down toward where it leans (his front if he stands straight) */
-            float lean[3] = { up[0], 0.0f, up[2] };
-            float ll = std::sqrt(lean[0] * lean[0] + lean[2] * lean[2]);
-            if (ll < 0.05f) {
-                const float z[3] = { 0.0f, 0.0f, 1.0f };
-                float f[3];
-                mr_quat_rotate(q, z, f);
-                lean[0] = f[0]; lean[2] = f[2];
-                ll = std::sqrt(lean[0] * lean[0] + lean[2] * lean[2]);
-                if (ll < 1e-3f) { lean[0] = 1.0f; lean[2] = 0.0f; ll = 1.0f; }
-            }
-            lean[0] /= ll; lean[2] /= ll;
-            float ax[3] = { up[1] * lean[2] - up[2] * lean[1], up[2] * lean[0] - up[0] * lean[2], up[0] * lean[1] - up[1] * lean[0] };
-            const float al = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
-            const float rate = 7.0f * std::sqrt(g / 9.81f) * std::fabs(up[1]);   /* toppling as slowly as he falls */
-            const float blend = mr_clamp(dt * 12.0f, 0.0f, 1.0f);
-            for (int k = 0; k < 3; k++) w[k] += ((al > 1e-4f ? ax[k] / al * rate : 0.0f) - w[k]) * blend;
-            const float sp = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-            if (sp < 0.06f && std::fabs(up[1]) < 0.2f) s_toyRest[t] += dt;
-            else if (s_toyRest[t] < VR_MR_TOY_REST_S) s_toyRest[t] = 0.0f;
-        } else {
-            const float keep = std::exp(-dt * MR_RAGDOLL_ANG_DAMP);
-            for (int k = 0; k < 3; k++) w[k] *= keep;
-            if (s_toyRest[t] < VR_MR_TOY_REST_S) s_toyRest[t] = 0.0f;
-        }
-        vr_mr_scene_resolve_walls(m, 0.05f, 0.02f);
-        for (int k = 0; k < 3; k++) s_copyFeet[t][k] = m[k] - up[k] * half;
+static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], float yaw);
+static bool mr_point_in_return_zone(const float p[3]);
+
+/* hand h lets go of its figure, his feet where they are: put down gently and upright on the
+ * other hand's open palm or on something in the room, he stands there (solo on the room's
+ * floor: his own chr on the game's AI); over the table, back on it; else he falls, a body */
+static void mr_fig_put_down(int h, const float holdTip[3]) {
+    const float *v = s_handVel[h];
+    const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    const bool upright = !s_figBody[h] || s_figUp[h][1] > VR_MR_PLACE_UP;
+    const bool gentle = upright && speed < VR_MR_PLACE_MPS;
+    const float *feet = s_copyFeet[h];
+    const int o = 1 - h;
+    const MrPalm &pm = s_palm[o];
+    const float fx = feet[0] - pm.c[0], fz = feet[2] - pm.c[2], fy = feet[1] - pm.c[1];
+    if (gentle && pm.has && pm.valid && s_copyEntity[o] < 0
+        && fx * fx + fz * fz < (MR_PALM_RADIUS + 0.03f) * (MR_PALM_RADIUS + 0.03f) && fy > -VR_MR_PLACE_GAP_M && fy < VR_MR_PLACE_GAP_M) {
+        float py = 0.0f;
+        const float yaw = s_figYaw[h];
+        mr_fig_move(h, o);
+        mr_fig_stand(o, pm.c, yaw);
+        s_figPalmYawRel[o] = mr_hand_heading(pm.q, py) ? yaw - py : 0.0f;
+        mr_queue_haptic(o, 0.35f, 0.04f);
+        MR_LOGI("mr_room: figure %d stands on hand %d", s_copyEntity[o], o);
+        return;
     }
+    if (gentle && mr_point_in_return_zone(holdTip)) {
+        MR_LOGI("mr_room: figure %d put back on the table", s_copyEntity[h]);
+        mr_copy_drop(h);
+        mr_queue_haptic(h, 0.35f, 0.04f);
+        return;
+    }
+    const float sup = mr_scene_support_room(feet[0], feet[2], feet[1] + VR_MR_PLACE_GAP_M, VR_MR_PLACE_GAP_M);
+    if (gentle && feet[1] - sup < VR_MR_PLACE_GAP_M) {
+        const float at[3] = { feet[0], sup, feet[2] };
+        if (!s_mrReadOnly) {
+            /* solo: his own chr in the room's house, on the game's AI (gevr_house_figures.c) */
+            const int a = mr_alloc_room_actor(s_copyEntity[h], s_copyEntity[h] == 0, at, s_figYaw[h]);
+            if (a >= 0) {
+                MR_LOGI("mr_room: figure %d put down in the room: his own chr there", s_copyEntity[h]);
+                mr_copy_drop(h);
+                mr_queue_haptic(h, 0.30f, 0.04f);
+                return;
+            }
+        } else {
+            const int t = mr_toy_slot();
+            if (t >= 0) {
+                const float yaw = s_figYaw[h];
+                mr_fig_move(h, t);
+                mr_fig_stand(t, at, yaw);
+                s_copyAge[t] = 0.0f;
+                mr_queue_haptic(h, 0.30f, 0.04f);
+                MR_LOGI("mr_room: figure %d stands where he was put down (slot %d)", s_copyEntity[t], t);
+                return;
+            }
+        }
+    }
+    mr_fig_let_go(h);
+    mr_queue_haptic(h, 0.25f, 0.03f);
 }
 
 extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
@@ -2619,16 +2537,7 @@ extern "C" void vr_mr_room_clear(void) {
     s_heldOverReturn[0] = s_heldOverReturn[1] = false;
     s_gripHoldTime[0] = s_gripHoldTime[1] = 0.0f;
     s_gripPluckDone[0] = s_gripPluckDone[1] = false;
-    std::memset(s_actorHoldAge, 0, sizeof(s_actorHoldAge));
-    std::memset(s_actorUseQuat, 0, sizeof(s_actorUseQuat));
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        s_actorHoldQuat[i][0] = s_actorHoldQuat[i][1] = s_actorHoldQuat[i][2] = 0.0f;
-        s_actorHoldQuat[i][3] = 1.0f;
-        s_actorGrabRelQuat[i][0] = s_actorGrabRelQuat[i][1] = s_actorGrabRelQuat[i][2] = 0.0f;
-        s_actorGrabRelQuat[i][3] = 1.0f;
-    }
     s_handCurl[0] = s_handCurl[1] = 0.0f;
-    std::memset(s_actorOnPalm, 0, sizeof(s_actorOnPalm));
     s_palm[0].has = s_palm[0].prevHas = s_palm[0].valid = false;
     s_palm[1].has = s_palm[1].prevHas = s_palm[1].valid = false;
     s_dioSliding = false;
@@ -2730,7 +2639,9 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
     (void)visScale;
 }
 
-static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float pos[3]) {
+/* a figure put down on the room's floor, solo: a room actor there, his own chr on the game's
+ * AI once gevr_house_figures.c has him in the room's house */
+static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], float yaw) {
     int slot = -1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].entityId == entityId) {
@@ -2740,7 +2651,7 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
         if (!s_roomActors[i].active && slot < 0) slot = i;
     }
     if (slot < 0) {
-        /* Evict oldest dead guard if full */
+        /* the oldest dead guard's place, if they are all out */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
             if (!s_roomActors[i].isBond && s_roomActors[i].state == VR_MR_ROOM_ACTOR_DEAD) {
                 slot = i;
@@ -2755,20 +2666,12 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
     a.active = 1;
     a.isBond = isBond ? 1 : 0;
     a.entityId = entityId;
-    a.state = VR_MR_ROOM_ACTOR_HELD;
-    a.heldHand = hand;
+    a.state = VR_MR_ROOM_ACTOR_GROUND;
+    a.heldHand = -1;
     a.heightM = VR_MR_HELD_FIGURE_M; /* 30 cm action-figure height in real room */
-    a.pos[0] = pos[0];
-    a.pos[1] = pos[1] - a.heightM * 0.65f;
-    a.pos[2] = pos[2];
+    a.pos[0] = pos[0]; a.pos[1] = pos[1]; a.pos[2] = pos[2];
     a.hp = 100.0f;
-    /* Face viewer when plucked */
-    if (s_headValid) {
-        const float dx = s_headPos[0] - a.pos[0];
-        const float dz = s_headPos[2] - a.pos[2];
-        a.yaw = mr_atan2(-dx, dz);
-    }
-    MR_LOGI("mr_room: plucked %s (id=%d) into hand %d", a.isBond ? "Bond" : "guard", entityId, hand);
+    a.yaw = yaw;
     return slot;
 }
 
@@ -2830,137 +2733,45 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             gpos[1] + fwd[1] * 0.04f,
             gpos[2] + fwd[2] * 0.04f
         };
-        /* Sit held characters dead-center at gpos, matching gevrMrRenderOffHand's
-         * anchored 3D palm centre ({1.0, 79.5, 57.5}) 1:1 with zero offset! */
-        const float holdTip[3] = {
-            gpos[0],
-            gpos[1],
-            gpos[2]
-        };
+        /* the grip's centre, where the drawn hand's palm is (gevrMrRenderOffHand) */
+        const float holdTip[3] = { gpos[0], gpos[1], gpos[2] };
+        float pinch[3];
+        mr_pinch_point(holdTip, gquat, pinch);
 
-        if (s_prevTipValid[h]) {
-            const float vx = (holdTip[0] - s_prevTip[h][0]) / dt;
-            const float vy = (holdTip[1] - s_prevTip[h][1]) / dt;
-            const float vz = (holdTip[2] - s_prevTip[h][2]) / dt;
-            s_handVel[h][0] = s_handVel[h][0] * 0.55f + vx * 0.45f;
-            s_handVel[h][1] = s_handVel[h][1] * 0.55f + vy * 0.45f;
-            s_handVel[h][2] = s_handVel[h][2] * 0.55f + vz * 0.45f;
-        }
-        s_prevTip[h][0] = holdTip[0]; s_prevTip[h][1] = holdTip[1]; s_prevTip[h][2] = holdTip[2];
-        s_prevTipValid[h] = true;
+        mr_hand_track(h, holdTip, dt);
 
-        /* online: the copy in this hand turns with it; let go (or both grips), it is gone */
-        if (s_copyEntity[h] >= 0 && s_copyOnPalm[h]) {
+        if (s_copyEntity[h] >= 0 && s_figStand[h]) {
             /* standing on this open hand: closed on him, he is pinched up again; the palm
-             * tilted or gone, he is let go; else he rides it, turning with it */
+             * tilted or gone, he falls off it (owner, 2026-12-21: "there's snap out of
+             * existence instantly"); else he rides it, turning with it */
             s_copyAge[h] += dt;
             const MrPalm &pm = s_palm[h];
             if (grips[h] && !s_prevGrip[h]) {
-                s_copyOnPalm[h] = 0;
-                mr_pinch_grab(s_copyPinch[h], holdTip, gquat, s_copyQuat[h], MR_COPY_H(h));
-                mr_pinch_pose(s_copyPinch[h], holdTip, gquat, MR_COPY_H(h), dt, s_copyQuat[h], s_copyFeet[h]);
+                s_figStand[h] = 0;
                 s_gripPluckDone[h] = true;
                 mr_queue_haptic(h, 0.55f, 0.05f);
             } else if (!pm.has || !pm.valid) {
-                /* the palm turned over (owner, 2026-12-21: "there's snap out of existence
-                 * instantly"): he falls off it, a toy */
-                MR_LOGI("mr_room: the copy slid off the palm (id=%d, hand %d)", s_copyEntity[h], h);
-                mr_copy_toss(h, pm.has ? pm.vel : s_handVel[h]);
-            } else {
-                float py;
-                if (mr_hand_heading(pm.q, py)) s_copyPinch[h].yaw = py + s_copyPalmYawRel[h];
-                mr_quat_from_yaw(s_copyPinch[h].yaw, s_copyQuat[h]);
-                for (int k = 0; k < 3; k++) s_copyFeet[h][k] = pm.c[k];
-            }
+                MR_LOGI("mr_room: figure %d slid off the palm of hand %d", s_copyEntity[h], h);
+                s_figStand[h] = 0;
+                mr_fig_let_go(h);
+            }   /* else he rides it: below, on this frame's palm */
             s_prevGrip[h] = grips[h];
             continue;
         }
         if (s_copyEntity[h] >= 0) {
+            /* held: the game's ragdoll hangs from the pinch (vr_mr_figure_state) */
             s_copyAge[h] += dt;
+            s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
             if (!grips[h] || bothGrips) {
-                /* over the other hand's open, level palm: he stands on it */
-                const int o = 1 - h;
-                const MrPalm &pm = s_palm[o];
-                const float fx = s_copyFeet[h][0] - pm.c[0], fz = s_copyFeet[h][2] - pm.c[2];
-                const float fy = s_copyFeet[h][1] - pm.c[1];
-                if (!bothGrips && pm.has && pm.valid && s_copyEntity[o] < 0
-                    && fx * fx + fz * fz < (MR_PALM_RADIUS + 0.05f) * (MR_PALM_RADIUS + 0.05f)
-                    && fy > -0.06f && fy < 0.20f) {
-                    float py = 0.0f;
-                    s_copyEntity[o] = s_copyEntity[h];
-                    s_copyAge[o] = s_copyAge[h];
-                    s_copyPinch[o] = s_copyPinch[h];
-                    s_copyPalmYawRel[o] = mr_hand_heading(pm.q, py) ? s_copyPinch[o].yaw - py : 0.0f;
-                    mr_quat_from_yaw(s_copyPinch[o].yaw, s_copyQuat[o]);
-                    for (int k = 0; k < 3; k++) s_copyFeet[o][k] = pm.c[k];
-                    s_copyEntity[h] = -1;
-                    s_copyOnPalm[o] = 1;
-                    mr_queue_haptic(o, 0.35f, 0.04f);
-                    MR_LOGI("mr_room: the copy (id=%d) stands on hand %d", s_copyEntity[o], o);
-                } else {
-                    const float still[3] = { 0.0f, 0.0f, 0.0f };
-                    mr_copy_toss(h, bothGrips ? still : s_handVel[h]);   /* a toy, flying on */
-                    if (!bothGrips) mr_queue_haptic(h, 0.25f, 0.03f);
-                }
+                /* both grips right after a pluck: the two-hand grab of the table, and he goes
+                 * back; later, let go of as he is */
+                if (bothGrips && s_copyAge[h] < 0.22f) mr_copy_drop(h);
+                else if (bothGrips) mr_fig_let_go(h);
+                else mr_fig_put_down(h, holdTip);
                 s_gripHoldTime[h] = 0.0f;
                 s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
-            } else {
-                mr_pinch_pose(s_copyPinch[h], holdTip, gquat, MR_COPY_H(h), dt, s_copyQuat[h], s_copyFeet[h]);
-            }
-            s_prevGrip[h] = grips[h];
-            continue;
-        }
-
-        /* Check if this hand is currently holding an actor */
-        int heldSlot = -1;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) {
-                heldSlot = i;
-                break;
-            }
-        }
-
-        if (heldSlot >= 0) {
-            GevrMrRoomActor &a = s_roomActors[heldSlot];
-            s_actorHoldAge[heldSlot] += dt;
-            /* Rotate held figurine 1:1 with the player's hand around his waist inside the palm */
-            mr_pinch_pose(s_actorPinch[heldSlot], holdTip, gquat, a.heightM, dt, s_actorHoldQuat[heldSlot], a.pos);
-            s_actorUseQuat[heldSlot] = true;
-
-            const float fwdLocalZ[3] = { 0.0f, 0.0f, 1.0f };
-            float fwdPlay[3];
-            mr_quat_rotate(s_actorHoldQuat[heldSlot], fwdLocalZ, fwdPlay);
-            if (fwdPlay[0] * fwdPlay[0] + fwdPlay[2] * fwdPlay[2] > 0.04f) {
-                a.yaw = mr_atan2(-fwdPlay[0], fwdPlay[2]);
-            }
-            a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-            s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
-
-            if (!grips[h] || bothGrips) {
-                /* Release! If both grips closed right after a pluck, treat it as a two-hand
-                 * Window/Diorama grab and silently return the actor to the level. */
-                if ((bothGrips && s_actorHoldAge[heldSlot] < 0.22f) || (!bothGrips && s_heldOverReturn[h])) {
-                    MR_LOGI("mr_room: returned %s (id=%d) to level", a.isBond ? "Bond" : "guard", a.entityId);
-                    a.active = 0;
-                    a.heldHand = -1;
-                    s_actorUseQuat[heldSlot] = false;
-                    if (!bothGrips) mr_queue_haptic(h, 0.35f, 0.04f);
-                } else {
-                    a.state = (a.hp <= 0.0f) ? VR_MR_ROOM_ACTOR_DEAD : VR_MR_ROOM_ACTOR_FALLING;
-                    a.heldHand = -1;
-                    float vx = s_handVel[h][0];
-                    float vy = s_handVel[h][1];
-                    float vz = s_handVel[h][2];
-                    const float sp = std::sqrt(vx * vx + vy * vy + vz * vz);
-                    if (sp > 4.2f) {
-                        const float k = 4.2f / sp;
-                        vx *= k; vy *= k; vz *= k;
-                    }
-                    a.vel[0] = vx; a.vel[1] = vy; a.vel[2] = vz;
-                    mr_queue_haptic(h, 0.25f, 0.03f);
-                }
-                s_gripHoldTime[h] = 0.0f;
-                s_gripPluckDone[h] = true;
+            } else if (!s_figBody[h]) {
+                mr_fig_hang(h, pinch);
             }
             s_prevGrip[h] = grips[h];
             continue;
@@ -2969,24 +2780,15 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         /* a toy caught: this empty hand closing on him, in the air or lying, the other hand not
          * closed on a figure */
         if (grips[h] && !s_gripPluckDone[h] && s_gripSqueezeAge[h] < VR_MR_TOY_CATCH_S && !bothGrips && !mr_hand_fist(1 - h)) {
-            float pinch[3];
-            mr_pinch_point(holdTip, gquat, pinch);
             int best = -1;
             float bestD = VR_MR_TOY_CATCH_M;
-            const float yAxis[3] = { 0.0f, 1.0f, 0.0f };
             for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
                 if (s_copyEntity[t] < 0) continue;
-                float up[3];
-                mr_quat_rotate(s_copyQuat[t], yAxis, up);
-                const float L = MR_COPY_H(t) * s_toyScale[t];
-                const float r[3] = { pinch[0] - s_copyFeet[t][0], pinch[1] - s_copyFeet[t][1], pinch[2] - s_copyFeet[t][2] };
-                const float s = mr_clamp(r[0] * up[0] + r[1] * up[1] + r[2] * up[2], 0.0f, L);
-                const float d[3] = { r[0] - up[0] * s, r[1] - up[1] * s, r[2] - up[2] * s };
-                const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                const float dist = mr_fig_reach(t, pinch);
                 if (dist < bestD) { bestD = dist; best = t; }
             }
             if (best >= 0) {
-                mr_copy_take(h, best, holdTip, gquat, dt);
+                mr_fig_take(h, best);
                 s_gripPluckDone[h] = true;
                 s_lastHoverId[h] = -1;
                 s_prevGrip[h] = grips[h];
@@ -3028,9 +2830,8 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
 
         /* one pluck at a time (owner, 2026-12-21: "you should only be able to grab with one
          * hand at a time... You can pluck the same character with both hands and have a copy
-         * in each hand"): while the other hand holds a figure or a copy, this one neither
-         * points nor plucks. Nor while playing: a grip squeezed then plucks nothing until it
-         * opens again. */
+         * in each hand"): while the other hand holds a figure, this one neither points nor
+         * plucks. Nor while playing: a grip squeezed then plucks nothing until it opens again. */
         if (mr_hand_fist(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S || h != s_activeHand) {
             if (grips[h]) s_gripPluckDone[h] = true;
             s_lastHoverId[h] = -1;
@@ -3103,9 +2904,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             }
         };
 
-        /* Already-plucked actors in the room (full standing/crouching figurine capsule) */
+        /* Figures standing in the room on the game's AI (solo's room actors) */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (!s_roomActors[i].active || s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) continue;
+            if (!s_roomActors[i].active || s_roomActors[i].state != VR_MR_ROOM_ACTOR_GROUND) continue;
             const float mid[3] = {
                 s_roomActors[i].pos[0],
                 s_roomActors[i].pos[1] + s_roomActors[i].heightM * 0.5f,
@@ -3128,14 +2929,17 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             scoreCapsule(bot, hM, s_cands[i].playPos, directR, rayR, 3.8f, 1, i, 1000 + s_cands[i].entityId);
         }
 
-        /* the toys, lying or flying (3), and the copy standing on the other hand's palm (4)
-         * (owner, 2026-12-21: "once I put a character on my hand... I can't pluck him from my hand") */
+        /* the toys, lying, standing or flying (3), and the figure standing on the other hand's
+         * palm (4) (owner, 2026-12-21: "once I put a character on my hand... I can't pluck him
+         * from my hand") */
         for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
             if (s_copyEntity[t] < 0) continue;
-            const float bot[3] = { s_toyMid[t][0], s_toyMid[t][1] - 0.06f, s_toyMid[t][2] };
-            scoreCapsule(bot, 0.12f, s_toyMid[t], 0.20f, 0.14f, 3.5f, 3, t, 3000 + t);
+            const float *f = s_copyFeet[t];
+            const float top = (s_figBody[t] && !s_figStand[t]) ? std::max(s_figHead[t][1], f[1] + 0.06f) : f[1] + MR_COPY_H(t);
+            const float mid[3] = { f[0], 0.5f * (f[1] + top), f[2] };
+            scoreCapsule(f, top - f[1], mid, 0.20f, 0.14f, 3.5f, 3, t, 3000 + t);
         }
-        if (s_copyEntity[1 - h] >= 0 && s_copyOnPalm[1 - h]) {
+        if (s_copyEntity[1 - h] >= 0 && s_figStand[1 - h]) {
             const int o = 1 - h;
             const float mid[3] = { s_copyFeet[o][0], s_copyFeet[o][1] + MR_COPY_H(o) * 0.5f, s_copyFeet[o][2] };
             scoreCapsule(s_copyFeet[o], MR_COPY_H(o), mid, 0.20f, 0.14f, 3.5f, 4, o, 4000 + o);
@@ -3177,65 +2981,30 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
              * for Window/Diorama move+resize never accidentally plucks a character. */
             if (grips[h] && !s_gripPluckDone[h] && s_gripHoldTime[h] >= 0.065f) {
                 s_gripPluckDone[h] = true;
-                int grabbedSlot = -1;
                 if (bestKind == 2) {
+                    /* off the game's AI and out of the room's house (gevr_house_figures.c sends
+                     * his chr home): his body made where he stood, pinched up */
                     GevrMrRoomActor &a = s_roomActors[bestIdx];
-                    a.state = VR_MR_ROOM_ACTOR_HELD;
-                    /* off the game's AI until he lands in the house again (gevr_house_figures.c
-                     * sets it back): put on a palm, he stands still there, not walking and
-                     * firing from the floor he left (review, 2026-12-05) */
-                    a.real = 0;
-                    a.heldHand = h;
-                    s_actorHoldAge[bestIdx] = 0.0f;
-                    grabbedSlot = bestIdx;
-                    mr_queue_haptic(h, 0.55f, 0.05f);
-                } else if (bestKind == 3 || bestKind == 4) {
-                    mr_copy_take(h, bestIdx, holdTip, gquat, dt);   /* a toy, or the copy on the other palm */
-                } else if (bestKind == 1 && s_mrReadOnly) {
-                    /* online: a copy, upright and facing the head as a solo pluck is, then
-                     * turning with the hand; the figure itself stays in the game */
-                    const MrPluckCandidate &c = s_cands[bestIdx];
-                    float yaw = 0.0f, q[4];
-                    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - holdTip[0]), s_headPos[2] - holdTip[2]);
-                    mr_quat_from_yaw(yaw, q);
-                    mr_statue_grab(gquat, q, s_copyRel[h]);
-                    /* one copy of a figure at a time (owner, 2026-12-21: "don't make duplicate copies
-                     * of the same character... If you pull out the same one and it's already out, just
-                     * replace it with the new one"): his toy, or him on the other palm, goes */
-                    for (int s = 0; s < VR_MR_COPY_SLOTS; s++) {
-                        if (s != h && s_copyEntity[s] == c.entityId) {
-                            MR_LOGI("mr_room: a new copy of figure %d replaces the one in slot %d", c.entityId, s);
-                            mr_copy_drop(s);
-                        }
-                    }
-                    s_copyEntity[h] = c.entityId;
+                    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+                    s_copyEntity[h] = a.entityId;
                     s_copyAge[h] = 0.0f;
-                    mr_pinch_grab(s_copyPinch[h], holdTip, gquat, q, MR_COPY_H(h));
-                    mr_pinch_pose(s_copyPinch[h], holdTip, gquat, MR_COPY_H(h), dt, s_copyQuat[h], s_copyFeet[h]);
-                    mr_queue_haptic(h, 0.65f, 0.06f);
-                    MR_LOGI("mr_room: a copy of %s (id=%d) in hand %d, the game keeps it", c.isBond ? "Bond" : "a figure", c.entityId, h);
+                    s_figStand[h] = 0;
+                    s_figBody[h] = 0;
+                    s_figYaw[h] = a.yaw;
+                    mr_quat_from_yaw(a.yaw, s_copyQuat[h]);
+                    for (int k = 0; k < 3; k++) s_copyFeet[h][k] = a.pos[k];
+                    s_figFresh[h] = 1;
+                    a.active = 0;
+                    mr_queue_haptic(h, 0.55f, 0.05f);
+                    MR_LOGI("mr_room: hand %d picked figure %d up off the room's floor", h, s_copyEntity[h]);
+                } else if (bestKind == 3 || bestKind == 4) {
+                    mr_fig_take(h, bestIdx);   /* a toy, or the figure on the other palm */
                 } else if (bestKind == 1) {
                     const MrPluckCandidate &c = s_cands[bestIdx];
-                    const int slot = mr_alloc_room_actor(c.entityId, c.isBond, h, holdTip);
-                    if (slot >= 0) {
-                        s_actorHoldAge[slot] = 0.0f;
-                        grabbedSlot = slot;
-                        mr_queue_haptic(h, 0.65f, 0.06f);
-                    }
-                }
-                if (grabbedSlot >= 0) {
-                    /* Lock figurine orientation rigidly relative to the grabbing hand so
-                     * tilting/twisting/flipping your hand rotates him 1:1 like a statue. */
-                    float actorQ[4];
-                    if (s_actorUseQuat[grabbedSlot]) {
-                        for (int k = 0; k < 4; k++) actorQ[k] = s_actorHoldQuat[grabbedSlot][k];
-                    } else {
-                        mr_quat_from_yaw(s_roomActors[grabbedSlot].yaw, actorQ);
-                    }
-                    mr_statue_grab(gquat, actorQ, s_actorGrabRelQuat[grabbedSlot]);
-                    mr_pinch_grab(s_actorPinch[grabbedSlot], holdTip, gquat, actorQ, s_roomActors[grabbedSlot].heightM);
-                    for (int k = 0; k < 4; k++) s_actorHoldQuat[grabbedSlot][k] = actorQ[k];
-                    s_actorUseQuat[grabbedSlot] = true;
+                    mr_fig_pluck(h, c.entityId, pinch);
+                    mr_queue_haptic(h, 0.65f, 0.06f);
+                    MR_LOGI("mr_room: plucked %s (id=%d) into hand %d%s", c.isBond ? "Bond" : "a figure", c.entityId, h,
+                            s_mrReadOnly ? ", a copy: the game keeps him" : "");
                 }
             }
         } else {
@@ -3246,111 +3015,28 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
 
     /* Smoothly animate each gloved hand's curl (open -> hover pinch -> closed fist) */
     for (int h = 0; h < 2; h++) {
-        const float targetCurl = ((vr_mr_hand_holding(h) && !s_copyOnPalm[h]) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
+        const float targetCurl = (mr_hand_fist(h) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
         const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
         s_handCurl[h] += (targetCurl - s_handCurl[h]) * rate;
     }
 
     mr_update_palms(grips, dt);
-    mr_toys_step(grips, dt);
+    for (int h = 0; h < 2; h++) {
+        /* a figure standing on an open palm rides it, turning with it */
+        const MrPalm &pm = s_palm[h];
+        if (s_copyEntity[h] < 0 || !s_figStand[h] || !pm.has || !pm.valid) continue;
+        float py, yaw = s_figYaw[h];
+        if (mr_hand_heading(pm.q, py)) yaw = py + s_figPalmYawRel[h];
+        mr_fig_stand(h, pm.c, yaw);
+    }
 
-    /* 2. Plucked figures in the room: held, thrown, falling, on a palm. Landed on the floor,
-     * a figure is the game's own: gevr_house_figures.c puts his level chr in the room's house
-     * and his AI plays him there (step 7); none is played here. */
+    /* 2. Room actors: figures put down on the room's floor, the game's own there (step 7).
+     * A dead one the house never took goes after a while. */
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         GevrMrRoomActor &a = s_roomActors[i];
-        if (!a.active) continue;
-
-        if (a.state == VR_MR_ROOM_ACTOR_HELD) {
-            s_actorOnPalm[i] = 0;
-            continue;
-        }
-
-        if (a.state == VR_MR_ROOM_ACTOR_DEAD) {
-            a.deadTimer += dt;
-            /* Settle body on floor/furniture, or on the palm carrying it */
-            mr_carry_on_palm(i, a);
-            const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], 0.04f);
-            if (a.pos[1] > supY) {
-                a.vel[1] -= mr_figure_g(a.heightM) * dt;
-                a.pos[0] += a.vel[0] * dt;
-                a.pos[1] += a.vel[1] * dt;
-                a.pos[2] += a.vel[2] * dt;
-                if (a.pos[1] <= supY) {
-                    a.pos[1] = supY;
-                    a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-                }
-            } else if (s_actorOnPalm[i]) {
-                a.pos[1] = supY;
-            }
-            mr_note_palm(i, a, 0.04f);
-            if (a.deadTimer > 10.0f && !a.real) {
-                a.active = 0;
-            }
-            continue;
-        }
-
-        const float stepUp = 0.08f;
-        const float actorRad = a.heightM * 0.22f;
-
-        if (a.state == VR_MR_ROOM_ACTOR_FALLING) {
-            /* Smoothly right the figurine upright in mid-air if tossed tilted/upside-down */
-            if (s_actorUseQuat[i]) {
-                float uprightQ[4];
-                mr_quat_from_yaw(a.yaw, uprightQ);
-                float dot = s_actorHoldQuat[i][0] * uprightQ[0] + s_actorHoldQuat[i][1] * uprightQ[1] +
-                            s_actorHoldQuat[i][2] * uprightQ[2] + s_actorHoldQuat[i][3] * uprightQ[3];
-                const float sgn = dot < 0.0f ? -1.0f : 1.0f;
-                const float k = mr_clamp(dt * 9.0f, 0.0f, 1.0f);
-                for (int q = 0; q < 4; q++) {
-                    s_actorHoldQuat[i][q] += (uprightQ[q] * sgn - s_actorHoldQuat[i][q]) * k;
-                }
-                mr_quat_norm(s_actorHoldQuat[i]);
-            }
-            a.vel[1] -= mr_figure_g(a.heightM) * dt;   /* the game's ragdoll's fall, at his size */
-            a.pos[0] += a.vel[0] * dt;
-            a.pos[1] += a.vel[1] * dt;
-            a.pos[2] += a.vel[2] * dt;
-            vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
-            const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1] + 0.05f, stepUp);
-            if (a.pos[1] <= supY && a.vel[1] <= 0.0f) {
-                a.pos[1] = supY;
-                a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-                a.state = VR_MR_ROOM_ACTOR_GROUND;
-                s_actorUseQuat[i] = false;
-                mr_note_palm(i, a, stepUp);
-            }
-            continue;
-        }
-        s_actorUseQuat[i] = false;
-
-        /* a figure on the game's own AI: its level chr walks, aims and fires (step 7) */
-        if (a.real) continue;
-
-        /* Not landed in the house yet (on a palm, or the frame he lands): he stands still. On a
-         * palm, the hand carries him; a palm tilted past 35 degrees, or closed, holds nothing,
-         * and he slides off downhill. */
-        mr_carry_on_palm(i, a);
-        vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
-        const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], stepUp);
-        if (a.pos[1] > supY + 0.06f) {
-            a.state = VR_MR_ROOM_ACTOR_FALLING;
-            a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-            const int ph = s_actorOnPalm[i] - 1;
-            if (ph >= 0 && s_palm[ph].has) {
-                const MrPalm &p = s_palm[ph];
-                const float hl = std::sqrt(p.n[0] * p.n[0] + p.n[2] * p.n[2]);
-                /* downhill as fast as his gravity slides him (mr_figure_g) */
-                const float slide = hl > 1e-3f ? 0.6f * std::sqrt(mr_figure_g(a.heightM) / MR_RAGDOLL_G) / hl : 0.0f;
-                a.vel[0] = p.vel[0] + p.n[0] * slide;
-                a.vel[1] = std::max(0.0f, p.vel[1]);
-                a.vel[2] = p.vel[2] + p.n[2] * slide;
-            }
-            s_actorOnPalm[i] = 0;
-        } else {
-            a.pos[1] = supY;
-            mr_note_palm(i, a, stepUp);
-        }
+        if (!a.active || a.real || a.state != VR_MR_ROOM_ACTOR_DEAD) continue;
+        a.deadTimer += dt;
+        if (a.deadTimer > 10.0f) a.active = 0;
     }
 }
 
@@ -3374,6 +3060,9 @@ static bool mr_room_bond_live(void) {
 }
 
 extern "C" int vr_mr_room_bond_active(void) {
+    if (!s_mrReadOnly) {   /* solo Bond in a hand, on a palm or a toy */
+        for (int s = 0; s < 6; s++) if (s_copyEntity[s] == 0) return 1;
+    }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].isBond) return mr_room_bond_live() ? 0 : 1;
     }
@@ -3429,16 +3118,16 @@ extern "C" int vr_mr_room_actor_live(int entityId) {
 
 extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling) {
     if (!play) return -1;
-    const int slot = mr_alloc_room_actor(entityId, isBond, -1, play);
-    if (slot < 0) return -1;
-    GevrMrRoomActor &a = s_roomActors[slot];
-    a.state = falling ? VR_MR_ROOM_ACTOR_FALLING : VR_MR_ROOM_ACTOR_GROUND;
-    a.heldHand = -1;
-    a.pos[0] = play[0]; a.pos[1] = play[1]; a.pos[2] = play[2];
-    return slot;
+    (void)falling;   /* a figure lands on his feet in the room: a fall is the ragdoll's (gevr_house_figures.c) */
+    float yaw = 0.0f;
+    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - play[0]), s_headPos[2] - play[2]);   /* facing you, as a pluck */
+    return mr_alloc_room_actor(entityId, isBond, play, yaw);
 }
 
 extern "C" int vr_mr_room_is_plucked(int entityId) {
+    if (!s_mrReadOnly) {   /* solo: a figure in a hand or a toy left the game; online the game keeps him */
+        for (int s = 0; s < 6; s++) if (s_copyEntity[s] == entityId) return 1;
+    }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].entityId == entityId) return 1;
     }
@@ -3448,7 +3137,7 @@ extern "C" int vr_mr_room_is_plucked(int entityId) {
 extern "C" int vr_mr_room_get_actor(int slot, GevrMrRoomActor *out) {
     if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !out) return 0;
     *out = s_roomActors[slot];
-    out->onPalm = s_actorOnPalm[slot] != 0;
+    out->onPalm = 0;
     return 1;
 }
 
@@ -3459,21 +3148,13 @@ extern "C" int vr_mr_diorama_base(float pos[3], int *onTable) {
     return 1;
 }
 
-/* a hand holding a figure: a room actor, or an online copy */
+/* a hand holding a figure (solo, online or spectating: one slot each hand) */
 extern "C" int vr_mr_hand_holding(int hand) {
-    if (hand < 0 || hand > 1) return 0;
-    if (s_copyEntity[hand] >= 0) return 1;
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == hand) return 1;
-    }
-    return 0;
+    return hand >= 0 && hand <= 1 && s_copyEntity[hand] >= 0 ? 1 : 0;
 }
 
 extern "C" int vr_mr_pluck_grip_busy(void) {
-    if (s_dioSliding || s_copyEntity[0] >= 0 || s_copyEntity[1] >= 0) return 1;   /* a hand's copy; a toy leaves the grips free */
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) return 1;
-    }
+    if (s_dioSliding || s_copyEntity[0] >= 0 || s_copyEntity[1] >= 0) return 1;   /* a hand's figure; a toy leaves the grips free */
     return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0;
 }
 
@@ -3495,7 +3176,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!gevrVrGripPosePlay(hand, gpos, gquat)) {
         return 0;
     }
-    const bool working = (s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand))
+    const bool working = (s_specStereo && s_specPtrMode[hand] != 0)
                          || vr_mr_hand_holding(hand);   /* a figure or a copy, wherever the hand is */
     if (!working && !mr_point_in_return_zone(gpos)) {
         return 0;
@@ -3506,8 +3187,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
             : 1.0f;
     }
     if (grippingOut) {
-        *grippingOut = (s_specStereo && s_specHeldSlot >= 0 && s_specHeldHand == hand)
-                    || s_handCurl[hand] > 0.55f ? 1 : 0;
+        *grippingOut = (vr_mr_hand_holding(hand) && !s_figStand[hand]) || s_handCurl[hand] > 0.55f ? 1 : 0;
     }
     return 1;
 }
@@ -3521,7 +3201,7 @@ extern "C" int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
         return 0;
     }
     const GevrMrRoomActor &a = s_roomActors[slot];
-    mr_figure_view_mtx(a.pos, s_actorUseQuat[slot] ? s_actorHoldQuat[slot] : nullptr, a.yaw, a.heightM, outMtx);
+    mr_figure_view_mtx(a.pos, nullptr, a.yaw, a.heightM, outMtx);
     return 1;
 }
 
@@ -4108,26 +3788,13 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             mr_draw_tris(vp0, vp1, v, SEG * 6, r * a, g * a, b * a, a);
         };
 
-        /* Return-to-map indicator when holding a character back over the Diorama/Window.
-         * Use the held actor's rotated up axis (matching ac.pos = holdTip - upPlay * pivotH)
-         * so the ring stays rock-solid centered on Bond's waist when twisting your wrist. */
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            const GevrMrRoomActor &ac = s_roomActors[i];
-            if (!ac.active) continue;
-            if (ac.state == VR_MR_ROOM_ACTOR_HELD && ac.heldHand >= 0 && ac.heldHand <= 1 && s_heldOverReturn[ac.heldHand]) {
-                float upPlay[3] = { 0.0f, 1.0f, 0.0f };
-                if (s_actorUseQuat[i]) {
-                    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
-                    mr_quat_rotate(s_actorHoldQuat[i], upLocal, upPlay);
-                }
-                const float pivotH = ac.heightM * 0.50f;
-                const float mid[3] = {
-                    ac.pos[0] + upPlay[0] * pivotH,
-                    ac.pos[1] + upPlay[1] * pivotH,
-                    ac.pos[2] + upPlay[2] * pivotH
-                };
-                drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
-            }
+        /* Return-to-map indicator: a figure held back over the Diorama, ringed at his middle
+         * (between his body's feet and head; hanging from the pinch before it reports) */
+        for (int h = 0; h < 2; h++) {
+            if (s_copyEntity[h] < 0 || s_figStand[h] || !s_heldOverReturn[h]) continue;
+            float mid[3] = { s_copyFeet[h][0], s_copyFeet[h][1] + MR_COPY_H(h) * 0.5f, s_copyFeet[h][2] };
+            if (s_figBody[h]) for (int k = 0; k < 3; k++) mid[k] = 0.5f * (s_copyFeet[h][k] + s_figHead[h][k]);
+            drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
         }
 
         /* The Diorama on a table: a glowing ring on the top under it while it moves; the

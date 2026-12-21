@@ -4712,10 +4712,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         {
             extern int vr_mr_room_bond_active(void);
             extern int g_gevrMrRawGrips[2];
-            /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
-             * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
-             * plucked characters & Diorama spin without moving the tabletop. Online too:
-             * there a pluck holds a copy and the game keeps the figure (chr.c gevrMrCopyTick). */
+            /* Either hand's grip plucks; the main hand's trigger still aims. Off-hand Grip + Y
+             * quick-resets plucked characters & Diorama spin without moving the tabletop. Online
+             * too: there a pluck holds a copy and the game keeps the figure (chr.c gevrMrRoomTick). */
             g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && leftGrip) ? 1 : 0;
             g_gevrMrRawGrips[1] = (!menu && !fitting && !adjusting && rightGrip) ? 1 : 0;   /* both hands pluck (owner, 2026-12-21) */
             {

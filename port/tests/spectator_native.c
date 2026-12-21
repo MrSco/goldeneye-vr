@@ -132,12 +132,15 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
     s_boardArmour[s_boardRows] = armour;
     s_boardStyle[s_boardRows++] = style;
 }
-/* the plucked player's copy in the hand (vr_mr_spectator_held) */
-static int s_heldSlot = -1, s_heldHand = -1;
-void vr_mr_spectator_held(int slot, int hand) {
+/* the plucked player in the hand's figure slot (vr_mr_spectator_held), and the figures'
+ * panels, chr.c's (gevrMrFigurePanels): the held one's last called with */
+static int s_heldSlot = -1, s_heldHand = -1, s_panelsHeld = -1, s_panelCalls;
+void vr_mr_spectator_held(int slot, int hand, float dt) {
+    (void)dt;
     s_heldSlot = hand >= 0 ? slot : -1;
     s_heldHand = slot >= 0 ? hand : -1;
 }
+void gevrMrFigurePanels(void) { s_panelCalls++; s_panelsHeld = s_heldSlot; }
 /* the tag over a player's head this frame, or NULL */
 static int tagOf(const char *name) {
     for (int i = 0; i < s_tagCount; i++) if (!strcmp(s_tags[i].name, name)) return i;
@@ -484,14 +487,14 @@ int main(void) {
         CHECK(gevrSpecHandHover(1) == 1, "the hand touching a figure has it");
         gevrSpecVrHands(0, 0, 0, 1);
         {
-            /* owner, 2026-12-02: the plucked player shows in the hand, live, their stats
-             * beside them; the one on the table plays on */
+            /* owner, 2026-12-02: the plucked player shows in the hand, their stats over them;
+             * the one on the table plays on. 2026-12-21: "no duplication of code": the hand's
+             * figure slot as any pluck's, the panel the figures' own (chr.c), none of ours */
             int held = -1;
             for (int i = 0; i < s_tagCount; i++) if (s_tags[i].style == 4 /* VR_MR_TAG_HELD */) held = i;
-            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the grip on a figure puts their copy in that hand");
-            CHECK(held >= 0 && !strcmp(s_tags[held].name, "Bravo") && strstr(s_tags[held].stats, "PTS")
-                  && strstr(s_tags[held].stats, " K ") && s_tags[held].stats[0] == '#',
-                  "beside it a panel: their place, points, kills and deaths");
+            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the grip on a figure puts them in that hand's figure slot");
+            CHECK(held < 0 && s_panelCalls > 0 && s_panelsHeld == 1,
+                  "their panel is the figures' own (chr.c gevrMrFigurePanels), not a second one of ours");
             CHECK(tagOf("Alpha") >= 0, "the table's names stay");
         }
         const int jumped = s_jumpLogged;

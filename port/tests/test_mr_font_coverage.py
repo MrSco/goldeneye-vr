@@ -73,7 +73,7 @@ def main():
     have = font_chars()
     ok = True
     sources = [
-        ("chr.c gevrMrCopyTick", function(CHR, "void gevrMrCopyTick(")),
+        ("chr.c gevrMrFigurePanels", function(CHR, "void gevrMrFigurePanels(")),
         ("gevr_spectator.c", SPEC),
         ("vr_mr.cpp board", MR[MR.index("static void mr_emit_text("):]),
     ]

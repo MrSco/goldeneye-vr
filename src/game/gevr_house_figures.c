@@ -407,6 +407,147 @@ void gevrHouseFiguresTick(f32 dt)
     }
 }
 
+/*
+ * The figures out of the table on the game's ragdoll (owner, 2026-12-21: "ragdoll while plucked
+ * with grip but if placed on other hand or surface gently, they stand up and play animations
+ * like normal. if they get dropped then they go ragdoll until they are placed up right nicely";
+ * "We need to be reusing all these systems and all this code"). Each of vr_mr.cpp's figure
+ * slots held or let go is one body of gevr_ragdoll.c in this house's world, made from his figure
+ * posed where the slot has him (chr.c gevrMrFigureBodyMake): held, its collar pulled to the
+ * pinch; let go, it falls on with the hand's speed onto the house's floors and furniture. Solo,
+ * online and a spectator's alike, one body per figure, kept as he goes from hand to toy to hand.
+ * Its pose goes back to vr_mr.cpp each tick (vr_mr_figure_body); standing (put down upright
+ * and gently) or gone, the body goes, and the live figure is drawn standing instead.
+ */
+#define FIGURE_BODIES VR_MR_COPY_SLOTS
+#define FIGURE_THROW_MPS 3.0f   /* the fastest a figure leaves the hand, in the room's metres a second */
+
+typedef struct FigureBody {
+    s32 entity;       /* vr_mr.cpp's entity id, valid with serial */
+    unsigned serial;  /* gevr_ragdoll.c's body, 0 none */
+    s32 held;         /* held last tick */
+} FigureBody;
+
+static FigureBody s_body[FIGURE_BODIES];
+
+extern PropRecord *gevrMrFigureProp(s32 entity);   /* chr.c */
+extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room);
+extern int gevrRagdollFigureHold(unsigned serial, const float collar[3]);
+extern void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
+extern int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
+extern void gevrRagdollFigureRemove(unsigned serial);
+
+static FigureBody *figureBodyOf(s32 entity)
+{
+    s32 i;
+    for (i = 0; i < FIGURE_BODIES; i++)
+        if (s_body[i].serial && s_body[i].entity == entity) return &s_body[i];
+    return NULL;
+}
+
+static void figureBodyRemove(FigureBody *b)
+{
+    if (b->serial) gevrRagdollFigureRemove(b->serial);
+    b->serial = 0;
+    b->held = 0;
+}
+
+static void figurePlayToWorld(const f32 play[3], f32 world[3])
+{
+    f32 house[3];
+    gevrHouseLevelFromPlay(play, house);
+    gevrHouseToWorld(gevrHouseLevelPlace(), house, world);
+}
+
+static void figureWorldToPlay(const f32 world[3], f32 play[3])
+{
+    f32 house[3];
+    gevrHouseFromWorld(gevrHouseLevelPlace(), world, house);
+    gevrHouseLevelToPlay(house, play);
+}
+
+/* a stage's load (chr.c gevrMrStageReset): its ragdolls went with it */
+void gevrHouseFigureBodiesForget(void)
+{
+    s32 i;
+    for (i = 0; i < FIGURE_BODIES; i++) s_body[i].serial = 0, s_body[i].held = 0;
+}
+
+/* chr.c gevrMrRoomTick, each tick after the hands (and whenever the Diorama is off: then the
+ * slots are empty and the bodies go) */
+void gevrHouseFigureBodies(void)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    s32 keep[FIGURE_BODIES] = { 0 };
+    s32 slot, i;
+    if (!gevrHouseLevelFigures() || pl == NULL) {
+        /* no house to fall in: no toys (a held one hangs from the hand, vr_mr.cpp) */
+        for (slot = 0; slot < VR_MR_COPY_SLOTS; slot++)
+            if (vr_mr_figure_state(slot, NULL, NULL, NULL, NULL) == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+        for (i = 0; i < FIGURE_BODIES; i++) figureBodyRemove(&s_body[i]);
+        return;
+    }
+    for (slot = 0; slot < VR_MR_COPY_SLOTS; slot++) {
+        s32 entity = -1, still = 0;
+        f32 collar[3], feet[3], yaw = 0.0f;
+        const s32 st = vr_mr_figure_state(slot, &entity, collar, feet, &yaw);
+        const s32 fresh = vr_mr_figure_take_fresh(slot);
+        FigureBody *b;
+        f32 wf[3], wh[3], wu[3], wyaw, tip[3], pf[3], ph[3], pt[3], pu[3], pyaw, len;
+        if (st != VR_MR_FIG_HELD && st != VR_MR_FIG_FREE) continue;
+        b = figureBodyOf(entity);
+        if (b != NULL && fresh) {
+            figureBodyRemove(b);   /* plucked anew: his old body (a toy of him) goes */
+            b = NULL;
+        }
+        if (b == NULL) {
+            PropRecord *prop = gevrMrFigureProp(entity);
+            f32 world[3], worldYaw;
+            for (i = 0; i < FIGURE_BODIES && s_body[i].serial; i++) {}
+            if (prop == NULL || i == FIGURE_BODIES) {
+                if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+                continue;
+            }
+            figureToWorld(feet, yaw, world, &worldYaw);
+            s_body[i].serial = gevrMrFigureBodyMake(prop, world, worldYaw, pl->firstRoom);
+            if (!s_body[i].serial) {
+                if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+                continue;   /* held, he hangs from the hand as he is */
+            }
+            s_body[i].entity = entity;
+            s_body[i].held = 0;
+            b = &s_body[i];
+            gevrHouseFiguresUse();   /* the house's surfaces and the bodies' walls */
+        }
+        keep[b - s_body] = 1;
+        if (st == VR_MR_FIG_HELD) {
+            f32 w[3];
+            figurePlayToWorld(collar, w);
+            gevrRagdollFigureHold(b->serial, w);
+            b->held = 1;
+        } else if (b->held) {
+            gevrRagdollFigureLetGo(b->serial, FIGURE_THROW_MPS * gevrHousePlaceCm(pl));
+            b->held = 0;
+        }
+        if (!gevrRagdollFigurePose(b->serial, wf, wh, &wyaw, wu, &still)) {
+            figureBodyRemove(b);
+            keep[b - s_body] = 0;
+            if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+            continue;
+        }
+        figureToPlay(wf, wyaw, pf, &pyaw);
+        figureWorldToPlay(wh, ph);
+        for (i = 0; i < 3; i++) tip[i] = wf[i] + wu[i] * 100.0f;
+        figureWorldToPlay(tip, pt);
+        for (i = 0; i < 3; i++) pu[i] = pt[i] - pf[i];
+        len = sqrtf(pu[0] * pu[0] + pu[1] * pu[1] + pu[2] * pu[2]);
+        for (i = 0; i < 3; i++) pu[i] = len > 1e-6f ? pu[i] / len : (i == 1);
+        vr_mr_figure_body(slot, pf, ph, pu, pyaw, still);
+    }
+    for (i = 0; i < FIGURE_BODIES; i++)
+        if (s_body[i].serial && !keep[i]) figureBodyRemove(&s_body[i]);
+}
+
 /* world cm in the figures' house -> play-space metres (row vectors, v' = v * M): the house's
  * world (GEVR_HOUSE_FIGURE_CM to the metre) laid on the real room's floor as its scan is */
 static s32 figuresWorldToPlay(Mtxf *out)

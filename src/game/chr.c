@@ -4686,8 +4686,11 @@ static void gevrMrWorldToView(const Mtxf *m, const f32 w[3], f32 out[3])
 /* boss.c, as each stage load frees the last one's pool: no figure or room actor outlives it */
 void gevrMrStageReset(void)
 {
+    extern void gevrHouseFigureBodiesForget(void);
+    vr_mr_copy_release(-1);
     if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
     gevrHouseFiguresForget();
+    gevrHouseFigureBodiesForget();
     sysLogPrintf(LOG_NOTE, "figures: the stage's figures forgotten for the new load");
 }
 
@@ -4771,67 +4774,19 @@ static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
 }
 
 /*
- * Online (co-op, Horde; owner, 2026-12-21): "plucking just shows stats and health and enemy
- * moving and shooting and animating in the hand as a copy of what they are doing in the game
- * and only the one plucking sees anything different". The off hand plucks as solo's does,
- * a guard or a player, but takes a copy (vr_mr.cpp s_copyEntity): the figure plays on in the
- * game and on the table, for everyone; the copy in the hand animates as it does
- * (gevrMrCopyHeldRender), with its name, health and stats over it. Let go, it is a toy in
- * the room (vr_mr.cpp, slots 2 on), thrown, caught, shrinking away: drawn and named alike.
+ * Each figure out of the table's panel (vr_mr.cpp's slots: in a hand, on a palm, a toy), solo,
+ * online and a spectator's alike: a player's name, kills, deaths, points and vitals; a guard's
+ * health; solo's Bond his. A slot whose figure is gone from the game (died online, left) is let
+ * go. gevr_spectator.c calls it after its own tags each frame, the ticks here otherwise.
  */
-static void gevrMrCopyTick(void)
+void gevrMrFigurePanels(void)
 {
-    extern int gevrSpectating(void);
-    extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
     extern int gevrSpecPlayerVitals(int slot, float *health, float *armour);
     extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
     extern const char *netGetSlotName(int slot);
-    extern f32 D_800364CC;
-    const Mtxf *camMtx;
-    s32 h, p;
-    f32 dt;
+    extern _Bool netIsActive(void);
+    s32 h;
 
-    if (!vr_mr_diorama_active() || g_CurrentPlayer->bonddead || gevrSpectating())
-    {
-        vr_mr_copy_release(-1);
-        return;
-    }
-
-    vr_mr_pluck_begin_frame();
-    camMtx = camGetWorldToScreenMtxf();
-    if (camMtx != NULL)
-    {
-        for (p = 0; p < getPlayerCount() && p < MAX_PLAYER_COUNT; p++)
-        {
-            s32 player;
-            const s32 id = p == get_cur_playernum() ? 0 : VR_MR_COPY_PLAYER + p;
-            PropRecord *prop = gevrMrCopyProp(id, &player);
-            f32 wpos[3], vpos[3];
-            if (prop == NULL) continue;
-            wpos[0] = prop->pos.x;
-            wpos[1] = prop->chr->ground + 95.0f;
-            wpos[2] = prop->pos.z;
-            gevrMrWorldToView(camMtx, wpos, vpos);
-            vr_mr_pluck_add_candidate(id, id == 0, wpos, vpos, D_800364CC);
-        }
-        gevrMrAddGuardCandidates(camMtx);
-    }
-
-    dt = g_GlobalTimerDelta / 60.0f;
-    if (dt < 0.004f) dt = 0.004f;
-    if (dt > 0.05f)  dt = 0.05f;
-    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], dt);
-
-    for (h = 0; h < 2; h++)
-    {
-        f32 amp = 0.0f, dur = 0.0f;
-        if (vr_mr_pluck_take_haptic(h, &amp, &dur))
-        {
-            trigger_haptic_vibration_c(h, amp, dur);
-        }
-    }
-
-    /* each copy's panel: a player's name, kills, deaths, points and vitals; a guard's health */
     vr_mr_copy_tags_begin();
     for (h = 0; h < VR_MR_COPY_SLOTS; h++)
     {
@@ -4844,17 +4799,24 @@ static void gevrMrCopyTick(void)
         prop = gevrMrCopyProp(id, &player);
         if (prop == NULL)
         {
-            sysLogPrintf(LOG_NOTE, "mr_room: the copy's figure (id %d) is gone from the game: let go", id);
+            sysLogPrintf(LOG_NOTE, "mr_room: the figure (id %d) is gone from the game: let go", id);
             vr_mr_copy_release(h);
             continue;
         }
         if (player >= 0)
         {
             int pts = 0, kills = 0, losses = 0;
-            const char *name = netGetSlotName(player);
-            gevrPausePlayerStats(player, &pts, &kills, &losses);
+            const char *name = netIsActive() ? netGetSlotName(player) : "Bond";
             gevrSpecPlayerVitals(player, &health, &armour);
-            snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", kills, losses, pts);
+            if (netIsActive())
+            {
+                gevrPausePlayerStats(player, &pts, &kills, &losses);
+                snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", kills, losses, pts);
+            }
+            else
+            {
+                snprintf(stats, sizeof(stats), "HEALTH %d%%", (int)((health < 0.0f ? 1.0f : health) * 100.0f + 0.5f));
+            }
             vr_mr_copy_tag(h, name != NULL && name[0] ? name : "Player", stats, health, armour);
         }
         else
@@ -4869,18 +4831,56 @@ static void gevrMrCopyTick(void)
     }
 }
 
+/* the pluck candidates on the table: every player the table draws (online; this machine's
+ * own, Bond, as id 0) or solo's Bond, and every living guard */
+static void gevrMrAddCandidates(void)
+{
+    extern f32 D_800364CC;
+    const Mtxf *camMtx = camGetWorldToScreenMtxf();
+    s32 p;
+    if (camMtx == NULL) return;
+    for (p = 0; p < getPlayerCount() && p < MAX_PLAYER_COUNT; p++)
+    {
+        s32 player;
+        const s32 id = p == get_cur_playernum() ? 0 : VR_MR_COPY_PLAYER + p;
+        PropRecord *prop = gevrMrCopyProp(id, &player);
+        f32 wpos[3], vpos[3];
+        if (prop == NULL) continue;
+        wpos[0] = prop->pos.x;
+        wpos[1] = prop->chr->ground + 95.0f;
+        wpos[2] = prop->pos.z;
+        gevrMrWorldToView(camMtx, wpos, vpos);
+        vr_mr_pluck_add_candidate(id, id == 0, wpos, vpos, D_800364CC);
+    }
+    gevrMrAddGuardCandidates(camMtx);
+}
+
+/*
+ * The Diorama's hands, each tick (docs/mixed-reality.md), one flow solo, online and spectating
+ * (owner, 2026-12-21: "consistency, polish, no duplication of code for the same shit
+ * everywhere"). Either hand plucks a figure off the table: solo he leaves the level; online
+ * (co-op, Horde: "only the one plucking sees anything different") the figure plays on and the
+ * hand's is his copy. Held or let go, he is the game's ragdoll in the figures' house
+ * (gevr_house_figures.c gevrHouseFigureBodies); put down upright and gently he stands, on a
+ * palm or anywhere in the room (solo on the room's floor: his own chr on the game's AI there,
+ * gevrHouseFiguresTick). A spectator's hands are gevr_spectator.c's (vr_mr_spectator_held):
+ * here only their figures' bodies.
+ */
 void gevrMrRoomTick(void)
 {
     extern s32 g_gevrStereo;
-    extern f32 D_800364CC;
     extern LEVELID bossGetStageNum(void);
     extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
+    extern int gevrHouseLevelFigures(void);
+    extern int gevrSpectating(void);
+    extern _Bool netIsActive(void);
+    extern void gevrHouseFigureBodies(void);
     static s32 s_lastStage = -1;
     static unsigned int s_lastClearCount = 0;
-    const Mtxf *camMtx;
-    s32 i, h, curStage;
+    s32 h, curStage;
     f32 dt;
     unsigned int clearCount = vr_mr_room_clear_count();
+    const s32 online = netIsActive();
 
     if (clearCount != s_lastClearCount)
     {
@@ -4888,40 +4888,42 @@ void gevrMrRoomTick(void)
         gevrHouseFiguresHomeAll();
     }
 
-    extern _Bool netIsActive(void);
     if (!g_gevrStereo && getenv("GEVR_HOUSE_FIGURES") && g_CurrentPlayer != NULL)
     {
         /* the PC rig (port/tests/test_house_figures.py): no hands and no Diorama, the
          * figures' own part alone */
         gevrHouseFiguresTick(g_GlobalTimerDelta / 60.0f);
+        gevrHouseFigureBodies();
         return;
     }
-    /* online (co-op, Horde): a pluck is a copy in the hand, the figure left in the game */
-    if (g_gevrStereo && vr_mr_active() && netIsActive() && g_CurrentPlayer != NULL)
+    if (!g_gevrStereo || !vr_mr_active() || g_CurrentPlayer == NULL)
     {
-        if (vr_mr_room_actor_count() > 0)
-        {
-            vr_mr_room_clear();
-        }
+        vr_mr_copy_release(-1);
+        if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
         gevrHouseFiguresHomeAll();
+        gevrHouseFigureBodies();   /* their bodies go */
         s_lastStage = -1;
-        gevrMrCopyTick();
         return;
     }
-    vr_mr_copy_release(-1);
-    /* a pluck lands in the level's figure house (gevr_house_level.c: the scan, else the play
-     * area); a level without one (a house too big for the stage) plucks nothing */
-    extern int gevrHouseLevelFigures(void);
-    if (!g_gevrStereo || !vr_mr_active() || netIsActive() || !gevrHouseLevelFigures() || vr_mr_is_read_only()
-        || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
+    if (gevrSpectating())
     {
-        if (vr_mr_room_actor_count() > 0)
-        {
-            vr_mr_room_clear();
-        }
+        gevrHouseFigureBodies();
+        return;
+    }
+    /* no figures' house (a house too big for the stage, or split screen): nothing is plucked */
+    if (!vr_mr_diorama_active() || g_CurrentPlayer->bonddead || !gevrHouseLevelFigures() || (!online && vr_mr_is_read_only()))
+    {
+        vr_mr_copy_release(-1);
+        if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
         gevrHouseFiguresHomeAll();
+        gevrHouseFigureBodies();
         s_lastStage = -1;
         return;
+    }
+    if (online && vr_mr_room_actor_count() > 0)
+    {
+        vr_mr_room_clear();   /* online nobody of the game stands in the room */
+        gevrHouseFiguresHomeAll();
     }
 
     curStage = (s32) bossGetStageNum();
@@ -4933,33 +4935,17 @@ void gevrMrRoomTick(void)
     }
 
     vr_mr_pluck_begin_frame();
-    camMtx = camGetWorldToScreenMtxf();
-
-    if (camMtx != NULL)
-    {
-        /* Bond (entityId = 0) */
-        if (g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->chr != NULL)
-        {
-            f32 wpos[3], vpos[3];
-            ChrRecord *bchr = g_CurrentPlayer->prop->chr;
-            wpos[0] = g_CurrentPlayer->prop->pos.x;
-            wpos[1] = bchr->ground + 95.0f;
-            wpos[2] = g_CurrentPlayer->prop->pos.z;
-            gevrMrWorldToView(camMtx, wpos, vpos);
-            vr_mr_pluck_add_candidate(0, 1, wpos, vpos, D_800364CC);
-        }
-
-        gevrMrAddGuardCandidates(camMtx);
-    }
-
+    gevrMrAddCandidates();
     dt = g_GlobalTimerDelta / 60.0f;
     if (dt < 0.004f) dt = 0.004f;
     if (dt > 0.05f)  dt = 0.05f;
-
-    /* the hands pluck, hold and let go; a figure let go over the floor lands in the room's house
-     * and plays on there with the game's own AI (gevr_house_figures.c) */
     vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], dt);
-    gevrHouseFiguresTick(dt);
+    if (!online)
+    {
+        gevrHouseFiguresTick(dt);
+    }
+    gevrHouseFigureBodies();
+    gevrMrFigurePanels();
 
     for (h = 0; h < 2; h++)
     {
@@ -4969,6 +4955,172 @@ void gevrMrRoomTick(void)
             trigger_haptic_vibration_c(h, amp, dur);
         }
     }
+}
+
+/*
+ * A figure of the Diorama posed anywhere but the level: his feet at base's origin, facing its
+ * +Z, his joints' matrices from it (the live animation's pose: no tick of its own). Solo's room
+ * actors, the standing figures out of the table, and the game's ragdoll made from him
+ * (gevrMrFigureBodyMake) all pose him here. What it changes goes back with gevrMrUnposeFigure.
+ */
+typedef struct GevrMrPosed {
+    coord3d off;
+    f32 rotY;
+    RenderPosView *renderPos;
+} GevrMrPosed;
+
+static void gevrMrPoseFigure(ChrRecord *chr, Mtxf *base, Mtxf *mtxlist, GevrMrPosed *was)
+{
+    Model *model = chr->model;
+    ModelRenderData rd;
+    coord3d off;
+    f32 feetOffset;
+
+    getsuboffset(model, &was->off);
+    was->rotY = getsubroty(model);
+    was->renderPos = model->render_pos;
+    feetOffset = was->off.y - chr->ground;
+    if (feetOffset < 55.0f || feetOffset > 130.0f)
+    {
+        feetOffset = 98.0f;
+    }
+    off.x = 0.0f;
+    off.y = feetOffset;
+    off.z = 0.0f;
+    setsuboffset(model, &off);
+    setsubroty(model, 0.0f);   /* the base turns him */
+    rd = D_8002CC6C;
+    rd.basemtx = base;
+    rd.mtxlist = mtxlist;
+    g_ModelJointPositionedFunc = chrHandleJointPositioned;
+    g_CurModelChr = chr;
+    subcalcmatrices(&rd, model);
+    g_ModelJointPositionedFunc = NULL;
+}
+
+static void gevrMrUnposeFigure(ChrRecord *chr, const GevrMrPosed *was)
+{
+    setsuboffset(chr->model, &was->off);
+    setsubroty(chr->model, was->rotY);
+    chr->model->render_pos = was->renderPos;
+}
+
+static f32 gevrMrPosedTop(Model *model, const Mtxf *base);
+static f32 s_gevrMrCopyTop;   /* the last figure drawn: its top over its feet (gevrMrPosedTop) */
+
+#define GEVR_MR_FIGURE_COPY     0   /* a figure out of the table, standing: the live one's look */
+#define GEVR_MR_FIGURE_STANDING 1   /* solo's room actor on his feet: his shadow under him */
+#define GEVR_MR_FIGURE_ACTOR    2   /* solo's room actor otherwise (dead): no shadow */
+
+/* draws prop's figure posed at base (model-to-view: the room pass's matrices), his guns and hat
+ * with him, then puts everything of his back so the level pass is untouched */
+static Gfx *gevrMrDrawFigure(Gfx *gdl, PropRecord *prop, Mtxf *base, s32 kind)
+{
+    ChrRecord *chr = prop->chr;
+    Model *model = chr->model;
+    GevrMrPosed was;
+    RenderPosView *origRightRP = NULL, *origLeftRP = NULL, *origHatRP = NULL;
+    void *origField20 = chr->field_20;
+    const u8 origFade = chr->fadealpha;
+    const u32 origChrFlags = chr->chrflags;
+    const rgba_u8 origShade = chr->shadecol;
+    ModelRwData_HeaderRecord *rootRw;
+    f32 origRootGround = 0.0f;
+
+    if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
+        && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
+    {
+        origRightRP = chr->weapons_held[GUNRIGHT]->obj->model->render_pos;
+    }
+    if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
+        && chr->weapons_held[GUNLEFT]->obj->model != NULL)
+    {
+        origLeftRP = chr->weapons_held[GUNLEFT]->obj->model->render_pos;
+    }
+    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        && chr->handle_positiondata_hat->obj->model != NULL)
+    {
+        origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
+    }
+
+    /* the game's own depth-tested shadow right under the soles of a figure on his feet in the
+     * room; none for one in the hand or lying */
+    rootRw = (model->obj != NULL && model->obj->RootNode != NULL)
+        ? (ModelRwData_HeaderRecord *)modelGetNodeRwData(model, model->obj->RootNode)
+        : NULL;
+    if (rootRw != NULL)
+    {
+        origRootGround = rootRw->ground;
+        rootRw->ground = -2.0f;
+    }
+
+    gevrMrPoseFigure(chr, base, dynAllocate(model->obj->numMatrices * sizeof(Mtxf)), &was);
+    s_gevrMrCopyTop = gevrMrPosedTop(model, base);
+
+    /* Normal GoldenEye character lighting (no fake red hit flash) */
+    chr->shadecol.r = 230;
+    chr->shadecol.g = 230;
+    chr->shadecol.b = 230;
+    chr->shadecol.a = 0;
+    if (kind == GEVR_MR_FIGURE_COPY)
+    {
+        chr->fadealpha = 0xFF;
+    }
+    chr->chrflags &= ~CHRFLAG_HIDDEN;
+    if (kind == GEVR_MR_FIGURE_STANDING)
+    {
+        chr->chrflags &= ~CHRFLAG_NO_SHADOW;
+    }
+    else
+    {
+        chr->chrflags |= CHRFLAG_NO_SHADOW;
+    }
+
+    chr->field_20 = sub_GAME_7F06B120(NULL, model);
+    chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
+    chrRenderHeldWeapon(prop, GUNLEFT,  (Gfx **)(&chr->field_20));
+    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        && chr->handle_positiondata_hat->obj->model != NULL)
+    {
+        Model *hatmodel = chr->handle_positiondata_hat->obj->model;
+        Mtxf *headMtx = modelFindNodeMtx(model, hatmodel->attachedto_objinst, 0);
+        if (headMtx != NULL)
+        {
+            ModelRenderData hat = D_8002CC6C;
+            hat.basemtx = headMtx;
+            hat.mtxlist = dynAllocate(hatmodel->obj->numMatrices * sizeof(Mtxf));
+            instcalcmatrices(&hat, hatmodel);
+            chr->field_20 = sub_GAME_7F06B120(chr->field_20, hatmodel);
+        }
+    }
+    sub_GAME_7F06B29C(chr->field_20);
+    chr->field_20 = sub_GAME_7F06BB28(chr->field_20);
+
+    gdl = chrRenderProp(prop, gdl, 0);
+    gdl = chrRenderProp(prop, gdl, 1);
+
+    if (rootRw != NULL)
+    {
+        rootRw->ground = origRootGround;
+    }
+    gevrMrUnposeFigure(chr, &was);
+    chr->field_20  = origField20;
+    chr->fadealpha = origFade;
+    chr->chrflags  = origChrFlags;
+    chr->shadecol  = origShade;
+    if (origRightRP != NULL)
+    {
+        chr->weapons_held[GUNRIGHT]->obj->model->render_pos = origRightRP;
+    }
+    if (origLeftRP != NULL)
+    {
+        chr->weapons_held[GUNLEFT]->obj->model->render_pos = origLeftRP;
+    }
+    if (origHatRP != NULL)
+    {
+        chr->handle_positiondata_hat->obj->model->render_pos = origHatRP;
+    }
+    return gdl;
 }
 
 Gfx *gevrMrRoomRender(Gfx *gdl)
@@ -4990,30 +5142,17 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
     gdl = fogRenderClearFogMode(gdl);
     g_gevrMrRoomRendering = 1;
 
+    /* solo's figures put down in the room, on the game's AI there (gevr_house_figures.c) */
     for (slot = 0; actorCount > 0 && slot < VR_MR_ROOM_MAX_ACTORS; slot++)
     {
         GevrMrRoomActor actor;
         PropRecord *prop = NULL;
-        ChrRecord *chr;
-        Model *model;
         Mtxf roomBase;
-        ModelRenderData renderdata;
-        coord3d origOff, roomOff;
-        f32 origRotY, feetOffset;
-        RenderPosView *origRenderPos;
-        RenderPosView *origRightRP = NULL;
-        RenderPosView *origLeftRP  = NULL;
-        RenderPosView *origHatRP   = NULL;
-        void *origField20;
-        u8 origFade;
-        u32 origChrFlags;
-        rgba_u8 origShade;
 
         if (!vr_mr_room_get_actor(slot, &actor))
         {
             continue;
         }
-
         if (actor.isBond)
         {
             prop = g_CurrentPlayer->prop;
@@ -5022,154 +5161,24 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         {
             prop = g_ChrSlots[actor.entityId - 1].prop;
         }
-
-        if (prop == NULL || prop->chr == NULL || prop->chr->model == NULL)
+        if (prop == NULL || prop->chr == NULL || prop->chr->model == NULL || prop->chr->model->obj == NULL)
         {
             continue;
         }
-
-        chr = prop->chr;
-        model = chr->model;
-
+        /* Note: do NOT multiply roomBase by D_800364CC here — chrRenderProp ->
+         * bondviewTransformManyPosToViewMatrix -> matrix_4x4_f32_to_s32 ALREADY scales
+         * every matrix by D_800364CC via D_80032310[0]. */
         if (!vr_mr_room_actor_view_mtx(slot, &roomBase.m[0][0]))
         {
             continue;
         }
-
-        /* Note: do NOT multiply roomBase by D_800364CC here — chrRenderProp ->
-         * bondviewTransformManyPosToViewMatrix -> matrix_4x4_f32_to_s32 ALREADY scales
-         * every matrix by D_800364CC via D_80032310[0]. */
-
-        getsuboffset(model, &origOff);
-        origRotY      = getsubroty(model);
-        origRenderPos = model->render_pos;
-        origField20   = chr->field_20;
-        origFade      = chr->fadealpha;
-        origChrFlags  = chr->chrflags;
-        origShade     = chr->shadecol;
-
-        if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
-            && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
-        {
-            origRightRP = chr->weapons_held[GUNRIGHT]->obj->model->render_pos;
-        }
-        if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
-            && chr->weapons_held[GUNLEFT]->obj->model != NULL)
-        {
-            origLeftRP = chr->weapons_held[GUNLEFT]->obj->model->render_pos;
-        }
-        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-            && chr->handle_positiondata_hat->obj->model != NULL)
-        {
-            origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
-        }
-
-
-        feetOffset = origOff.y - chr->ground;
-        if (feetOffset < 55.0f || feetOffset > 130.0f)
-        {
-            feetOffset = 98.0f;
-        }
-
-        roomOff.x = 0.0f;
-        roomOff.y = feetOffset;
-        roomOff.z = 0.0f;
-        setsuboffset(model, &roomOff);
-        setsubroty(model, 0.0f);   /* the room's matrix turns him (vr_mr_room_actor_view_mtx) */
-
-        /* Align GoldenEye's native depth-tested character shadow right at y=0 under
-         * the soles of the boots when grounded, and hide it while held/falling/dead. */
-        ModelRwData_HeaderRecord *rootRw = (model->obj != NULL && model->obj->RootNode != NULL)
-            ? (ModelRwData_HeaderRecord *)modelGetNodeRwData(model, model->obj->RootNode)
-            : NULL;
-        f32 origRootGround = (rootRw != NULL) ? rootRw->ground : 0.0f;
-        if (rootRw != NULL)
-        {
-            rootRw->ground = -2.0f;
-        }
-
-        renderdata = D_8002CC6C;
-        renderdata.basemtx = &roomBase;
-        renderdata.mtxlist = dynAllocate(model->obj->numMatrices * sizeof(Mtxf));
-
-        g_ModelJointPositionedFunc = chrHandleJointPositioned;
-        g_CurModelChr = chr;
-        subcalcmatrices(&renderdata, model);
-        g_ModelJointPositionedFunc = NULL;
-
-        /* Normal GoldenEye character lighting (no fake red hit flash) */
-        chr->shadecol.r = 230;
-        chr->shadecol.g = 230;
-        chr->shadecol.b = 230;
-        chr->shadecol.a = 0;
-
-        chr->chrflags &= ~CHRFLAG_HIDDEN;
-        if (actor.state == VR_MR_ROOM_ACTOR_GROUND)
-        {
-            chr->chrflags &= ~CHRFLAG_NO_SHADOW;
-        }
-        else
-        {
-            chr->chrflags |= CHRFLAG_NO_SHADOW;
-        }
-
-        chr->field_20 = sub_GAME_7F06B120(NULL, model);
-        chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
-        chrRenderHeldWeapon(prop, GUNLEFT,  (Gfx **)(&chr->field_20));
-
-
-        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-            && chr->handle_positiondata_hat->obj->model != NULL)
-        {
-            Model *hatmodel = chr->handle_positiondata_hat->obj->model;
-            Mtxf *headMtx = modelFindNodeMtx(model, hatmodel->attachedto_objinst, 0);
-            if (headMtx != NULL)
-            {
-                renderdata.basemtx = headMtx;
-                renderdata.mtxlist = dynAllocate(hatmodel->obj->numMatrices * sizeof(Mtxf));
-                instcalcmatrices(&renderdata, hatmodel);
-                chr->field_20 = sub_GAME_7F06B120(chr->field_20, hatmodel);
-            }
-        }
-
-        sub_GAME_7F06B29C(chr->field_20);
-        chr->field_20 = sub_GAME_7F06BB28(chr->field_20);
-
-        gdl = chrRenderProp(prop, gdl, 0);
-        gdl = chrRenderProp(prop, gdl, 1);
-
-        /* Restore original character state so the level pass is untouched. */
-        if (rootRw != NULL)
-        {
-            rootRw->ground = origRootGround;
-        }
-        setsuboffset(model, &origOff);
-        setsubroty(model, origRotY);
-        model->render_pos = origRenderPos;
-        chr->field_20     = origField20;
-        chr->fadealpha    = origFade;
-        chr->chrflags     = origChrFlags;
-        chr->shadecol     = origShade;
-
-        if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
-            && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
-        {
-            chr->weapons_held[GUNRIGHT]->obj->model->render_pos = origRightRP;
-        }
-        if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
-            && chr->weapons_held[GUNLEFT]->obj->model != NULL)
-        {
-            chr->weapons_held[GUNLEFT]->obj->model->render_pos = origLeftRP;
-        }
-        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-            && chr->handle_positiondata_hat->obj->model != NULL)
-        {
-            chr->handle_positiondata_hat->obj->model->render_pos = origHatRP;
-        }
+        gdl = gevrMrDrawFigure(gdl, prop, &roomBase,
+                               actor.state == VR_MR_ROOM_ACTOR_GROUND ? GEVR_MR_FIGURE_STANDING : GEVR_MR_FIGURE_ACTOR);
     }
 
     {
-        /* what lies in the Diorama's figures' house: the bodies of guards who died there */
+        /* what lies in the Diorama's figures' house: the figures out of the table on the game's
+         * ragdoll (gevr_house_figures.c), the bodies of guards who died there, their things */
         extern Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16]);
         extern int gevrHouseLevelFigures(void);
         f32 playToView[16];
@@ -5187,46 +5196,15 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
 }
 
 /*
- * A headset spectator's plucked player (owner, 2026-12-02: the pluck "should just leave
- * a copy playing as is but also show you a copy in your hand that is just animating the
- * same way they are in the game at the time"): a copy of them stands in the hand
- * (vr_mr_spectator_held), the one on the table playing on. Their pose is this frame's,
- * as drawn on the table: no animation tick of its own (gevrMrRoomRender's plucked actors
- * animate themselves; this one is the match's), only the joint matrices again from the
- * hand's matrix, drawn in the room pass (no cutaway, no roofs, no fog, no room scissor),
- * and everything put back. Not gevrAvatarApply: a VR player's tracked arms would set
- * their hit boxes from the copy.
+ * The figures out of the table standing (vr_mr.cpp's slots: put down upright and gently on a
+ * palm or, online and spectating, anywhere in the room), solo, online and a spectator's alike
+ * (owner, 2026-12-21: "they stand up and play animations like normal"): the live figure, a
+ * guard or a player, his pose this frame's as the level has it (owner, 2026-12-02: "a copy in
+ * your hand that is just animating the same way they are in the game at the time"), drawn in
+ * the room pass (no cutaway, no roofs, no fog, no room scissor). Not gevrAvatarApply: a VR
+ * player's tracked arms would set their hit boxes from the copy. Held or free, a figure is the
+ * game's ragdoll instead, drawn with the house (gevrHouseFiguresRoomDraw).
  */
-static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep);
-static f32 gevrMrPosedTop(Model *model, const Mtxf *base);
-static f32 s_gevrMrCopyTop;   /* the last copy drawn: its top over its feet (gevrMrPosedTop) */
-
-Gfx *gevrSpecHeldRender(Gfx *gdl)
-{
-    extern s32 g_gevrStereo;
-    s32 slot = -1;
-    Mtxf base;
-    struct player *pl;
-
-    if (!g_gevrStereo || !vr_mr_spectator_held_view_mtx(&slot, &base.m[0][0]))
-    {
-        return gdl;
-    }
-    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount())
-    {
-        return gdl;
-    }
-    pl = g_playerPointers[slot];
-    if (pl == NULL || pl->bonddead || pl->prop == NULL || pl->prop->chr == NULL
-        || pl->prop->chr->model == NULL || pl->prop->chr->model->obj == NULL)
-    {
-        return gdl;
-    }
-    return gevrMrLiveCopyRender(gdl, pl->prop, &base);
-}
-
-/* an online player's plucked copies (gevrMrCopyTick), in the hands and let go as toys: a
- * guard or a player, as above */
 Gfx *gevrMrCopyHeldRender(Gfx *gdl)
 {
     extern s32 g_gevrStereo;
@@ -5241,11 +5219,66 @@ Gfx *gevrMrCopyHeldRender(Gfx *gdl)
         prop = gevrMrCopyProp(id, &player);
         if (prop == NULL) continue;
         s_gevrMrCopyTop = 0.0f;
-        gdl = gevrMrLiveCopyRender(gdl, prop, &base);
+        gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN: the Diorama's cutaway off */
+        gSPMatrix(gdl++, osVirtualToPhysical((void *)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+        gdl = fogRenderClearFogMode(gdl);
+        g_gevrMrRoomRendering = 1;
+        gdl = gevrMrDrawFigure(gdl, prop, &base, GEVR_MR_FIGURE_COPY);
+        g_gevrMrRoomRendering = 0;
+        gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
         /* his height as drawn, against Bond's 180 units: where his collar is (vr_mr.cpp) */
         if (s_gevrMrCopyTop > 0.0f) vr_mr_copy_set_tall(id, s_gevrMrCopyTop / 180.0f);
     }
     return gdl;
+}
+
+/* the game's ragdoll of a figure out of the table (gevr_house_figures.c): his figure posed with
+ * his feet at world (the figures' house, world units) facing worldYaw (the game's: forward
+ * (sin, 0, cos)), the body made from that pose in room. 0 when none could be made. */
+#define GEVR_MR_POSE_MAX 256
+unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room)
+{
+    static Mtxf s_pose[GEVR_MR_POSE_MAX];
+    ChrRecord *chr = prop != NULL ? prop->chr : NULL;
+    GevrMrPosed was;
+    Mtxf base;
+    unsigned serial;
+    const f32 c = cosf(worldYaw), s = sinf(worldYaw);
+    s32 r, k;
+
+    if (chr == NULL || chr->model == NULL || chr->model->obj == NULL || chr->model->obj->numMatrices <= 0
+        || chr->model->obj->numMatrices > GEVR_MR_POSE_MAX)
+    {
+        return 0;
+    }
+    for (r = 0; r < 4; r++)
+    {
+        for (k = 0; k < 4; k++)
+        {
+            base.m[r][k] = 0.0f;
+        }
+    }
+    base.m[0][0] = c;    base.m[0][2] = -s;   /* model +X */
+    base.m[1][1] = 1.0f;                      /* model +Y */
+    base.m[2][0] = s;    base.m[2][2] = c;    /* model +Z: forward */
+    base.m[3][0] = world[0];
+    base.m[3][1] = world[1];
+    base.m[3][2] = world[2];
+    base.m[3][3] = 1.0f;
+    gevrMrPoseFigure(chr, &base, s_pose, &was);
+    {
+        extern unsigned gevrRagdollFigureMake(ChrRecord *chr, int room);
+        serial = gevrRagdollFigureMake(chr, room);
+    }
+    gevrMrUnposeFigure(chr, &was);
+    return serial;
+}
+
+/* a figure out of the table, by vr_mr.cpp's entity id: his prop, or NULL when gone from the game */
+PropRecord *gevrMrFigureProp(s32 entity)
+{
+    s32 player;
+    return gevrMrCopyProp(entity, &player);
 }
 
 /* the top of a posed figure over its feet (model units along the base's up): the highest
@@ -5298,130 +5331,5 @@ static f32 gevrMrPosedTop(Model *model, const Mtxf *base)
         }
     }
     return top;
-}
-
-static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep)
-{
-    Mtxf base = *basep;
-    ChrRecord *chr;
-    Model *model;
-    ModelRenderData renderdata;
-    coord3d origOff, heldOff;
-    f32 origRotY, feetOffset;
-    RenderPosView *origRenderPos;
-    RenderPosView *origRightRP = NULL, *origLeftRP = NULL, *origHatRP = NULL;
-    void *origField20;
-    u8 origFade;
-    u32 origChrFlags;
-    rgba_u8 origShade;
-
-    chr = prop->chr;
-    model = chr->model;
-
-    getsuboffset(model, &origOff);
-    origRotY      = getsubroty(model);
-    origRenderPos = model->render_pos;
-    origField20   = chr->field_20;
-    origFade      = chr->fadealpha;
-    origChrFlags  = chr->chrflags;
-    origShade     = chr->shadecol;
-    if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
-        && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
-    {
-        origRightRP = chr->weapons_held[GUNRIGHT]->obj->model->render_pos;
-    }
-    if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
-        && chr->weapons_held[GUNLEFT]->obj->model != NULL)
-    {
-        origLeftRP = chr->weapons_held[GUNLEFT]->obj->model->render_pos;
-    }
-    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-        && chr->handle_positiondata_hat->obj->model != NULL)
-    {
-        origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
-    }
-
-    gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN: the Diorama's cutaway off */
-    gSPMatrix(gdl++, osVirtualToPhysical((void *)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
-    gdl = fogRenderClearFogMode(gdl);
-    g_gevrMrRoomRendering = 1;
-
-    /* the feet at the matrix's origin, facing its way (the yaw is in the matrix) */
-    feetOffset = origOff.y - chr->ground;
-    if (feetOffset < 55.0f || feetOffset > 130.0f)
-    {
-        feetOffset = 98.0f;
-    }
-    heldOff.x = 0.0f;
-    heldOff.y = feetOffset;
-    heldOff.z = 0.0f;
-    setsuboffset(model, &heldOff);
-    setsubroty(model, 0.0f);
-
-    renderdata = D_8002CC6C;
-    renderdata.basemtx = &base;
-    renderdata.mtxlist = dynAllocate(model->obj->numMatrices * sizeof(Mtxf));
-    g_ModelJointPositionedFunc = chrHandleJointPositioned;
-    g_CurModelChr = chr;
-    subcalcmatrices(&renderdata, model);
-    g_ModelJointPositionedFunc = NULL;
-    s_gevrMrCopyTop = gevrMrPosedTop(model, &base);
-
-    chr->shadecol.r = 230;
-    chr->shadecol.g = 230;
-    chr->shadecol.b = 230;
-    chr->shadecol.a = 0;
-    chr->fadealpha = 0xFF;
-    chr->chrflags &= ~CHRFLAG_HIDDEN;
-    chr->chrflags |= CHRFLAG_NO_SHADOW;
-
-    chr->field_20 = sub_GAME_7F06B120(NULL, model);
-    chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
-    chrRenderHeldWeapon(prop, GUNLEFT,  (Gfx **)(&chr->field_20));
-    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-        && chr->handle_positiondata_hat->obj->model != NULL)
-    {
-        Model *hatmodel = chr->handle_positiondata_hat->obj->model;
-        Mtxf *headMtx = modelFindNodeMtx(model, hatmodel->attachedto_objinst, 0);
-        if (headMtx != NULL)
-        {
-            renderdata.basemtx = headMtx;
-            renderdata.mtxlist = dynAllocate(hatmodel->obj->numMatrices * sizeof(Mtxf));
-            instcalcmatrices(&renderdata, hatmodel);
-            chr->field_20 = sub_GAME_7F06B120(chr->field_20, hatmodel);
-        }
-    }
-    sub_GAME_7F06B29C(chr->field_20);
-    chr->field_20 = sub_GAME_7F06BB28(chr->field_20);
-
-    gdl = chrRenderProp(prop, gdl, 0);
-    gdl = chrRenderProp(prop, gdl, 1);
-
-    setsuboffset(model, &origOff);
-    setsubroty(model, origRotY);
-    model->render_pos = origRenderPos;
-    chr->field_20     = origField20;
-    chr->fadealpha    = origFade;
-    chr->chrflags     = origChrFlags;
-    chr->shadecol     = origShade;
-    if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
-        && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
-    {
-        chr->weapons_held[GUNRIGHT]->obj->model->render_pos = origRightRP;
-    }
-    if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
-        && chr->weapons_held[GUNLEFT]->obj->model != NULL)
-    {
-        chr->weapons_held[GUNLEFT]->obj->model->render_pos = origLeftRP;
-    }
-    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
-        && chr->handle_positiondata_hat->obj->model != NULL)
-    {
-        chr->handle_positiondata_hat->obj->model->render_pos = origHatRP;
-    }
-
-    g_gevrMrRoomRendering = 0;
-    gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
-    return gdl;
 }
 #endif

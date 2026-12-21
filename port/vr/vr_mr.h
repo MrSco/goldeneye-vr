@@ -153,28 +153,43 @@ int  vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3
 int  vr_mr_spectator_board_held(void);
 /* the roofs' view: 0 off, 1 Dollhouse, 2 View (the watch's own while watching) */
 int  vr_mr_diorama_roof_cut(void);
-/* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
- * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
-void vr_mr_spectator_held(int slot, int hand);
-int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
-/* an online player's pluck (co-op, Horde): a live copy, the figure itself left in the game
- * (chr.c gevrMrCopyTick, gevrMrCopyHeldRender). VR_MR_COPY_SLOTS of them: slots 0 and 1 the
- * hands' (held, or standing on that hand's palm), the rest toys let go in the room (thrown,
- * lying, shrinking away). A slot's entity id (0 this player's Bond, guard slot + 1,
- * VR_MR_COPY_PLAYER + player) or -1; release one slot's (-1 all); their panels each tick:
- * begin, then one per slot; a slot's pose (feet, turn, size 1 whole), 0 when empty */
+/* a spectator's grip on a player (gevr_spectator.c), each tick: the player, or -1, the hand
+ * and the tick's seconds. That hand's figure slot holds them as any pluck (below); let go,
+ * put down as any figure is (upright and gently, they stand; else they fall). */
+void vr_mr_spectator_held(int slot, int hand, float dt);
+/* The figures out of the table, solo, online and a spectator's alike (vr_mr.cpp). VR_MR_COPY_SLOTS
+ * of them: slots 0 and 1 the hands' (held, or standing on that hand's palm), the rest let go
+ * (free, or standing where put down). Held or free, a figure is the game's ragdoll in the
+ * figures' house (gevr_house_figures.c); standing, the live figure drawn there (chr.c
+ * gevrMrCopyHeldRender), or solo on the room's floor a room actor. A slot's entity id (0 this
+ * player's Bond, guard slot + 1, VR_MR_COPY_PLAYER + player) or -1; release one slot's (-1
+ * all); their panels each tick: begin, then one per slot; a slot's pose (feet, turn), 0 when
+ * empty; a standing one's model-to-view matrix */
 #define VR_MR_COPY_PLAYER 900
 #define VR_MR_COPY_SLOTS  6
 int  vr_mr_copy_held(int slot);
 void vr_mr_copy_release(int slot);
 int  vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]);
-int  vr_mr_copy_pose(int slot, float feet[3], float quat[4], float *scale);
+int  vr_mr_copy_pose(int slot, float feet[3], float quat[4]);
+/* For the game's ragdoll, each tick: a slot's figure is held (his collar at the pinch, play
+ * metres), free, standing, or none; his entity, where he stands or was (feet, yaw). Then his
+ * body back: feet, head, up, facing and whether it lies still. Palms it may land on: hand's
+ * open palm, its middle and normal, 0 when it carries nothing. */
+#define VR_MR_FIG_NONE  0
+#define VR_MR_FIG_HELD  1
+#define VR_MR_FIG_FREE  2
+#define VR_MR_FIG_STAND 3
+int  vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw);
+void vr_mr_figure_body(int slot, const float feet[3], const float head[3], const float up[3], float yaw, int still);
+/* once after a fresh pluck into the slot (his old body, if any, goes for a new one) */
+int  vr_mr_figure_take_fresh(int slot);
+int  vr_mr_palm_pose(int hand, float c[3], float n[3]);
 void vr_mr_copy_tags_begin(void);
 void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour);
 /* a plucked figure's drawn height against a 30 cm Bond's (1), as chr.c measures his posed model:
  * where he is pinched, by the collar, and how long he is as a toy */
 void vr_mr_copy_set_tall(int entityId, float ratio);
-/* a hand holding a figure: a plucked room actor or an online copy */
+/* a hand holding a figure, or one standing on its palm */
 int  vr_mr_hand_holding(int hand);
 /* input.c, each frame: the player is playing (a stick pushed, a trigger held); the hands
  * neither point nor pluck then, nor for a quiet moment after */
@@ -225,9 +240,9 @@ int   vr_mr_diorama_base(float pos[3], int *onTable);
 float vr_mr_base_ring_nearness(void);
 
 /* ============================================================================
- * Plucked Room-Space Characters: Bond and guards held, thrown and stood in the real room.
- * Landed on its floor, each plays on as himself with the game's own AI
- * (gevr_house_figures.c, docs/house-mixed-reality.md step 7).
+ * Room actors, solo: Bond and guards put down on the real room's floor, each playing on as
+ * himself with the game's own AI (gevr_house_figures.c, docs/house-mixed-reality.md step 7).
+ * Held, thrown and lying they are figure slots (above); HELD and FALLING are no longer used.
  * ============================================================================ */
 #define VR_MR_ROOM_MAX_ACTORS    8
 #define VR_MR_HELD_FIGURE_M      0.30f   /* a figure in the hand: solo's plucked ones, a spectator's */
@@ -250,8 +265,7 @@ typedef struct GevrMrRoomActor {
     float deadTimer;    /* seconds since dying */
     int   real;         /* 1: his level chr in the room's house plays him (gevr_house_figures.c);
                            his pose comes from there */
-    int   onPalm;       /* 1: standing on a hand's palm (vr_mr_room_get_actor fills it); he lands
-                           in the house only once he reaches the floor */
+    int   onPalm;       /* 0: a figure on a palm is a figure slot now */
 } GevrMrRoomActor;
 
 void vr_mr_room_clear(void);

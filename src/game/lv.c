@@ -1456,7 +1456,6 @@ Gfx* lvlRender(Gfx* DL)
                 extern Gfx *gevrHordeDrawPrompt(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
                 extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
-                extern Gfx *gevrSpecHeldRender(Gfx *gdl);
                 extern Gfx *gevrMrCopyHeldRender(Gfx *gdl);
                 extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
@@ -1467,8 +1466,7 @@ Gfx* lvlRender(Gfx* DL)
                 DL = gevrHordeDrawPrompt(DL);   /* Horde: the station's prompt over the station */
                 DL = gevrMrRoomRender(DL);
                 DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
-                DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
-                DL = gevrMrCopyHeldRender(DL);   /* online: a plucked guard's or player's copy, in the hand */
+                DL = gevrMrCopyHeldRender(DL);   /* the figures out of the table standing: solo, online, a spectator's */
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)
