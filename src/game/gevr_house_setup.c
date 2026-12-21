@@ -1511,6 +1511,8 @@ done:
     return groupCount;
 }
 
+extern bool netIsActive(void);
+
 void gevrHouseSetupLevel(void)
 {
     const GevrHousePads *hp = gevrHouseLevelPads();
@@ -1529,6 +1531,12 @@ void gevrHouseSetupLevel(void)
     for (n = 0; n < 4; n++) houseOccOldFree(&s_occOld[n]);
     gevrHouseDecalsClear(&s_decals);   /* a run's marks last until the level loads again */
     if (!hp || !pl || hp->count <= 0) return;
+    /* online the figures' house is this machine's alone (gevr_house_level.c): none of its pads
+     * or furniture, so the setup's pads and the props stay every other machine's */
+    if (netIsActive() && gevrHouseLevelFigures()) {
+        sysLogPrintf(LOG_NOTE, "house: online, the figures' room has no pads or furniture");
+        return;
+    }
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;
     if (g_CurrentSetup.pathwaypoints) while (g_CurrentSetup.pathwaypoints[oldWays].padID >= 0) oldWays++;
