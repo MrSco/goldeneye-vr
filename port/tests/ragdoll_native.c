@@ -294,6 +294,14 @@ static void figureChecks(void)
         DROP_ON();
         fprintf(stderr,"figure on the table's level: feet %.0f %.0f %.0f head %.0f %.0f %.0f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2]);
         assert(low>92 && low<135);   /* on room 2's floor, at 100 */
+        {   /* Bond walks: the table shows another level spot, the same map; the floor stays put */
+            float walkAt[3]={levelAt[0],levelAt[1]+100,levelAt[2]},walkTo[3]={houseAt[0],houseAt[1]+100*scale,houseAt[2]};
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureLevel(walkAt,walkTo,rot0,scale,&room,1,clip,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            low=fminf(feet[1],head[1]);
+            fprintf(stderr,"figure as Bond walks: feet %.0f head %.0f\n",feet[1],head[1]);
+            assert(low>92 && low<135);
+        }
         for(int t=1;t<=60;t++) {   /* the table lifted 30 under him: he rides up with it */
             houseAt[1]=100+t*0.5f;
             assert(gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1);
@@ -319,7 +327,12 @@ static void figureChecks(void)
         DROP_ON();
         fprintf(stderr,"figure on the level's object: feet %.0f head %.0f\n",feet[1],head[1]);
         assert(low>(100+0.5f*120)-8 && low<(100+0.5f*120)+45);   /* its top: 170 in the level, 160 here */
-        pdphysPropDestroy(prop);
+        pdphysPropDestroy(prop);   /* the object goes (a crate shot away): he wakes and falls to the floor */
+        for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure after the object went: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>92 && low<135);
         /* only where the table shows the level: its circle elsewhere, he falls past it */
         clip[0]=4000;
         DROP_ON();
