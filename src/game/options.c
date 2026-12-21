@@ -2024,6 +2024,21 @@ void set_page_rectangle_colors(s32 watch_screen_index, struct WatchVertex *verti
  * the watch up, and exiting pause menu to resume game play. If this is disabled then
  * the interior area will always be the same size as the watch container.
 */
+#ifdef GEVR
+/* The XBLA release's face is GoldenEye's green ramp at half its brightness, at
+ * the same alpha (bondview2.c gevrPauseWatchIsBean). */
+static void gevrWatchFillBean(struct WatchVertex *vtx)
+{
+    extern s32 gevrPauseWatchIsBean(void);   /* bondview2.c */
+    s32 i;
+
+    for (i = 0; gevrPauseWatchIsBean() && i < WATCH_BACKGROUND_VERTEX_COUNT; i++)
+    {
+        vtx[i].color.g = (u8)vtx[i].color.g / 2;
+    }
+}
+#endif
+
 Gfx *draw_background_health_and_armor(Gfx *gdl, Mtx *arg1, s32 zoom_squish)
 {
     int i;
@@ -2141,6 +2156,9 @@ Gfx *draw_background_health_and_armor(Gfx *gdl, Mtx *arg1, s32 zoom_squish)
     if (g_WatchBackgroundGreen < 0xE0)
     {
         sub_GAME_7F0A33F8(sp48, WATCH_BACKGROUND_VERTEX_COUNT, 0.899999976158f, 0);
+#ifdef GEVR
+        gevrWatchFillBean(sp48);
+#endif
         draw_watch_background(sp40, OS_PHYSICAL_TO_K0(sp48), WATCH_BACKGROUND_VERTEX_COUNT, 0);
 
         gDPSetRenderMode(gdl++, G_RM_AA_PCL_SURF, G_RM_AA_PCL_SURF2);
@@ -2148,6 +2166,9 @@ Gfx *draw_background_health_and_armor(Gfx *gdl, Mtx *arg1, s32 zoom_squish)
     else
     {
         sub_GAME_7F0A33F8(sp48, WATCH_BACKGROUND_VERTEX_COUNT, 0.899999976158f, 1);
+#ifdef GEVR
+        gevrWatchFillBean(sp48);
+#endif
         draw_watch_background(sp40, OS_PHYSICAL_TO_K0(sp48), WATCH_BACKGROUND_VERTEX_COUNT, 1);
 
         gDPSetRenderMode(gdl++, G_RM_AA_XLU_SURF, G_RM_AA_XLU_SURF2);
