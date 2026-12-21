@@ -174,12 +174,18 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   walking as the game drives him). Otherwise he drops or flies as a ragdoll toy, and stays one
   until a hand picks him up and sets him down nicely.
 - **What he lands on** (owner: "fallback to table, floor and palms only but either way also the
-  map itself should provide a surface"): the figures' house's floors, walls and furniture (the
-  scanned room, `rdHouseUpdate`), each open, level palm (a 10 cm box under the hand,
-  `gevrRagdollFigureBox`), and the level shown on the table: a mesh of its stan floors inside
-  the table's circle, between the cutaway's bottom and the roof cut (`gevrRagdollFigureMesh`),
-  made once and moved rigidly as the table slides and turns, remade once a change in scale,
-  roof cut or Bond's place has settled for 15 ticks. Taking a surface away wakes him to fall.
+  map itself should provide a surface", then: "All of its surfaces, all of its geometry should
+  interact with the rag dolls, just like their level does in normal non diorama mode with ragdols
+  on"): the figures' house's floors, walls and furniture (the scanned room, `rdHouseUpdate`), each
+  open, level palm (a 10 cm box under the hand, `gevrRagdollFigureBox`), and the level shown on
+  the table: the level's own ragdoll collision, the very shapes its dead fall on (stan floors,
+  the rooms' walls, ceilings and terrain, and its doors and objects near a figure, as
+  `rdMoversUpdate` finds them by his spot on the table), scaled and placed as the table shows it
+  in one moving body in the house (`pdphysLevelViewSet`), no copy of a triangle. Solid only where
+  the table shows the level: its circle, from the cutaway's bottom to the roof cut (each contact
+  checked, `viewValidate`, with the level's own contact rules). Followed every tick as the table
+  slides and turns and Bond walks; made anew on a resize or as the level's rooms load, waking
+  what lay on it. Taking a surface away wakes him to fall.
 - **The figures' house online** (owner: "turn the house on online since its just for the player
   in diorama's view anyway"): in a headset for co-op, Horde and a spectator in any mode; never
   split screen; online it has no pads or furniture (`gevr_house_setup.c`), so it changes no
