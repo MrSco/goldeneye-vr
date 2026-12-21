@@ -1114,13 +1114,11 @@ extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float hea
  * mode... no duplication of code"): gevr_spectator.c's grip on a player is hand slot `hand`
  * holding them as any pluck does, the game's ragdoll by the collar; let go, they fall as a toy.
  * Each tick: slot (the player) and hand, or -1 for none. */
-static void mr_hand_track(int h, const float at[3], float dt);
 static void mr_fig_put_down(int h, const float holdTip[3]);
 extern "C" void vr_mr_spectator_held(int slot, int hand, float dt) {
     float gpos[3], gq[4];
     const int entityId = slot >= 0 ? VR_MR_COPY_PLAYER + slot : -1;
     const bool ok = s_specStereo && entityId >= 0 && hand >= 0 && hand <= 1 && gevrVrGripPosePlay(hand, gpos, gq);
-    if (ok) mr_hand_track(hand, gpos, dt);
     if (s_specHand >= 0 && (!ok || hand != s_specHand || s_copyEntity[s_specHand] != entityId)) {
         /* let go: put down as any hand puts a figure down (upright and gently, he stands;
          * else he falls, a toy); off the table (a player's eyes), he goes */
@@ -2695,16 +2693,143 @@ static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], flo
     return slot;
 }
 
+/* the hands off the table: their grips, speeds and palms forgotten */
+static void mr_hands_forget(void) {
+    for (int h = 0; h < 2; h++) {
+        s_prevGrip[h] = 0;
+        s_hoverKind[h] = 0;
+        s_prevTipValid[h] = false;
+        s_palm[h].valid = s_palm[h].has = false;
+    }
+}
+
+/* seconds since hand h's grip last closed (a toy is caught only by a fresh squeeze) */
+static void mr_grip_squeeze_age(int h, const int grips[2], float dt) {
+    s_gripSqueezeAge[h] = (grips[h] && !s_prevGrip[h]) ? 0.0f : std::min(s_gripSqueezeAge[h] + dt, 10.0f);
+}
+
+/* Hand h's figure, the same for a player's hands and a spectator's (owner, 2026-12-21:
+ * "consistency, polish, no duplication of code"): one standing on its open palm, one held, or a
+ * toy caught by the empty hand closing on him. True when that was the hand's frame. */
+static bool mr_hand_figure(int h, const int grips[2], bool bothGrips, float dt, const float holdTip[3], const float pinch[3]) {
+    if (s_copyEntity[h] >= 0 && s_figStand[h]) {
+        /* standing on this open hand: closed on him, he is pinched up again; the palm
+         * tilted or gone, he falls off it (owner, 2026-12-21: "there's snap out of
+         * existence instantly"); else he rides it, turning with it (mr_hands_finish) */
+        s_copyAge[h] += dt;
+        const MrPalm &pm = s_palm[h];
+        if (grips[h] && !s_prevGrip[h]) {
+            s_figStand[h] = 0;
+            s_gripPluckDone[h] = true;
+            mr_queue_haptic(h, 0.55f, 0.05f);
+        } else if (!pm.has || !pm.valid) {
+            MR_LOGI("mr_room: figure %d slid off the palm of hand %d", s_copyEntity[h], h);
+            s_figStand[h] = 0;
+            mr_fig_let_go(h);
+        }
+        return true;
+    }
+    if (s_copyEntity[h] >= 0) {
+        /* held: the game's ragdoll hangs from the pinch (vr_mr_figure_state) */
+        s_copyAge[h] += dt;
+        s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
+        if (!grips[h] || bothGrips) {
+            /* both grips right after a pluck: the two-hand grab of the table, and he goes
+             * back; later, let go of as he is */
+            if (bothGrips && s_copyAge[h] < 0.22f) mr_copy_drop(h);
+            else if (bothGrips) mr_fig_let_go(h);
+            else mr_fig_put_down(h, holdTip);
+            s_gripHoldTime[h] = 0.0f;
+            s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
+        } else if (!s_figBody[h]) {
+            mr_fig_hang(h, pinch);
+        }
+        return true;
+    }
+    /* a toy caught: this empty hand closing on him, in the air or lying, the other hand not
+     * closed on a figure */
+    if (grips[h] && !s_gripPluckDone[h] && s_gripSqueezeAge[h] < VR_MR_TOY_CATCH_S && !bothGrips && !mr_hand_fist(1 - h)) {
+        int best = -1;
+        float bestD = VR_MR_TOY_CATCH_M;
+        for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
+            if (s_copyEntity[t] < 0) continue;
+            const float dist = mr_fig_reach(t, pinch);
+            if (dist < bestD) { bestD = dist; best = t; }
+        }
+        if (best >= 0) {
+            mr_fig_take(h, best);
+            s_gripPluckDone[h] = true;
+            s_lastHoverId[h] = -1;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* after the hands' figures, each frame: each glove's curl, the palms, and a figure standing on
+ * an open palm riding it, turning with it */
+static void mr_hands_finish(const int grips[2], float dt) {
+    /* Smoothly animate each gloved hand's curl (open -> hover pinch -> closed fist) */
+    for (int h = 0; h < 2; h++) {
+        const float targetCurl = (mr_hand_fist(h) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
+        const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
+        s_handCurl[h] += (targetCurl - s_handCurl[h]) * rate;
+    }
+    mr_update_palms(grips, dt);
+    for (int h = 0; h < 2; h++) {
+        const MrPalm &pm = s_palm[h];
+        if (s_copyEntity[h] < 0 || !s_figStand[h] || !pm.has || !pm.valid) continue;
+        float py, yaw = s_figYaw[h];
+        if (mr_hand_heading(pm.q, py)) yaw = py + s_figPalmYawRel[h];
+        mr_fig_stand(h, pm.c, yaw);
+    }
+}
+
+/* A spectator's hands at the table, each frame (gevr_spectator.c gevrSpecVrHands, before its
+ * held player, vr_mr_spectator_held): what any hand does with a figure (mr_hand_figure, the
+ * palms) as a player's hands do; pointing at and plucking a player are gevr_spectator.c's, and
+ * `claimed` (a bit per hand) the hands it has now, holding a player or its board. Every frame
+ * both hands' speeds, so a let-go reads the flick it ended with. Off the table (ok 0) the hands
+ * are forgotten. */
+extern "C" void vr_mr_spectator_hands(int ok, int gripL, int gripR, int claimed, float dt) {
+    if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
+    if (!ok || !s_specStereo) {
+        mr_hands_forget();
+        return;
+    }
+    const int grips[2] = { gripL ? 1 : 0, gripR ? 1 : 0 };
+    const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1)) || vr_mr_is_grabbing();
+    for (int h = 0; h < 2; h++) {
+        float gpos[3], gq[4];
+        s_hoverKind[h] = 0;
+        s_heldOverReturn[h] = false;
+        mr_grip_squeeze_age(h, grips, dt);
+        if (!grips[h]) s_gripPluckDone[h] = false;
+        if (!gevrVrGripPosePlay(h, gpos, gq)) {
+            s_prevTipValid[h] = false;
+            s_prevGrip[h] = grips[h];
+            continue;
+        }
+        float pinch[3];
+        mr_pinch_point(gpos, gq, pinch);
+        mr_hand_track(h, gpos, dt);
+        if (((claimed >> h) & 1) || h == s_specHand) {
+            if (grips[h]) s_gripPluckDone[h] = true;   /* its grip is the spectator's: no toy caught on it */
+        } else {
+            mr_hand_figure(h, grips, bothGrips, dt, gpos, pinch);
+        }
+        s_prevGrip[h] = grips[h];
+    }
+    mr_hands_finish(grips, dt);
+}
+
 extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
 
 
     if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
         mr_copy_drop_all();
-        s_prevGrip[0] = s_prevGrip[1] = 0;
-        s_hoverKind[0] = s_hoverKind[1] = 0;
-        s_palm[0].valid = s_palm[1].valid = false;
-        s_palm[0].has = s_palm[1].has = false;
+        mr_hands_forget();
         s_dioSliding = false;
         return;
     }
@@ -2721,7 +2846,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         }
         for (int h = 0; h < 2; h++) {
             if (grips[h] && !s_prevGrip[h]) s_activeHand = h;   /* a squeeze wins over motion */
-            s_gripSqueezeAge[h] = (grips[h] && !s_prevGrip[h]) ? 0.0f : std::min(s_gripSqueezeAge[h] + dt, 10.0f);
+            mr_grip_squeeze_age(h, grips, dt);
         }
     }
     /* both grips move the table, unless a hand already holds a figure (owner, 2026-12-21:
@@ -2760,60 +2885,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
 
         mr_hand_track(h, holdTip, dt);
 
-        if (s_copyEntity[h] >= 0 && s_figStand[h]) {
-            /* standing on this open hand: closed on him, he is pinched up again; the palm
-             * tilted or gone, he falls off it (owner, 2026-12-21: "there's snap out of
-             * existence instantly"); else he rides it, turning with it */
-            s_copyAge[h] += dt;
-            const MrPalm &pm = s_palm[h];
-            if (grips[h] && !s_prevGrip[h]) {
-                s_figStand[h] = 0;
-                s_gripPluckDone[h] = true;
-                mr_queue_haptic(h, 0.55f, 0.05f);
-            } else if (!pm.has || !pm.valid) {
-                MR_LOGI("mr_room: figure %d slid off the palm of hand %d", s_copyEntity[h], h);
-                s_figStand[h] = 0;
-                mr_fig_let_go(h);
-            }   /* else he rides it: below, on this frame's palm */
+        if (mr_hand_figure(h, grips, bothGrips, dt, holdTip, pinch)) {
             s_prevGrip[h] = grips[h];
             continue;
-        }
-        if (s_copyEntity[h] >= 0) {
-            /* held: the game's ragdoll hangs from the pinch (vr_mr_figure_state) */
-            s_copyAge[h] += dt;
-            s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
-            if (!grips[h] || bothGrips) {
-                /* both grips right after a pluck: the two-hand grab of the table, and he goes
-                 * back; later, let go of as he is */
-                if (bothGrips && s_copyAge[h] < 0.22f) mr_copy_drop(h);
-                else if (bothGrips) mr_fig_let_go(h);
-                else mr_fig_put_down(h, holdTip);
-                s_gripHoldTime[h] = 0.0f;
-                s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
-            } else if (!s_figBody[h]) {
-                mr_fig_hang(h, pinch);
-            }
-            s_prevGrip[h] = grips[h];
-            continue;
-        }
-
-        /* a toy caught: this empty hand closing on him, in the air or lying, the other hand not
-         * closed on a figure */
-        if (grips[h] && !s_gripPluckDone[h] && s_gripSqueezeAge[h] < VR_MR_TOY_CATCH_S && !bothGrips && !mr_hand_fist(1 - h)) {
-            int best = -1;
-            float bestD = VR_MR_TOY_CATCH_M;
-            for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
-                if (s_copyEntity[t] < 0) continue;
-                const float dist = mr_fig_reach(t, pinch);
-                if (dist < bestD) { bestD = dist; best = t; }
-            }
-            if (best >= 0) {
-                mr_fig_take(h, best);
-                s_gripPluckDone[h] = true;
-                s_lastHoverId[h] = -1;
-                s_prevGrip[h] = grips[h];
-                continue;
-            }
         }
 
         /* one hand on the base ring slides the Diorama along the table (that hand's alone) */
@@ -3033,22 +3107,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         s_prevGrip[h] = grips[h];
     }
 
-    /* Smoothly animate each gloved hand's curl (open -> hover pinch -> closed fist) */
-    for (int h = 0; h < 2; h++) {
-        const float targetCurl = (mr_hand_fist(h) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
-        const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
-        s_handCurl[h] += (targetCurl - s_handCurl[h]) * rate;
-    }
-
-    mr_update_palms(grips, dt);
-    for (int h = 0; h < 2; h++) {
-        /* a figure standing on an open palm rides it, turning with it */
-        const MrPalm &pm = s_palm[h];
-        if (s_copyEntity[h] < 0 || !s_figStand[h] || !pm.has || !pm.valid) continue;
-        float py, yaw = s_figYaw[h];
-        if (mr_hand_heading(pm.q, py)) yaw = py + s_figPalmYawRel[h];
-        mr_fig_stand(h, pm.c, yaw);
-    }
+    mr_hands_finish(grips, dt);
 
     /* 2. Room actors: figures put down on the room's floor, the game's own there (step 7).
      * A dead one the house never took goes after a while. */

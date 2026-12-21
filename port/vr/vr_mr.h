@@ -161,6 +161,9 @@ int  vr_mr_diorama_roof_cut(void);
  * and the tick's seconds. That hand's figure slot holds them as any pluck (below); let go,
  * put down as any figure is (upright and gently, they stand; else they fall). */
 void vr_mr_spectator_held(int slot, int hand, float dt);
+/* and their hands each frame before it: a figure on a palm, a toy caught, the palms and speeds
+ * (ok 0: off the table); claimed, a bit per hand gevr_spectator.c has (a player, its board) */
+void vr_mr_spectator_hands(int ok, int gripL, int gripR, int claimed, float dt);
 /* The figures out of the table, solo, online and a spectator's alike (vr_mr.cpp). VR_MR_COPY_SLOTS
  * of them: slots 0 and 1 the hands' (held, or standing on that hand's palm), the rest let go
  * (free, or standing where put down). Held or free, a figure is the game's ragdoll in the
