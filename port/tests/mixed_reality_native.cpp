@@ -1500,6 +1500,49 @@ static void test_spectator_any_screen() {
             for (int s = 0; s < VR_MR_COPY_SLOTS; s++) copies += vr_mr_copy_held(s) == player2;
             check(vr_mr_copy_held(1) == player2 && copies == 1, "plucked again, the toy goes for the new one");
         }
+        {
+            /* a spectator's other hand does what a player's does (vr_mr_spectator_hands, the same
+             * hand step as vr_mr_pluck_input's): open and level it is a palm to put the player on,
+             * they ride it, and a grip pinches them up again; and the let-go's speed is read on
+             * its own frame (a flick as the grip opens is no gentle put-down) */
+            const float levelL[4] = { 0.0f, 0.0f, 0.70710678f, 0.70710678f };
+            float keepP0[3], keepQ0[4], c[3], n[3], feet[3];
+            std::memcpy(keepP0, s_gripPos[0], sizeof(keepP0));
+            std::memcpy(keepQ0, s_gripQuat[0], sizeof(keepQ0));
+            for (int f = 0; f < 30; f++) { vr_mr_spectator_hands(1, 0, 1, 2, 0.016f); vr_mr_spectator_held(2, 1, 0.016f); }
+            vr_mr_copy_pose(1, feet, nullptr);
+            std::memcpy(s_gripQuat[0], levelL, sizeof(levelL));
+            s_gripPos[0][0] = feet[0]; s_gripPos[0][1] = feet[1] - 0.035f; s_gripPos[0][2] = feet[2];
+            for (int f = 0; f < 3; f++) { vr_mr_spectator_hands(1, 0, 1, 2, 0.016f); vr_mr_spectator_held(2, 1, 0.016f); }
+            check(vr_mr_palm_pose(0, c, n) == 1 && nearf(c[1], feet[1], 1e-3f), "a spectator's open level hand is a palm");
+            /* the flick: 6 cm up in the frame the grip opens, over the palm */
+            s_gripPos[1][1] += 0.06f;
+            vr_mr_spectator_hands(1, 0, 0, 0, 0.016f);
+            vr_mr_spectator_held(-1, -1, 0.016f);
+            s_gripPos[1][1] -= 0.06f;
+            check(vr_mr_copy_held(0) == -1 && toy_slot(player2) >= 2, "flicked as the grip opens: not put down, a toy that falls");
+            /* plucked again and let go still over the palm: they stand on it */
+            vr_mr_spectator_held(2, 1, 0.016f);
+            for (int f = 0; f < 30; f++) { vr_mr_spectator_hands(1, 0, 1, 2, 0.016f); vr_mr_spectator_held(2, 1, 0.016f); }
+            vr_mr_spectator_hands(1, 0, 0, 0, 0.016f);
+            vr_mr_spectator_held(-1, -1, 0.016f);
+            check(vr_mr_copy_held(0) == player2 && vr_mr_figure_state(0, nullptr, nullptr, nullptr, nullptr) == VR_MR_FIG_STAND,
+                  "let go gently over the spectator's open palm: the player stands on it");
+            float f0[3], f1[3];
+            vr_mr_copy_pose(0, f0, nullptr);
+            s_gripPos[0][0] += 0.10f;
+            vr_mr_spectator_hands(1, 0, 0, 0, 0.016f);
+            vr_mr_copy_pose(0, f1, nullptr);
+            check(nearf(f1[0] - f0[0], 0.10f, 1e-3f), "...and rides it where the hand goes");
+            vr_mr_spectator_hands(1, 1, 0, 0, 0.016f);
+            check(vr_mr_figure_state(0, nullptr, nullptr, nullptr, nullptr) == VR_MR_FIG_HELD, "...closed on, pinched up again");
+            vr_mr_spectator_hands(0, 0, 0, 0, 0.016f);
+            check(vr_mr_palm_pose(0, c, n) == 0, "off the table, the spectator's palms are forgotten");
+            vr_mr_copy_release(-1);
+            std::memcpy(s_gripPos[0], keepP0, sizeof(keepP0));
+            std::memcpy(s_gripQuat[0], keepQ0, sizeof(keepQ0));
+            vr_mr_spectator_held(2, 1, 0.016f);
+        }
         vr_mr_spectator_diorama(0, 0);
         check(vr_mr_copy_held(1) == -1 && toy_slot(player2) < 0, "off the table (a player's eyes), no figures");
         check(vr_mr_hand_state(1, nullptr, nullptr) == 0, "not watching: the main hand has no such arm (solo's holds the gun)");

@@ -135,10 +135,23 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
 /* the plucked player in the hand's figure slot (vr_mr_spectator_held), and the figures'
  * panels, chr.c's (gevrMrFigurePanels): the held one's last called with */
 static int s_heldSlot = -1, s_heldHand = -1, s_panelsHeld = -1, s_panelCalls;
+/* and the hands' own step (vr_mr.cpp vr_mr_spectator_hands): its last ok, grips and claimed
+ * hands, and whether it came before the held player this frame (its speeds the let-go's) */
+static int s_handsOk = -1, s_handsGrips = -1, s_handsClaimed = -1, s_handsCalls, s_handsBeforeHeld;
+void vr_mr_spectator_hands(int ok, int gripL, int gripR, int claimed, float dt) {
+    (void)dt;
+    s_handsOk = ok;
+    s_handsGrips = (gripL ? 1 : 0) | (gripR ? 2 : 0);
+    s_handsClaimed = claimed;
+    s_handsCalls++;
+    s_handsBeforeHeld = 1;
+}
 void vr_mr_spectator_held(int slot, int hand, float dt) {
     (void)dt;
     s_heldSlot = hand >= 0 ? slot : -1;
     s_heldHand = slot >= 0 ? hand : -1;
+    if (!s_handsBeforeHeld) s_handsBeforeHeld = -1;   /* held with no hands' step before it */
+    else if (s_handsBeforeHeld > 0) s_handsBeforeHeld = 0;
 }
 void gevrMrFigurePanels(void) { s_panelCalls++; s_panelsHeld = s_heldSlot; }
 /* the tag over a player's head this frame, or NULL */
@@ -485,7 +498,10 @@ int main(void) {
         s_hand[0][0] = 10; s_hand[0][1] = 10; s_hand[0][2] = 10;
         gevrSpecVrHands(0, 0, 0, 0);
         CHECK(gevrSpecHandHover(1) == 1, "the hand touching a figure has it");
+        CHECK(s_handsOk == 1 && s_handsClaimed == 0 && s_handsBeforeHeld == 0,
+              "at the table, each frame the hands' own step (palms, toys, speeds) runs before the held player");
         gevrSpecVrHands(0, 0, 0, 1);
+        CHECK(s_handsClaimed == 2 && s_handsGrips == 2, "the hand holding a player is the spectator's: its grip catches no toy");
         {
             /* owner, 2026-12-02: the plucked player shows in the hand, their stats over them;
              * the one on the table plays on. 2026-12-21: "no duplication of code": the hand's
@@ -503,6 +519,7 @@ int main(void) {
         CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_jumpLogged > jumped,
               "brought to the face, into that player's eyes");
         CHECK(s_heldSlot == -1, "and the copy in the hand is gone");
+        CHECK(s_handsOk == 0, "...and the hands off the table forgotten (palms, speeds)");
         gevrSpecBack();
         CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
         /* owner, 2026-12-10: "you should also be able to grab with a grip and move the hud
@@ -522,6 +539,7 @@ int main(void) {
             gevrSpecVrHands(0, 0, 0, 1);
             CHECK(s_boardHand == 1 && s_heldSlot == -1 && gevrSpecView() == GEVR_SPEC_DIORAMA,
                   "a grip on the board takes the board, and plucks no one");
+            CHECK(s_handsClaimed == 2, "...the hand on the board is the spectator's too");
             s_hand[1][0] += 0.2f;
             gevrSpecVrHands(0, 0, 0, 1);
             CHECK(s_boardHand == 1 && s_boardMoves == 1, "held, it goes with the pointer");
