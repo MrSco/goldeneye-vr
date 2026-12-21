@@ -29,6 +29,19 @@ Gfx *gevrRagdollRender(Gfx *gdl);
  * (a Mtxf, row vectors); *drawn how many */
 Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
 
+/* The Diorama's figures (gevr_house_figures.c): a chr plucked off the table is a body of this
+ * ragdoll in the figures' house, at life size there. Make: chr->model posed in that world
+ * (render_pos world-space matrices), in room; its serial, 0 when none. Hold: pulled by the
+ * collar to a point (world units) this tick; let go: free, no faster than maxSpeed (units/s).
+ * Pose: the feet and head, the facing (the game's yaw: forward (sin, 0, cos)) and up of its
+ * body, and whether it lies still; 0 once gone (removed, or out of the level). A figure's
+ * body never ages, fades, turns solid or counts against Bodies stay, Ragdolls on or off. */
+unsigned gevrRagdollFigureMake(struct ChrRecord *chr, int room);
+int gevrRagdollFigureHold(unsigned serial, const float collar[3]);
+void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
+int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
+void gevrRagdollFigureRemove(unsigned serial);
+
 /* Bean's cut triangles are posed on the CPU. Map cross-cut influences into
  * their triangle's chosen piece at the captured pose, so skin cannot stretch. */
 int gevrRagdollModelCut(const struct Model *model);

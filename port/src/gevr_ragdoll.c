@@ -28,10 +28,12 @@ extern int netHordeActive(void);
  * (user, 2026-10-18: "massive slowdowns as bodies pile up" after three
  * waves, 22 ragdolls down with Bodies stay at 48). */
 #define RD_HORDE_BODIES 12
+static int rdFigures(void);
 static int rdBodyLimit(void)
 {
     int limit=VrBodiesStay>0?VrBodiesStay:RD_BODIES;
     if(limit>RD_BODIES)limit=RD_BODIES;
+    if(limit>RD_BODIES-rdFigures())limit=RD_BODIES-rdFigures();   /* the slots the Diorama's figures leave */
     if(netHordeActive() && limit>RD_HORDE_BODIES)limit=RD_HORDE_BODIES;
     return limit;
 }
@@ -535,10 +537,18 @@ static int rdOnScreen(RdBody *b)
 
 /* CE ragdollStageLoad (ragdoll.c:97): the backend and the floors are made
  * when the stage starts (its first tick), not by the first death. */
-static int rdStart(void)
+/* the Diorama's figures (gevrRagdollFigureMake) on the ragdoll, Ragdolls on or off */
+static int rdFigures(void)
+{
+    int n=0;
+    for(int i=0;i<RD_BODIES;i++)n+=s_bodies[i].used && s_bodies[i].figure;
+    return n;
+}
+
+static int rdStart(int figure)
 {
     if(pdphysIsReady())return 1;
-    if(s_failed || !VrRagdolls || lvlGetCurrentStageToLoad()==LEVELID_TITLE)return 0;
+    if(s_failed || (!VrRagdolls && !figure) || lvlGetCurrentStageToLoad()==LEVELID_TITLE)return 0;
     if(!pdphysInit(rdLog)) { s_failed=1; return 0; }
     const GevrBeanCuts cuts={gevrRagdollModelCut,gevrRagdollPiece,gevrRagdollRemap,gevrRagdollBeanCap,gevrRagdollModelBody,
                              gevrRagdollDeathPos,gevrRagdollCutSide,gevrRagdollCutFrom};
@@ -776,15 +786,16 @@ void gevrRagdollCapture(ChrRecord *chr)
     if(!gevrRagdollNeedsPose(chr) || !chr->model->render_pos)return;
     RdSeen *seen=rdSeen(chr,0);
     if(seen)seen->attempted=1;
-    if(!rdStart())return;
+    if(!rdStart(0))return;
     int limit=rdBodyLimit();
     int count=0; RdBody *slot=NULL,*oldest=NULL;
     for(int i=0;i<RD_BODIES;i++) {
         RdBody *b=&s_bodies[i];
         if(!b->used) { if(!slot)slot=b; continue; }
+        if(b->figure)continue;
         count++; if(!oldest || b->serial<oldest->serial)oldest=b;
     }
-    if(count>=limit || !slot) { slot=oldest; rdRelease(slot); }
+    if(count>=limit || !slot) { slot=oldest; if(slot)rdRelease(slot); }
     if(!slot || !rdClone(slot,chr)) { if(slot)rdRelease(slot); return; }
     float velocity[3]={0};
     /* The native explosion death already supplies a launch velocity in game
@@ -1027,7 +1038,7 @@ static void rdRest(RdBody *b, float dt, int asleep)
                      b->serial,b->awake,b->cuts,b->moverwakes,b->mover[0],b->mover[1],b->mover[2],b->mover[3],line);
         b->awakelog=5.0f; b->moverwakes=0;
     }
-    if(b->solid || !gevrMpRules())return;
+    if(b->solid || b->figure || !gevrMpRules())return;
     b->solidstill=all>RD_SOLID_SPEED ? 0 : b->solidstill+dt;
     if(b->solidstill>=RD_REST_TIME) {
         pdphysRagdollSetSolid(b->handle,1);
@@ -1096,17 +1107,18 @@ void gevrRagdollTick(int ticks60)
         if(s_frame-(*m)->retired>=3) { RdMemory *old=*m; *m=old->next; free(old); }
         else m=&(*m)->next;
     }
-    if(!VrRagdolls) {
+    const int figures=rdFigures();
+    if(!VrRagdolls && !figures) {
         if(pdphysIsReady())gevrRagdollReset();
         return;
     }
-    if(!rdStart())return;
+    if(!rdStart(figures))return;
     if(ticks60<=0)return;
     float dt=fminf(ticks60/60.0f,0.1f);
     int limit=rdBodyLimit();
     for(;;) {
         RdBody *old=NULL; int count=0;
-        for(int i=0;i<RD_BODIES;i++)if(s_bodies[i].used) {
+        for(int i=0;i<RD_BODIES;i++)if(s_bodies[i].used && !s_bodies[i].figure) {
             count++; if(!old || s_bodies[i].serial<old->serial)old=&s_bodies[i];
         }
         if(count<=limit)break;
@@ -1162,7 +1174,7 @@ void gevrRagdollTick(int ticks60)
             rdRelease(b);
             continue;
         }
-        if(!VrBodiesStay) {
+        if(!VrBodiesStay && !b->figure) {
             b->alpha=fmaxf(0,fminf(255,(5.5f-b->age)*170));
             if(b->alpha<=0) {
                 if(!b->restlogged && rdHouseFigureRoom(b->rooms[0]))rdHouseRestLog(b->serial,b->joints[b->root].m[3],"fades");
@@ -1189,6 +1201,137 @@ void gevrRagdollTick(int ticks60)
  * everyone online and in ghost runs (owner, 2026-11-23).
  */
 int gevrRagdollBodies(void) { return VrRagdolls ? RD_BODIES : 0; }
+
+/*
+ * The Diorama's figures (gevr_ragdoll.h, gevr_house_figures.c): a chr plucked off the table is a
+ * body of this ragdoll in the figures' house, at life size there, so held, dropped and thrown
+ * he hangs, falls and lands as a guard shot in the level does, at the room's sixth (owner,
+ * 2026-12-21: "ragdoll while plucked with grip... if they get dropped then they go ragdoll
+ * until they are placed up right nicely"; "we need to be reusing all these systems"). Held, his
+ * chest is pulled (pdphysRagdollPull) to hang below the collar: the rest of him hangs off it.
+ */
+#define RD_FIGURE_HOLD_FORCE 30000.0f   /* newtons: a hand's flick, at the house's six times */
+#define RD_FIGURE_HOLD_HZ 8.0f
+
+static RdBody *rdFigure(unsigned serial)
+{
+    for(int i=0;serial && i<RD_BODIES;i++)if(s_bodies[i].used && s_bodies[i].figure && s_bodies[i].serial==serial)return &s_bodies[i];
+    return NULL;
+}
+
+unsigned gevrRagdollFigureMake(ChrRecord *chr, int room)
+{
+    if(!chr || !chr->prop || !chr->model || !chr->model->obj || !chr->model->render_pos
+        || chr->model->obj->Skeleton!=&skeleton_guard || room<0 || room>=MAXROOMCOUNT)return 0;
+    if(!rdStart(1))return 0;
+    /* a free slot, else the oldest death body's: never another figure's */
+    RdBody *slot=NULL,*oldest=NULL;
+    for(int i=0;i<RD_BODIES && !slot;i++) {
+        RdBody *b=&s_bodies[i];
+        if(!b->used)slot=b;
+        else if(!b->figure && (!oldest || b->serial<oldest->serial))oldest=b;
+    }
+    if(!slot && oldest) { rdRelease(oldest); slot=oldest; }
+    if(!slot)return 0;
+    if(!rdCloneCore(slot,chr,1)) { rdRelease(slot); return 0; }
+    slot->figure=1;
+    memset(slot->rooms,255,sizeof(slot->rooms));
+    slot->rooms[0]=(u8)room;
+    memcpy(slot->origin.f,slot->skelInitial[0].m[3],sizeof(slot->origin.f));
+    slot->torso=rdTorsoLength(slot);
+    slot->dk=cheatIsActive(CHEAT_DK_MODE);
+    pdphysRagdollPart parts[RD_PARTS];
+    const float still[3]={0,0,0};
+    rdBuildParts(slot,parts,still);
+    slot->handle=pdphysRagdollCreate(parts,slot->count);
+    if(slot->handle<0) { rdRelease(slot); return 0; }
+    slot->used=1; slot->serial=++s_serial; slot->alpha=255;
+    /* the collar: his neck (the head's joint), over his chest's middle */
+    {
+        float chest[3],d=0;
+        pdphysRagdollGetPartPos(slot->handle,slot->body[1],chest);
+        for(int k=0;k<3;k++){float x=slot->skelInitial[2].m[3][k]-chest[k];d+=x*x;}
+        slot->collardrop=sqrtf(d);
+    }
+    /* his up (feet to neck) and facing (the model's +Z) in the pelvis's frame, as made */
+    {
+        Mtxf inv;
+        float up[3],fwd[3],l=0;
+        for(int k=0;k<3;k++){up[k]=slot->skelInitial[2].m[3][k]-slot->skelInitial[0].m[3][k];l+=up[k]*up[k];}
+        l=sqrtf(l);
+        for(int k=0;k<3;k++)up[k]=l>1e-3f ? up[k]/l : (k==1);
+        memcpy(fwd,chr->model->render_pos[0].pos.m[2],sizeof(fwd));
+        if(rdInverse(&slot->joints[slot->root],&inv)) {
+            rdTransform(&inv,up,0); rdTransform(&inv,fwd,0);
+        }
+        memcpy(slot->figup,up,sizeof(up)); memcpy(slot->figfwd,fwd,sizeof(fwd));
+    }
+    rdRooms(slot);
+    slot->onscreen=1;
+    sysLogPrintf(LOG_NOTE,"ragdoll: figure %u (chr %d), %d parts, torso %.1f, room %d, collar %.1f over the chest",
+                 slot->serial,chr->chrnum,slot->count,slot->torso,room,slot->collardrop);
+    return slot->serial;
+}
+
+int gevrRagdollFigureHold(unsigned serial, const float collar[3])
+{
+    RdBody *b=rdFigure(serial);
+    if(!b || !collar)return b!=NULL;
+    const float chest[3]={collar[0],collar[1]-b->collardrop,collar[2]};
+    pdphysRagdollPull(b->handle,b->body[1],chest,RD_FIGURE_HOLD_FORCE,RD_FIGURE_HOLD_HZ);
+    b->asleep=0; b->restset=0; b->restlogged=0;
+    return 1;
+}
+
+void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed)
+{
+    RdBody *b=rdFigure(serial);
+    const float none[3]={0,0,0};
+    if(!b)return;
+    if(maxSpeed>0)pdphysRagdollClampSpeed(b->handle,none,maxSpeed);
+    pdphysRagdollKeepAwake(b->handle,0.5f);
+}
+
+int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still)
+{
+    RdBody *b=rdFigure(serial);
+    if(!b)return 0;
+    /* the feet: each foot's joint, rigid on its shin (skeleton parts 13, 14 on 11, 12) */
+    if(feet) {
+        for(int k=0;k<3;k++)feet[k]=0;
+        for(int s=0;s<2;s++) {
+            const int shin=11+s,foot=13+s,body=b->body[shin];
+            Mtxf inv,rel,now;
+            float p[3];
+            if(body<0 || !rdInverse(&b->skelInitial[shin],&inv)) { memcpy(p,b->joints[b->root].m[3],sizeof(p)); }
+            else {
+                rdMul(&b->skelInitial[foot],&inv,&rel);
+                rdMul(&rel,&b->joints[body],&now);
+                memcpy(p,now.m[3],sizeof(p));
+            }
+            for(int k=0;k<3;k++)feet[k]+=p[k]*0.5f;
+        }
+    }
+    if(head)pdphysRagdollGetPartPos(b->handle,b->body[2],head);
+    if(yaw || up) {
+        float u[3],f[3];
+        memcpy(u,b->figup,sizeof(u)); memcpy(f,b->figfwd,sizeof(f));
+        rdTransform(&b->joints[b->root],u,0); rdTransform(&b->joints[b->root],f,0);
+        if(up)memcpy(up,u,sizeof(u));
+        if(yaw)*yaw=f[0]*f[0]+f[2]*f[2]>1e-6f ? atan2f(f[0],f[2]) : 0.0f;
+    }
+    if(still)*still=b->asleep;
+    return 1;
+}
+
+void gevrRagdollFigureRemove(unsigned serial)
+{
+    RdBody *b=rdFigure(serial);
+    if(b) {
+        sysLogPrintf(LOG_NOTE,"ragdoll: figure %u removed",b->serial);
+        rdRelease(b);
+    }
+}
 
 static void rdPushPiece(RdBody *b, int part, const float v[3]);
 
@@ -1221,7 +1364,7 @@ int gevrRagdollBodyParts(int body, coord3d *pos, int max)
 {
     if (body<0 || body>=RD_BODIES || !pos || max<=0) return 0;
     RdBody *b=&s_bodies[body];
-    if (!b->used || b->doorhit) return 0;
+    if (!b->used || b->doorhit || b->figure) return 0;   /* no door in the figures' house */
     int size[RD_PARTS+1]={0},biggest=rdPiece(b,b->root),n=0;
     for (int i=0;i<b->count;i++) size[rdPiece(b,i)]++;
     for (int p=0;p<=RD_PARTS;p++) if (size[p]>size[biggest]) biggest=p;
@@ -1240,7 +1383,7 @@ unsigned gevrRagdollBodyRest(int body, coord3d *root, int *resting)
 {
     if (body<0 || body>=RD_BODIES || !root || !resting) return 0;
     const RdBody *b=&s_bodies[body];
-    if (!b->used || b->doorhit || b->alpha<=0) return 0;
+    if (!b->used || b->doorhit || b->alpha<=0 || b->figure) return 0;   /* a toy: no blood under it */
     for (int k=0;k<3;k++) root->f[k]=b->joints[b->root].m[3][k];
     *resting=b->asleep || b->age>1.5f;
     return b->serial;
@@ -1673,7 +1816,7 @@ Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *view, int *drawn)
 {
     const Mtxf *worldToView=view;
     *drawn=0;
-    if(!VrRagdolls || !pdphysIsReady())return gdl;
+    if(!pdphysIsReady())return gdl;   /* the figures' bodies too, Ragdolls on or off */
     sub_GAME_7F073FC8(0);
     for(int i=0;i<RD_BODIES;i++) {
         RdBody *b=&s_bodies[i];

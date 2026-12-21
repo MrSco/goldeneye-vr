@@ -231,6 +231,43 @@ static void capture(int viewer)
     assert(gevrRagdollSuppress(&sourceChr));
 }
 
+/* The Diorama's figures (gevrRagdollFigureMake): this ragdoll, Ragdolls on or off. Held by the
+ * collar he hangs under it; let go he falls and lies on the floor, and stays there: he never
+ * fades, and deaths never take his slot */
+static void figureChecks(void)
+{
+    float feet[3],head[3],up[3],yaw;int still,deaths=0;
+    VrRagdolls=0;VrBodiesStay=0;playerCount=1;
+    gevrRagdollReset();
+    for(int i=0;i<15;i++) { sourceMatrices[i+1].pos=identity();memcpy(sourceMatrices[i+1].pos.m[3],positions[i],3*sizeof(float)); }
+    sourceProp.pos.x=sourceProp.pos.z=0;sourceChr.actiontype=ACT_STAND;sourceProp.type=PROP_TYPE_CHR;
+    const unsigned s=gevrRagdollFigureMake(&sourceChr,1);
+    assert(s && pdphysIsReady() && countBodies()==1);
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    assert(feet[1]<30 && head[1]>140 && up[1]>0.95f);   /* made as he stood */
+    const float collar[3]={0,400,0};
+    for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    printf("figure held: feet %.0f %.0f %.0f head %.0f %.0f %.0f up %.2f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2],up[1]);
+    assert(fabsf(head[0])<30 && fabsf(head[2])<30 && head[1]>380 && head[1]<460);   /* the head at the collar */
+    assert(feet[1]<300 && feet[1]>200 && up[1]>0.8f);   /* hanging under it */
+    gevrRagdollFigureLetGo(s,600);
+    for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    printf("figure dropped: feet %.0f head %.0f up %.2f still %d\n",feet[1],head[1],up[1],still);
+    assert(head[1]<90 && feet[1]>-5);   /* down on the floor */
+    for(int t=0;t<900;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==1);   /* no fade at 5.5 s */
+    /* deaths with Ragdolls on fill every other slot, never his */
+    VrRagdolls=1;VrBodiesStay=RD_BODIES;
+    for(int i=0;i<RD_BODIES+4;i++)capture(0);
+    for(int i=0;i<RD_BODIES;i++)deaths+=s_bodies[i].used && !s_bodies[i].figure;
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && deaths==RD_BODIES-1);
+    gevrRagdollFigureRemove(s);
+    assert(!gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==RD_BODIES-1);
+    gevrRagdollReset();assert(countBodies()==0);
+}
+
 static void capture_nocheck(void)
 {
     sourceChr.actiontype=ACT_STAND;gevrRagdollNeedsPose(&sourceChr);
@@ -623,6 +660,7 @@ int main(void)
     playerCount=1;hordeOn=1;
     for(int i=0;i<20;i++) { capture(0);assert(countBodies()==(i<RD_HORDE_BODIES?i+1:RD_HORDE_BODIES)); }
     hordeOn=0;gevrRagdollReset();assert(countBodies()==0);
+    figureChecks();
     playerCount=1;capture(0);
     RdBody *b=newest();
     collisionChecks();
