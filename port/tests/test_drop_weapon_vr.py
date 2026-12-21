@@ -34,6 +34,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from gevr_sources import repo_files
+
 ROOT = Path(__file__).resolve().parents[2]
 failed = []
 
@@ -318,7 +320,7 @@ with tempfile.TemporaryDirectory(prefix='gevr-drop-vr-') as tmp:
 # Every read takes weapon_next_weapon with it (in its statement), but the cartridge's own swap
 # timing in gunfire.c; nothing clears it but an equip (so the harness's hand tick is the game's).
 reads, clears = [], []
-for path in sorted((ROOT / 'src').rglob('*.c')) + sorted((ROOT / 'port/src').rglob('*.c')):
+for path in repo_files('src/**/*.c', 'port/src/**/*.c'):
     lines = path.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n').split('\n')
     rel = path.relative_to(ROOT).as_posix()
     for i, line in enumerate(lines):

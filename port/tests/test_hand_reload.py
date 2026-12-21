@@ -49,6 +49,10 @@ for name in ("s_gevrGexMagItem", "s_gevrPistolGripOwner"):
     definitions.append(re.search(r"static s32 " + name + r"[^;]+;", view).group())
 definitions.append(re.search(r"typedef struct \{[^\n]+\} GevrStoredMagazine;", view).group())
 definitions.append(re.search(r"static GevrStoredMagazine s_gevrStoredMag[^;]+;", view).group())
+# #423 Floating arms: another player's hands drawn by this draw (older refs have none)
+match = re.search(r"^s32 g_gevrRemoteHands;", view, re.M)
+if match:
+    definitions.append(match.group())
 for name in ("GEVR_RELOAD_SADDLE_CM", "GEVR_RELOAD_SADDLE_SHOW_CM", "GEVR_UNITS_PER_METRE", "GEVR_RELOAD_BELT_EXIT_CM", "GEVR_VIEWMODEL_CM", "GEVR_GRIP_TO_ORIGIN_CM", "GEVR_GRIP_PEND_POLLS"):
     match = re.search(r"^#define " + name + r"\s+[^\n]+", view, re.M)
     if match:

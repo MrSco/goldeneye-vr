@@ -47,7 +47,8 @@ chrprop=(ROOT/'src/game/chrprop.c').read_text(encoding='utf-8')
 start=chrprop.index('static s32 s_gevrGadgetUseAt[4];')
 queue=chrprop[start:chrprop.index('#endif',start)]
 lv=(ROOT/'src/game/lv.c').read_text(encoding='utf-8')
-assert 'chrpropUpdateAutoaimTarget();\n#ifdef GEVR\n            /* a gadget used this tick' in lv and 'gevrGadgetUseFlush();' in lv
+at=lv.index('chrpropUpdateAutoaimTarget();\n#ifdef GEVR\n')
+assert 'gevrGadgetUseFlush();' in lv[at:lv.index('#endif',at)], 'the gadget flush follows the autoaim update in its GEVR block'
 fixture=fixture.replace('/* PRODUCTION */',production).replace('/* USE_ITEM */',use).replace('/* QUEUE */',queue)
 with tempfile.TemporaryDirectory(prefix='gevr-mission-gadgets-') as temp:
     source,exe=Path(temp)/'test.c',Path(temp)/'test.exe'

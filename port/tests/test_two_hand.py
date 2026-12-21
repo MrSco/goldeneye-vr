@@ -37,6 +37,9 @@ for name in ('GEVR_UNITS_PER_METRE', 'GEVR_VIEWMODEL_CM', 'GEVR_GRIP_TO_ORIGIN_C
     definitions.append(re.search(r'^#define ' + name + r'\s+[^\n]+', view, re.M).group())
 definitions.append(re.search(r'^#define GEVR_RECOIL_TWOHAND_SHARE[^\n]+', buttons, re.M).group())
 definitions.append(re.search(r'static const f32 s_gevrTwoHandPalm\[3\] = [^;]+;', view).group())
+# #423 Floating arms: another player's hands drawn by this draw (older refs have none)
+definitions.extend(m.group() for m in (re.search(r'^s32 g_gevrRemoteHands;', view, re.M),
+                   re.search(r'^static struct\n\{[^}]*\} s_gevrRemoteGrip;', view, re.M)) if m)
 production = [function(buttons, 'static inline int gevrPhysHand('),
               function(buttons, 'extern "C" void vrRecoilKick(').replace('extern "C" ', '')]
 production.extend(function(math, signature) for signature in (
