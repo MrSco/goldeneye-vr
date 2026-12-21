@@ -5181,6 +5181,7 @@ enum {
     GEVR_NOTICE_UNRANKED = 1 << 3,   // a run that won't count (the briefing's START)
     GEVR_NOTICE_HOUSE = 1 << 4,      // Your House's safety warning, before it is first played
     GEVR_NOTICE_HACK = 1 << 5,       // a community ROM hack stopped: back to GoldenEye (gevrHackStoppedAtBoot)
+    GEVR_NOTICE_UPDATE = 1 << 6,     // the update check found a newer release (gevrUpdateOfferTick)
 };
 static unsigned s_notices;
 static bool s_houseButtonsLogged;     // the warning's buttons, said once (test_house_warning.py clicks them)
@@ -5200,6 +5201,7 @@ static void gevrNoticeRaise(unsigned which)
                          : which == GEVR_NOTICE_CAMPAIGN ? "the campaign failed"
                          : which == GEVR_NOTICE_HOUSE ? "your house's safety warning"
                          : which == GEVR_NOTICE_HACK ? "a community ROM hack stopped"
+                         : which == GEVR_NOTICE_UPDATE ? "an update to offer"
                          : "this run won't count");
 }
 
@@ -5306,6 +5308,65 @@ extern "C" void gevrSaveCheckLetGo(void)
 }
 
 /*
+ * The update check's offer (owner, 2026-12-21: "pop a dialogue when the game first
+ * launches ... they can hit okay to update or cancel to not"): the check begun at boot
+ * (bootStraight, the launcher's init) answered "available" while the game is at the
+ * title, the notice asks once a run: OK is Options' Update, Cancel lets it be until the
+ * next start. A run Restart Game began (gevrResumeWhere) was asked already. Never in a
+ * mission or a session: gevrTitleNoticesTick is the title's alone. While an update
+ * waits the file select's Options has a dot (front.c, gevrUpdateWaiting). No updates
+ * in the app on iOS (gevrUpdateLine).
+ */
+static void gevrUpdateLine(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad, float right);
+static bool s_updateOffered;      // the notice was raised this run (once, whatever the answer)
+static bool s_updateStarted;      // its OK was pressed: the notice shows the update's progress
+static std::string s_updateOffer; // the version it offered
+
+/* the updater's status, polled at most twice a second (front.c asks every frame) */
+static const UpdateStatus &gevrUpdatePolled()
+{
+    static UpdateStatus st;
+    static Uint32 last;
+    static bool polled;
+    const Uint32 now = SDL_GetTicks();
+    if (!polled || now - last > 500) {
+        polled = true;
+        last = now;
+        st = gevrUpdaterStatus();
+    }
+    return st;
+}
+
+/* front.c's Options dot: a newer release offered, or on its way in */
+extern "C" int gevrUpdateWaiting(void)
+{
+#ifdef GEVR_IOS
+    return 0;
+#else
+    const std::string &s = gevrUpdatePolled().state;
+    return s == "available" || s == "downloading" || s == "permission" || s == "installing";
+#endif
+}
+
+/* the title's (gevrTitleNoticesTick): the check's "available", asked once a run */
+static void gevrUpdateOfferTick()
+{
+#ifndef GEVR_IOS
+    if (s_updateOffered) return;
+    const UpdateStatus &u = gevrUpdatePolled();
+    if (u.state != "available") return;
+    s_updateOffered = true;
+    if (gevrResumeWhere()[0]) {
+        vr_log("notice: update v%s not asked (a restarted run)", u.offered.c_str());
+        return;
+    }
+    s_updateOffer = u.offered;
+    s_updateStarted = false;
+    gevrNoticeRaise(GEVR_NOTICE_UPDATE);
+#endif
+}
+
+/*
  * What the game starts with (v0.5.34's START summary, the old first page's "Mods...
  * (Bean on)" and "Cheats... (3 on)" before it): the chosen campaign's, not the last
  * run's: a hack turns GoldenEye X off (gevr_romload.c), and Bean, HD packs and Oddjob's
@@ -5376,6 +5437,7 @@ static void gevrHouseDecline(const char *how);
 extern "C" void gevrTitleNoticesTick(void)
 {
     gevrSaveCheckTick();
+    gevrUpdateOfferTick();
     const bool open = gevrNativePauseOpen() != 0;
     if (s_noticeOpened && !open) {   // closed without an answer
         s_noticeOpened = false;
@@ -5589,6 +5651,37 @@ extern "C" int gevrTitleNoticeDraw(void)
         if (ImGui::Button("OK", size)) {
             s_hackSave = GevrHackSave();
             done = true;
+        }
+    } else if (first == GEVR_NOTICE_UPDATE) {
+        /* the update check's offer (gevrUpdateOfferTick): OK is Options' Update, Cancel waits for the next start */
+        ImGui::TextColored(gold, "UPDATE AVAILABLE");
+        if (!s_updateStarted) {
+            const UpdateStatus &u = gevrUpdatePolled();
+            ImGui::TextWrapped("GoldenEye VR v%s is out (this is v%s). Update now?", s_updateOffer.c_str(),
+                               u.installed.c_str());
+            if (!u.message.empty()) ImGui::TextDisabled("%s", u.message.c_str());
+#ifdef ANDROID
+            ImGui::TextDisabled("OK downloads it, then asks you to confirm the install. "
+                                "Cancel asks again next start; Options updates any time.");
+#else
+            ImGui::TextDisabled("OK downloads and installs it, then the game restarts. "
+                                "Cancel asks again next start; Options updates any time.");
+#endif
+            if (ImGui::Button("OK", size)) {
+                gevrUpdaterCommand("update");
+                s_updateStarted = true;
+                vr_log("notice: update v%s accepted", s_updateOffer.c_str());
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", size)) {
+                vr_log("notice: update v%s declined", s_updateOffer.c_str());
+                done = true;
+            }
+        } else {
+            /* the update under way: the Options line (progress, Cancel, Retry), Close leaves it running */
+            gevrUpdateLine(gold, good, bad, ImGui::GetWindowContentRegionMax().x);
+            ImGui::TextDisabled("Close keeps it going; Options shows how it's doing.");
+            if (ImGui::Button("Close", size)) done = true;
         }
     } else {
         done = true;
