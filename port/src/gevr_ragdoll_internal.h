@@ -173,6 +173,8 @@ int  rdHouseRoomWalled(int room);
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
 int  rdHouseFigureRoom(int room);
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how);
+void rdHousePathLog(unsigned serial, float age, const float world[3]);
+int  rdHouseTestThrow(float v[3]);
 int rdCopyMeshes(RdBody *rd);
 int rdCut(RdBody *rd, int part);
 u32 rdPaintColour(void);
