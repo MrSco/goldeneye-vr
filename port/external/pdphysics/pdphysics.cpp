@@ -3013,7 +3013,20 @@ namespace {
 
 void destroyPropBody(PropBody &pb)
 {
-	g_PropOnTable[&pb - g_PropBodies] = false;   // its handle's next prop is its own
+	const int h = (int) (&pb - g_PropBodies);
+	g_PropOnTable[h] = false;   // its handle's next prop is its own
+	if (g_World && !g_View.props[h].IsInvalid()) {
+		// its double on the table goes with it, not a step later, and what rests on it wakes
+		// (Jolt wakes nothing when a body under a sleeping one is removed)
+		BodyInterface &bi = g_World->system.GetBodyInterface();
+		AABox around = bi.GetTransformedShape(g_View.props[h]).GetWorldSpaceBounds();
+		around.ExpandBy(Vec3::sReplicate(0.05f));
+		bi.RemoveBody(g_View.props[h]);
+		bi.DestroyBody(g_View.props[h]);
+		g_View.props[h] = BodyID();
+		g_View.propShape[h] = nullptr;
+		bi.ActivateBodiesInAABox(around, {}, {});
+	}
 	if (pb.used && g_World) {
 		BodyInterface &bi = g_World->system.GetBodyInterface();
 		bi.RemoveBody(pb.id);
