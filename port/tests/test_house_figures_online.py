@@ -3,8 +3,9 @@
 just for the player in diorama's view anyway").
 
 a. gevr_house_level.c houseFiguresWanted, compiled here with its inputs stubbed, wants the
-   figures' house: online in a headset for co-op, Horde and a spectator (any mode); not online
-   PvP for a player, not online on a flat screen, never split screen; solo as before (the
+   figures' house: online in a headset in every mode (co-op, Horde, a spectator, and a PvP
+   player, who can come to watch mid-round: out of the round in S&D or YOLT); not online on a
+   flat screen, never split screen; solo as before (the
    Diorama chosen or reachable, the PC rig's GEVR_HOUSE_FIGURES).
 b. gevr_house_setup.c gevrHouseSetupLevel gives the house no pads or furniture online, before it
    adds any (the setup's pads and the props stay every other machine's).
@@ -45,7 +46,9 @@ int main(void) {
     reset(); s_net = 1; s_watch = 1; s_vr = 1; s_players = 4;
     check(houseFiguresWanted(), "a spectator in a headset, any mode: the figures' house");
     reset(); s_net = 1; s_vr = 1; s_players = 4;
-    check(!houseFiguresWanted(), "a player in online PvP: none (no Diorama there)");
+    check(houseFiguresWanted(), "a player in online PvP in a headset: the figures' house too (out of the round mid-round, they watch)");
+    s_vr = 0;
+    check(!houseFiguresWanted(), "...not on a flat screen");
     reset(); s_net = 1; s_pve = 1; s_vr = 1; s_views = 2; s_players = 2;
     check(!houseFiguresWanted(), "online with split screen: none");
     reset(); s_views = 2; s_players = 2; s_chosen = 1;
