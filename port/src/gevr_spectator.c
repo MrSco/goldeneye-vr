@@ -656,9 +656,13 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         if (s_vrHover[h] >= 0 && s_vrHover[h] != was && s_vrHeld[h] < 0) trigger_haptic_vibration_c(h, 0.12f, 0.02f);
         if (s_vrBoardHand == h) {
             /* it has the board: no figure, no trigger, its pointer on the board */
-        } else if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
+        } else if (!hand) {
             s_vrHeld[h] = -1;
-        } else if (grip[h] && !s_vrGripWas[h] && s_vrHover[h] >= 0) {
+        } else if (gripL && gripR && s_vrHeld[0] < 0 && s_vrHeld[1] < 0) {
+            /* both grips, no player held: the table itself moves (input.c). A player held stays
+             * held, as a player's pluck does (vr_mr_pluck_input: "a figure in each hand is two
+             * plucks"), never dropped as a stray toy by the other grip */
+        } else if (grip[h] && !s_vrGripWas[h] && s_vrHover[h] >= 0 && s_vrHeld[1 - h] < 0) {   /* one pluck at a time */
             const float d[3] = { hp[0] - head[0], hp[1] - head[1], hp[2] - head[2] };
             s_vrHeld[h] = s_vrHover[h];
             s_vrGrabFrom[h] = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
