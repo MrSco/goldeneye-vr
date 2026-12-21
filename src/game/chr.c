@@ -1804,6 +1804,7 @@ void chrpropCleanupForRemoval(PropRecord *prop)
     chr = prop->chr;
     model = chr->model;
 #ifdef GEVR
+    gevrBloodForgetChr(chr);
     gevrRagdollForgetChr(chr);
 #endif
 
@@ -2809,6 +2810,7 @@ after_position_update:
             gevrRemoteArmsPrepare(chr);
         }
         gevrRagdollCapture(chr);
+        gevrBloodPose(chr);
 #endif
 
         g_ModelJointPositionedFunc = NULL;
@@ -4269,9 +4271,18 @@ void chrHandleBulletHit(struct ShotData *shot, struct BulletHit *bhit)
 
 #ifdef GEVR
     gevrRagdollNoteHit(chr, bhit->room, bhit->hitpart, shot->dir.f, shot->weapon);
-#endif
-    // Apply damage to the character.
+    /* Keep the entry point relative to the struck joint for the short
+     * wound jet. A fatal head wound uses the neck pivot itself. */
+    coord3d offset = {0};
+    if (chr->prop->type == PROP_TYPE_CHR && bhit->hitpart >= HIT_LEFT_FOOT && bhit->hitpart <= HIT_CHEST) {
+        mtx = modelFindNodeMtx(bhit->model, bhit->node, 0);
+        for (i = 0; i < 3; i++) offset.f[i] = hitpos.f[i] - mtx->m[3][i];
+        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &offset);
+    }
+    if (!gevrHandleShotAt(chr, bhit->hitpart, &shot->dir, shot->weapon, TRUE, &offset)) {
+#else
     if (!handles_shot_actors(chr, bhit->hitpart, &shot->dir, shot->weapon, TRUE)) {
+#endif
         return;
     }
 

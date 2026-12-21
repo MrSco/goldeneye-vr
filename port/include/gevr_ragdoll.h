@@ -53,6 +53,8 @@ void gevrRagdollDoorFadeLog(int body, int part, const float at[3], int truck, co
                             const float *outline, int edges, float bottom, float top);
 /* the Blood patch's pools (gevr_blood.c): a body's serial, root and rest */
 unsigned gevrRagdollBodyRest(int body, struct coord3d *root, int *resting);
+/* Follow a wound by body serial after capture, even if the actor slot goes away. */
+unsigned gevrRagdollWound(struct ChrRecord *chr, unsigned serial, int part, struct coord3d *point, int *room);
 #ifdef __cplusplus
 }
 #endif

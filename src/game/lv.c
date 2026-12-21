@@ -1248,6 +1248,7 @@ Gfx* lvlRender(Gfx* DL)
             chraiUpdateOnscreenPropCount();
             chrpropUpdateAutoaimTarget();
 #ifdef GEVR
+            gevrBloodFlush();
             /* a gadget used this tick: what it is used on, in this view (chrprop.c) */
             { extern void gevrGadgetUseFlush(void); gevrGadgetUseFlush(); }
             {
@@ -1420,6 +1421,9 @@ Gfx* lvlRender(Gfx* DL)
 #endif
             DL = glassRenderShards(DL);
             DL = explosionRenderFlyingParticles(DL);
+#ifdef GEVR
+            DL = gevrBloodDraw(DL);
+#endif
 
             if (
 

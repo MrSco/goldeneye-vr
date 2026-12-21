@@ -36,6 +36,7 @@
 #include <string.h>
 #include "system.h"
 #include "game/chr.h"
+#include "game/gevr_blood.h"
 #include "game/initanitable.h"
 #include "game/model.h"
 #include "game/objecthandler.h"
@@ -68,7 +69,7 @@ extern void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32
 /* The game's bool is s32 (bondtypes.h); this file, after <stdbool.h>, would
  * see a one-byte one, so these are declared here as the game defines them. */
 extern s32 chraiGetAIListID(AIRecord *AIList, s32 *isGlobalAIList);
-extern s32 handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, s32 isPlayer);
+extern s32 gevrHandleShotAt(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, s32 isPlayer, const coord3d *offset);
 extern void objFreePermanently(ObjectRecord *obj, s32 freeprop);
 extern void propobjSetDropped(PropRecord *prop, DROPTYPE droptype);
 extern Model *retrieve_header_for_body_and_head(s32 body, s32 head, u32 bitflags);
@@ -779,6 +780,21 @@ s32 gevrCoopForwardGuardDamage(f32 damage, f32 vx, f32 vz)
     return TRUE;
 }
 
+/* The entry point relative to the hit joint, in world axes. One byte per
+ * axis also bounds what a peer can displace from the guard. */
+static void coopWriteWoundOffset(struct netbuf *b, const coord3d *offset)
+{
+    for (int i = 0; i < 3; i++)
+        netbufWriteU8(b, 128 + (int)roundf(fmaxf(-127, fminf(127, offset->f[i]))));
+}
+
+static coord3d coopReadWoundOffset(struct netbuf *b)
+{
+    coord3d v;
+    for (int i = 0; i < 3; i++) v.f[i] = (int)netbufReadU8(b) - 128;
+    return v;
+}
+
 /*
  * chraction.c handles_shot_actors, for a guard hit by a player: nonzero when
  * the hit is not this machine's to apply. On a client any local human's hit
@@ -786,7 +802,7 @@ s32 gevrCoopForwardGuardDamage(f32 damage, f32 vx, f32 vz)
  * player's is their own machine's (1). On the host another player's copy
  * hurts no guard: its owner reports.
  */
-s32 gevrCoopGuardHitElsewhere(ChrRecord *chr, s32 hitpart, coord3d *vector, s32 weaponid)
+s32 gevrCoopGuardHitElsewhere(ChrRecord *chr, s32 hitpart, coord3d *vector, s32 weaponid, const coord3d *offset)
 {
     extern s32 g_gevrCoopApplyingHit;
     s32 shooter = get_cur_playernum();
@@ -807,6 +823,7 @@ s32 gevrCoopGuardHitElsewhere(ChrRecord *chr, s32 hitpart, coord3d *vector, s32 
         netbufWriteU8(&buf, (u8)hitpart);
         netbufWriteU8(&buf, (u8)weaponid);
         netbufWriteCoord(&buf, vector);
+        coopWriteWoundOffset(&buf, offset);
         netCoopBroadcast(buf.data, buf.wp, true);
         return 2;
     }
@@ -836,6 +853,7 @@ static void coopApplyHit(int shooter, struct netbuf *b)
     u8 weapon = netbufReadU8(b);
     coord3d vector;
     netbufReadCoord(b, &vector);
+    coord3d offset = coopReadWoundOffset(b);
     if (b->error || netbufReadLeft(b) || shooter < 0 || shooter >= 4 || !g_playerPointers[shooter] ||
         slot >= g_NumChrSlots || weapon >= ITEM_IDS_MAX || !isfinite(vector.x) || !isfinite(vector.y) || !isfinite(vector.z)) return;
     ChrRecord *chr = &g_ChrSlots[slot];
@@ -843,7 +861,7 @@ static void coopApplyHit(int shooter, struct netbuf *b)
     s32 prev = get_cur_playernum();
     set_cur_player(shooter);
     g_gevrCoopApplyingHit = TRUE;
-    handles_shot_actors(chr, hitpart, &vector, weapon, TRUE);
+    gevrHandleShotAt(chr, hitpart, &vector, weapon, TRUE, &offset);
     g_gevrCoopApplyingHit = FALSE;
     set_cur_player(prev);
     gevrCoopGuardProvoked(chr, shooter);
@@ -936,6 +954,46 @@ struct ChrRecord *netCoopGuardOfHostSlot(int hostslot)
     if (!netCoopActive() || s_await_remap) return NULL;
     chr = coopLocalChr(hostslot);
     return coopChrLive(chr) ? chr : NULL;
+}
+
+/* Only accepted hits, including a client's report after the host applied it.
+ * A dedicated host or a host with Blood off still informs the other views. */
+void gevrCoopGuardWound(ChrRecord *chr, int part, const coord3d *dir, const coord3d *offset)
+{
+    int fatal = chr->damage >= chr->maxdamage;
+    unsigned seed = (unsigned)g_GlobalTimer * 1664525u + (unsigned)chr->chrnum;
+    if (gevrCoopHostGuards()) {
+        int slot = coopSlotOf(chr);
+        if (slot < 0) return;
+        u8 raw[40];
+        struct netbuf b = { .data = raw, .size = sizeof(raw) };
+        coopHeader(&b, NET_MSG_COOP_WOUND);
+        netbufWriteU16(&b, slot);
+        netbufWriteU64(&b, gevrHordeGuardToken(chr));
+        netbufWriteU8(&b, part);
+        netbufWriteU8(&b, fatal);
+        netbufWriteCoord(&b, dir);
+        coopWriteWoundOffset(&b, offset);
+        netbufWriteU32(&b, seed);
+        netCoopBroadcast(b.data, b.wp, true);
+    }
+    gevrBloodWound(chr, part, fatal, dir, offset, seed);
+}
+
+static void coopReceiveWound(struct netbuf *b)
+{
+    int slot = netbufReadU16(b);
+    u64 generation = netbufReadU64(b);
+    int part = netbufReadU8(b);
+    int fatal = netbufReadU8(b);
+    coord3d dir;
+    netbufReadCoord(b, &dir);
+    coord3d offset = coopReadWoundOffset(b);
+    unsigned seed = netbufReadU32(b);
+    if (b->error || netbufReadLeft(b) || fatal > 1) return;
+    ChrRecord *chr = netCoopGuardOfHostSlot(slot);
+    if (chr && generation == gevrHordeGuardToken(chr))
+        gevrBloodWound(chr, part, fatal, &dir, &offset, seed);
 }
 
 static void coopReceiveStates(struct netbuf *b)
@@ -4510,6 +4568,7 @@ void netCoopReceive(int type, int slot, int from_host, struct netbuf *b)
         case NET_MSG_CHR_REMOVE: if (from_host && !netIsHost()) coopReceiveRemove(b); break;
         case NET_MSG_COOP_DAMAGE: if (from_host && !netIsHost()) coopApplyDamage(b); break;
         case NET_MSG_COOP_HIT: if (netIsHost()) coopApplyHit(slot, b); break;
+        case NET_MSG_COOP_WOUND: if (from_host && !netIsHost()) coopReceiveWound(b); break;
         case NET_MSG_COOP_TANK: coopReceiveTank(slot, b); break;
         case NET_MSG_COOP_GUN:
             /* a list's guard took a setup object (the host's word only); else a gun's or an item's drop */

@@ -6820,6 +6820,16 @@ static void gfx_run_dl(Gfx* cmd) {
             // RSP commands:
             case G_NOOP: {
                 uint32_t tag_w1 = cmd->words.w1;
+                if ((tag_w1 & 0xfffffffeu) == 0x47530000u) {
+                    // --blood-probe: count actual renderer submissions between the markers.
+                    static uint32_t start, tris;
+                    gfx_flush();
+                    if (tag_w1 & 1)
+                        sysLogPrintf(LOG_NOTE, "blood: draws=%u tris=%u", gevr_perf_draws - start, gevr_perf_tris - tris);
+                    start = gevr_perf_draws;
+                    tris = gevr_perf_tris;
+                    break;
+                }
                 if ((tag_w1 & 0xFFFFFFF8u) == 0x47540000u) {
                     // test hook "rdppast" (bondview2.c): tile (tag & 7) back to its power-on
                     // descriptor, all zeros (RGBA at 4 bits), as a hack's list draws a tile it

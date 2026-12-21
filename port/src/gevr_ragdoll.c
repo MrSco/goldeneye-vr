@@ -3,6 +3,7 @@
  * and respawns, AI removal and network authority never depend on physics. */
 #include "gevr_ragdoll_internal.h"
 #include "gevr_interp.h"
+#include <bondaicommands.h>
 #include <string.h>
 #include "model.h"
 #include "chr.h"
@@ -95,6 +96,7 @@ const RdSkel g_RdSkelHuman = {
 typedef struct RdSeen {
     ChrRecord *chr;
     Model *model;
+    unsigned serial;
     int suppressed, attempted, matrix, hitpart, hitTick, weapon, blastTick;
     float dir[3], blast[3], blastRadius, blastDamage;
 } RdSeen;
@@ -827,7 +829,7 @@ void gevrRagdollCapture(ChrRecord *chr)
     if(blasted)rdBlastBody(slot,seen->blast,seen->blastRadius,seen->blastDamage);
     rdRooms(slot);
     slot->onscreen=rdOnScreen(slot);
-    if(seen)seen->suppressed=1;
+    if(seen) { seen->suppressed=1; seen->serial=slot->serial; }
     float p[RD_SKEL][3],bone[RD_SKEL][3];
     rdBones(slot,p,bone);
     int walled,flooronly,tris,state;
@@ -1239,6 +1241,35 @@ unsigned gevrRagdollBodyRest(int body, coord3d *root, int *resting)
     for (int k=0;k<3;k++) root->f[k]=b->joints[b->root].m[3][k];
     *resting=b->asleep || b->age>1.5f;
     return b->serial;
+}
+
+unsigned gevrRagdollWound(ChrRecord *chr, unsigned serial, int part, coord3d *point, int *room)
+{
+    if (!serial) {
+        if (!gevrRagdollSuppress(chr)) return 0;
+        serial = rdSeen(chr, 0)->serial;
+    }
+    for (int i=0; i<RD_BODIES; i++) {
+        const RdBody *b = &s_bodies[i];
+        if (!b->used || b->serial!=serial || b->doorhit || b->alpha<=0) continue;
+        int skel = part==HIT_HEAD ? 2 : rdSkelForHit(b,part);
+        if (skel<0) return 0;
+        int joint = b->body[skel];
+        if (skel==2 && (b->cuts & (1u<<joint))) {
+            /* A cut head leaves the source on the torso side of the socket. */
+            Mtxf inv;
+            int chest = b->body[1];
+            if (!rdInverse(&b->initial[chest], &inv)) return 0;
+            memcpy(point->f, b->initial[joint].m[3], sizeof(point->f));
+            rdTransform(&inv,point->f,1);
+            rdTransform(&b->joints[chest],point->f,1);
+        } else {
+            memcpy(point->f, b->joints[joint].m[3], sizeof(point->f));
+        }
+        if (b->rooms[0]>0 && b->rooms[0]<MAXROOMCOUNT) *room=b->rooms[0];
+        return serial;
+    }
+    return 0;
 }
 
 void gevrRagdollDoorFade(int body)
