@@ -75,6 +75,8 @@ s32 gevrOnlineFolderTick(void) { return GEVR_MPFOLDER_OUT; }
 Gfx *gevrOnlineFolderDraw(Gfx *DL) { return DL; }
 /* the file select's line under the folders (vr_menus.cpp): no title on a server */
 const char *gevrTitleInfoLine(void) { return NULL; }
+/* the file select's Options dot (vr_menus.cpp): a server never updates itself */
+int gevrUpdateWaiting(void) { return 0; }
 /* the solo briefing's unranked question (vr_menus.cpp): a server plays no solo missions */
 int gevrUnrankedAsk(void) { return 0; }
 int gevrUnrankedGo(void) { return 0; }
