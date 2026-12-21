@@ -461,8 +461,9 @@ static void test_pluck_room_diorama() {
     check(vr_mr_room_is_plucked(0) == 1, "Bond entityId=0 marked plucked");
     check(vr_mr_pluck_grip_busy() == 1, "Grip busy while holding Bond");
 
-    /* Pinched by the head (owner, 2026-12-21, the pluck demo): he hangs from the fingertips,
-     * upright, his feet his height below them; tilting the hand leaves him hanging */
+    /* Pinched by the head (owner, 2026-12-21, the pluck demo): held at the fingertips, his feet
+     * his height below them; his turn locked to the hand's, so a twist of the wrist turns him
+     * ("they should follow my wrist twist... like how we had it locked before"), with a dangle */
     float heldMtxBefore[16], heldMtxTilted[16];
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_input(1, 0, 0.016f);   /* held a frame */
@@ -474,33 +475,43 @@ static void test_pluck_room_diorama() {
     check(vr_mr_room_actor_view_mtx(0, heldMtxBefore) == 1, "Held actor view mtx before hand tilt");
     /* Roll off-hand 90 deg around world Z: delta=(0,0,s,s) * old=(s,0,0,s) = (0.5,0.5,0.5,0.5) */
     s_gripQuat[0][0] = 0.5f; s_gripQuat[0][1] = 0.5f; s_gripQuat[0][2] = 0.5f; s_gripQuat[0][3] = 0.5f;
-    vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(1, 0, 0.016f);
+    for (int f = 0; f < 300; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
     check(vr_mr_room_actor_view_mtx(0, heldMtxTilted) == 1, "Held actor view mtx after hand tilt");
-    /* Local +Y axis (row 1: m[4..6]) must tilt away from pure vertical +Y */
-    check(heldMtxBefore[5] > 0.0f && std::fabs(heldMtxTilted[5] - heldMtxBefore[5]) < 0.25f * heldMtxBefore[5],
-          "Tilting the hand leaves the pinched figure hanging upright");
+    auto upOf = [](const float *m, float u[3]) {
+        const float l = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+        for (int k = 0; k < 3; k++) u[k] = m[4 + k] / l;
+    };
+    float u0[3], u1[3];
+    upOf(heldMtxBefore, u0);
+    upOf(heldMtxTilted, u1);
+    check(u0[0] * u1[0] + u0[1] * u1[1] + u0[2] * u1[2] < 0.2f, "Rolling the hand 90 degrees turns the held figure with it");
     {
-        /* a quick sweep of the hand swings him; held still, he settles back to hanging */
-        const float x0 = s_gripPos[0][0];
-        float swung = 0.0f;
+        /* a quick sweep of the hand across his line swings him out of it; held still, he comes
+         * back in line (rolled, his line runs along X: the sweep is along Z) */
+        const float x0 = s_gripPos[0][2];
+        float swung = 1.0f;
         for (int f = 0; f < 8; f++) {
-            s_gripPos[0][0] = x0 + 0.03f * (f + 1);
+            s_gripPos[0][2] = x0 + 0.03f * (f + 1);
             vr_mr_pluck_begin_frame();
             vr_mr_pluck_input(1, 0, 0.016f);
-            float m[16];
+            float m[16], u[3];
             vr_mr_room_actor_view_mtx(0, m);
-            swung = std::max(swung, std::fabs(m[4]) / std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]));
+            upOf(m, u);
+            swung = std::min(swung, u[0] * u1[0] + u[1] * u1[1] + u[2] * u1[2]);
         }
         for (int f = 0; f < 400; f++) {
             vr_mr_pluck_begin_frame();
             vr_mr_pluck_input(1, 0, 0.016f);
         }
-        float m[16];
+        float m[16], u[3];
         vr_mr_room_actor_view_mtx(0, m);
-        const float rest = std::fabs(m[4]) / std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
-        check(swung > 0.08f && rest < 0.03f, "...a sweep of the hand swings him, held still he hangs again");
-        s_gripPos[0][0] = x0;
+        upOf(m, u);
+        const float rest = u[0] * u1[0] + u[1] * u1[1] + u[2] * u1[2];
+        check(swung < 0.996f && rest > 0.9995f, "...a sweep of the hand swings him, held still he is back in line with it");
+        s_gripPos[0][2] = x0;
     }
     /* Restore hand orientation */
     s_gripQuat[0][0] = 0.70710678f; s_gripQuat[0][1] = 0.0f; s_gripQuat[0][2] = 0.0f; s_gripQuat[0][3] = 0.70710678f;
@@ -762,8 +773,8 @@ static void test_spectator_read_only_and_overview() {
         const float ident[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         std::memcpy(s_gripQuat[1], level, sizeof(level));
         s_gripPos[1][0] = 0.0f; s_gripPos[1][1] = 0.70f; s_gripPos[1][2] = -0.80f;   /* palm at 0.735 */
-        std::memcpy(s_gripQuat[0], ident, sizeof(ident));
-        s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.12f; s_gripPos[0][2] = -0.80f;   /* his feet at 0.78 */
+        /* the hand held as it was at the grab: he hangs upright, his feet about 0.80 */
+        s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.12f; s_gripPos[0][2] = -0.80f;
         for (int f = 0; f < 300; f++) { vr_mr_pluck_begin_frame(); vr_mr_pluck_input(1, 0, 0.016f); }
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_input(0, 0, 0.016f);
@@ -785,8 +796,7 @@ static void test_spectator_read_only_and_overview() {
         const float levelL[4] = { 0.0f, 0.0f, 0.70710678f, 0.70710678f };
         std::memcpy(s_gripQuat[0], levelL, sizeof(levelL));
         s_gripPos[0][0] = s_gripPos[1][0]; s_gripPos[0][1] = 0.70f; s_gripPos[0][2] = -0.80f;
-        std::memcpy(s_gripQuat[1], ident, sizeof(ident));
-        s_gripPos[1][1] = 1.12f;
+        s_gripPos[1][1] = 1.12f;   /* the hand as it was at the grab: he hangs upright */
         for (int f = 0; f < 300; f++) { vr_mr_pluck_begin_frame(); vr_mr_pluck_input(0, 1, 0.016f); }
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_input(0, 0, 0.016f);
@@ -797,6 +807,40 @@ static void test_spectator_read_only_and_overview() {
         std::memcpy(s_gripQuat[0], q0, sizeof(q0));
         std::memcpy(s_gripPos[1], p1, sizeof(p1));
         std::memcpy(s_gripQuat[1], q1, sizeof(q1));
+    }
+    {
+        /* one pointing hand (owner, 2026-12-21: "it's still letting me point both hands at one
+         * character... like how we only have one laser pointer in the menus, the active one"):
+         * the last squeezed, or the one moving while the other is still */
+        const float ident[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        float savedPos[2][3], savedQuat[2][4];
+        std::memcpy(savedPos, s_gripPos, sizeof(savedPos));
+        std::memcpy(savedQuat, s_gripQuat, sizeof(savedQuat));
+        for (int h = 0; h < 2; h++) {
+            std::memcpy(s_gripQuat[h], ident, sizeof(ident));
+            s_gripPos[h][0] = 0.0f; s_gripPos[h][1] = 1.00f; s_gripPos[h][2] = -0.80f;
+        }
+        auto frame = [&](int g0, int g1) {
+            vr_mr_pluck_begin_frame();
+            vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+            vr_mr_pluck_input(g0, g1, 0.016f);
+        };
+        for (int f = 0; f < 60; f++) frame(0, 0);
+        frame(0, 1);   /* a tap of the main grip: too short to pluck */
+        for (int f = 0; f < 3; f++) frame(0, 0);
+        check(vr_mr_copy_held(1) == -1 && vr_mr_pluck_pointing(1) == 1 && vr_mr_pluck_pointing(0) == 0,
+              "Both hands on one guard: only the last squeezed points at him");
+        for (int f = 0; f < 6; f++) { s_gripPos[0][0] += 0.012f; frame(0, 0); }   /* 0.75 m/s */
+        check(vr_mr_pluck_pointing(0) == 1 && vr_mr_pluck_pointing(1) == 0,
+              "...the off hand moving while the main one is still takes the pointer");
+        for (int f = 0; f < 6; f++) frame(0, 0);
+        frame(0, 1);
+        check(vr_mr_pluck_pointing(1) == 1 && vr_mr_pluck_pointing(0) == 0, "...a squeeze of the main grip takes it back at once");
+        for (int f = 0; f < 6; f++) frame(0, 1);
+        check(vr_mr_copy_held(1) == 5, "...and that hand plucks");
+        vr_mr_room_clear();
+        std::memcpy(s_gripPos, savedPos, sizeof(savedPos));
+        std::memcpy(s_gripQuat, savedQuat, sizeof(savedQuat));
     }
     vr_mr_room_clear();
     s_gripPos[1][0] = 0.25f; s_gripPos[1][1] = 1.2f; s_gripPos[1][2] = -0.5f;
@@ -1214,13 +1258,13 @@ static void test_spectator_any_screen() {
         const float unitsPerM = len3(m) * 100.0f * 1.80f / VR_MR_HELD_FIGURE_M;
         float w0[3], w1[3], w2[3];
         waist(m, w0);
-        /* the hand turned over (half a turn about the world's X): the copy still hangs upright */
+        /* the hand turned over (half a turn about the world's X): the copy turns over with it */
         s_gripQuat[1][0] = 0.70710678f; s_gripQuat[1][1] = 0.0f; s_gripQuat[1][2] = 0.0f; s_gripQuat[1][3] = -0.70710678f;
         for (int f = 0; f < 300; f++) vr_mr_spectator_held(2, 1);   /* the swing of the turn settled */
         vr_mr_spectator_held_view_mtx(&slot, m1);
         waist(m1, w1);
         const float upDot = (m[4] * m1[4] + m[5] * m1[5] + m[6] * m1[6]) / (len3(m + 4) * len3(m1 + 4));
-        check(upDot > 0.9f, "the hand turned over leaves the copy hanging upright from the pinch");
+        check(upDot < -0.9f, "the hand turned over turns the copy over: it turns with the hand");
         const float dw[3] = { w1[0] - w0[0], w1[1] - w0[1], w1[2] - w0[2] };
         check(len3(dw) < 0.09f * unitsPerM, "turning the hand keeps the copy's head at the fingertips");
         /* the hand moved 10 cm: the copy with it */

@@ -823,20 +823,20 @@ static void mr_statue_pose(const float grip[3], const float gquat[4], const floa
 /*
  * A figure pinched by the head (owner, 2026-12-21, after a mixed-reality pluck demo: "it
  * would be really nice if when you plucked it was like similar to the pluck from the mario mr
- * project"): held, he hangs from the fingertips by the top of his head, kept upright by his
- * weight and swinging a little as the hand moves (a pendulum: his middle a weight on a line
- * half his height long, Verlet, damped, never past 75 degrees from hanging), and he turns
- * about the vertical with the hand, keeping his turn from the grab. Solo's plucked figures,
- * an online pluck's copy and a spectator's held player alike. Let go over an open level palm,
- * he stands on it (MrPalm).
+ * project"): held by the top of his head at the fingertips. His turn is locked to the hand's
+ * from the grab, as the statue hold was, so a twist of the wrist turns him (owner, the same
+ * day: "they should follow my wrist twist... like how we had it locked before... and we can
+ * still have a dangle to it"); the dangle is a spring about that: his middle a weight on a
+ * line half his height long from the pinch, pulled toward where the locked pose puts it
+ * (Verlet, damped), so a moving hand swings him and a still one brings him back in line, never
+ * more than 40 degrees out. Solo's plucked figures, an online pluck's copy and a spectator's
+ * held player alike. Let go over an open level palm, he stands on it (MrPalm).
  */
 struct MrPinch {
     float bob[3], prev[3];
-    float yawRel, yaw;
+    float rel[4];   /* his turn against the hand's, from the grab */
+    float yaw;      /* his heading as last posed */
 };
-static MrPinch s_specPinch;
-static MrPinch s_copyPinch[2];
-static MrPinch s_actorPinch[VR_MR_ROOM_MAX_ACTORS];
 
 /* the hand's heading about the vertical: its pointing axis, or its +Z when that points up or down */
 static bool mr_hand_heading(const float q[4], float &yaw) {
@@ -849,6 +849,14 @@ static bool mr_hand_heading(const float q[4], float &yaw) {
     return false;
 }
 
+/* a figure's heading (mr_quat_from_yaw's: its +Z is (-sin y, 0, cos y)) */
+static float mr_quat_yaw(const float q[4], float fallback) {
+    const float z[3] = { 0.0f, 0.0f, 1.0f };
+    float v[3];
+    mr_quat_rotate(q, z, v);
+    return v[0] * v[0] + v[2] * v[2] > 1e-4f ? mr_atan2(-v[0], v[2]) : fallback;
+}
+
 /* the pinch: the fingertips, ahead of the grip's centre along the pointer */
 static void mr_pinch_point(const float grip[3], const float gquat[4], float out[3]) {
     const float fwdLocal[3] = { 0.0f, -1.0f, 0.0f };
@@ -857,58 +865,68 @@ static void mr_pinch_point(const float grip[3], const float gquat[4], float out[
     for (int k = 0; k < 3; k++) out[k] = grip[k] + fwd[k] * 0.04f;
 }
 
-static void mr_pinch_grab(MrPinch &p, const float grip[3], const float gquat[4], float figureYaw, float heightM) {
-    float pinch[3], hy = 0.0f;
+/* where the locked pose puts him: his turn, and his up */
+static void mr_pinch_locked(const MrPinch &p, const float gquat[4], float sq[4], float su[3]) {
+    const float y[3] = { 0.0f, 1.0f, 0.0f };
+    mr_quat_mul(gquat, p.rel, sq);
+    mr_quat_norm(sq);
+    mr_quat_rotate(sq, y, su);
+}
+
+static void mr_pinch_grab(MrPinch &p, const float grip[3], const float gquat[4], const float figureQuat[4], float heightM) {
+    float pinch[3], sq[4], su[3];
+    mr_statue_grab(gquat, figureQuat, p.rel);
     mr_pinch_point(grip, gquat, pinch);
-    p.yaw = figureYaw;
-    p.yawRel = mr_hand_heading(gquat, hy) ? figureYaw - hy : 0.0f;
-    for (int k = 0; k < 3; k++) p.bob[k] = p.prev[k] = pinch[k];
-    p.bob[1] = p.prev[1] = pinch[1] - heightM * 0.5f;
+    mr_pinch_locked(p, gquat, sq, su);
+    p.yaw = mr_quat_yaw(figureQuat, 0.0f);
+    for (int k = 0; k < 3; k++) p.bob[k] = p.prev[k] = pinch[k] - su[k] * heightM * 0.5f;
 }
 
 static void mr_pinch_pose(MrPinch &p, const float grip[3], const float gquat[4], float heightM, float dt,
                           float quat[4], float feet[3]) {
-    float pinch[3];
+    float pinch[3], sq[4], su[3];
     mr_pinch_point(grip, gquat, pinch);
+    mr_pinch_locked(p, gquat, sq, su);
     if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
-    /* the weight: carried on by its own speed, damped, pulled down */
-    const float keep = std::exp(-dt * 2.2f);
+    const float L = heightM * 0.5f;
+    /* the weight: carried on by its own speed, damped, sprung toward the locked pose's place */
+    const float keep = std::exp(-dt * 3.0f), spring = 120.0f * dt * dt;
     for (int k = 0; k < 3; k++) {
         const float was = p.bob[k];
-        p.bob[k] += (p.bob[k] - p.prev[k]) * keep + (k == 1 ? -9.8f * dt * dt : 0.0f);
+        const float target = pinch[k] - su[k] * L;
+        p.bob[k] += (p.bob[k] - p.prev[k]) * keep + (target - p.bob[k]) * spring;
         p.prev[k] = was;
     }
-    /* ...on its line from the pinch, no more than 75 degrees from straight down */
-    float d[3] = { p.bob[0] - pinch[0], p.bob[1] - pinch[1], p.bob[2] - pinch[2] };
-    float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    if (len < 1e-5f) { d[0] = 0.0f; d[1] = -1.0f; d[2] = 0.0f; len = 1.0f; }
-    for (int k = 0; k < 3; k++) d[k] /= len;
-    const float maxUp = -0.2588f;   /* cos 105 degrees from up: 75 from down */
-    if (d[1] > maxUp) {
-        const float h = std::sqrt(d[0] * d[0] + d[2] * d[2]);
-        const float hs = h > 1e-5f ? std::sqrt(1.0f - maxUp * maxUp) / h : 0.0f;
-        d[0] *= hs; d[2] *= hs; d[1] = maxUp;
+    /* ...on its line from the pinch, at most 40 degrees out of line with the locked pose */
+    float up[3] = { pinch[0] - p.bob[0], pinch[1] - p.bob[1], pinch[2] - p.bob[2] };
+    float len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (len < 1e-5f) { for (int k = 0; k < 3; k++) up[k] = su[k]; len = 1.0f; }
+    else for (int k = 0; k < 3; k++) up[k] /= len;
+    const float c = up[0] * su[0] + up[1] * su[1] + up[2] * su[2];
+    const float maxCos = 0.766f;   /* cos 40 degrees */
+    if (c < maxCos) {
+        float perp[3] = { up[0] - su[0] * c, up[1] - su[1] * c, up[2] - su[2] * c };
+        const float pl = std::sqrt(perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]);
+        for (int k = 0; k < 3; k++) up[k] = su[k] * maxCos + (pl > 1e-5f ? perp[k] / pl : 0.0f) * 0.643f;
     }
-    const float L = heightM * 0.5f;
-    for (int k = 0; k < 3; k++) p.bob[k] = pinch[k] + d[k] * L;
-    /* his turn with the hand's, then tilted so his up runs from his middle to the pinch */
-    float hy;
-    if (mr_hand_heading(gquat, hy)) p.yaw = hy + p.yawRel;
-    float yq[4];
-    mr_quat_from_yaw(p.yaw, yq);
-    const float up[3] = { -d[0], -d[1], -d[2] };
-    const float ax[3] = { up[2], 0.0f, -up[0] };   /* (0,1,0) x up */
-    const float axl = std::sqrt(ax[0] * ax[0] + ax[2] * ax[2]);
-    float tq[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    if (axl > 1e-5f) {
-        const float ang = std::acos(mr_clamp(up[1], -1.0f, 1.0f));
+    for (int k = 0; k < 3; k++) p.bob[k] = pinch[k] - up[k] * L;
+    /* the locked turn, swung by the least turn that takes its up to his */
+    const float ax[3] = { su[1] * up[2] - su[2] * up[1], su[2] * up[0] - su[0] * up[2], su[0] * up[1] - su[1] * up[0] };
+    const float axl = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+    float swing[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    if (axl > 1e-6f) {
+        const float ang = std::acos(mr_clamp(su[0] * up[0] + su[1] * up[1] + su[2] * up[2], -1.0f, 1.0f));
         const float s = std::sin(ang * 0.5f) / axl;
-        tq[0] = ax[0] * s; tq[1] = 0.0f; tq[2] = ax[2] * s; tq[3] = std::cos(ang * 0.5f);
+        swing[0] = ax[0] * s; swing[1] = ax[1] * s; swing[2] = ax[2] * s; swing[3] = std::cos(ang * 0.5f);
     }
-    mr_quat_mul(tq, yq, quat);
+    mr_quat_mul(swing, sq, quat);
     mr_quat_norm(quat);
+    p.yaw = mr_quat_yaw(quat, p.yaw);
     for (int k = 0; k < 3; k++) feet[k] = pinch[k] - up[k] * heightM;
 }
+static MrPinch s_specPinch;
+static MrPinch s_copyPinch[2];
+static MrPinch s_actorPinch[VR_MR_ROOM_MAX_ACTORS];
 
 /* a figure's model-to-view matrix (row-major, GoldenEye's: v' = v * M): its feet in the play
  * space, turned by quat (GoldenEye's character axes), or upright facing yaw when quat is
@@ -965,7 +983,7 @@ extern "C" void vr_mr_spectator_held(int slot, int hand) {
         if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - gpos[0]), s_headPos[2] - gpos[2]);
         mr_quat_from_yaw(yaw, q);
         mr_statue_grab(gq, q, s_specHeldRel);
-        mr_pinch_grab(s_specPinch, gpos, gq, yaw, VR_MR_HELD_FIGURE_M);
+        mr_pinch_grab(s_specPinch, gpos, gq, q, VR_MR_HELD_FIGURE_M);
         s_specHeldSlot = slot;
         s_specHeldHand = hand;
     }
@@ -2224,8 +2242,15 @@ static float s_handCurl[2]       = { 0.0f, 0.0f }; /* each hand: 0 = open, 0.45 
 static int   s_playBusy  = 0;
 static float s_playQuiet = VR_MR_PLUCK_QUIET_S;
 extern "C" void vr_mr_pluck_note_play(int busy) { s_playBusy = busy ? 1 : 0; }
+/* the one hand that points (owner, 2026-12-21: "we only have one laser pointer in the menus,
+ * the active one... maybe it's based on motion and button presses"): the hand whose grip was
+ * last squeezed, or the one moving while the other is still. The other hand neither points
+ * nor plucks; squeezing its grip makes it the pointing one at once. */
+static int   s_activeHand = 0;
+#define VR_MR_ACTIVE_MOVE_MPS 0.45f
 /* a hand points at a figure now (its ring and ray drawn) */
 extern "C" int vr_mr_pluck_hovering(void) { return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0; }
+extern "C" int vr_mr_pluck_pointing(int hand) { return hand >= 0 && hand <= 1 && s_hoverKind[hand] != 0 ? 1 : 0; }
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]) {
     const float qi[4] = { -q[0], -q[1], -q[2], q[3] };
@@ -2505,6 +2530,18 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
 
     const int grips[2] = { leftGrip ? 1 : 0, rightGrip ? 1 : 0 };
     s_playQuiet = s_playBusy ? 0.0f : std::min(s_playQuiet + dt, 10.0f);
+    {
+        float sp[2];
+        for (int h = 0; h < 2; h++)
+            sp[h] = std::sqrt(s_handVel[h][0] * s_handVel[h][0] + s_handVel[h][1] * s_handVel[h][1] + s_handVel[h][2] * s_handVel[h][2]);
+        for (int h = 0; h < 2; h++) {
+            /* motion picks the hand only while no grip is squeezed: a squeezed one keeps it */
+            if (!grips[0] && !grips[1] && sp[h] > VR_MR_ACTIVE_MOVE_MPS && sp[h] > 2.5f * sp[1 - h]) s_activeHand = h;
+        }
+        for (int h = 0; h < 2; h++) {
+            if (grips[h] && !s_prevGrip[h]) s_activeHand = h;   /* a squeeze wins over motion */
+        }
+    }
     /* both grips move the table, unless a hand already holds a figure (owner, 2026-12-21:
      * "we should be able to pluck with both hands"): a figure in each hand is two plucks */
     const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1))
@@ -2561,7 +2598,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             const MrPalm &pm = s_palm[h];
             if (grips[h] && !s_prevGrip[h]) {
                 s_copyOnPalm[h] = 0;
-                mr_pinch_grab(s_copyPinch[h], holdTip, gquat, s_copyPinch[h].yaw, VR_MR_HELD_FIGURE_M);
+                mr_pinch_grab(s_copyPinch[h], holdTip, gquat, s_copyQuat[h], VR_MR_HELD_FIGURE_M);
                 mr_pinch_pose(s_copyPinch[h], holdTip, gquat, VR_MR_HELD_FIGURE_M, dt, s_copyQuat[h], s_copyFeet[h]);
                 s_gripPluckDone[h] = true;
                 mr_queue_haptic(h, 0.55f, 0.05f);
@@ -2705,7 +2742,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
          * in each hand"): while the other hand holds a figure or a copy, this one neither
          * points nor plucks. Nor while playing: a grip squeezed then plucks nothing until it
          * opens again. */
-        if (vr_mr_hand_holding(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S) {
+        if (vr_mr_hand_holding(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S || h != s_activeHand) {
             if (grips[h]) s_gripPluckDone[h] = true;
             s_lastHoverId[h] = -1;
             s_prevGrip[h] = grips[h];
@@ -2860,7 +2897,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                     mr_statue_grab(gquat, q, s_copyRel[h]);
                     s_copyEntity[h] = c.entityId;
                     s_copyAge[h] = 0.0f;
-                    mr_pinch_grab(s_copyPinch[h], holdTip, gquat, yaw, VR_MR_HELD_FIGURE_M);
+                    mr_pinch_grab(s_copyPinch[h], holdTip, gquat, q, VR_MR_HELD_FIGURE_M);
                     mr_pinch_pose(s_copyPinch[h], holdTip, gquat, VR_MR_HELD_FIGURE_M, dt, s_copyQuat[h], s_copyFeet[h]);
                     mr_queue_haptic(h, 0.65f, 0.06f);
                     MR_LOGI("mr_room: a copy of %s (id=%d) in hand %d, the game keeps it", c.isBond ? "Bond" : "a figure", c.entityId, h);
@@ -2883,8 +2920,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                         mr_quat_from_yaw(s_roomActors[grabbedSlot].yaw, actorQ);
                     }
                     mr_statue_grab(gquat, actorQ, s_actorGrabRelQuat[grabbedSlot]);
-                    mr_pinch_grab(s_actorPinch[grabbedSlot], holdTip, gquat, s_roomActors[grabbedSlot].yaw,
-                                  s_roomActors[grabbedSlot].heightM);
+                    mr_pinch_grab(s_actorPinch[grabbedSlot], holdTip, gquat, actorQ, s_roomActors[grabbedSlot].heightM);
                     for (int k = 0; k < 4; k++) s_actorHoldQuat[grabbedSlot][k] = actorQ[k];
                     s_actorUseQuat[grabbedSlot] = true;
                 }

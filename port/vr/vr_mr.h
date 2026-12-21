@@ -174,6 +174,8 @@ int  vr_mr_hand_holding(int hand);
 void vr_mr_pluck_note_play(int busy);
 /* a hand points at a figure now (its ring and ray drawn) */
 int  vr_mr_pluck_hovering(void);
+/* ...that hand (only the active one points: the last squeezed, or the one moving) */
+int  vr_mr_pluck_pointing(int hand);
 /* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
  * 4 at the arena's floor; from the hand to where it ends (play space) */
 void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
