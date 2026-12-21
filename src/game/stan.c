@@ -64,7 +64,10 @@ s32 g_gevrPlayerMoveTest;
 
 static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x, f32 z)
 {
-    if (!g_gevrPlayerMoveTest || prop->type != PROP_TYPE_OBJ || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
+    /* and a guard's (owner, 2026-12-21: solid as on the cartridge, but a player put inside
+     * one walks out; bondview2.c gevrChrBumpOut pushes him) */
+    if (!g_gevrPlayerMoveTest || (prop->type != PROP_TYPE_OBJ && prop->type != PROP_TYPE_CHR)
+        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
     {
         return 0;
     }
@@ -80,8 +83,10 @@ static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x
         if (now >= s_next_log_us)
         {
             s_next_log_us = now + 1000000;
-            sysLogPrintf(LOG_NOTE, "move: player %d inside object %d at %.0f,%.0f, moving out let through",
-                         get_cur_playernum(), prop->obj != NULL ? prop->obj->obj : -1,
+            sysLogPrintf(LOG_NOTE, "move: player %d inside %s %d at %.0f,%.0f, moving out let through",
+                         get_cur_playernum(), prop->type == PROP_TYPE_CHR ? "guard" : "object",
+                         prop->type == PROP_TYPE_CHR ? (prop->chr != NULL ? prop->chr->chrnum : -1)
+                                                     : (prop->obj != NULL ? prop->obj->obj : -1),
                          g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z);
         }
     }

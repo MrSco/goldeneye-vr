@@ -4,6 +4,7 @@
 #include "net_horde.h"
 static int s_gevrHordeBHeld;
 #include "gevr_hud_geometry.h"
+#include "gevr_collision.h"   /* gevrChrBumpOut: the overlap with a guard's diamond */
 #include "gevr_reload_input.h"
 #include "gevr_hand_reload.h"
 #include "gevr_bodyslots.h"
@@ -747,6 +748,127 @@ static void gevrSoftPlayerCollision(struct coord3d *move_offset)
     if (!overlap)
     {
         return;
+    }
+    move_offset->x *= GEVR_SOFT_SLOW;
+    move_offset->z *= GEVR_SOFT_SLOW;
+    px *= g_GlobalTimerDelta;
+    pz *= g_GlobalTimerDelta;
+    len = sqrtf(px * px + pz * pz);
+    cap = GEVR_SOFT_MAX * g_GlobalTimerDelta;
+    if (len > cap)
+    {
+        px *= cap / len;
+        pz *= cap / len;
+    }
+    move_offset->x += px;
+    move_offset->z += pz;
+}
+
+/*
+ * A guard is solid, as on the cartridge (owner, 2026-12-21): a player never
+ * walks into one, and a guard never walks into a player (stan.c). But a
+ * player put inside one - a spawn, a teleport, a co-op guest's copy of a
+ * guard corrected onto him (net_coop.c) - was stuck there for good: from
+ * inside every move crosses the guard's edge. He is pushed out as players
+ * push out of each other (gevrSoftPlayerCollision), and stan.c lets his own
+ * moves out of the overlap through (gevrInsideObjProp); once clear, the
+ * guard blocks him again. Only a real overlap: standing flush against a
+ * guard's diamond (CHRs' collision bounds, chr.c) leaves him alone. Solo
+ * too; online only the players this headset owns.
+ */
+static void gevrChrBumpOut(struct coord3d *move_offset)
+{
+    extern int gevrNetOwnsSlot(int slot);
+    PropRecord *self = g_CurrentPlayer != NULL ? g_CurrentPlayer->prop : NULL;
+    s32 me = get_cur_playernum();
+    f32 px = 0.0f;
+    f32 pz = 0.0f;
+    f32 len;
+    f32 cap;
+    s32 overlap = FALSE;
+    s32 i;
+    static s32 s_inside[MAX_PLAYER_COUNT];   /* was inside a guard: one line when out again */
+
+    if (self == NULL || g_CurrentPlayer->bonddead || (netIsActive() && (!gevrNetOwnsSlot(me) || netPlayerIsSpectator(me))))
+    {
+        return;
+    }
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx;
+        f32 dz;
+        f32 reach;
+        f32 dist;
+
+        if (chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DIE
+            || chr->actiontype == ACT_DEAD || (chr->chrflags & (CHRFLAG_00010000 | CHRFLAG_HIDDEN)) != 0)
+        {
+            continue;   /* what chr.c leaves out of the collision too */
+        }
+        if (fabsf(self->pos.y - chr->prop->pos.y) >= chr->chrheight)
+        {
+            continue;   /* a floor above or below */
+        }
+        dx = g_CurrentPlayer->field_488.collision_position.x - chr->prop->pos.x;
+        dz = g_CurrentPlayer->field_488.collision_position.z - chr->prop->pos.z;
+        {
+            /* the overlap with the guard's own collision diamond (chr.c: chrwidth to each corner),
+             * as the walk's tests measure it; a player only touching it is not inside */
+            const f32 w = chr->chrwidth;
+            const f32 diamond[8] = { w, 0.0f, 0.0f, w, -w, 0.0f, 0.0f, -w };
+            const f32 depth = g_CurrentPlayer->field_488.collision_radius - gevrPolygonClearance(diamond, 4, dx, dz);
+
+            if (w <= 0.0f || depth <= 0.5f)
+            {
+                continue;
+            }
+            /* past the edge by a unit: a push that shrinks with the overlap never quite ends it */
+            reach = depth + 1.0f;
+        }
+        overlap = TRUE;
+        dist = sqrtf(dx * dx + dz * dz);
+        if (dist < 1.0f)
+        {
+            /* on his centre: out the way the player faces away from */
+            dx = -g_CurrentPlayer->field_488.theta_transform.f[0];
+            dz = -g_CurrentPlayer->field_488.theta_transform.f[2];
+            dist = sqrtf(dx * dx + dz * dz);
+            if (dist < 0.001f)
+            {
+                dx = 1.0f;
+                dz = 0.0f;
+                dist = 1.0f;
+            }
+        }
+        px += dx / dist * reach * GEVR_SOFT_PUSH;
+        pz += dz / dist * reach * GEVR_SOFT_PUSH;
+    }
+    if (!overlap)
+    {
+        if (me >= 0 && me < MAX_PLAYER_COUNT && s_inside[me])
+        {
+            s_inside[me] = FALSE;
+            sysLogPrintf(LOG_NOTE, "move: player %d out of the guard at %.0f,%.0f (tick %d)", me,
+                         g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z,
+                         g_GlobalTimer);
+        }
+        return;
+    }
+    if (me >= 0 && me < MAX_PLAYER_COUNT)
+    {
+        s_inside[me] = TRUE;
+    }
+    {
+        static u64 s_next_log_us;
+        const u64 now = sysGetMicroseconds();
+
+        if (now >= s_next_log_us)
+        {
+            s_next_log_us = now + 1000000;
+            sysLogPrintf(LOG_NOTE, "move: player %d inside a guard at %.0f,%.0f, pushed out", me,
+                         g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z);
+        }
     }
     move_offset->x *= GEVR_SOFT_SLOW;
     move_offset->z *= GEVR_SOFT_SLOW;
@@ -3055,6 +3177,57 @@ static void gevrWarpProbe(s32 inlevel)
 #endif
     fclose(fp);
     unlink(path);
+    if (strcmp(word, "inguard") == 0)
+    {
+        /* "inguard": Bond put inside the nearest live guard on his floor, a few units off the
+         * guard's centre and with no spawn test to move him clear (test_guard_bump_out_play.py:
+         * he is pushed out, then the guard blocks him; gevrChrBumpOut) */
+        ChrRecord *best = NULL;
+        f32 bestd = 1e30f;
+        s32 i;
+
+        for (i = 0; i < g_NumChrSlots; i++)
+        {
+            ChrRecord *chr = &g_ChrSlots[i];
+            f32 dx, dz;
+
+            if (chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR || chr->prop->stan == NULL
+                || chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD
+                || (chr->chrflags & (CHRFLAG_00010000 | CHRFLAG_HIDDEN)) != 0
+                || fabsf(chr->prop->pos.y - g_CurrentPlayer->prop->pos.y) > 300.0f)
+            {
+                continue;
+            }
+            dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+            dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+            if (dx * dx + dz * dz < bestd)
+            {
+                bestd = dx * dx + dz * dz;
+                best = chr;
+            }
+        }
+        if (best == NULL)
+        {
+            sysLogPrintf(LOG_WARNING, "warphook: no guard to stand in");
+            return;
+        }
+        pr = g_CurrentPlayer->prop;
+        sub_GAME_7F03D058(pr, FALSE);
+        pos = best->prop->pos;
+        pos.x += 4.0f;
+        stan = best->prop->stan;
+        pr->pos.x = pos.x;
+        pr->pos.z = pos.z;
+        pr->stan = stan;
+        g_CurrentPlayer->field_488.collision_position.x = pos.x;
+        g_CurrentPlayer->field_488.collision_position.z = pos.z;
+        g_CurrentPlayer->field_488.current_tile_ptr = stan;
+        bondviewUpdatePlayerRoom(g_CurrentPlayer);
+        gevrNotifyTeleport();
+        sysLogPrintf(LOG_NOTE, "warphook: inguard chr %d at %.0f %.0f, Bond %.0f %.0f (tick %d)", best->chrnum,
+                     best->prop->pos.x, best->prop->pos.z, pos.x, pos.z, g_GlobalTimer);
+        return;
+    }
     if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
     {
         /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py);
@@ -18141,6 +18314,7 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
 
 #ifdef GEVR
         gevrSoftPlayerCollision(&move_offset);   /* online: pushed out of other players, not blocked */
+        gevrChrBumpOut(&move_offset);            /* out of a guard he was put inside, then blocked by him */
         gevrStereoHeadWalk(&move_offset);
         const f32 gevrPhysicalRequest[3] = {move_offset.x, move_offset.y, move_offset.z};
 #endif
