@@ -122,6 +122,18 @@ def pluck_gates():
     lv = (ROOT / "src/game/lv.c").read_text(encoding="utf-8")
     good = "DL = gevrMrCopyHeldRender(DL);" in lv
     print(("PASS" if good else "FAIL") + " f. the copy is drawn in the room pass (lv.c)")
+    ok &= good
+    # g. only a player the table draws can be plucked (owner, 2026-12-21, co-op: "an invisible
+    # Bond character that if I pluck up, it shows the bond character model"): every reason
+    # bondview2.c leaves another player's body undrawn also keeps him off the pluck's list
+    view = (ROOT / "src/game/bondview2.c").read_text(encoding="utf-8")
+    copyprop = function(chr_c, "static PropRecord *gevrMrCopyProp(")
+    hides = ["netPlayerIsSpectator(", "gevrSlotOut(", "netSpectatorHides(", "gevrCoopCinemaHides("]
+    drawn = [h for h in hides if h + "index)" in view]
+    missing = [h for h in hides if h + "p)" not in copyprop]
+    good = len(drawn) == len(hides) and not missing and "!netSlotOccupied(p)" in copyprop
+    print(("PASS" if good else "FAIL") + " g. no undrawn player is pluckable: an empty seat, a spectator, one out of"
+          " the round or the shot (chr.c%s)" % (", missing " + " ".join(missing) if missing else ""))
     return ok & good
 
 

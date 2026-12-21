@@ -4725,6 +4725,11 @@ static void gevrMrAddGuardCandidates(const Mtxf *camMtx)
 static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
 {
     extern int netPlayerIsSpectator(int slot);
+    extern _Bool netSlotOccupied(int slot);   /* net_core.c's own bool (test_net_bool_abi.py) */
+    extern _Bool netIsActive(void);
+    extern s32 gevrSlotOut(s32 slot);
+    extern int netSpectatorHides(int slot);
+    extern int gevrCoopCinemaHides(int player);
     *player = -1;
     if (id == 0 || id >= VR_MR_COPY_PLAYER)
     {
@@ -4734,6 +4739,15 @@ static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
         pl = g_playerPointers[p];
         if (pl == NULL || pl->bonddead || pl->prop == NULL || pl->prop->chr == NULL
             || pl->prop->chr->model == NULL || pl->prop->chr->model->obj == NULL || netPlayerIsSpectator(p))
+        {
+            return NULL;
+        }
+        /* only a player the table draws (bondview2.c, another player's body: no empty seat,
+         * nobody out of the round or hidden from it, nobody out of a cutscene's shot). Owner,
+         * 2026-12-21, co-op: "there's also an invisible Bond character that if I pluck up,
+         * it shows the bond character model... We shouldn't be able to pluck invisible players" */
+        if (id != 0 && ((netIsActive() && !netSlotOccupied(p)) || gevrSlotOut(p) || netSpectatorHides(p)
+                        || gevrCoopCinemaHides(p)))
         {
             return NULL;
         }
