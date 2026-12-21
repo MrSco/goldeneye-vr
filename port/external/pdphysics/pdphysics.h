@@ -327,11 +327,12 @@ void pdphysPropDestroy(int handle);
 // moved over dt (0: put there). Touched only by ragdolls in rooms, and only inside clip (level
 // units: centre x, z, radius, bottom y, top y). Props marked by pdphysPropSetOnTable (the level's
 // doors and objects) get a double there that follows them. scale 0 takes it all away.
-// 2 when it was made anew (what lay on it should wake), 1 moved, 0 no world.
+// 2 when what lay on it should wake (made anew, resized, a double gone), 1 moved, 0 no world.
 int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
                        const int *rooms, int numrooms, const float clip[5], float dt);
-// A house spot to the level spot the table shows there; 0 with no view
-int pdphysLevelViewToLevel(const float house[3], float level[3]);
+// A house spot to the level spot the table shows there, and level units to a house unit; 0
+// with no view
+int pdphysLevelViewToLevel(const float house[3], float level[3], float *levelPerHouse);
 // A level prop (rdMoversUpdate's) also shown on the table
 void pdphysPropSetOnTable(int handle, int on);
 

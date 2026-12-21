@@ -313,7 +313,9 @@ constexpr uint64 kViewUserFlag = 1ull << 42; // the view's bodies: flag | prop h
 constexpr int kViewProps = 256;              // kMaxPropBodies
 struct LevelView {
 	bool on = false;
-	BodyID body;                  // the level's bodies, in one
+	BodyID body;                  // the level's bodies, in one: compound, scaled
+	RefConst<Shape> compound;     // the level's bodies' shapes, unscaled, about built
+	Vec3 built = Vec3::sZero();   // the level spot (metres) the compound was made about
 	std::vector<uint64> sources;  // each child's level body user data
 	BodyID props[kViewProps];     // each level prop's double
 	RefConst<Shape> propShape[kViewProps];
@@ -374,8 +376,10 @@ static ValidateResult viewValidate(const RoomSet &rooms, const Body &view, bool 
 	if ((view.GetUserData() & 0xffff) == 0) {
 		// one level body alone is made a plain shape (StaticCompoundShapeSettings::Create)
 		uint32 source = 0;
-		if (view.GetShape()->GetSubType() == EShapeSubType::StaticCompound) {
-			const StaticCompoundShape *compound = static_cast<const StaticCompoundShape *>(view.GetShape());
+		const Shape *shape = view.GetShape();
+		if (shape->GetSubType() == EShapeSubType::Scaled) shape = static_cast<const ScaledShape *>(shape)->GetInnerShape();
+		if (shape->GetSubType() == EShapeSubType::StaticCompound) {
+			const StaticCompoundShape *compound = static_cast<const StaticCompoundShape *>(shape);
 			SubShapeID rest;
 			source = compound->GetCompoundUserData(compound->GetSubShapeIndexFromID(viewFirst ? result.mSubShapeID1 : result.mSubShapeID2, rest));
 		}
@@ -3334,15 +3338,17 @@ static void viewPose(RVec3Arg pos, QuatArg rot, RVec3 &outPos, Quat &outRot)
 	outRot = (g_View.rot * rot).Normalized();
 }
 
-// A level prop's double in the view: made, moved with it and the table, or taken away
-static void viewProp(int h, float dt, bool remake)
+// A level prop's double in the view: made, moved with it and the table, or taken away. True
+// when one was taken away or replaced (what lay on it should wake).
+static bool viewProp(int h, float dt, bool remake)
 {
 	BodyInterface &bi = g_World->system.GetBodyInterface();
+	const bool had = !g_View.props[h].IsInvalid();
 
 	if (!g_View.on || !propLive(h) || !g_PropOnTable[h]) {
 		viewRemove(g_View.props[h]);
 		g_View.propShape[h] = nullptr;
-		return;
+		return had;
 	}
 
 	BodyID src = g_PropBodies[h].id;
@@ -3351,7 +3357,7 @@ static void viewProp(int h, float dt, bool remake)
 	Quat rot;
 	viewPose(bi.GetPosition(src), bi.GetRotation(src), pos, rot);
 
-	if (remake || g_View.props[h].IsInvalid() || shape != g_View.propShape[h]) {
+	if (remake || !had || shape != g_View.propShape[h]) {
 		viewRemove(g_View.props[h]);
 		BodyCreationSettings bcs(new ScaledShape(shape, Vec3::sReplicate(g_View.scale)), pos, rot, EMotionType::Kinematic, Layers::PROPS);
 		bcs.mFriction = bi.GetFriction(src);
@@ -3361,11 +3367,48 @@ static void viewProp(int h, float dt, bool remake)
 		bcs.mMassPropertiesOverride.mInertia = Mat44::sIdentity();
 		g_View.props[h] = bi.CreateAndAddBody(bcs, EActivation::DontActivate);
 		g_View.propShape[h] = shape;
-		return;
+		return had;
 	}
 
 	if (dt > 0.0f) bi.MoveKinematic(g_View.props[h], pos, rot, dt);
 	else bi.SetPositionAndRotation(g_View.props[h], pos, rot, EActivation::DontActivate);
+	return false;
+}
+
+// The level's bodies' shapes about the level spot at, unscaled (the view scales the whole)
+static void viewMakeCompound(Vec3Arg at)
+{
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+	StaticCompoundShapeSettings compound;
+	g_View.compound = nullptr;
+	g_View.built = at;
+	g_View.sources.clear();
+
+	for (size_t i = 0; i < g_LevelBodies.size(); i++) {
+		BodyID id = g_LevelBodies[i];
+		uint64 data = bi.GetUserData(id);
+
+		// the house's own rooms are there already; a back copy never touches a ragdoll
+		if (g_View.rooms.enabled && g_View.rooms.Allows(data)) continue;
+		if (data & kLevelBackFlag) continue;
+
+		compound.AddShape(Vec3(bi.GetPosition(id)) - at, bi.GetRotation(id), bi.GetShape(id), (uint32) g_View.sources.size());
+		g_View.sources.push_back(data);
+	}
+
+	if (g_View.sources.empty()) {
+		return;
+	}
+
+	ShapeSettings::ShapeResult made = compound.Create();
+
+	if (made.HasError()) {
+		logf(PDPHYS_LOG_WARNING, "PHYSICS: the table's level failed: %s", made.GetError().c_str());
+		g_View.sources.clear();
+		return;
+	}
+
+	g_View.compound = made.Get();
 }
 
 extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
@@ -3378,74 +3421,76 @@ extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3]
 	BodyInterface &bi = g_World->system.GetBodyInterface();
 
 	if (scale <= 0.0f || !levelAt || !houseAt || !rot || !clip) {
+		const bool had = g_View.on;
 		viewRemove(g_View.body);
 		g_View.on = false;
 		for (int h = 0; h < kViewProps; h++) viewProp(h, 0.0f, false);
+		g_View.compound = nullptr;
 		g_View.sources.clear();
-		return 1;
+		return had ? 2 : 1;
 	}
 
-	bool remake = !g_View.on || g_View.version != g_LevelVersion || std::fabs(scale - g_View.scale) > 0.002f * g_View.scale;
+	// made anew only as the level's bodies change (rooms load) or the house's rooms do; a
+	// resize puts a new scale round the same compound; else it moves with the table
+	RoomSet wasRooms = g_View.rooms;
+	g_View.rooms.Set(rooms, numrooms);
+	const bool remakeLevel = !g_View.on || g_View.version != g_LevelVersion
+			|| memcmp(wasRooms.bits, g_View.rooms.bits, sizeof(wasRooms.bits)) != 0;
+	const bool rescale = remakeLevel || std::fabs(scale - g_View.scale) > 0.002f * g_View.scale;
 	g_View.at = vecFromUnits(levelAt);
 	g_View.to = RVec3(vecFromUnits(houseAt));
 	g_View.rot = Quat(rot[0], rot[1], rot[2], rot[3]).Normalized();
-	g_View.rooms.Set(rooms, numrooms);
 	for (int k = 0; k < 5; k++) g_View.clip[k] = toMetres(clip[k]);
 
-	if (remake) {
-		viewRemove(g_View.body);
-		g_View.on = false;
-		g_View.scale = scale;
+	if (remakeLevel) {
+		viewMakeCompound(g_View.at);
 		g_View.version = g_LevelVersion;
-		g_View.sources.clear();
-		StaticCompoundShapeSettings compound;
-		float friction = 0.2f;
-
-		for (size_t i = 0; i < g_LevelBodies.size(); i++) {
-			BodyID id = g_LevelBodies[i];
-			uint64 data = bi.GetUserData(id);
-
-			// the house's own rooms are there already; a back copy never touches a ragdoll
-			if (g_View.rooms.enabled && g_View.rooms.Allows(data)) continue;
-			if (data & kLevelBackFlag) continue;
-
-			Vec3 local = (Vec3(bi.GetPosition(id)) - g_View.at) * scale;
-			compound.AddShape(local, bi.GetRotation(id), new ScaledShape(bi.GetShape(id), Vec3::sReplicate(scale)), (uint32) g_View.sources.size());
-			if (g_View.sources.empty()) friction = bi.GetFriction(id);
-			g_View.sources.push_back(data);
-		}
-
-		if (!g_View.sources.empty()) {
-			ShapeSettings::ShapeResult made = compound.Create();
-
-			if (made.HasError()) {
-				logf(PDPHYS_LOG_WARNING, "PHYSICS: the table's level failed: %s", made.GetError().c_str());
-			} else {
-				BodyCreationSettings bcs(made.Get(), g_View.to, g_View.rot, EMotionType::Kinematic, Layers::PROPS);
-				bcs.mFriction = friction;
-				bcs.mUserData = kViewUserFlag;
-				bcs.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
-				bcs.mMassPropertiesOverride.mMass = 1.0f;
-				bcs.mMassPropertiesOverride.mInertia = Mat44::sIdentity();
-				g_View.body = bi.CreateAndAddBody(bcs, EActivation::DontActivate);
-			}
-		}
-
-		g_View.on = true;   // the props' doubles come even with no level bodies yet
-	} else if (!g_View.body.IsInvalid()) {
-		if (dt > 0.0f) bi.MoveKinematic(g_View.body, g_View.to, g_View.rot, dt);
-		else bi.SetPositionAndRotation(g_View.body, g_View.to, g_View.rot, EActivation::DontActivate);
 	}
 
-	for (int h = 0; h < kViewProps; h++) viewProp(h, dt, remake);
-	return remake ? 2 : 1;
+	g_View.on = true;   // the props' doubles come even with no level bodies yet
+	const bool rescaleProps = std::fabs(scale - g_View.scale) > 0.002f * g_View.scale;
+	g_View.scale = scale;
+
+	// the compound was made about built: the level spot at sits (at - built) from its origin
+	RVec3 pos = g_View.to + g_View.rot * ((g_View.built - g_View.at) * scale);
+	bool woke = false;
+
+	if (!g_View.compound) {
+		woke |= !g_View.body.IsInvalid();
+		viewRemove(g_View.body);
+	} else if (rescale) {
+		RefConst<Shape> scaled = new ScaledShape(g_View.compound, Vec3::sReplicate(scale));
+
+		if (g_View.body.IsInvalid()) {
+			BodyCreationSettings bcs(scaled, pos, g_View.rot, EMotionType::Kinematic, Layers::PROPS);
+			bcs.mFriction = g_LevelBodies.empty() ? 0.2f : bi.GetFriction(g_LevelBodies[0]);
+			bcs.mUserData = kViewUserFlag;
+			bcs.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+			bcs.mMassPropertiesOverride.mMass = 1.0f;
+			bcs.mMassPropertiesOverride.mInertia = Mat44::sIdentity();
+			g_View.body = bi.CreateAndAddBody(bcs, EActivation::DontActivate);
+		} else {
+			bi.SetShape(g_View.body, scaled, false, EActivation::DontActivate);
+			bi.SetPositionAndRotation(g_View.body, pos, g_View.rot, EActivation::DontActivate);
+		}
+		woke = true;
+	} else if (dt > 0.0f) {
+		bi.MoveKinematic(g_View.body, pos, g_View.rot, dt);
+	} else {
+		bi.SetPositionAndRotation(g_View.body, pos, g_View.rot, EActivation::DontActivate);
+	}
+
+	for (int h = 0; h < kViewProps; h++) woke |= viewProp(h, dt, rescaleProps);
+	return woke ? 2 : 1;
 }
 
-extern "C" int pdphysLevelViewToLevel(const float house[3], float level[3])
+extern "C" int pdphysLevelViewToLevel(const float house[3], float level[3], float *levelPerHouse)
 {
 	if (!g_View.on || g_View.scale <= 0.0f) {
 		return 0;
 	}
+
+	if (levelPerHouse) *levelPerHouse = 1.0f / g_View.scale;
 
 	Vec3 l = g_View.at + g_View.rot.Conjugated() * (Vec3(RVec3(vecFromUnits(house)) - g_View.to) / g_View.scale);
 	level[0] = l.GetX() * kUnitsPerMetre;
