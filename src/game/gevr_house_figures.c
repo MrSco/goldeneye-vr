@@ -502,8 +502,13 @@ static Gfx *figuresDrawObjects(Gfx *gdl, Mtxf *view, s32 log, s32 *drawn)
             rd.zbufferenabled = 1;
             rd.PropType = 9;
             rd.envcolour.word = 0;
-            rd.fogcolour.word = ((u32)obj->shadecol.rgba[0] << 24) | ((u32)obj->shadecol.rgba[1] << 16)
-                              | ((u32)obj->shadecol.rgba[2] << 8) | obj->shadecol.rgba[3];
+            {
+                /* #441: no floor shade on a model Bean draws (propobj.c gevrFloorShade) */
+                rgba_u8 shade = gevrFloorShade(&obj->shadecol, model->obj);
+
+                rd.fogcolour.word = ((u32)shade.rgba[0] << 24) | ((u32)shade.rgba[1] << 16)
+                                  | ((u32)shade.rgba[2] << 8) | shade.rgba[3];
+            }
             rd.gdl = gdl;
             sub_GAME_7F04AC20(prop, &rd, pass);   /* the second pass turns its matrices into the GPU's */
             gdl = rd.gdl;

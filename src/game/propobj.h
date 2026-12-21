@@ -155,6 +155,12 @@ TICKOP               weaponTickPlayer(struct PropRecord* arg0);
 void                 sub_GAME_7F04DD68(DoorRecord *door);
 bool                 posIsOnScreen(PropRecord *prop, coord3d *pos, f32 arg2, bool arg3);
 void                 update_color_shading(rgba_u8 *dest, rgba_u8 *src);
+#ifdef GEVR
+/* #441: GoldenEye's floor-tile shade, left off a model Bean draws (propobj.c) */
+rgba_u8              gevrFloorShade(const rgba_u8 *shade, const void *header);
+u32                  gevrPlayerFloorShade(const void *header);
+void                 gevrFloorShadeNote(s32 kind, const rgba_u8 *shade, const rgba_u8 *drawn, const void *header);
+#endif
 void                 chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl);
 HATTYPE              get_hat_model(PropRecord *prop);
 s32                  objDrop(PropRecord *prop);

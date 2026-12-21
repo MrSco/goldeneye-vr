@@ -49,8 +49,13 @@ static int matrix_4x4_calc_depth_scale(float a,float b){(void)a;(void)b;return 1
 static int viGetPerspNorm(void){return 1;}
 static void matrix_4x4_7F058C64(void){}
 static void matrix_4x4_7F058C88(void){}
+// #441: each item's own model is asked for its floor shade (none on a model Bean draws)
+static int shadeAsked=-1;
+static void*gevrHeldGunHeader(int item){return (void*)(intptr_t)(1000+item);}
+static u32 gevrPlayerFloorShade(const void*h){shadeAsked=(int)(intptr_t)h-1000;return 0x11223344;}
 static Gfx*gevrHeldGunDrawPosed(int inst,int item,Mtxf*m,ModelRenderData*rd,Gfx*g){
     (void)m;assert(rd->zbufferenabled && rd->PropType==4);
+    assert(shadeAsked==item && rd->envcolour.word==0x11223344);
     assert(draws<4 && inst>=0 && inst<4);instances[draws]=inst;drawn[draws++]=item;return g+1;
 }
 static int g_gevrStereo,g_ViShakeIntensity,g_ViShakeTimer;

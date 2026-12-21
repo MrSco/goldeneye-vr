@@ -2896,10 +2896,7 @@ static Gfx *gevrRenderItemHand(Gfx *gdl, ModelRenderData *templ, GUNHAND handnum
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(hdr);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3010,10 +3007,7 @@ static Gfx *gevrRenderLeftArm(Gfx *gdl, ModelRenderData *templ)
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(hdr);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3474,10 +3468,7 @@ static Gfx *gevrRenderWatchGripHand(Gfx *gdl, ModelRenderData *templ)
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHandHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3809,10 +3800,14 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
  
         renderdata.gdl = gdl;
         renderdata.PropType = 4;
+#ifdef GEVR
+        renderdata.envcolour.word = gevrPlayerFloorShade((handptr->weaponModel).obj);   /* #441: no floor shade on a model Bean draws */
+#else
         renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
                                   | ((u32)g_CurrentPlayer->tileColor.r << 24)
                                   | ((u32)g_CurrentPlayer->tileColor.g << 16)
                                   | ((u32)g_CurrentPlayer->tileColor.b << 8);
+#endif
         renderdata.zbufferenabled = 0;
 #ifdef GEVR
         {
@@ -4478,10 +4473,7 @@ Gfx *set_enviro_fog_for_items_in_solo_watch_menu(Gfx *gdl, ITEM_IDS itemid, Mtxf
          * over its outer ones and it read as a hollow tube (user, 2026-10-02).
          */
         renderdata.zbufferenabled = TRUE;
-        renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                                  | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                                  | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                                  | ((u32)g_CurrentPlayer->tileColor.b << 8);
+        renderdata.envcolour.word = gevrPlayerFloorShade(bodymodel);   /* #441: no floor shade on a model Bean draws */
     }
 #endif
     subdraw(&renderdata, (Model *) &model);
@@ -9027,11 +9019,15 @@ void sub_GAME_7F068EC4(CasingRecord *casing, Gfx **gdl)
         render_data.mtxlist        = (Mtxf *)model_matrices;
         render_data.PropType       = PROP_TYPE_WEAPON;
 
+#ifdef GEVR
+        render_data.envcolour.word = gevrPlayerFloorShade(model_header);   /* #441: no floor shade on a model Bean draws */
+#else
         render_data.envcolour.word =
             ((g_CurrentPlayer->tileColor.a |
               (g_CurrentPlayer->tileColor.r << 24)) |
              (g_CurrentPlayer->tileColor.g << 16)) |
             (g_CurrentPlayer->tileColor.b << 8);
+#endif
 
         subdraw(&render_data, (Model *)&model);
 

@@ -5038,10 +5038,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     matrix_4x4_7F058C64();
     if (mirror)
@@ -5394,10 +5391,7 @@ static Gfx *gevrDrawWeaponPanelArm(Gfx *gdl, const Mtxf *base, f32 voff, f32 hof
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     matrix_4x4_7F058C64();
     gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH);
@@ -20137,7 +20131,11 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
         }
         else
         {
+#ifdef GEVR
+            renderdata.envcolour.word = gevrPlayerFloorShade(objheader);   /* #441: no floor shade on a model Bean draws */
+#else
             renderdata.envcolour.word = g_CurrentPlayer->tileColor.a | (((g_CurrentPlayer->tileColor.r << 24) | (g_CurrentPlayer->tileColor.g << 16)) | (g_CurrentPlayer->tileColor.b << 8));
+#endif
         }
     
 #ifdef GEVR

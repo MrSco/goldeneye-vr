@@ -257,6 +257,12 @@ void gevrCtfStageLoaded(void)
  * colour, which objRender blends in as fog by its alpha (force pull's glow,
  * gevr_forcepull.c), so the alpha is raised to show it in a lit room.
  */
+/* one of the two flags, whose tint is its shade colour (propobj.c keeps it on a Bean model, #441) */
+s32 gevrCtfIsFlag(ObjectRecord *obj)
+{
+    return obj != NULL && (obj == s_flag[0] || obj == s_flag[1]);
+}
+
 static void gevrCtfPlace(s32 f, const coord3d *at, f32 lift, f32 yaw)
 {
     ObjectRecord *obj = s_flag[f];

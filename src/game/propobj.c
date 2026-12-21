@@ -859,6 +859,65 @@ void update_color_shading(rgba_u8 *dest, rgba_u8 *src)
     }
 }
 
+#ifdef GEVR
+/*
+ * #441: the XBLA release draws its HD models as texel times baked vertex
+ * colour, fogged, and never shades them by the floor under them (DAB
+ * ge-bean.md, "The release's lighting": ambient 1 and light colour 0 on every
+ * one of its draws, the held gun included). GoldenEye shades a prop, a guard
+ * and the player's hands by their floor tile (set_color_shading_from_tile).
+ * On top of Bean's own baked colours that drew Dam's server-room chairs
+ * charcoal where the release's are pale blue. A model Bean draws takes no
+ * floor shade. The N64 look, and models Bean has nothing for (GE-X's guns),
+ * keep GoldenEye's. Decided at the draw, so a live art-set switch follows.
+ */
+extern int gevrBeanModelHasHd(const void *header);   /* port/src/gevr_bean.c */
+
+rgba_u8 gevrFloorShade(const rgba_u8 *shade, const void *header)
+{
+    rgba_u8 none = {0};
+
+    return gevrBeanModelHasHd(header) ? none : *shade;
+}
+
+/* the player's (g_CurrentPlayer->tileColor) as the env colour word a held model's draw takes */
+u32 gevrPlayerFloorShade(const void *header)
+{
+    rgba_u8 c = gevrFloorShade((const rgba_u8 *) &g_CurrentPlayer->tileColor, header);
+
+    gevrFloorShadeNote(2, (const rgba_u8 *) &g_CurrentPlayer->tileColor, &c, header);
+    return c.a | ((u32) c.r << 24) | ((u32) c.g << 16) | ((u32) c.b << 8);
+}
+
+/* every few seconds, what the floor shade did to Bean's props, guards and held models (0, 1, 2:
+ * test_bean_floor_shade.py) */
+void gevrFloorShadeNote(s32 kind, const rgba_u8 *shade, const rgba_u8 *drawn, const void *header)
+{
+    static s32 s_left[3], s_kept[3], s_most, s_at;
+
+    if (!gevrBeanModelHasHd(header) || shade->a == 0)
+    {
+        return;
+    }
+    if (drawn->a == 0)
+    {
+        s_left[kind]++;
+        if (shade->a > s_most) s_most = shade->a;
+    }
+    else
+    {
+        s_kept[kind]++;
+    }
+    if ((s32) (g_GlobalTimer - s_at) > 240)
+    {
+        sysLogPrintf(LOG_NOTE, "bean floor shade: left off %d prop, %d guard and %d held draws (alpha up to %d), kept on %d, %d and %d",
+                     s_left[0], s_left[1], s_left[2], s_most, s_kept[0], s_kept[1], s_kept[2]);
+        s_left[0] = s_left[1] = s_left[2] = s_kept[0] = s_kept[1] = s_kept[2] = s_most = 0;
+        s_at = g_GlobalTimer;
+    }
+}
+#endif
+
 
 /*
  * Address: 0x7F040384
@@ -8379,10 +8438,27 @@ Gfx *chrobjRenderProp(PropRecord *prop, Gfx *gdl, s32 arg2)
         phi_a0 = 0;
     }
 
+#ifdef GEVR
+    {
+        /* #441: no floor shade on a model Bean draws; a port tint carried in the
+         * shade (a CTF flag, a force-pull lock) still shows. Shots still darken it. */
+        extern s32 gevrCtfIsFlag(ObjectRecord *obj);   /* gevr_ctf.c */
+        extern s32 gevrPullLit(PropRecord *prop);      /* gevr_forcepull.c */
+        const void *header = obj->model != NULL ? (const void *) obj->model->obj : NULL;
+        rgba_u8 shade = (gevrCtfIsFlag(obj) || gevrPullLit(prop)) ? obj->shadecol : gevrFloorShade(&obj->shadecol, header);
+
+        gevrFloorShadeNote(0, &obj->shadecol, &shade, header);
+        sp48.r = (s32) (shade.rgba[0] * phi_a0) >> 8;
+        sp48.g = (s32) (shade.rgba[1] * phi_a0) >> 8;
+        sp48.b = (s32) (shade.rgba[2] * phi_a0) >> 8;
+        sp48.a = shade.rgba[3] + temp_v0_4 * 0xF;
+    }
+#else
     sp48.r = (s32) (obj->shadecol.rgba[0] * phi_a0) >> 8;
     sp48.g = (s32) (obj->shadecol.rgba[1] * phi_a0) >> 8;
     sp48.b = (s32) (obj->shadecol.rgba[2] * phi_a0) >> 8;
     sp48.a = obj->shadecol.rgba[3] + temp_v0_4 * 0xF;
+#endif
 
     if (sp48.a >= 0x100)
     {
