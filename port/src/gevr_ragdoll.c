@@ -40,6 +40,7 @@ extern ModelRenderData D_8002CCBC;
 extern f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size); /* propobj.c */
 extern f32 getinstsize(Model *model);                             /* model.c */
 extern void lerp_rgba_s32_with_rgba_f32(rgba_s32 *dest, s32 enable, rgba_f32 *src); /* propobj.c */
+extern rgba_u8 gevrFloorShade(const rgba_u8 *shade, const void *header);          /* propobj.c, #441 */
 extern s32 g_gevrExtraPass;
 extern void chrHandleJointPositioned(enum CHR_RENDER_PART bodypart, Mtxf *matrix);
 extern void (*g_ModelJointPositionedFunc)(enum CHR_RENDER_PART, Mtxf *);
@@ -1612,7 +1613,9 @@ static Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int 
         const f32 range=chrobjFogVisRangeRelated(&at,getinstsize(&b->model));
         alpha=(s32)(range*b->alpha);
         if(alpha<=0)return gdl;
-        rgba_s32 shade={.r=b->shade.r,.g=b->shade.g,.b=b->shade.b,.a=b->shade.a};
+        /* #441: no floor shade on a body Bean draws, as the living guard (chr.c) */
+        const rgba_u8 floor=gevrFloorShade(&b->shade,b->model.obj);
+        rgba_s32 shade={.r=floor.r,.g=floor.g,.b=floor.b,.a=floor.a};
         lerp_rgba_s32_with_rgba_f32(&shade,fogged,&fog);
         render.fogcolour.word=((u32)shade.r<<24)|((u32)shade.g<<16)|((u32)shade.b<<8)|(u32)shade.a;
     }

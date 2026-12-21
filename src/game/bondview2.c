@@ -4815,10 +4815,7 @@ Gfx *gevrRenderGexWatch(Gfx *gdl, ModelRenderData *templ, const f32 pos[3], cons
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH);
     subdraw(&renderdata, &s_gevrWatchModel);

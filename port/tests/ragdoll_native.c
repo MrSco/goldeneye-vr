@@ -90,6 +90,7 @@ void chrCreateBloodStain(Model *model,s32 part,ModelNode *node,coord3d *pos)
 { (void)model;(void)pos; stains++; stainedNode=node; stainedPart=part; g_randomSeed=99; }
 f32 getjointsize(Model *model,ModelNode *node) { (void)model;(void)node; return 10; }
 int gevrBeanDrawsModel(const void *header) { (void)header; return beanDraws; }
+rgba_u8 gevrFloorShade(const rgba_u8 *shade, const void *header) { rgba_u8 none={0}; (void)header; return beanDraws ? none : *shade; }
 void subcalcmatrices(ModelRenderData *pose,Model *model) { (void)pose; (void)model; assert(!"fixture must supply a pose"); }
 void sub_GAME_7F073FC8(s32 alpha) { (void)alpha; }
 /* gevrRagdollRender fogs a body as bgfog.c fogs a prop: no fog in these scenes */
