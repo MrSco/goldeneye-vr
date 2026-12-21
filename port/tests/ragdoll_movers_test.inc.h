@@ -64,7 +64,7 @@ static void moverFigureReach(void)
     moverInit(0,(struct bbox){.xmin=-50,.xmax=50,.ymin=0,.ymax=40,.zmin=-50,.zmax=50});
     moverPlatform.runtime_pos.x=moverProp.pos.x=2000;
     RdBody b;moverSphere(&b,0,100,0,1);b.figure=1;
-    const float at[3]={0,0,0},to[3]={0,0,0},rot[4]={0,0,0,1},clip[5]={0,0,100000,-100000,100000};
+    const float at[3]={0,0,0},to[3]={0,0,0},rot[4]={0,0,0,1},clip[10]={0,0,1,0,0,1,100000,-100000,100000,100000};
     const int room=1;
     assert(pdphysLevelViewSet(at,to,rot,0.1f,&room,1,clip,0));   /* ten level units to a house one */
     rdMoversUpdate(1.0f/60,&b,1);

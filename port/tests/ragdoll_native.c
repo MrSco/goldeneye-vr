@@ -280,7 +280,7 @@ static void figureChecks(void)
          * with that floor at 100 in his room ("All of its surfaces, all of its geometry should
          * interact with the rag dolls, just like their level does") */
         const float levelAt[3]={0,50,0},rot0[4]={0,0,0,1};
-        float houseAt[3]={0,100,0},clip[5]={0,0,1000,0,300};
+        float houseAt[3]={0,100,0},clip[10]={0,0, 1,0, 0,1, 1000, 0,300,300};   /* vr_mr_diorama_solid's */
         /* lifted first, then the view: what the table shows blocks him from below too */
         #define DROP_ON() do { \
             gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0); \
@@ -338,6 +338,11 @@ static void figureChecks(void)
         DROP_ON();
         assert(fmaxf(feet[1],head[1])<90);
         clip[0]=0;
+        /* the dollhouse cut under room 2's floor (50): not drawn, so not solid; he falls past it */
+        clip[9]=40;
+        DROP_ON();
+        assert(fmaxf(feet[1],head[1])<90);
+        clip[9]=300;
         /* another room's view: not his */
         const int otherRoom=2;
         for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar));g_GlobalTimer++;gevrRagdollTick(1); }

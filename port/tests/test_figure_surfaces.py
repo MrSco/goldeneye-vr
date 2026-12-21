@@ -9,7 +9,8 @@ a. each open palm is a thin box just under it, facing the palm's normal, in the 
    a closed or absent palm has none.
 b. the level shown on the table is the level's own collision placed as the table shows it: any
    level spot lands where the table draws it in the house, turned and scaled with the table,
-   solid only inside what the table shows (its circle, the cutaway's bottom to the roof cut),
+   solid only where the renderer draws it (vr_mr_diorama_solid: its turned square, bottom to
+   top, the dollhouse cut),
    in the house's rooms; followed each tick as the table slides, turns and resizes.
 c. no Diorama, or no bodies: the surfaces go.
 """
@@ -41,10 +42,11 @@ int vr_mr_palm_pose(int h, float c[3], float n[3]) { if (!s_palmOk[h]) return 0;
 
 /* the table: the level about focus, 1000 units to the metre / scale, turned by yaw, at pos */
 static int s_dio = 1; static float s_focus[3] = { 100, 0, 200 }, s_half = 2000, s_top = 1500, s_scale = 1, s_yaw, s_pos[3] = { 0, 0.8f, 0 };
-int vr_mr_diorama_bounds(float lo[3], float hi[3]) {
+static float s_solid[10];
+int vr_mr_diorama_solid(float out[10]) {   /* the renderer's cutaway: a square turned 30 degrees */
     if (!s_dio) return 0;
-    lo[0] = s_focus[0] - s_half * 1.42f; lo[1] = s_focus[1] - 100; lo[2] = s_focus[2] - s_half * 1.42f;
-    hi[0] = s_focus[0] + s_half * 1.42f; hi[1] = s_focus[1] + s_top; hi[2] = s_focus[2] + s_half * 1.42f;
+    const float sol[10] = { s_focus[0], s_focus[2], 0.8660254f, 0.5f, -0.5f, 0.8660254f, s_half, s_focus[1] - 100, s_focus[1] + s_top, s_focus[1] + 180 };
+    memcpy(s_solid, sol, sizeof(sol)); memcpy(out, sol, sizeof(sol));
     return 1;
 }
 int vr_mr_world_to_play(const float w[3], float p[3]) {
@@ -61,11 +63,11 @@ int gevrRagdollFigureBox(int which, const float c[3], const float q[4], const fl
     if (h) { memcpy(s_boxC[which], c, 12); memcpy(s_boxQ[which], q, 16); memcpy(s_boxH[which], h, 12); s_boxRooms[which] = n; }
     return 1;
 }
-static int s_level, s_levelRooms; static float s_at[3], s_to[3], s_rot[4], s_lscale, s_clip[5];
-int gevrRagdollFigureLevel(const float at[3], const float to[3], const float q[4], float scale, const int *rooms, int nr, const float clip[5], float dt) {
+static int s_level, s_levelRooms; static float s_at[3], s_to[3], s_rot[4], s_lscale, s_clip[10];
+int gevrRagdollFigureLevel(const float at[3], const float to[3], const float q[4], float scale, const int *rooms, int nr, const float clip[10], float dt) {
     (void) rooms; (void) dt;
     s_level = scale > 0;
-    if (s_level) { memcpy(s_at, at, 12); memcpy(s_to, to, 12); memcpy(s_rot, q, 16); s_lscale = scale; memcpy(s_clip, clip, 20); s_levelRooms = nr; }
+    if (s_level) { memcpy(s_at, at, 12); memcpy(s_to, to, 12); memcpy(s_rot, q, 16); s_lscale = scale; memcpy(s_clip, clip, 40); s_levelRooms = nr; }
     return 1;
 }
 
@@ -114,9 +116,8 @@ int main(void) {
     check(near3(n, want, 1e-3f), "a. a tilted palm: the box tilts with it");
     /* b. the level on the table */
     check(s_level && levelFollows() && s_levelRooms == 3, "b. the level's collision where the table draws it, in the house's rooms");
-    check(fabsf(s_clip[0] - s_focus[0]) < 0.5f && fabsf(s_clip[1] - s_focus[2]) < 0.5f && fabsf(s_clip[2] - s_half) < 0.5f
-          && fabsf(s_clip[3] - (s_focus[1] - 100)) < 0.5f && fabsf(s_clip[4] - (s_focus[1] + s_top)) < 0.5f,
-          "b. ...solid only where the table shows it: its circle, the cutaway's bottom to the roof cut");
+    check(memcmp(s_clip, s_solid, sizeof(s_solid)) == 0 && s_at[0] == s_solid[0] && s_at[1] == s_solid[7] && s_at[2] == s_solid[1],
+          "b. ...solid only where the renderer draws it: its turned square, bottom to top, the dollhouse cut");
     s_yaw = 0.5f; s_pos[0] = 0.2f; s_pos[2] = -0.1f; s_focus[0] += 100;
     figureSurfaces(&pl, 1);
     check(levelFollows(), "b. the table turned and slid, Bond a step on: it follows");
