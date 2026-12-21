@@ -840,6 +840,56 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
 }
 
 /*
+ * Where a held gun's shot leaves, in base's space (propobj.c, the Diorama's aim line):
+ * its first-person model's muzzle-flash node, switch 3 - the node the first-person
+ * flash and shot leave from (gunfire.c) and this copy's flash is drawn at (above) -
+ * with the same fit to the Pchr model's box (owner, 2026-12-21: "anything that shoots
+ * is gonna have a point where the projectile exits"). Every gun that fires has one:
+ * the third-person Pchr models do not (the sniper rifle, gold and silver PP7s and
+ * the Moonraker laser have no gunfire node). FALSE for what has none: fists, knives,
+ * grenades and mines, nothing leaves a barrel; the taser, a touch.
+ */
+s32 gevrHeldGunMuzzle(PropRecord *weapon, Mtxf *base, Model *pchr, coord3d *out)
+{
+    HeldGunFile *f;
+    ModelFileHeader *h;
+    Mtxf scaled, root;
+    const f32 *at;
+    f32 size;
+
+    if (weapon == NULL || weapon->weapon == NULL || base == NULL || pchr == NULL || out == NULL)
+    {
+        return FALSE;
+    }
+    f = gevrHeldGunLoad(weapon->weapon->weaponnum);
+    if (f == NULL)
+    {
+        return FALSE;
+    }
+    if (f->fitted == 0)
+    {
+        f->fitted = gevrHeldGunFit(f, pchr);
+    }
+    h = &f->header;
+    if (f->fitted < 0 || h->numSwitches <= 3 || h->Switches[3] == NULL)
+    {
+        return FALSE;
+    }
+    size = netGunSizeFactor(netActiveGunSize());
+    matrix_4x4_copy(&f->fit, &scaled);
+    matrix_scalar_multiply(size, scaled.m[0]);
+    scaled.m[3][0] *= size;
+    scaled.m[3][1] *= size;
+    scaled.m[3][2] *= size;
+    matrix_4x4_multiply(base, &scaled, &root);
+    at = (const f32 *)h->Switches[3]->Data;
+    out->x = at[0] * root.m[0][0] + at[1] * root.m[1][0] + at[2] * root.m[2][0] + root.m[3][0];
+    out->y = at[0] * root.m[0][1] + at[1] * root.m[1][1] + at[2] * root.m[2][1] + root.m[3][1];
+    out->z = at[0] * root.m[0][2] + at[1] * root.m[1][2] + at[2] * root.m[2][2] + root.m[3][2];
+    return TRUE;
+}
+
+/*
  * Body slots (gevr_bodyslots.c): what a hip, the chest or the belt holds,
  * the item's G model from this cache posed as the watch poses it, at root
  * (view space, the first-person gun's units), in instance inst. The caller

@@ -13749,43 +13749,66 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                 }
                 {
                     /* the Diorama's aim line leaves the tip of Bond's own gun (bondview2.c),
-                     * not his eye: where this gun's muzzle flash is drawn (model.c dogfnegx:
-                     * the gunfire node's matrix and its offset), each gun its own (owner,
-                     * 2026-12-21: "it should be the actual tip of the gun barrel"). A gun
-                     * with no flash node: the hand's matrix (always written here,
-                     * gevrPullNoteHeldGun). From view space back to world. */
+                     * not his eye (owner, 2026-12-21: "it should be the actual tip of the gun
+                     * barrel... anything that shoots is gonna have a point where the
+                     * projectile exits"): the gun's first-person muzzle-flash node, the one
+                     * its first-person shot leaves from and its held copy's flash is drawn
+                     * at, fitted to this hand (gevr_heldgun.c gevrHeldGunMuzzle) - every gun
+                     * that fires has one. The third-person model's own gunfire node (model.c
+                     * dogfnegx), then the game's switch-1 rule (chraction.c
+                     * sub_GAME_7F02D630), only if that is somehow missing. What is no gun
+                     * (fists, knives, grenades, mines: they leave the hand) starts at the
+                     * hand's matrix (always written here, gevrPullNoteHeldGun). */
                     extern int vr_mr_diorama_active(void);
                     extern void gevrMrDioramaSetMuzzle(const coord3d *world);
+                    extern s32 gevrHeldGunMuzzle(PropRecord *weapon, Mtxf *base, Model *pchr, coord3d *out);
 
                     if (hand == GUNRIGHT && gdl != NULL && g_CurrentPlayer != NULL && chr->prop != NULL
                         && chr->prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
                     {
                         coord3d hw;
-                        ModelNode *fire = heldModel->obj->Skeleton == &skeleton_prop_weapon ? heldModel->obj->Switches[0] : NULL;
-                        Mtxf *firemtx = fire != NULL ? modelFindNodeMtx(heldModel, fire, 0) : NULL;
+                        const char *from = "gun's first-person muzzle node";
 
-                        if (firemtx != NULL)
+                        if (!gevrHeldGunMuzzle(prop, renderData.basemtx, heldModel, &hw))
                         {
-                            const coord3d *o = &fire->Data->Gunfire.Offset;
-                            hw.x = o->f[0] * firemtx->m[0][0] + o->f[1] * firemtx->m[1][0] + o->f[2] * firemtx->m[2][0] + firemtx->m[3][0];
-                            hw.y = o->f[0] * firemtx->m[0][1] + o->f[1] * firemtx->m[1][1] + o->f[2] * firemtx->m[2][1] + firemtx->m[3][1];
-                            hw.z = o->f[0] * firemtx->m[0][2] + o->f[1] * firemtx->m[1][2] + o->f[2] * firemtx->m[2][2] + firemtx->m[3][2];
-                        }
-                        else
-                        {
-                            hw.x = renderData.basemtx->m[3][0];
-                            hw.y = renderData.basemtx->m[3][1];
-                            hw.z = renderData.basemtx->m[3][2];
+                            ModelNode *fire = heldModel->obj->Switches[0];
+                            ModelNode *alt = fire == NULL ? heldModel->obj->Switches[1] : NULL;
+                            Mtxf *firemtx = fire != NULL ? modelFindNodeMtx(heldModel, fire, 0) : NULL;
+                            Mtxf *altmtx = alt != NULL ? modelFindNodeMtx(heldModel, alt, 0) : NULL;
+
+                            if (firemtx != NULL)
+                            {
+                                const coord3d *o = &fire->Data->Gunfire.Offset;
+                                hw.x = o->f[0] * firemtx->m[0][0] + o->f[1] * firemtx->m[1][0] + o->f[2] * firemtx->m[2][0] + firemtx->m[3][0];
+                                hw.y = o->f[0] * firemtx->m[0][1] + o->f[1] * firemtx->m[1][1] + o->f[2] * firemtx->m[2][1] + firemtx->m[3][1];
+                                hw.z = o->f[0] * firemtx->m[0][2] + o->f[1] * firemtx->m[1][2] + o->f[2] * firemtx->m[2][2] + firemtx->m[3][2];
+                                from = "third-person gunfire node";
+                            }
+                            else if (altmtx != NULL)
+                            {
+                                hw.x = altmtx->m[3][0];
+                                hw.y = altmtx->m[3][1];
+                                hw.z = altmtx->m[3][2];
+                                from = "third-person switch node 1";
+                            }
+                            else
+                            {
+                                hw.x = renderData.basemtx->m[3][0];
+                                hw.y = renderData.basemtx->m[3][1];
+                                hw.z = renderData.basemtx->m[3][2];
+                                from = "hand (holds no gun)";
+                            }
                         }
                         if (isfinite(hw.x) && isfinite(hw.y) && isfinite(hw.z))
                         {
-                            static s32 logged;
+                            static s32 lastItem = -1;
+                            const s32 item = prop->weapon != NULL ? prop->weapon->weaponnum : -1;
                             mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
                             gevrMrDioramaSetMuzzle(&hw);
-                            if (!logged)
+                            if (item != lastItem)
                             {
-                                logged = 1;
-                                sysLogPrintf(LOG_NOTE, "diorama: aim line from the %s", firemtx != NULL ? "gun's muzzle flash point" : "hand (no flash node)");
+                                lastItem = item;
+                                sysLogPrintf(LOG_NOTE, "diorama: item %d aims from the %s", item, from);
                             }
                         }
                     }

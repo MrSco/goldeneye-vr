@@ -12,18 +12,40 @@ source with the game around them stubbed (a wall is a plane the stubbed level tr
   c. a wall past him: the snap again;
   d. many shots at him: each lands on his torso, spread over it, none at head height;
   e. the shot leaves the gun's muzzle when it was drawn this frame (propobj.c), else the eye.
-The muzzle point itself (propobj.c: the gun model's flash node and its offset, as model.c
-draws the flash) is checked in the source: f.
+The muzzle point itself: f. propobj.c takes it from gevr_heldgun.c gevrHeldGunMuzzle, the
+gun's first-person muzzle-flash node (switch 3: gunfire.c's first-person flash and shot
+leave from it, the held copy draws its flash there); g. in the cartridge's models every gun
+that fires has that node (the third-person Pchr models do not: the sniper rifle, the gold and
+silver PP7s and the Moonraker laser carry no gunfire node, so they aimed from the hand), and
+only what is no gun (fists, knives, grenades, mines; the taser, a touch) has none.
 """
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import re
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 VIEW = (ROOT / "src/game/bondview2.c").read_text(encoding="utf-8")
 PROPOBJ = (ROOT / "src/game/propobj.c").read_text(encoding="utf-8")
+HELDGUN = (ROOT / "src/game/gevr_heldgun.c").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_split_playtest import find_rom  # noqa: E402
+
+FIRING = ("ak47 autoshot fnp90 goldengun goldwppk silverwppk grenadelaunch laser m16 mp5k mp5ksil "
+          "rocketlaunch ruger shotgun skorpion sniperrifle spectre tt33 uzi wppk wppksil watchlaser").split()
+NOGUN = "taser grenade knife throwknife proximitymine remotemine timedmine fist".split()
+
+
+def g_model_switches(rom, folder):
+    """The switch slots the G model's node tree fills, walked in the cartridge (tools/gevr_model_probe.py)."""
+    head = (ROOT / "assets/obseg/gun" / folder / "ModelFileHeader.inc.c").read_text(encoding="utf-8")
+    m = re.search(r"MODELFILEHEADER\((\w+),\s*\w+,\s*&SKELETON\(\w+\),\s*\w+,\s*(\w+),\s*\w+,\s*[\d.]+,\s*\w+,\s*(\w+)\)", head)
+    name, nsw, ntex = m.groups()
+    out = subprocess.run([sys.executable, str(ROOT / "tools/gevr_model_probe.py"), str(rom), "G%sZ" % name,
+                          str(int(nsw, 0)), str(int(ntex, 0))], capture_output=True, text=True, check=True).stdout
+    return {int(i) for i in re.findall(r"NODE\s+\d+ bytes switch (\d+)", out)}
 
 HARNESS = r"""
 #include <math.h>
@@ -185,11 +207,25 @@ def main():
         print("FAIL the Diorama's line test and shot are there: missing " + ", ".join(missing))
         return 1
     ok = True
-    # f. the muzzle point: the gun model's flash node and its offset
-    good = ("heldModel->obj->Switches[0]" in PROPOBJ and "fire->Data->Gunfire.Offset" in PROPOBJ
-            and "gevrMrDioramaSetMuzzle(&hw);" in PROPOBJ)
-    print(("PASS" if good else "FAIL") + " f. the aim line starts at the gun's muzzle flash point (propobj.c)")
+    # f. the muzzle point: the first-person model's muzzle-flash node, fitted to the hand
+    good = ("gevrHeldGunMuzzle(prop, renderData.basemtx, heldModel, &hw)" in PROPOBJ
+            and "gevrMrDioramaSetMuzzle(&hw);" in PROPOBJ
+            and "s32 gevrHeldGunMuzzle(" in HELDGUN and "h->Switches[3]->Data" in function(HELDGUN, "s32 gevrHeldGunMuzzle("))
+    print(("PASS" if good else "FAIL") + " f. the aim line starts at the gun's first-person muzzle node (propobj.c, gevr_heldgun.c)")
     ok &= good
+    # g. every gun that fires has that node in the cartridge; only what is no gun has none
+    rom = find_rom()
+    if rom is None:
+        print("FAIL g. the cartridge (GEVR_GE_ROM) is there to read the gun models from")
+        ok = False
+    else:
+        lacking = [n for n in FIRING if 3 not in g_model_switches(rom, n)]
+        print(("PASS" if not lacking else "FAIL") + " g. every gun that fires has its muzzle node (%d guns%s)"
+              % (len(FIRING), ", lacking: " + " ".join(lacking) if lacking else ""))
+        having = [n for n in NOGUN if 3 in g_model_switches(rom, n)]
+        print(("PASS" if not having else "FAIL") + " g. ...only what is no gun has none (%s%s)"
+              % (" ".join(NOGUN), "; has one: " + " ".join(having) if having else ""))
+        ok &= not lacking and not having
     body = "\n".join(function(VIEW, s) for s in sigs)
     tmp = Path(tempfile.mkdtemp(prefix="gevr-dio-aim-"))
     try:
