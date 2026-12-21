@@ -740,7 +740,7 @@ static void test_spectator_read_only_and_overview() {
         vr_mr_copy_tag(s, "Bond", "1 K", 1.0f, 0.0f);
         check(vr_mr_spectator_tag_count() == 1, "...his panel over his head where he lies");
         /* four toys at most: each new one let go takes the oldest's place */
-        for (int id = 11; id <= 14; id++) {
+        for (int id = 11; id <= 15; id++) {
             s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
             for (int f = 0; f < 30; f++) {
                 vr_mr_pluck_begin_frame();
@@ -759,8 +759,8 @@ static void test_spectator_read_only_and_overview() {
         }
         int toys = 0;
         for (int t = 2; t < VR_MR_COPY_SLOTS; t++) toys += vr_mr_copy_held(t) >= 0;
-        check(toys == 4 && toy_slot(0) < 0 && toy_slot(11) >= 2 && toy_slot(14) >= 2,
-              "...four toys at most: the fifth took the oldest's place");
+        check(toys == 4 && toy_slot(0) < 0 && toy_slot(11) < 0 && toy_slot(12) >= 2 && toy_slot(15) >= 2,
+              "...four toys at most: the fifth and the sixth each took the oldest's place");
         vr_mr_copy_release(-1);
     }
     /* a guard's copy in the off hand; the main hand then plucks nothing (owner, 2026-12-21:

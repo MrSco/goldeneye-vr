@@ -202,6 +202,7 @@ static int   s_copyEntity[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };
 static float s_copyQuat[VR_MR_COPY_SLOTS][4];   /* standing: upright facing s_figYaw; else his body's */
 static float s_copyFeet[VR_MR_COPY_SLOTS][3];
 static float s_copyAge[VR_MR_COPY_SLOTS];
+static unsigned s_copySeq[VR_MR_COPY_SLOTS], s_copySeqNext;   /* when each toy was let go: the oldest goes first */
 static int   s_figStand[VR_MR_COPY_SLOTS];      /* standing: a hand's slot on its palm, a toy's where put down */
 static float s_figYaw[VR_MR_COPY_SLOTS];        /* his heading (mr_quat_from_yaw's) */
 static float s_figPalmYawRel[2];                /* on a palm: his heading against the hand's */
@@ -961,6 +962,7 @@ static void mr_fig_move(int from, int to) {
     if (from == to || from < 0 || to < 0 || from >= VR_MR_COPY_SLOTS || to >= VR_MR_COPY_SLOTS) return;
     s_copyEntity[to] = s_copyEntity[from];
     s_copyAge[to] = s_copyAge[from];
+    s_copySeq[to] = s_copySeq[from];
     s_figStand[to] = s_figStand[from];
     s_figYaw[to] = s_figYaw[from];
     s_figBody[to] = s_figBody[from];
@@ -993,7 +995,7 @@ static int mr_toy_slot(void) {
     int best = -1;
     for (int i = VR_MR_TOY_FIRST; i < VR_MR_COPY_SLOTS; i++) {
         if (s_copyEntity[i] < 0) return i;
-        if (best < 0 || s_copyAge[i] > s_copyAge[best]) best = i;
+        if (best < 0 || s_copySeq[i] < s_copySeq[best]) best = i;
     }
     if (best >= 0) {
         MR_LOGI("mr_room: the oldest toy (id=%d, slot %d) goes for a new one", s_copyEntity[best], best);
@@ -1010,6 +1012,7 @@ static void mr_fig_let_go(int h) {
     mr_fig_move(h, t);
     s_figStand[t] = 0;
     s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
     MR_LOGI("mr_room: let go of figure %d (hand %d): free (slot %d), the game's ragdoll", s_copyEntity[t], h, t);
 }
 
@@ -2507,6 +2510,7 @@ static void mr_fig_put_down(int h, const float holdTip[3]) {
                 mr_fig_move(h, t);
                 mr_fig_stand(t, at, yaw);
                 s_copyAge[t] = 0.0f;
+                s_copySeq[t] = ++s_copySeqNext;
                 mr_queue_haptic(h, 0.30f, 0.04f);
                 MR_LOGI("mr_room: figure %d stands where he was put down (slot %d)", s_copyEntity[t], t);
                 return;
