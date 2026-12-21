@@ -6583,13 +6583,20 @@ next_portal:
  * alone, not the level its rooms were added next to (owner 2026-12-08: "it shows the facility
  * map next to the model of my house"). A house standing in the level (step 10) is drawn in it,
  * the level round it too (owner 2026-12-09: "should it frame it like it actual sits... in the
- * map level geometry?"). Its stage (gevrHouseStageBoundsXZ) and the rooms it draws. */
+ * map level geometry?"). Its stage (gevrHouseStageBoundsXZ) and the rooms it draws. Not the
+ * Diorama's figures' house: used once a figure is in it, it lies off beside the level, and the
+ * table stays the level's (its rooms, its bounds). */
 extern int gevrHouseLevelUsed(void);
+extern int gevrHouseLevelFigures(void);
 extern int gevrHouseLevelInLevel(void);
 extern int gevrHouseLevelIsRoom(int room);
+static int gevrHouseRoundUsed(void)
+{
+    return gevrHouseLevelUsed() && !gevrHouseLevelFigures();
+}
 int gevrDioramaRoomShown(s32 room)
 {
-    return !gevrHouseLevelUsed() || gevrHouseLevelInLevel() || gevrHouseLevelIsRoom(room);
+    return !gevrHouseRoundUsed() || gevrHouseLevelInLevel() || gevrHouseLevelIsRoom(room);
 }
 
 int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
@@ -6598,7 +6605,7 @@ int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
     s32 found = 0;
     f32 loX = 1e30f, hiX = -1e30f, loZ = 1e30f, hiZ = -1e30f;
     extern s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ);
-    if (gevrHouseLevelUsed())
+    if (gevrHouseRoundUsed())
     {
         return gevrHouseStageBoundsXZ(minX, maxX, minZ, maxZ);
     }
