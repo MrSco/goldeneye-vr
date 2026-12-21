@@ -2507,7 +2507,7 @@ static void mr_fig_put_down(int h, const float holdTip[3]) {
         mr_queue_haptic(h, 0.35f, 0.04f);
         return;
     }
-    const float sup = mr_scene_support_room(feet[0], feet[2], feet[1] + VR_MR_PLACE_GAP_M, VR_MR_PLACE_GAP_M);
+    const float sup = mr_scene_support_room(feet[0], feet[2], feet[1], VR_MR_PLACE_GAP_M);   /* within 4 cm over his feet */
     if (gentle && feet[1] - sup < VR_MR_PLACE_GAP_M) {
         const float at[3] = { feet[0], sup, feet[2] };
         if (!s_mrReadOnly) {

@@ -169,7 +169,12 @@ static void figureHome(s32 slot)
     figureForget(f);
 }
 
-/* landed on the real floor: into the room's house there, or back to the table off it */
+#define FIGURE_ON_FURNITURE_M 0.05f   /* stood this far over the floor's tile: on furniture */
+
+/* landed on the real floor: into the room's house there, or back to the table off it. Stood on
+ * furniture (a shelf, a desk: no tiles, the AI's ground is the floor), he waits there still as on
+ * a palm until he is put on the floor (owner: "if placed on other hand or surface gently, they
+ * stand up"); never dropped to the floor under it. */
 static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
 {
     Figure *f = &s_fig[slot];
@@ -177,10 +182,12 @@ static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
     StandTile *tile;
     f32 world[3], yaw, y = 0.0f;
     figureToWorld(a->pos, a->yaw, world, &yaw);
-    /* the floor under him: a figure put down on a table drops to the floor below it (the
-     * house's tiles are its floors; its furniture is cover) */
+    /* the floor under him (the house's tiles are its floors; its furniture is cover) */
     probe.x = world[0]; probe.y = world[1] + 50.0f; probe.z = world[2];
     tile = stanFindTileBelowPos(&probe, NULL, &y);
+    if (tile && gevrHouseLevelIsRoom(tile->room) && world[1] - y > FIGURE_ON_FURNITURE_M * gevrHousePlaceCm(gevrHouseLevelPlace())) {
+        return;   /* on furniture: he stands where he was put */
+    }
     if (!tile || !gevrHouseLevelIsRoom(tile->room)) {
         sysLogPrintf(LOG_NOTE, "figures: %s %d landed off the scanned floor; back to the table", figureName(a->entityId), a->entityId);
         vr_mr_room_release(slot);
@@ -299,7 +306,9 @@ static void figuresTest(f32 dt)
         }
         dropped = 1;
         if (entity != FIGURE_NONE) {
-            const f32 house[3] = { x, gevrHouseLevelFloorY(floor) + 0.2f, z };
+            /* stood on that floor, as a hand puts him down gently (figureLand: one set down
+             * over the floor, on furniture, stays there) */
+            const f32 house[3] = { x, gevrHouseLevelFloorY(floor) + 0.01f, z };
             f32 play[3];
             gevrHouseLevelToPlay(house, play);
             sysLogPrintf(LOG_NOTE, "figures test: drop %s %d over house %.2f %.2f (slot %d)", figureName(entity), entity, x, z,
