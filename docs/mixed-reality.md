@@ -160,7 +160,15 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
 - **One slot system** (`vr_mr.cpp` `s_copyEntity`, `VR_MR_COPY_SLOTS`): slots 0 and 1 are the
   hands, 2 to 5 the toys. Solo, online (a local live copy; the figure stays in the game) and a
   spectator's held player share it, and `chr.c` draws and names every slot
-  (`gevrMrFigurePanels`, `gevrMrDrawFigure`).
+  (`gevrMrFigurePanels`, `gevrMrDrawFigure`). A fifth toy takes the place of the one let go
+  longest ago (each let-go stamps a sequence). A held figure no body could be made for is drawn
+  hanging from the hand, never an empty hand.
+- **One hand step** (`mr_hand_figure`, `mr_hands_finish`): a figure on a palm, one held, a toy
+  caught by a closing hand, and the palms. `vr_mr_pluck_input` and a spectator's
+  `vr_mr_spectator_hands` both run it; `gevr_spectator.c` keeps pointing, plucking players and
+  its board. Both hands' speeds are read every frame, so a flick as the grip opens is a throw.
+  The other grip while a hand holds a figure takes no table and drops nothing, for a player and a
+  spectator alike.
 - **The bridge** (`gevr_house_figures.c` `gevrHouseFigureBodies`, every tick, solo, online and
   spectating): one ragdoll body per plucked figure, made in the figures' house at his size
   (`gevrMrFigureBodyMake`), held by the collar, let go with the hand's speed (at most 3 m/s
@@ -171,7 +179,8 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   go ragdoll until they are placed up right nicely"): let go upright (his body's up within 37
   degrees of vertical) and with the hand under 0.6 m/s, he stands: on the other palm he rides it,
   over the table he goes back, on a surface within 4 cm he stands there (solo: a room actor,
-  walking as the game drives him). Otherwise he drops or flies as a ragdoll toy, and stays one
+  walking as the game drives him on the room's floor; on furniture over it, a desk or a shelf, he
+  stands where he was put and waits, as on a palm, until he is put on the floor). Otherwise he drops or flies as a ragdoll toy, and stays one
   until a hand picks him up and sets him down nicely.
 - **What he lands on** (owner: "fallback to table, floor and palms only but either way also the
   map itself should provide a surface", then: "All of its surfaces, all of its geometry should
@@ -181,22 +190,38 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   the table: the level's own ragdoll collision, the very shapes its dead fall on (stan floors,
   the rooms' walls, ceilings and terrain, and its doors and objects near a figure, as
   `rdMoversUpdate` finds them by his spot on the table), scaled and placed as the table shows it
-  in one moving body in the house (`pdphysLevelViewSet`), no copy of a triangle. Solid only where
-  the table shows the level: its circle, from the cutaway's bottom to the roof cut (each contact
-  checked, `viewValidate`, with the level's own contact rules). Followed every tick as the table
-  slides and turns and Bond walks; made anew on a resize or as the level's rooms load, waking
-  what lay on it. Taking a surface away wakes him to fall.
+  in one moving body in the house (`pdphysLevelViewSet`), no copy of a triangle. Solid exactly
+  where the table draws the level (`vr_mr_diorama_solid`, shared with the renderer's clip): its
+  square, turned with the table, from the cutaway's bottom to its top, the level's rooms cut at
+  the Dollhouse roof (each contact checked, `viewValidate`, with the level's own contact rules).
+  Followed every tick as the table slides and turns and Bond walks (the shapes kept about the
+  spot they were gathered at); a resize puts a new scale round the same shapes; gathered anew only
+  as the level's rooms load, waking what lay on it. Doors and objects are found by a figure's
+  reach on the table, so a zoomed-out table still finds the crate under his feet. Taking a
+  surface away wakes him to fall: a prop's double goes with the prop, its riders woken at once.
+- **Turning with the wrist**: held, his heading is the hand's turn about the vertical since the
+  hold began (`vr_mr_figure_state`), and the ragdoll's chest and pelvis are steered to it
+  (`gevrRagdollFigureHold`, at most 12 rad/s), his limbs following.
+- **The table stays the level's**: a figure in the figures' house never makes the table show the
+  house or frame on it (`bg.c` `gevrDioramaRoomShown`, `bgGetStageBoundsXZ`: a Your House round's
+  house only).
 - **The figures' house online** (owner: "turn the house on online since its just for the player
-  in diorama's view anyway"): in a headset for co-op, Horde and a spectator in any mode; never
+  in diorama's view anyway"): in a headset in every mode (co-op, Horde, a spectator, and a PvP
+  player, who can come to watch mid-round, out of the round in Search and destroy or YOLT); never
   split screen; online it has no pads or furniture (`gevr_house_setup.c`), so it changes no
   other machine's game. House rounds (netRoundHouse) have no figures' house: no plucks there.
 - **Ragdolls off** in the options changes nothing here: the figures always use the ragdoll (GE
-  has no other physics to fall back to); the option governs dead guards.
+  has no other physics to fall back to); the option governs dead guards. With it off, the
+  physics world waits between plucks while the Diorama is on, rather than being made again each
+  time; it goes with the Diorama off or the stage's load.
 - **Tests**: `test_mixed_reality` (slots, gentle and rough put-downs, palms, online,
   spectator), `test_ragdolls` (a real Jolt figure held, dropped, on a palm box, on and lifted with
   the table's mesh, falling when each is taken away, another room's mesh ignored),
   `test_figure_surfaces` (the palms' boxes and the table's mesh placed, moved and remade),
-  `test_house_figures_online`, `test_diorama_online_body`, `test_spectator`.
+  `test_house_figure_furniture` (standing on furniture), `test_house_figures_online` (the house in
+  every online headset mode; the table stays the level's), `test_diorama_online_body`,
+  `test_spectator` (a spectator's hands step, the other grip), and in `test_ragdolls` the wrist's
+  turn, Bond walking, a prop going, and Ragdolls off between plucks.
 
 ### Standing on your palm
 
