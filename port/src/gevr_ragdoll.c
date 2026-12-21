@@ -1161,7 +1161,10 @@ void gevrRagdollTick(int ticks60)
     }
     const int figures=rdFigures();
     if(!VrRagdolls && !figures) {
-        if(pdphysIsReady())gevrRagdollReset();
+        /* Ragdolls off and no figure about: the world goes, unless one may be plucked again any
+         * moment (the Diorama's figures, Ragdolls on or off): then it waits, still, rather than
+         * every room's mesh made again on each pluck; the stage's load ends it (lvlStageLoad) */
+        if(pdphysIsReady() && !rdHouseFiguresLive())gevrRagdollReset();
         return;
     }
     if(!rdStart(figures))return;

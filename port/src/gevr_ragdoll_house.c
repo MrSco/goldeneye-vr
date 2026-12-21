@@ -68,6 +68,10 @@ void rdHouseRooms(const unsigned char *include, unsigned char *nearby)
 /* the Diorama's figures' house: drawn by the room pass, not the level's */
 int rdHouseFigureRoom(int room) { return gevrHouseLevelFigures() && gevrHouseLevelIsRoom(room); }
 
+/* a figure may be plucked again any moment: the figures' house is there and the Diorama on */
+extern int vr_mr_diorama_active(void);
+int rdHouseFiguresLive(void) { return gevrHouseLevelFigures() && vr_mr_diorama_active(); }
+
 /* where a body in the house lay: come to rest, or fading before it did ("lies still", "fades"),
  * in house metres (the play tests read it) */
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how)

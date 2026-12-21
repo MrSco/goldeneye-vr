@@ -178,6 +178,7 @@ void rdHouseUpdate(void);
 int  rdHouseRoomWalled(int room);
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
 int  rdHouseFigureRoom(int room);
+int  rdHouseFiguresLive(void);   /* the figures' house there and the Diorama on */
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how);
 void rdHousePathLog(unsigned serial, float age, const float world[3]);
 int  rdHouseTestThrow(float v[3]);
