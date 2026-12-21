@@ -3,7 +3,7 @@
 
 /* A 5x7 font for the name tag: each row's five bits, the high bit on the left.
  * Letters (either case), digits, the space and a few marks; anything else is '?'. */
-static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#^+,";
+static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#^+,%";
 static const unsigned char s_mrFont[][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /*   */
     {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
@@ -56,6 +56,7 @@ static const unsigned char s_mrFont[][7] = {
     {0x04,0x0E,0x15,0x04,0x04,0x04,0x04}, /* ^ (an arrow up: a player on a floor above the cut) */
     {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, /* + (the board's controls: "POINT + TRIGGER") */
     {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}, /* , */
+    {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, /* % (a held figure's panel: "HEALTH 100%") */
 };
 static_assert(sizeof(s_mrFont) / sizeof(s_mrFont[0]) == sizeof(s_mrFontChars) - 1, "a glyph for each character");
 
