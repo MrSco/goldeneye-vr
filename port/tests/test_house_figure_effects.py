@@ -138,12 +138,12 @@ def main():
               f'at house {at[0]:.2f} {at[1]:.2f} {at[2]:.2f}' if at else 'not drawn')
     objects = [int(n) for n in re.findall(r"figures' room pass: \d+ bodies, (\d+) loose objects", log)]
     # what each drawn thing was (gevr_house_figures.c names them on the draw after the count
-    # changes): as he falls a third object showed for a moment once (Linux, the full suite,
-    # 2026-12-14), so the check is that the count settles on his hat and gun and that nothing
-    # drawn is a stand-in box (a "thing": no gun, no hat)
+    # changes): a guard with a gun in each hand drops both (seen 2026-12-21: two guns and the
+    # hat), so the check is that at least his hat and gun are drawn and that nothing drawn is a
+    # stand-in box (a "thing": no gun, no hat)
     kinds = sorted(set(re.findall(r"figures' room: an? (\w+) at house", log)))
     check("d. and nothing else: not the furniture's stand-in boxes",
-          bool(objects) and objects[-1] == 2 and set(kinds) <= {'gun', 'hat'},
+          bool(objects) and objects[-1] >= 2 and set(kinds) <= {'gun', 'hat'},
           f'loose objects drawn {objects}, kinds {kinds}')
 
     surfaces = re.search(r"house: (\d+) surfaces for the figures' shots and marks", log)
