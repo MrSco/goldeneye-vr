@@ -19961,9 +19961,14 @@ void bondviewSelectCuff(Model *model, ModelFileHeader *header, s32 switchindex)
  */
 static s32 s_gevrPauseWatchBean;
 
+/* judged from the watch itself, not this flag: in stereo the watch pages draw
+ * the face (options.c) without bondviewRenderWatch reaching the flag's set */
 s32 gevrPauseWatchIsBean(void)
 {
-    return s_gevrPauseWatchBean;
+    extern int gevrBeanDrawsModel(const void *header);   /* port/src/gevr_bean.c */
+    ModelFileHeader *header = g_CurrentPlayer != NULL ? get_ptr_itemheader_in_hand(GUNLEFT) : NULL;
+
+    return header != NULL && gevrBeanDrawsModel(header);
 }
 #endif
 
