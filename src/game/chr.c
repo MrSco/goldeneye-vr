@@ -5198,6 +5198,8 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
  * their hit boxes from the copy.
  */
 static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep);
+static f32 gevrMrPosedTop(Model *model, const Mtxf *base);
+static f32 s_gevrMrCopyTop;   /* the last copy drawn: its top over its feet (gevrMrPosedTop) */
 
 Gfx *gevrSpecHeldRender(Gfx *gdl)
 {
@@ -5237,9 +5239,65 @@ Gfx *gevrMrCopyHeldRender(Gfx *gdl)
         PropRecord *prop;
         if (!vr_mr_copy_held_view_mtx(h, &id, &base.m[0][0])) continue;
         prop = gevrMrCopyProp(id, &player);
-        if (prop != NULL) gdl = gevrMrLiveCopyRender(gdl, prop, &base);
+        if (prop == NULL) continue;
+        s_gevrMrCopyTop = 0.0f;
+        gdl = gevrMrLiveCopyRender(gdl, prop, &base);
+        /* his height as drawn, against Bond's 180 units: where his collar is (vr_mr.cpp) */
+        if (s_gevrMrCopyTop > 0.0f) vr_mr_copy_set_tall(id, s_gevrMrCopyTop / 180.0f);
     }
     return gdl;
+}
+
+/* the top of a posed figure over its feet (model units along the base's up): the highest
+ * corner of its parts' boxes, the ones the game's own hits read (gevrChrHitBox) */
+static f32 gevrMrPosedTop(Model *model, const Mtxf *base)
+{
+    ModelNode *node = model->obj->RootNode;
+    const f32 *up = base->m[1], *o = base->m[3];
+    const f32 uu = up[0] * up[0] + up[1] * up[1] + up[2] * up[2];
+    f32 top = 0.0f;
+    s32 guard = 0;
+
+    if (uu < 1e-12f || model->render_pos == NULL) return 0.0f;
+    while (node != NULL && guard++ < 4096)
+    {
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_BBOX)
+        {
+            const s32 m = modelFindNodeMtxIndex(node, 0);
+            if (m >= 0 && m < model->obj->numMatrices)
+            {
+                struct ModelRoData_BoundingBoxRecord *box = &node->Data->BoundingBox;
+                f32 (*mtx)[4] = model->render_pos[m].pos.m;
+                s32 corner, k;
+                for (corner = 0; corner < 8; corner++)
+                {
+                    const f32 c[3] = { (corner & 1) ? box->Bounds.xmax : box->Bounds.xmin,
+                                       (corner & 2) ? box->Bounds.ymax : box->Bounds.ymin,
+                                       (corner & 4) ? box->Bounds.zmax : box->Bounds.zmin };
+                    f32 t = 0.0f;
+                    for (k = 0; k < 3; k++)
+                    {
+                        t += (c[0] * mtx[0][k] + c[1] * mtx[1][k] + c[2] * mtx[2][k] + mtx[3][k] - o[k]) * up[k];
+                    }
+                    t /= uu;
+                    if (t > top) top = t;
+                }
+            }
+        }
+        if (node->Child != NULL)
+        {
+            node = node->Child;
+        }
+        else
+        {
+            while (node != NULL && node->Next == NULL)
+            {
+                node = node->Parent;
+            }
+            node = node != NULL ? node->Next : NULL;
+        }
+    }
+    return top;
 }
 
 static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep)
@@ -5307,6 +5365,7 @@ static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep)
     g_CurModelChr = chr;
     subcalcmatrices(&renderdata, model);
     g_ModelJointPositionedFunc = NULL;
+    s_gevrMrCopyTop = gevrMrPosedTop(model, &base);
 
     chr->shadecol.r = 230;
     chr->shadecol.g = 230;

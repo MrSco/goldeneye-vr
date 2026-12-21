@@ -171,6 +171,9 @@ int  vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]);
 int  vr_mr_copy_pose(int slot, float feet[3], float quat[4], float *scale);
 void vr_mr_copy_tags_begin(void);
 void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour);
+/* a plucked figure's drawn height against a 30 cm Bond's (1), as chr.c measures his posed model:
+ * where he is pinched, by the collar, and how long he is as a toy */
+void vr_mr_copy_set_tall(int entityId, float ratio);
 /* a hand holding a figure: a plucked room actor or an online copy */
 int  vr_mr_hand_holding(int hand);
 /* input.c, each frame: the player is playing (a stick pushed, a trigger held); the hands
