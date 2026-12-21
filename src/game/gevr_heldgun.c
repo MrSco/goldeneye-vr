@@ -845,6 +845,14 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
  * (view space, the first-person gun's units), in instance inst. The caller
  * brackets it with matrix_4x4_7F058C64/C88 as the first-person guns are.
  */
+/* the model gevrHeldGunDrawPosed draws for an item (gevr_bodyslots.c asks Bean about it, #441) */
+void *gevrHeldGunHeader(s32 item)
+{
+    HeldGunFile *f = gevrHeldGunLoad(item);
+
+    return f != NULL ? &f->header : NULL;
+}
+
 Gfx *gevrHeldGunDrawPosed(s32 inst, s32 item, Mtxf *root, ModelRenderData *templ, Gfx *gdl)
 {
     HeldGunInst *in;

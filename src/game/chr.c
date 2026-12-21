@@ -3371,10 +3371,24 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
 
             sub_GAME_7F073FC8(sp4C);
 
+#ifdef GEVR
+            {
+                /* #441: no floor shade on a guard Bean draws (propobj.c gevrFloorShade) */
+                const void *header = chr->model != NULL ? (const void *) chr->model->obj : NULL;
+                rgba_u8 shade = gevrFloorShade(&chr->shadecol, header);
+
+                gevrFloorShadeNote(1, &chr->shadecol, &shade, header);
+                chrShade.r = shade.r;
+                chrShade.g = shade.g;
+                chrShade.b = shade.b;
+                chrShade.a = shade.a;
+            }
+#else
             chrShade.r = chr->shadecol.r;
             chrShade.g = chr->shadecol.g;
             chrShade.b = chr->shadecol.b;
             chrShade.a = chr->shadecol.a;
+#endif
 
             lerp_rgba_s32_with_rgba_f32(&chrShade, spBC, &spC0);
 

@@ -217,6 +217,21 @@ static s32 gevrPullAlive(const GevrPull *pl)
         && (pl->disarm || (prop->flags & PROPFLAG_ENABLED)) && !(pl->obj->runtime_bitflags & RUNTIMEBITFLAG_REMOVE);
 }
 
+/* a prop wearing the glow in its shade colour now (propobj.c keeps its shade on a Bean model, #441) */
+s32 gevrPullLit(PropRecord *prop)
+{
+    s32 i;
+
+    for (i = 0; prop != NULL && i < 2; i++)
+    {
+        if (s_aim[i] == prop || s_lock[i] == prop || s_aimLast[i] == prop)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 s32 gevrPullBusy(PropRecord *prop)
 {
     s32 i;
