@@ -123,9 +123,14 @@ settles there when let go. Ours:
 Owner, 2026-12-21, after the same demo's pluck: a figure is held by the top of his head
 between the fingertips and hangs there (`vr_mr.cpp` mr_pinch_pose), solo's plucked figures,
 an online pluck's copy and a spectator's held player alike:
-- The pinch is 4 cm ahead of the grip along the pointer. His turn is locked to the hand's
-  from the grab, so a twist of the wrist turns him (owner, the same day: "they should follow
-  my wrist twist... like how we had it locked before").
+- The pinch is where the drawn hand's thumb meets its index (owner: "pinch the character
+  model that you grab when you pluck them by the index and thumb of the hand model"): 60% of
+  the way from the palm, on the grip, to the fingertips along the pointer, measured once from
+  the hand's mesh (`bondview2.c` gevrMrRenderWatchArm, `vr_mr_set_pinch_reach`; 4 cm until
+  then). Every grab pinches him the same way: hanging straight down from there, facing you,
+  however he stood, lay or hung before ("the user will just naturally turn their hand to hold
+  them"). From then his turn is locked to the hand's, so a twist of the wrist turns him
+  (owner, the same day: "they should follow my wrist twist... like how we had it locked before").
 - The dangle is a spring about that pose: his middle a weight on a line half his height
   long, pulled toward where the locked pose puts it (Verlet, damped), so a moving hand swings
   him and a still one brings him back in line; never more than 40 degrees out.
@@ -133,11 +138,35 @@ an online pluck's copy and a spectator's held player alike:
   menus"): the one whose grip was squeezed last, or the one moving while the other is still
   and neither grip is held. Squeezing the other grip makes it the pointing hand at once.
 - Online, a copy let go over the other hand's open, level palm stands on it and rides it;
-  that hand closing on him pinches him up again, the palm tilted lets him go. Elsewhere a
-  let-go copy is gone, as before. Solo's figures land on a palm as below.
+  that hand closing on him pinches him up again, and the other hand can point at him there and
+  pluck him off it. Solo's figures land on a palm as below.
 - **Tests** (`test_mixed_reality`): he hangs his height below the pinch, turns with a rolled hand,
   swings on a sweep and comes back in line; one hand points; the copy stands on either palm, rides it, is
-  pinched up again and goes when the palm tilts.
+  pinched up again and falls off when the palm tilts.
+
+### The toy
+
+Owner, 2026-12-21: "they shouldn't just immediately disappear after you let them go... You
+should be able to throw them around and have them fade out... I want to be able to pluck them
+and then toss them to one hand and grab them with the other... have him land on my hand...
+They're a ragdoll toy that I just plucked out." Online, a let-go copy (`vr_mr.cpp` mr_copy_toss,
+mr_toys_step) is a toy in the room, in slots 2 to 5 after the hands' two (`VR_MR_COPY_SLOTS`;
+`chr.c` draws and names every slot):
+- Let go, he flies on with the hand's speed (at most 4.2 m/s), spinning head over heels
+  along the throw. A palm turned over drops him the same way; he no longer vanishes.
+- He lands on the table or the floor, bounces a little, slides to a stop and falls over
+  onto his side, back or front. Walls keep him in the room.
+- On an open, level palm he lands standing, facing you, and rides it as a copy set down there.
+- Either empty hand closing on him (within 10 cm of the pinch, the grip closed under
+  0.35 s before) catches him, in the air or lying down. The pointing hand plucks him as it
+  plucks any figure. The other hand may not be holding a figure.
+- Lying still for 2.5 s (or 20 s after he was let go), he shrinks away in half a second,
+  his panel gone with him. Six copies at most: a seventh takes the oldest toy's place.
+- He tumbles whole: one body, not a ragdoll's loose limbs, which keep the game's animation.
+- **Tests** (`test_mixed_reality`): let go, he falls, lies down, never sinks through what he lands
+  on and shrinks away; a throw carries him on, tumbling; tossed over the other palm he lands
+  standing on it, and the other hand plucks him off it; the other hand closing as he falls catches him at
+  once; a grab with the hand turned still pinches him straight down at the hand's measured pinch.
 
 ### Standing on your palm
 

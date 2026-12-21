@@ -4766,7 +4766,8 @@ static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
  * and only the one plucking sees anything different". The off hand plucks as solo's does,
  * a guard or a player, but takes a copy (vr_mr.cpp s_copyEntity): the figure plays on in the
  * game and on the table, for everyone; the copy in the hand animates as it does
- * (gevrMrCopyHeldRender), with its name, health and stats over it. Let go, it is gone.
+ * (gevrMrCopyHeldRender), with its name, health and stats over it. Let go, it is a toy in
+ * the room (vr_mr.cpp, slots 2 on), thrown, caught, shrinking away: drawn and named alike.
  */
 static void gevrMrCopyTick(void)
 {
@@ -4822,7 +4823,7 @@ static void gevrMrCopyTick(void)
 
     /* each copy's panel: a player's name, kills, deaths, points and vitals; a guard's health */
     vr_mr_copy_tags_begin();
-    for (h = 0; h < 2; h++)
+    for (h = 0; h < VR_MR_COPY_SLOTS; h++)
     {
         const s32 id = vr_mr_copy_held(h);
         s32 player;
@@ -5212,13 +5213,14 @@ Gfx *gevrSpecHeldRender(Gfx *gdl)
     return gevrMrLiveCopyRender(gdl, pl->prop, &base);
 }
 
-/* an online player's plucked copies (gevrMrCopyTick), one per hand: a guard or a player, as above */
+/* an online player's plucked copies (gevrMrCopyTick), in the hands and let go as toys: a
+ * guard or a player, as above */
 Gfx *gevrMrCopyHeldRender(Gfx *gdl)
 {
     extern s32 g_gevrStereo;
     s32 h;
 
-    for (h = 0; h < 2 && g_gevrStereo; h++)
+    for (h = 0; h < VR_MR_COPY_SLOTS && g_gevrStereo; h++)
     {
         s32 id = -1, player;
         Mtxf base;

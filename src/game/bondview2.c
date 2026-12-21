@@ -4801,6 +4801,70 @@ static s32 gevrWatchArmPalm(const Mtxf *matrices, f32 palm[3])
     return TRUE;
 }
 
+/* ...and its fingertips: the middle of the hand's vertices reaching furthest along x (the
+ * fingers' way), those within a centimetre of the furthest; posed as gevrWatchArmPalm */
+static s32 gevrWatchArmFingertips(const Mtxf *matrices, const f32 x[3], f32 cm, f32 tip[3])
+{
+    ModelNode *dl = gevrWatchHandDl();
+    ModelNode *up;
+    ModelRoData_DisplayListRecord *rec;
+    f32 best = -1e30f, sum[3] = { 0.0f, 0.0f, 0.0f };
+    s32 mi = -1, i, j, pass, count = 0;
+
+    if (dl == NULL || dl->Data == NULL || cm <= 1e-6f)
+    {
+        return FALSE;
+    }
+    rec = &dl->Data->DisplayList;
+    if (rec->Vertices == NULL || rec->numVertices == 0)
+    {
+        return FALSE;
+    }
+    for (up = dl->Parent; up != NULL && mi < 0; up = up->Parent)
+    {
+        if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP && up->Data != NULL)
+        {
+            mi = up->Data->Group.MatrixID0;
+        }
+    }
+    if (mi < 0 || mi >= s_gevrWatchHeader.numMatrices)
+    {
+        return FALSE;
+    }
+    for (pass = 0; pass < 2; pass++)
+    {
+        for (i = 0; i < rec->numVertices; i++)
+        {
+            const f32 c[3] = { rec->Vertices[i].coord.x, rec->Vertices[i].coord.y, rec->Vertices[i].coord.z };
+            f32 w[3], along;
+            for (j = 0; j < 3; j++)
+            {
+                w[j] = c[0] * matrices[mi].m[0][j] + c[1] * matrices[mi].m[1][j] + c[2] * matrices[mi].m[2][j]
+                     + matrices[mi].m[3][j];
+            }
+            along = (w[0] * x[0] + w[1] * x[1] + w[2] * x[2]) / cm;
+            if (pass == 0)
+            {
+                if (along > best) best = along;
+            }
+            else if (along >= best - 1.0f)
+            {
+                for (j = 0; j < 3; j++) sum[j] += w[j];
+                count++;
+            }
+        }
+    }
+    if (count == 0)
+    {
+        return FALSE;
+    }
+    for (j = 0; j < 3; j++)
+    {
+        tip[j] = sum[j] / count;
+    }
+    return TRUE;
+}
+
 /*
  * GoldenEye's watch alone (its body, face, hands and the status on its
  * face), at its own size, on another model's left arm: the watch arm's
@@ -5409,6 +5473,26 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
                 matrices[i].m[3][1] += dy;
                 matrices[i].m[3][2] += dz;
             }
+        }
+    }
+    /* where a figure is pinched (owner, 2026-12-21: "pinch the character model that you grab
+     * when you pluck them by the index and thumb of the hand model"): the hand's thumb meets
+     * its index 60% of the way from the palm, on the grip, to the fingertips, along the fingers
+     * (x, the grip's forward: vr_mr.cpp mr_pinch_point). Measured once from the drawn hand. */
+    {
+        static s32 s_pinchSent;
+        f32 tip[3];
+        if (!s_pinchSent && cm > 1e-6f && gevrWatchArmFingertips(matrices, x, cm, tip))
+        {
+            extern void vr_mr_set_pinch_reach(float metres);
+            const f32 reachCm = ((tip[0] - pos[0]) * x[0] + (tip[1] - pos[1]) * x[1] + (tip[2] - pos[2]) * x[2]) / cm;
+            if (reachCm > 2.0f && reachCm < 25.0f)
+            {
+                vr_mr_set_pinch_reach(reachCm * 0.6f * 0.01f);
+                sysLogPrintf(LOG_NOTE, "mr: the hand's fingertips %.1f cm past the palm: figures pinched %.1f cm along",
+                             reachCm, reachCm * 0.6f);
+            }
+            s_pinchSent = TRUE;
         }
     }
 

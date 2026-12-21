@@ -157,21 +157,28 @@ int  vr_mr_diorama_roof_cut(void);
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
 void vr_mr_spectator_held(int slot, int hand);
 int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
-/* an online player's pluck (co-op, Horde): a live copy in a hand, the figure itself left
- * in the game (chr.c gevrMrCopyTick, gevrMrCopyHeldRender), one per hand. A hand's copy's
- * entity id (0 this player's Bond, guard slot + 1, VR_MR_COPY_PLAYER + player) or -1;
- * release one hand's (-1 both); their panels each tick: begin, then one per hand */
+/* an online player's pluck (co-op, Horde): a live copy, the figure itself left in the game
+ * (chr.c gevrMrCopyTick, gevrMrCopyHeldRender). VR_MR_COPY_SLOTS of them: slots 0 and 1 the
+ * hands' (held, or standing on that hand's palm), the rest toys let go in the room (thrown,
+ * lying, shrinking away). A slot's entity id (0 this player's Bond, guard slot + 1,
+ * VR_MR_COPY_PLAYER + player) or -1; release one slot's (-1 all); their panels each tick:
+ * begin, then one per slot; a slot's pose (feet, turn, size 1 whole), 0 when empty */
 #define VR_MR_COPY_PLAYER 900
-int  vr_mr_copy_held(int hand);
-void vr_mr_copy_release(int hand);
-int  vr_mr_copy_held_view_mtx(int hand, int *entityId, float outMtx[16]);
+#define VR_MR_COPY_SLOTS  6
+int  vr_mr_copy_held(int slot);
+void vr_mr_copy_release(int slot);
+int  vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]);
+int  vr_mr_copy_pose(int slot, float feet[3], float quat[4], float *scale);
 void vr_mr_copy_tags_begin(void);
-void vr_mr_copy_tag(int hand, const char *name, const char *stats, float health, float armour);
+void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour);
 /* a hand holding a figure: a plucked room actor or an online copy */
 int  vr_mr_hand_holding(int hand);
 /* input.c, each frame: the player is playing (a stick pushed, a trigger held); the hands
  * neither point nor pluck then, nor for a quiet moment after */
 void vr_mr_pluck_note_play(int busy);
+/* how far ahead of the palm, along the fingers, the drawn hand pinches a figure (metres):
+ * where its thumb meets its index (bondview2.c gevrMrRenderWatchArm measures it) */
+void vr_mr_set_pinch_reach(float metres);
 /* a hand points at a figure now (its ring and ray drawn) */
 int  vr_mr_pluck_hovering(void);
 /* ...that hand (only the active one points: the last squeezed, or the one moving) */

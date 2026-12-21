@@ -62,6 +62,22 @@ int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
 }
 }
 
+/* an online copy let go: the toy slot holding entity id, or -1 */
+static int toy_slot(int id) {
+    for (int s = 2; s < VR_MR_COPY_SLOTS; s++) if (vr_mr_copy_held(s) == id) return s;
+    return -1;
+}
+/* a copy's up in the play space */
+static void copy_up(int slot, float up[3], float feet[3], float *scale) {
+    float q[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    vr_mr_copy_pose(slot, feet, q, scale);
+    /* v' = v + 2w(q x v) + 2 q x (q x v), v = (0, 1, 0) */
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    up[0] = 2.0f * (x * y - w * z);
+    up[1] = 1.0f - 2.0f * (x * x + z * z);
+    up[2] = 2.0f * (y * z + w * x);
+}
+
 static void check(bool ok, const char *msg) {
     if (!ok) {
         std::fprintf(stderr, "FAIL: %s\n", msg);
@@ -698,8 +714,33 @@ static void test_spectator_read_only_and_overview() {
     check(vr_mr_copy_held(0) == 0 && vr_mr_room_actor_count() == 0, "...held off the table it is still only a copy");
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_input(0, 0, 0.016f);
-    check(vr_mr_copy_held(0) == -1 && vr_mr_room_actor_count() == 0 && vr_mr_spectator_tag_count() == 0,
-          "...let go, the copy and its panel are gone and nothing lands in the room");
+    /* let go, a toy (owner, 2026-12-21: "they shouldn't just immediately disappear after you
+     * let them go... You should be able to throw them around and have them fade out") */
+    check(vr_mr_copy_held(0) == -1 && vr_mr_room_actor_count() == 0 && toy_slot(0) >= 2,
+          "...let go, the copy is a toy in the room (nothing of the game's lands there)");
+    vr_mr_copy_tags_begin();
+    vr_mr_copy_tag(toy_slot(0), "Bond", "1 K", 1.0f, 0.0f);
+    check(vr_mr_spectator_tag_count() == 1, "...his panel with him");
+    {
+        bool lay = false, under = false, shrank = false;
+        int f = 0;
+        for (; f < 900 && toy_slot(0) >= 0; f++) {
+            vr_mr_pluck_begin_frame();
+            vr_mr_pluck_input(0, 0, 0.016f);
+            const int s = toy_slot(0);
+            if (s < 0) break;
+            float up[3], feet[3], sc = 1.0f;
+            copy_up(s, up, feet, &sc);
+            const float sup = vr_mr_scene_support_y(feet[0] + up[0] * 0.15f, feet[2] + up[2] * 0.15f, 3.0f, 0.0f);
+            if (std::fmin(feet[1], feet[1] + up[1] * 0.30f * sc) < sup - 0.03f) under = true;
+            if (std::fabs(up[1]) < 0.25f) lay = true;
+            if (sc < 1.0f) shrank = true;
+        }
+        check(lay && !under, "...he falls, lands and lies down, never through what he lands on");
+        check(shrank && toy_slot(0) < 0 && f > 150, "...and after lying still a while he shrinks away");
+        check(vr_mr_spectator_tag_count() == 0 || (vr_mr_copy_tags_begin(), vr_mr_spectator_tag_count() == 0),
+              "...his panel with him");
+    }
     /* a guard's copy in the off hand; the main hand then plucks nothing (owner, 2026-12-21:
      * "you should only be able to grab with one hand at a time... You can pluck the same
      * character with both hands and have a copy in each hand, and it doesn't make any sense") */
@@ -803,10 +844,110 @@ static void test_spectator_read_only_and_overview() {
         check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == -1, "...set on the other palm, he stands there");
         std::memcpy(s_gripQuat[0], ident, sizeof(ident));   /* that palm turned on its side */
         for (int f = 0; f < 3; f++) { vr_mr_pluck_begin_frame(); vr_mr_pluck_input(0, 0, 0.016f); }
-        check(vr_mr_copy_held(0) == -1 && vr_mr_copy_held(1) == -1, "...the palm tilted, he is gone");
+        check(vr_mr_copy_held(0) == -1 && vr_mr_copy_held(1) == -1 && toy_slot(5) >= 2,
+              "...the palm tilted, he falls off it, a toy (owner: \"snap out of existence instantly\")");
+        vr_mr_copy_release(-1);
         std::memcpy(s_gripQuat[0], q0, sizeof(q0));
         std::memcpy(s_gripPos[1], p1, sizeof(p1));
         std::memcpy(s_gripQuat[1], q1, sizeof(q1));
+    }
+    {
+        /* the toy (owner, 2026-12-21: "I want to be able to pluck them and then toss them to one
+         * hand and grab them with the other... have him land on my hand... They're a ragdoll toy
+         * that I just plucked out"), and the pinch always the same ("always pinch him... by the
+         * index and thumb of the hand model, and then the user will just naturally turn their
+         * hand to hold them") */
+        const float ident[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        const float levelR[4] = { 0.0f, 0.0f, -0.70710678f, 0.70710678f };   /* the right palm (-X) up */
+        const float rolled[4] = { 0.70710678f, 0.0f, 0.0f, 0.70710678f };    /* the hand turned 90 degrees */
+        float savedPos[2][3], savedQuat[2][4];
+        std::memcpy(savedPos, s_gripPos, sizeof(savedPos));
+        std::memcpy(savedQuat, s_gripQuat, sizeof(savedQuat));
+        vr_mr_room_clear();
+        auto frame = [&](int g0, int g1, bool cand) {
+            vr_mr_pluck_begin_frame();
+            if (cand) vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+            vr_mr_pluck_input(g0, g1, 0.016f);
+        };
+        std::memcpy(s_gripQuat[0], rolled, sizeof(rolled));
+        std::memcpy(s_gripQuat[1], ident, sizeof(ident));
+        s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
+        s_gripPos[1][0] = 0.6f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.20f;
+        vr_mr_set_pinch_reach(0.06f);   /* as the drawn hand measured it: its thumb on its index 6 cm on */
+        for (int f = 0; f < 30; f++) frame(0, 0, true);
+        int f = 0;
+        for (; f < 12 && vr_mr_copy_held(0) != 5; f++) frame(1, 0, true);
+        {
+            float up[3], feet[3], sc;
+            copy_up(0, up, feet, &sc);
+            /* the pinch: 6 cm along the pointer (local -Y), here turned to -Z */
+            const float head[3] = { feet[0] + up[0] * 0.30f, feet[1] + up[1] * 0.30f, feet[2] + up[2] * 0.30f };
+            check(vr_mr_copy_held(0) == 5 && up[1] > 0.98f && std::fabs(head[0]) < 0.02f
+                  && std::fabs(head[1] - 1.00f) < 0.02f && std::fabs(head[2] + 0.86f) < 0.01f,
+                  "A grab with the hand turned still pinches him by the head at the hand's thumb and index, hanging straight down");
+        }
+        vr_mr_set_pinch_reach(0.04f);
+        /* thrown: the hand swung along +X at 2 m/s, let go */
+        std::memcpy(s_gripQuat[0], ident, sizeof(ident));
+        for (int k = 0; k < 120; k++) frame(1, 0, false);
+        for (int k = 0; k < 10; k++) { s_gripPos[0][0] += 0.032f; frame(1, 0, false); }
+        float relX = 0.0f;
+        {
+            float feet[3];
+            vr_mr_copy_pose(0, feet, nullptr, nullptr);
+            relX = feet[0];
+        }
+        frame(0, 0, false);
+        const int ts = toy_slot(5);
+        for (int k = 0; k < 10; k++) frame(0, 0, false);
+        float up[3], feet[3], sc;
+        copy_up(ts, up, feet, &sc);
+        check(ts >= 2 && feet[0] > relX + 0.15f && std::fabs(up[1]) < 0.995f,
+              "Thrown, the toy flies on with the hand's speed, tumbling");
+        vr_mr_copy_release(-1);
+        /* tossed onto the other hand's open palm from 30 cm above it: he lands standing there */
+        std::memcpy(s_gripQuat[1], levelR, sizeof(levelR));
+        s_gripPos[1][0] = 0.0f; s_gripPos[1][1] = 0.70f; s_gripPos[1][2] = -0.80f;   /* palm at 0.735 */
+        s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
+        for (int k = 0; k < 30; k++) frame(0, 0, true);
+        for (int k = 0; k < 12 && vr_mr_copy_held(0) != 5; k++) frame(1, 0, true);
+        check(vr_mr_copy_held(0) == 5, "...(plucked again)");
+        s_gripPos[0][1] = 1.375f;   /* his feet 30 cm over the palm */
+        for (int k = 0; k < 300; k++) frame(1, 0, false);
+        frame(0, 0, false);
+        check(vr_mr_copy_held(1) == -1 && toy_slot(5) >= 2, "...let go higher over the palm, he falls");
+        for (int k = 0; k < 60 && vr_mr_copy_held(1) != 5; k++) frame(0, 0, false);
+        float sc1 = 0.0f;
+        int gr = 1;
+        check(vr_mr_copy_held(1) == 5 && toy_slot(5) < 0 && vr_mr_hand_state(1, &sc1, &gr) == 1 && gr == 0,
+              "...and lands standing on the open palm (owner: \"have him land on my hand\")");
+        /* the other hand plucks him off that palm (owner: "once I put a character on my hand...
+         * I can't pluck him from my hand") */
+        s_gripPos[0][0] = 0.10f; s_gripPos[0][1] = 0.95f; s_gripPos[0][2] = -0.80f;
+        for (int k = 0; k < 30; k++) frame(0, 0, false);
+        check(vr_mr_pluck_pointing(0) == 1 && vr_mr_pluck_pointing(1) == 0, "...the other hand points at him on the palm");
+        for (int k = 0; k < 9 && vr_mr_copy_held(0) != 5; k++) frame(1, 0, false);
+        check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == -1, "...and plucks him off it");
+        /* caught: let go over the other hand, that hand closing as he falls past it */
+        std::memcpy(s_gripQuat[1], ident, sizeof(ident));
+        s_gripPos[1][0] = 0.13f; s_gripPos[1][1] = 0.80f; s_gripPos[1][2] = -0.80f;
+        for (int k = 0; k < 120; k++) frame(1, 0, false);
+        frame(0, 0, false);
+        const int fall = toy_slot(5);
+        bool caught = false;
+        int squeezed = 0;   /* frames the grip has been closed: caught at once, not a pluck's 65 ms later */
+        for (int k = 0; k < 60 && !caught; k++) {
+            float tf[3];
+            const bool there = squeezed || (fall >= 2 && vr_mr_copy_pose(fall, tf, nullptr, nullptr) && tf[1] < 0.80f - 0.04f - 0.10f);
+            if (there) squeezed++;
+            frame(0, there ? 1 : 0, false);
+            caught = vr_mr_copy_held(1) == 5;
+        }
+        check(fall >= 2 && caught && squeezed <= 2 && toy_slot(5) < 0,
+              "...and the other hand closing on him as he falls catches him at once");
+        vr_mr_room_clear();
+        std::memcpy(s_gripPos, savedPos, sizeof(savedPos));
+        std::memcpy(s_gripQuat, savedQuat, sizeof(savedQuat));
     }
     {
         /* one pointing hand (owner, 2026-12-21: "it's still letting me point both hands at one
