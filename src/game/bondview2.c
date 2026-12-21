@@ -1260,6 +1260,19 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
             continue;
         }
+        /* "botsfire<N>": every bot this machine runs takes item N, with 400 of its rounds,
+         * draws it and stands still holding its trigger ("botsgo" ends it): a bot's tracers
+         * online (test_online_tracers_play.py, gevr_bot.c gevrBotsFire) */
+        if (strncasecmp(word, "botsfire", 8) == 0)
+        {
+            extern s32 gevrBotsFire(s32 item, s32 *first);
+            s32 first = -1;
+
+            id = atoi(word + 8);
+            i = gevrBotsFire(id, &first);
+            sysLogPrintf(LOG_NOTE, "cheathook: bots fire item %d: %d bots, the first slot %d", id, i, first);
+            continue;
+        }
         /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
          * computer's slow frames: big steps a frame), so a play test can put them over a throw
          * or a walk (test_house_throw.py); x<frames> left out: one */

@@ -46,6 +46,7 @@ void gevrCoopChrSpawned(struct ChrRecord *chr, struct AIRecord *ailist, int spaw
 void gevrCoopChrIdentityChanged(struct ChrRecord *chr); /* cloning assigns/reassigns IDs after the initial spawn */
 void gevrCoopChrRemoved(struct ChrRecord *chr);   /* chr.c chrTick, CHRHIDDEN_REMOVE */
 void gevrCoopGuardLaunched(struct ObjectRecord *obj);   /* chraction.c: a guard's grenade or rocket, on the host */
+void gevrCoopGuardBeam(struct ChrRecord *chr, int hand, const struct coord3d *hit);   /* chraction.c: a guard's shot made its tracer, on the host */
 int gevrCoopGuardExplosive(struct ObjectRecord *obj);   /* explosion.c explosionCreate: one of those, going off */
 int gevrCoopGuardBlastNow(void);            /* explosion.c: the host is running a guard: its blast is the world's */
 int gevrCoopGuardCopy(struct ObjectRecord *obj);        /* explosion.c: a client's copy of a guard's explosive (no blast of its own) */

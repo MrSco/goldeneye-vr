@@ -27,6 +27,7 @@ types += "\n".join(re.search(r"#define " + name + r" .*", coop)[0] for name in
                    ("COOP_SEND_INTERVAL_US", "COOP_REFRESH_US"))
 functions = (
     "static s32 coopSlotOf(", "static int coopChrLive(", "static void coopCollect(",
+    "static void coopLogBeam(", "void gevrCoopGuardBeam(", "static void coopPuppetBeam(",
     "static int coopChanged(", "static void coopHeader(struct netbuf *b, u8 type)\n{",
     "static void coopWriteSpawn(struct netbuf *buf, ChrRecord *chr, s32 slot, AIRecord *ailist, s32 spawnflags)\n{",
     "void gevrCoopChrSpawned(", "void gevrCoopChrIdentityChanged(",
@@ -37,7 +38,10 @@ functions = (
 parts = {
     "TYPES": types,
     # coopMakeSpawn says why a spawn could not be made in s_make_why, a file static
-    "NETWORK": 'static const char *s_make_why = "";\n\n' + "\n\n".join(block(coop, name) for name in functions),
+    "NETWORK": 'static const char *s_make_why = "";\n'
+               # the host's guards' tracers, to go with their next states (one host in this test)
+               + re.search(r"static struct \{[^}]*\} s_beam\[[^;]*;", coop)[0] + "\n\n"
+               + "\n\n".join(block(coop, name) for name in functions),
     "LOOKUPS": "\n\n".join((block(chr_source, "ChrRecord* chrFindByLiteralId("),
                               block(action, "s32 chrResolveId("), block(action, "ChrRecord *chrFindById("),
                               block(action, "s32 gevrFastReinforcements("),

@@ -7322,6 +7322,15 @@ Gfx *weaponRenderTracers(Gfx *gdl)
             if (type_chr == type)
             {
                 chr = prop->chr;
+#ifdef GEVR
+                {
+                    /* play tests: a guard's tracer drawn in this view (gunfire.c) */
+                    extern void gevrNoteGuardBeamDrawn(ChrRecord *chr, s32 hand, BeamRecord *beam);
+
+                    gevrNoteGuardBeamDrawn(chr, 0, &chr->beams[0]);
+                    gevrNoteGuardBeamDrawn(chr, 1, &chr->beams[1]);
+                }
+#endif
                 gdl = sub_GAME_7F061E18(gdl, &chr->beams[0], one);
                 gdl = sub_GAME_7F061E18(gdl, &chr->beams[1], one);
             }

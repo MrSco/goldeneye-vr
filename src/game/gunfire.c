@@ -2085,8 +2085,11 @@ void gevrCopyBeamEnd(s32 hand, const coord3d *origin)
     {
         if (why == NULL)
         {
-            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes its body's beam, %.0f long, %s",
-                         pn, hand, item, chr->beams[hand].unk1c, chr->beams[hand].unk00 >= 0 ? "drawn" : "skipped by the game's chance");
+            sysLogPrintf(LOG_NOTE, "tracer: player %d hand %d's shot (item %d) makes its body's beam, %.0f long, %s "
+                         "(gun %.0f %.0f %.0f, shot from %.0f %.0f %.0f to %.0f %.0f %.0f)",
+                         pn, hand, item, chr->beams[hand].unk1c, chr->beams[hand].unk00 >= 0 ? "drawn" : "skipped by the game's chance",
+                         start.x, start.y, start.z, origin->x, origin->y, origin->z,
+                         hand_ptr->item_related.x, hand_ptr->item_related.y, hand_ptr->item_related.z);
         }
         else
         {
@@ -2128,6 +2131,61 @@ static s32 gevrBeamToScreen(const coord3d *p, f32 out[2])
     return TRUE;
 }
 
+/* a point's depth in front of the current view's eye, world units */
+static f32 gevrBeamDepth(const coord3d *p)
+{
+    Mtxf *w2s = camGetWorldToScreenMtxf();
+
+    return w2s == NULL ? 0.0f : -(p->x * w2s->m[0][2] + p->y * w2s->m[1][2] + p->z * w2s->m[2][2] + w2s->m[3][2]);
+}
+
+/* a body's beam drawn in this view ("player N" or "guard N"), with its line on this screen;
+ * a beam that runs past the eye (a shot at a player beside or in front of the viewer) is
+ * cut 10 units in front of it, as the drawing clips it */
+static void gevrLogBeamDrawn(const char *who, s32 n, s32 hand, BeamRecord *beam)
+{
+    coord3d a;
+    coord3d b;
+    f32 sa[2];
+    f32 sb[2];
+    f32 da;
+    f32 db;
+
+    a = beam->pos;
+    b.x = beam->pos.x + beam->delta.x * beam->unk1c;
+    b.y = beam->pos.y + beam->delta.y * beam->unk1c;
+    b.z = beam->pos.z + beam->delta.z * beam->unk1c;
+    da = gevrBeamDepth(&a);
+    db = gevrBeamDepth(&b);
+    if ((da > 10.0f) != (db > 10.0f))
+    {
+        const f32 t = (da - 10.0f) / (da - db);   /* where the depth is 10 */
+        coord3d cut;
+
+        cut.x = a.x + (b.x - a.x) * t;
+        cut.y = a.y + (b.y - a.y) * t;
+        cut.z = a.z + (b.z - a.z) * t;
+        if (da > 10.0f)
+        {
+            b = cut;
+        }
+        else
+        {
+            a = cut;
+        }
+    }
+    if (gevrBeamToScreen(&a, sa) && gevrBeamToScreen(&b, sb))
+    {
+        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws %s %d hand %d's beam (item %d), screen %.3f %.3f to %.3f %.3f",
+                     get_cur_playernum(), who, n, hand, beam->item_id, sa[0], sa[1], sb[0], sb[1]);
+    }
+    else
+    {
+        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws %s %d hand %d's beam (item %d), an end behind the eye",
+                     get_cur_playernum(), who, n, hand, beam->item_id);
+    }
+}
+
 /*
  * propobj.c weaponRenderTracers: another player's body beam, drawn in this
  * view. Logged now and then for the play tests (test_coop_tracers_play.py),
@@ -2136,30 +2194,26 @@ static s32 gevrBeamToScreen(const coord3d *p, f32 out[2])
 void gevrNoteBeamDrawn(s32 playernum, s32 hand, BeamRecord *beam)
 {
     static u32 s_drawn[MAX_PLAYER_COUNT][2];
-    coord3d a;
-    coord3d b;
-    f32 sa[2];
-    f32 sb[2];
 
     if (beam == NULL || beam->unk00 < 0 || playernum < 0 || playernum >= MAX_PLAYER_COUNT || hand < 0 || hand > 1
         || (s_drawn[playernum][hand]++ % 20) != 0)
     {
         return;
     }
-    a = beam->pos;
-    b.x = beam->pos.x + beam->delta.x * beam->unk1c;
-    b.y = beam->pos.y + beam->delta.y * beam->unk1c;
-    b.z = beam->pos.z + beam->delta.z * beam->unk1c;
-    if (gevrBeamToScreen(&a, sa) && gevrBeamToScreen(&b, sb))
+    gevrLogBeamDrawn("player", playernum, hand, beam);
+}
+
+/* the same for a guard's beam (its chrnum), the guards' tracers online (test_coop_guard_tracers_play.py) */
+void gevrNoteGuardBeamDrawn(ChrRecord *chr, s32 hand, BeamRecord *beam)
+{
+    static u32 s_drawn[64][2];
+
+    if (chr == NULL || beam == NULL || beam->unk00 < 0 || hand < 0 || hand > 1
+        || (s_drawn[chr->chrnum & 63][hand]++ % 20) != 0)
     {
-        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws player %d hand %d's beam (item %d), screen %.3f %.3f to %.3f %.3f",
-                     get_cur_playernum(), playernum, hand, beam->item_id, sa[0], sa[1], sb[0], sb[1]);
+        return;
     }
-    else
-    {
-        sysLogPrintf(LOG_NOTE, "tracer: player %d's view draws player %d hand %d's beam (item %d), an end behind the eye",
-                     get_cur_playernum(), playernum, hand, beam->item_id);
-    }
+    gevrLogBeamDrawn("guard", chr->chrnum, hand, beam);
 }
 #endif
 

@@ -60,6 +60,8 @@ extern void chrUpdateAnim(ChrRecord *chr, s32 tickamount);
 extern void chrStopFiring(ChrRecord *self);
 extern void chrSetFiring(ChrRecord *self, s32 hand, s32 firing);
 extern void sub_GAME_7F02BFE4(ChrRecord *self, s32 hand, s32 firing);   /* a guard's gun sound */
+extern void CapBeamLengthAndDecideIfRendered(BeamRecord *beam, ITEM_IDS item, coord3d *from, coord3d *to);   /* gunfire.c */
+extern f32 chrlvGetSubrotySideback(ChrRecord *self);
 extern void chrpropActivateThisFrame(PropRecord *prop);
 extern void chrpropEnable(PropRecord *prop);
 extern AIRecord *ailistFindById(s32 ID);
@@ -216,6 +218,8 @@ typedef struct {
     bool sent;
 } CoopSent;
 static CoopSent s_sent[COOP_MAX_SLOTS];
+/* the tracer each guard's last shot made (gevrCoopGuardBeam), to go with his next state */
+static struct { coord3d hit; bool fresh; } s_beam[COOP_MAX_SLOTS][2];
 static u64 s_last_send_us;
 static u32 s_state_seq;
 
@@ -255,6 +259,12 @@ static void coopCollect(ChrRecord *chr, s32 slot, NetChrState *st, CoopSent *pre
     /* fired since the last packet: the puppet shows it fire until the next one */
     if (chr->firecount[GUNRIGHT] != prev->firecount[GUNRIGHT]) st->flags |= NET_CHR_FIRE_RIGHT;
     if (chr->firecount[GUNLEFT] != prev->firecount[GUNLEFT]) st->flags |= NET_CHR_FIRE_LEFT;
+    /* a tracer his fire made since: where the shot went, for the clients' own (netCoopPuppetTick) */
+    for (int hand = 0; hand < 2; hand++) {
+        if (!s_beam[slot][hand].fresh) continue;
+        st->flags |= hand == GUNRIGHT ? NET_CHR_BEAM_RIGHT : NET_CHR_BEAM_LEFT;
+        st->beam[hand] = s_beam[slot][hand].hit;
+    }
 }
 
 /* A visible change since the last packet, or one due a refresh */
@@ -264,7 +274,7 @@ static int coopChanged(const NetChrState *a, const NetChrState *b)
     s32 dyaw = (s32)a->yaw - (s32)b->yaw;
     if (dyaw < 0) dyaw = -dyaw;
     if (dyaw > 32768) dyaw = 65536 - dyaw;
-    return a->flags != b->flags || a->actiontype != b->actiontype || a->anim != b->anim ||
+    return (a->flags & (NET_CHR_BEAM_RIGHT | NET_CHR_BEAM_LEFT)) || a->flags != b->flags || a->actiontype != b->actiontype || a->anim != b->anim ||
         dx * dx + dy * dy + dz * dz > 1.0f || dyaw > 100 || fabsf(a->frame - b->frame) > 0.5f ||
         a->speed != b->speed || memcmp(a->aim, b->aim, sizeof(a->aim)) || a->weapon[0] != b->weapon[0] ||
         a->weapon[1] != b->weapon[1] || a->fade != b->fade || a->damage != b->damage;
@@ -414,7 +424,10 @@ void netCoopHostTick(void)
         prev->sent_us = now;
         prev->firecount[GUNRIGHT] = chr->firecount[GUNRIGHT];
         prev->firecount[GUNLEFT] = chr->firecount[GUNLEFT];
-        if (++count == NET_CHR_STATES_PER_PACKET) {
+        s_beam[slot][GUNRIGHT].fresh = s_beam[slot][GUNLEFT].fresh = false;   /* each tracer once */
+        /* a full packet, or no room for one more state with both tracers (the same budget
+         * as before them: twenty plain states) */
+        if (++count == NET_CHR_STATES_PER_PACKET || buf.size - buf.wp < NET_CHR_STATE_MAX_BYTES) {
             raw[12] = (u8)count;
             netCoopBroadcast(buf.data, buf.wp, false);
             count = 0;
@@ -442,6 +455,7 @@ void gevrCoopChrSpawned(ChrRecord *chr, AIRecord *ailist, s32 spawnflags)
     if (!netIsHost() || !chr->prop || !chr->model) return;
     coopWriteSpawn(&buf, chr, slot, ailist, spawnflags);
     s_sent[slot].sent = false;
+    s_beam[slot][GUNRIGHT].fresh = s_beam[slot][GUNLEFT].fresh = false;
     netCoopBroadcast(buf.data, buf.wp, true);
     if ((u32)spawnflags & GEVR_ALLY_SPAWN_FLAG) netAllySend(-1);
     COOP_LOG("spawn tx: slot %d chrnum %d body %d head %d", slot, chr->chrnum, chr->bodynum, chr->headnum);
@@ -559,6 +573,34 @@ void gevrCoopGuardLaunched(ObjectRecord *obj)
     u32 at = s_guard_explosive_next++ % COOP_GUARD_EXPLOSIVES;
     s_guard_explosive[at] = obj;
     s_guard_explosive_sent[at] = 0;
+}
+
+/* the guards' tracers, logged now and then for the play tests (test_coop_guard_tracers_play.py) */
+static void coopLogBeam(ChrRecord *chr, int hand, const char *where)
+{
+    static u32 s_logged[64][2];
+    BeamRecord *beam = &chr->beams[hand];
+    if ((s_logged[chr->chrnum & 63][hand]++ % 30) != 0) return;
+    sysLogPrintf(LOG_NOTE, "tracer: guard %d hand %d's shot%s (item %d) makes its beam, %.0f long, %s", chr->chrnum, hand,
+                 where, beam->item_id, beam->unk1c, beam->unk00 >= 0 ? "drawn" : "skipped by the game's chance");
+}
+
+/*
+ * chraction.c chrlvFireWeaponRelated, on the host: a guard's shot made its tracer
+ * (CapBeamLengthAndDecideIfRendered) to hit. A client runs no guard's fire: its
+ * puppet showed the flash and the sound and never a tracer (owner 2026-12-20,
+ * "enemy tracers" online). The hit goes with the guard's next state (coopCollect,
+ * at most one a hand a packet, ten a second), and the client makes the tracer
+ * itself, from its puppet's gun (netCoopPuppetTick), as the cartridge makes it.
+ */
+void gevrCoopGuardBeam(ChrRecord *chr, int hand, const coord3d *hit)
+{
+    s32 slot = coopSlotOf(chr);
+    if (!chr || !hit || hand < 0 || hand > 1 || !netCoopActive() || !netIsHost()) return;
+    coopLogBeam(chr, hand, "");
+    if (slot < 0 || slot >= COOP_MAX_SLOTS) return;
+    s_beam[slot][hand].hit = *hit;
+    s_beam[slot][hand].fresh = true;
 }
 
 /*
@@ -904,6 +946,7 @@ void netCoopStageLoaded(void)
     netAllyReset();
     memset(s_puppet, 0, sizeof(s_puppet));
     memset(s_sent, 0, sizeof(s_sent));
+    memset(s_beam, 0, sizeof(s_beam));
     memset(s_target, 0, sizeof(s_target));
     for (int i = 0; i < COOP_MAX_SLOTS; i++) {
         /* the setup's guards: the same slots on every headset */
@@ -1001,10 +1044,15 @@ static void coopReceiveStates(struct netbuf *b)
     u32 seq = netbufReadU32(b);
     u8 count = netbufReadU8(b);
     if (s_await_remap) return;   /* the new host's slots, not yet known */
-    if (b->error || count == 0 || count > NET_CHR_STATES_PER_PACKET || netbufReadLeft(b) != count * NET_CHR_STATE_BYTES) return;
+    NetChrState all[NET_CHR_STATES_PER_PACKET];
+    /* each state 52 bytes, and 12 for each tracer it carries (protocol 36): all read, or none taken */
+    if (b->error || count == 0 || count > NET_CHR_STATES_PER_PACKET || netbufReadLeft(b) < count * NET_CHR_STATE_BYTES ||
+        netbufReadLeft(b) > count * NET_CHR_STATE_MAX_BYTES) return;
+    for (int i = 0; i < count; i++)
+        if (!netbufReadChrState(b, &all[i])) return;
+    if (netbufReadLeft(b) != 0) return;
     for (int i = 0; i < count; i++) {
-        NetChrState st;
-        if (!netbufReadChrState(b, &st)) return;
+        NetChrState st = all[i];
         if (st.slot >= COOP_MAX_SLOTS) continue;
         if (netHordeActive() && (!gevrHordeTokenCurrent(st.generation)
             || st.generation != gevrHordeGuardToken(coopLocalChr(st.slot)))) continue;
@@ -2180,6 +2228,32 @@ static void coopEquipSendRoster(int to)
 }
 
 /*
+ * A client: the tracer the host's guard's shot made (gevrCoopGuardBeam), from
+ * this puppet's gun to where the shot went, with the cartridge's own rules for
+ * its length and its chance to show (chraction.c chrlvFireWeaponRelated, the
+ * host's: from the gun's muzzle as its view last placed it, chr.c
+ * gevrChrNoteGunAim, else 30 above the guard and 10 to that hand's side).
+ */
+static void coopPuppetBeam(ChrRecord *chr, s32 hand, u8 item, coord3d *hit)
+{
+    PropRecord *gun = chrGetEquippedWeaponProp(chr, hand);
+    coord3d from;
+
+    if (!gun || item == 0 || !chr->prop) return;
+    if (chr->gevraimgun[hand] == gun) {
+        from = chr->gevraimgunpos[hand];
+    } else {
+        f32 subroty = chrlvGetSubrotySideback(chr);
+        from = chr->prop->pos;
+        from.y += 30.0f;
+        from.x += (hand == GUNLEFT ? cosf(subroty) : -cosf(subroty)) * 10.0f;
+        from.z += (hand == GUNLEFT ? -sinf(subroty) : sinf(subroty)) * 10.0f;
+    }
+    CapBeamLengthAndDecideIfRendered(&chr->beams[hand], (ITEM_IDS)item, &from, hit);
+    coopLogBeam(chr, hand, " on the host");
+}
+
+/*
  * chr.c chrTick, on a client, for a guard: in place of its AI, animation
  * and fire. The host's latest state for it: its animation, frame and speed,
  * its facing and aim, its guns and its fire, then the game's own animation
@@ -2247,9 +2321,12 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
         chr->aimendcount = 6;   /* chrUpdateAimProperties blends to it until the next packet */
         coopSyncHand(chr, GUNRIGHT, st->weapon[0], dying);
         coopSyncHand(chr, GUNLEFT, st->weapon[1], dying);
+        for (s32 hand = 0; hand < 2 && !dying; hand++)
+            if (st->flags & (hand == GUNRIGHT ? NET_CHR_BEAM_RIGHT : NET_CHR_BEAM_LEFT))
+                coopPuppetBeam(chr, hand, st->weapon[hand], &st->beam[hand]);
     }
 
-    /* the host's fire: the flash and the gun's sound while it lasts */
+    /* the host's fire: the flash and the gun's sound while it lasts (its tracers above) */
     for (s32 hand = 0; hand < 2; hand++) {
         bool firing = !dying && (st->flags & (hand == GUNRIGHT ? NET_CHR_FIRE_RIGHT : NET_CHR_FIRE_LEFT)) != 0;
         if (!chrGetEquippedWeaponProp(chr, hand)) {

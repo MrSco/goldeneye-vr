@@ -10,6 +10,7 @@
 #include "game/model.h"
 #include "game/stan.h"
 #include "aicommands2.h"
+#include "system.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -160,7 +161,25 @@ static u16 coopAnimId(const ModelAnimation *anim) { return anim ? 1 : NET_CHR_NO
 static ModelAnimation *coopAnimById(u16 id) { return id==1 ? &animation : NULL; }
 static u8 coopWeaponOf(ChrRecord *chr,s32 hand) { return world->guns[chr-g_ChrSlots][hand]; }
 static void coopSyncHand(ChrRecord *chr,s32 hand,u8 item,bool dying) { world->guns[chr-g_ChrSlots][hand]=item; }
-PropRecord *chrGetEquippedWeaponProp(ChrRecord *chr,GUNHAND hand) { return NULL; }
+/* the guns are only numbers here, but guard_beams' puppets hold them: a tracer leaves a gun */
+static bool guns_held;
+static PropRecord held_gun;
+PropRecord *chrGetEquippedWeaponProp(ChrRecord *chr,GUNHAND hand) {
+    return guns_held && world->guns[chr-g_ChrSlots][hand] ? &held_gun : NULL;
+}
+f32 chrlvGetSubrotySideback(ChrRecord *chr) { return 0.0f; }
+/* gunfire.c: the beams the puppets made, one each */
+static struct { ChrRecord *chr; int hand; ITEM_IDS item; coord3d from, to; } beams_made[64];
+static int beams_count;
+void CapBeamLengthAndDecideIfRendered(BeamRecord *beam,ITEM_IDS item,coord3d *from,coord3d *to) {
+    assert(beams_count<64);
+    for(int i=0;i<SLOTS;i++)for(int hand=0;hand<2;hand++)if(beam==&g_ChrSlots[i].beams[hand]) {
+        beams_made[beams_count].chr=&g_ChrSlots[i];beams_made[beams_count].hand=hand;
+        beams_made[beams_count].item=item;beams_made[beams_count].from=*from;beams_made[beams_count++].to=*to;
+        return;
+    }
+    assert(!"a beam that is no body's");
+}
 PropRecord *chrGiveWeapon(ChrRecord *chr,s32 model,ITEM_IDS item,s32 flags) { return NULL; }
 void propweaponSetDual(WeaponObjRecord *left,WeaponObjRecord *right) {}
 PropRecord *hatCreateForChr(ChrRecord *chr,s32 model,u32 flags) { return NULL; }
@@ -284,6 +303,72 @@ static void companion_packets(void)
     horde=false;
     puts("PASS: campaign/Horde companion spawn packets include host settings atomically; three client slot maps, late join, duplicate roster and wave identity isolation");
 }
+/* a guard's shot on the host makes its tracer there (chraction.c, gevrCoopGuardBeam): its hit
+ * goes out once with his next state, and each client's puppet makes the same tracer from its gun */
+static void guard_beams(void)
+{
+    reset_world(0,0);reset_world(1,0);
+    select_world(0);packet_count=0;
+    for(int h=1;h<=24;h++) {
+        ChrRecord *chr=make_chr(h,7000+h);chr->prop->pos=(coord3d){100.0f*h,0,500};world->guns[h][0]=ITEM_AK47;
+        world->guns[h][1]=h==3?ITEM_AK47:0;gevrCoopChrSpawned(chr,NULL,0);
+    }
+    now+=2000000;netCoopHostTick();receive_all(1);
+    select_world(1);guns_held=true;beams_count=0;
+    for(int h=1;h<=24;h++)netCoopPuppetTick(coopLocalChr(h),1);
+    assert(beams_count==0); /* no shot, no tracer */
+    /* guard 2's right gun and guard 3's both: the host's next states carry each hit once */
+    select_world(0);packet_count=0;
+    coord3d hit2={-40,20,3000}, hit3r={50,60,-700}, hit3l={51,61,-701};
+    gevrCoopGuardBeam(&g_ChrSlots[2],GUNRIGHT,&hit2);
+    gevrCoopGuardBeam(&g_ChrSlots[3],GUNRIGHT,&hit3r);gevrCoopGuardBeam(&g_ChrSlots[3],GUNLEFT,&hit3l);
+    now+=2000000;netCoopHostTick();assert(packet_count>=1);
+    u8 sent[1100];u32 sent_size=packets[0].size;memcpy(sent,packets[0].data,sent_size);
+    receive_all(1);
+    select_world(1);beams_count=0;
+    for(int h=1;h<=24;h++)netCoopPuppetTick(coopLocalChr(h),1);
+    assert(beams_count==3);
+    for(int i=0;i<3;i++) {
+        ChrRecord *chr=beams_made[i].chr;
+        int h=netCoopHostSlotOf(chr-g_ChrSlots);assert(h==2 || h==3);
+        int left=beams_made[i].hand==GUNLEFT;assert(!left || h==3);
+        coord3d want=h==2?hit2:left?hit3l:hit3r;
+        assert(beams_made[i].item==ITEM_AK47 && !memcmp(&beams_made[i].to,&want,sizeof(want)));
+        /* no gun on screen yet: 30 above him and 10 to that hand's side, as the host's */
+        assert(beams_made[i].from.y==chr->prop->pos.y+30.0f);
+        assert(beams_made[i].from.x==chr->prop->pos.x+(left?10.0f:-10.0f));
+    }
+    /* the next states, with no new shot: no tracer */
+    select_world(0);packet_count=0;now+=2000000;netCoopHostTick();receive_all(1);
+    select_world(1);beams_count=0;
+    for(int h=1;h<=24;h++)netCoopPuppetTick(coopLocalChr(h),1);
+    assert(beams_count==0);
+    /* a packet cut short in a tracer's hit is not taken at all, not even its whole states */
+    {
+        u32 seq_before=s_puppet[1].seq;
+        struct netbuf b;netbufStartReadData(&b,sent,sent_size-4);b.rp=8;
+        coopReceiveStates(&b);assert(s_puppet[1].seq==seq_before);
+    }
+    /* every guard firing both guns at once: the packets stay in budget and every hit arrives */
+    select_world(0);packet_count=0;
+    for(int h=1;h<=24;h++) {
+        world->guns[h][1]=ITEM_AK47;
+        for(int hand=0;hand<2;hand++)gevrCoopGuardBeam(&g_ChrSlots[h],hand,&(coord3d){h,hand,9});
+    }
+    /* 24 states of 76 bytes: the old packet's budget (13 + 20 x 52) holds 13 of them */
+    now+=2000000;netCoopHostTick();assert(packet_count==2);
+    for(int i=0;i<packet_count;i++)assert(packets[i].size<=16+NET_CHR_STATES_PER_PACKET*NET_CHR_STATE_BYTES);
+    receive_all(1);
+    select_world(1);beams_count=0;
+    for(int h=1;h<=24;h++)netCoopPuppetTick(coopLocalChr(h),1);
+    assert(beams_count==48);
+    for(int i=0;i<48;i++) {
+        int h=netCoopHostSlotOf(beams_made[i].chr-g_ChrSlots);
+        assert(beams_made[i].to.x==h && beams_made[i].to.y==beams_made[i].hand && beams_made[i].to.z==9);
+    }
+    guns_held=false;
+    puts("PASS: guards' tracers: the host's hits go out once with their states, each client's puppet makes them from its gun; each once, cut packets and 48 at once");
+}
 int main(void)
 {
     reset_world(0,0);reset_world(1,0);reset_world(2,7);reset_world(3,3);
@@ -312,5 +397,6 @@ int main(void)
     puts("PASS: 40 host AI reinforcements on three clients, final IDs, distinct slot maps, reliable spawns, deferred burst, state/animation/damage, late join and duplicate roster");
     horde_generations();
     companion_packets();
+    guard_beams();
     return 0;
 }
