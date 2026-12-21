@@ -328,6 +328,10 @@ static void figureChecks(void)
         fprintf(stderr,"figure on the level's object: feet %.0f head %.0f\n",feet[1],head[1]);
         assert(low>(100+0.5f*120)-8 && low<(100+0.5f*120)+45);   /* its top: 170 in the level, 160 here */
         pdphysPropDestroy(prop);   /* the object goes (a crate shot away): he wakes and falls to the floor */
+        for(int t=0;t<60;t++) { g_GlobalTimer++;gevrRagdollTick(1); }   /* its double went with it, the view not yet told */
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        fprintf(stderr,"figure as the object went: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(fminf(feet[1],head[1])<135);
         for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
         assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
         low=fminf(feet[1],head[1]);
