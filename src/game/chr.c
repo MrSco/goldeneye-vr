@@ -5203,7 +5203,8 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
  * your hand that is just animating the same way they are in the game at the time"), drawn in
  * the room pass (no cutaway, no roofs, no fog, no room scissor). Not gevrAvatarApply: a VR
  * player's tracked arms would set their hit boxes from the copy. Held or free, a figure is the
- * game's ragdoll instead, drawn with the house (gevrHouseFiguresRoomDraw).
+ * game's ragdoll instead, drawn with the house (gevrHouseFiguresRoomDraw); a held one whose body
+ * could not be made is drawn here, hanging from the hand (vr_mr_copy_held_view_mtx).
  */
 Gfx *gevrMrCopyHeldRender(Gfx *gdl)
 {

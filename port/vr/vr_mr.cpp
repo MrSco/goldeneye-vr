@@ -1041,9 +1041,12 @@ static void mr_fig_pluck(int h, int entityId, const float pinch[3]) {
 
 extern "C" void vr_mr_copy_release(int slot) { if (slot < 0) mr_copy_drop_all(); else mr_copy_drop(slot); }
 extern "C" int vr_mr_copy_held(int slot) { return slot >= 0 && slot < VR_MR_COPY_SLOTS ? s_copyEntity[slot] : -1; }
-/* a standing figure's model-to-view matrix (the live copy's); 0 for one that is a body */
+/* a standing figure's model-to-view matrix (the live copy's); 0 for one that is a body. A hand's
+ * figure no body has reported for (none could be made: no figures' house, the bodies all taken)
+ * is drawn so too, hanging from the pinch (mr_fig_hang), never an empty hand */
 extern "C" int vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]) {
-    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !s_figStand[slot] || !outMtx) return 0;
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !outMtx) return 0;
+    if (!s_figStand[slot] && (slot >= VR_MR_TOY_FIRST || s_figBody[slot])) return 0;
     mr_figure_view_mtx(s_copyFeet[slot], nullptr, s_figYaw[slot], VR_MR_HELD_FIGURE_M, outMtx);
     if (entityId) *entityId = s_copyEntity[slot];
     return 1;
