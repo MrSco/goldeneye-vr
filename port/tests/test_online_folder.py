@@ -35,7 +35,8 @@ the hidden PC build with a player's pad and pointer:
   s. Coop Campaign hosted online: the Hosting page at once (the save chosen on the
      way, not the folders again), A on the code copies it (the lobby service's), the
      Players page, START to the party's mission select, its PREVIOUS back to Hosting,
-     Stop Hosting: the session ends, a restart to the folder.
+     Stop Hosting: the session ends, the Coop Campaign page again with no restart
+     (test_coop_back.py: Back on Hosting, a player in, couch co-op).
   t. Practice: its page (Scenario, Level, Bots, Bot Skill, Weapons, Length, Cheats), Bots
      stepped to 4, Cheats' Turbo mode and No radar on, START: hosted on this machine
      only (nothing to the lobby service), the map loaded once, straight into play, four
@@ -164,7 +165,7 @@ COUCH = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mous
                           '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
 # Coop Campaign, Play stepped to Online, START (HOST): hosting co-op
 COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-                              '20000 wait coop: folder open', '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
+                              '20000 wait folder: rows on page 8:', '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
@@ -355,7 +356,9 @@ def hosting(build, rom, folder, lobby):
         assert f'coop: invite link {link} copied' in vr and clip.exists() and clip.read_text() == link, \
             'the invite link not copied: ' + (clip.read_text() if clip.exists() else 'nothing')
         assert 'coop: to the missions' in vr and 'after menu=7' in log, 'START did not reach the mission select'
-        assert 'coop: stop hosting' in vr and 'resume: the next run opens online' in log, 'Stop Hosting did not end it'
+        assert 'coop: stop hosting (0 joined)' in vr and 'coop: the party ended from its menus' in log, 'Stop Hosting did not end it'
+        assert 'coop: folder open' in vr[vr.find('coop: stop hosting'):], 'Stop Hosting did not go back to the Coop page'
+        assert 'resume: the next run opens online' not in log, 'Stop Hosting restarted the game'
     finally:
         kill_copies(folder)
     return 'co-op hosted: the Hosting page, the code copied, the missions and back, Stop Hosting'

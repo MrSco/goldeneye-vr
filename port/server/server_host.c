@@ -451,6 +451,8 @@ void gevrLobbyGameTick(void)
 }
 
 void gevrLobbySessionStopped(void) { }
+/* a co-op party ended from its menus (front.c gevrCoopPartyEnd): a server has none */
+void gevrOnlinePartyEnd(void) { }
 
 /* The online engine (port/vr/vr_menus.cpp, port/include/gevr_online.h) is the
  * clients'; the server hosts its one match and offers no Online folder. */

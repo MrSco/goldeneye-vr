@@ -18,7 +18,8 @@
  *   (the guests' VrGuestName, which the launcher's table typed).
  * - Hosting (GE32's host page): an online co-op host's, before the missions:
  *   the lobby's code (A or a click copies it), the players, voice, Stop
- *   hosting; START goes on to the party's mission select (front.c).
+ *   hosting (B too: the Coop Campaign page again, asked first with anyone in);
+ *   START goes on to the party's mission select (front.c).
  * - Face (GE32's FACE, HEAD and OUTFIT pages): an outfit and a head over the
  *   player's character, each from a page of portraits (gevr_look.c), and that
  *   character (MpChr); on a flat game players 2 to 4's too (Guest2Chr..., the
@@ -84,7 +85,6 @@ extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
 extern void vrSyncGuestSeatConfigs(void);
 extern void inputCopyText(const char *text);
-extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h: the session's end, a restart to the folder */
 extern const char *netGetLobbyCode(void);
 extern const char *netGetSlotName(int slot);
 extern int netGetLivePlayerCount(void);
@@ -131,7 +131,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
        ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING,
-       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_SHEETS };
+       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_STOPASK, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -168,6 +168,7 @@ enum {
     ROW_JOINAS_PLAY, ROW_JOINAS_WATCH,   /* a listed game chosen: play in it or watch it (ONLINE_JOINAS) */
     ROW_JOINSTATUS,   /* the join page's lines: what, how it goes, how long (they do nothing) */
     ROW_FACE_HANDS,   /* FACE's Hands (#405) */
+    ROW_STOPASK_STOP, ROW_STOPASK_KEEP,   /* Stop Hosting? (ONLINE_STOPASK): stop, or keep hosting */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_HOSTOPT_END = 1700,
@@ -398,6 +399,45 @@ s32 gevrMpFolderTakeHosting(void)
 
     s_hostedCoop = 0;
     return was;
+}
+
+/* the players in the hosted game from other machines (this screen's own guests are not) */
+static s32 onlineOthersJoined(void)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    s32 n = 0;
+    s32 i;
+
+    for (i = 0; i < 8; i++)
+    {
+        if (netGetSlotName(i) != NULL && !gevrNetSlotIsLocalHuman(i)) n++;
+    }
+    return n;
+}
+
+/*
+ * Hosting's Back, and its Stop Hosting (owner 2026-12-20): the hosting stops and the Coop
+ * Campaign page it was hosted from is up again, hosting again from there as before. With
+ * anyone joined it asks first (ONLINE_STOPASK: Stop Hosting or Keep Hosting, B keeps).
+ * The party ends from the menus (front.c gevrCoopPartyEnd): the others' goodbye, no restart
+ * (Stop Hosting was Leave match's restart to the folder, v0.6.4), and Back went to the
+ * folders still hosting, where a folder chosen was this page again.
+ */
+static void onlineStopHosting(s32 ask)
+{
+    const s32 others = onlineOthersJoined();
+
+    if (ask && others > 0)
+    {
+        onlineOpenSheet(ONLINE_STOPASK);
+        s_cursor[ONLINE_STOPASK] = 1;   /* on Keep Hosting: a second B or A by chance stops nothing */
+        vr_log("coop: stop hosting? %d joined", (int)others);
+        return;
+    }
+    vr_log("coop: stop hosting (%d joined)", (int)others);
+    gevrCoopPartyEnd();
+    gamemode = GAMEMODE_MULTI;   /* the Multiplayer folder's, as the mode select opened it */
+    onlineFolderOpenAt(ONLINE_COOP, "coop");
 }
 
 /* the box typed into */
@@ -1615,6 +1655,20 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             else snprintf(info, infosize, "%s", "Play: a place in the game. Watch: see it all, play later.");
             break;
         }
+        case ONLINE_STOPASK:
+        {
+            /* Hosting's Back or Stop Hosting with players in: asked, as Play or Watch asks.
+             * Those in play on without this host, one of them hosting (net_core.c netHostLost,
+             * as Leave match leaves a game) */
+            const s32 others = onlineOthersJoined();
+
+            add(rows, &n, ROW_STOPASK_STOP, "Stop Hosting", NULL, 0, 0);
+            add(rows, &n, ROW_STOPASK_KEEP, "Keep Hosting", NULL, 0, 0);
+            if (others > 0)
+                snprintf(info, infosize, "%d player%s joined: they go on without you.", (int)others, others == 1 ? " has" : "s have");
+            else snprintf(info, infosize, "%s", "Everyone has left: Stop Hosting ends the game.");
+            break;
+        }
         case ONLINE_LAN:
         {
             const s32 games = gevrOnlineLanCount();
@@ -2133,11 +2187,12 @@ static void onlineChoose(const OnlineRow *r)
             gevrOnlineFolderClose();
             s_handoff = GEVR_MPFOLDER_MISSIONS;
             break;
-        case ROW_HOST_STOP:
-            /* every way a session ends: the goodbye, then a restart to the folder */
-            vr_log("coop: stop hosting");
-            gevrOnlineFolderClose();
-            gevrLeaveMatch();
+        case ROW_HOST_STOP: onlineStopHosting(1); break;
+        case ROW_STOPASK_STOP: onlineStopHosting(0); break;
+        case ROW_STOPASK_KEEP:
+            vr_log("coop: kept hosting");
+            s_sheet = ONLINE_HOSTING;
+            s_pointerRow = -1;
             break;
         case ROW_PLAYERNAME: break;
         case ROW_JOINSTATUS: onlineJoinBusy("A on the join page"); break;
@@ -2415,9 +2470,9 @@ static s32 onlineBack(void)
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
     {
-        /* the folders, as the party's mission select's PREVIOUS (front.c); still hosting */
-        gevrOnlineFolderClose();
-        s_handoff = GEVR_MPFOLDER_FILES;
+        /* the hosting stops, back on the Coop Campaign page it began on (asked first with
+         * anyone in). Not the folders: a folder chosen there was this page again, a loop */
+        onlineStopHosting(1);
         return 0;
     }
     else
@@ -2934,7 +2989,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Bots", "Edit Bot",
-                                                       NULL, NULL, "Play or Watch", "Joining", "Character", "Look" };   /* CHOICES has its row's */
+                                                       NULL, NULL, "Play or Watch", "Joining", "Character", "Look",
+                                                       "Stop Hosting?" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
