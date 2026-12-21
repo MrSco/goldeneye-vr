@@ -321,6 +321,20 @@ void pdphysPropMoveRot(int handle, const float origin[3], const float rot[4], fl
 
 void pdphysPropDestroy(int handle);
 
+// The level shown on the Diorama's table, for its figures in the house: the level's own
+// collision (every level body but those of rooms, the house's) scaled by scale (house units to
+// a level unit) with the level spot levelAt shown at houseAt, turned by rot (x, y, z, w);
+// moved over dt (0: put there). Touched only by ragdolls in rooms, and only inside clip (level
+// units: centre x, z, radius, bottom y, top y). Props marked by pdphysPropSetOnTable (the level's
+// doors and objects) get a double there that follows them. scale 0 takes it all away.
+// 2 when it was made anew (what lay on it should wake), 1 moved, 0 no world.
+int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                       const int *rooms, int numrooms, const float clip[5], float dt);
+// A house spot to the level spot the table shows there; 0 with no view
+int pdphysLevelViewToLevel(const float house[3], float level[3]);
+// A level prop (rdMoversUpdate's) also shown on the table
+void pdphysPropSetOnTable(int handle, int on);
+
 // Marks the prop as a living character's body (the player, a guard)
 void pdphysPropSetLiving(int handle);
 // passthrough 1: characters stepping on bodies don't touch them - a body part

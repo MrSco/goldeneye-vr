@@ -163,8 +163,13 @@ void rdMoversUpdate(float dt,RdBody *bodies,int count)
      * piece, and props whose position is within reach of one of them */
     float positions[RD_BODIES*RD_PARTS][3];int npositions=0;
     for(int i=0;i<count;i++)if(bodies[i].used)for(int p=0;p<bodies[i].count;p++)
-        if((p==bodies[i].root || (bodies[i].cuts&(1u<<p))) && npositions<RD_BODIES*RD_PARTS)
-            pdphysRagdollGetPartPos(bodies[i].handle,p,positions[npositions++]);
+        if((p==bodies[i].root || (bodies[i].cuts&(1u<<p))) && npositions<RD_BODIES*RD_PARTS) {
+            pdphysRagdollGetPartPos(bodies[i].handle,p,positions[npositions]);
+            /* a Diorama figure: the level spot the table shows under him, whose props the
+             * table's level shows too (pdphysLevelViewSet) */
+            if(bodies[i].figure && !pdphysLevelViewToLevel(positions[npositions],positions[npositions]))continue;
+            npositions++;
+        }
     for(int i=0;i<RD_MOVERS;i++)s_movers[i].seen=0;
     /* Only nearby solid props need Jolt bodies. Settled corpses and detached
      * pieces participate in selection too, so their supports persist. */
@@ -194,6 +199,7 @@ void rdMoversUpdate(float dt,RdBody *bodies,int count)
             if(!freeSlot)continue;
             int handle=pdphysPropCreateBox(half);if(handle<0)continue;
             m=freeSlot;m->prop=p;m->object=p->obj;m->model=p->obj->model;m->handle=handle;
+            pdphysPropSetOnTable(handle,1);
             pdphysPropMoveRot(handle,pose.m[3],q,0);
             m->pose=pose;memcpy(m->half,half,sizeof(half));
         }

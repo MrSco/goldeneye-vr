@@ -16,7 +16,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
-#include <string.h>
 #include "chr.h"
 #include "chrai.h"
 #include "chraction.h"
@@ -470,46 +469,21 @@ static void figureWorldToPlay(const f32 world[3], f32 play[3])
 /*
  * What the bodies land on besides the house's own floors, walls and furniture (owner,
  * 2026-12-21: "fallback to table, floor and palms only but either way also the map itself
- * should provide a surface for the ragdoll toy models to fall and be placed onto too"): each
- * open palm a thin box, and the level shown on the table as a mesh of its floors (the stan's,
- * gevrRagdollStanRoomTriangles, as the stage's own collision). The table slides as Bond walks
- * and turns as it is grabbed, so the mesh is made once in the house's world and moved rigidly
- * after; made again only when what is shown changes (its scale, the roof cut, Bond far off the
- * middle it was made for), once that has settled.
+ * should provide a surface for the ragdoll toy models to fall and be placed onto too", then:
+ * "All of its surfaces, all of its geometry should interact with the rag dolls, just like their
+ * level does in normal non diorama mode with ragdols on"): each open palm a thin box, and the
+ * level shown on the table: the level's own ragdoll collision (floors, walls, ceilings, terrain,
+ * its doors and objects), scaled and placed as the table shows it each tick, solid only where
+ * the table shows it (pdphysLevelViewSet).
  */
 #define FIGURE_PALM_HALF_M   0.05f   /* a palm's square */
 #define FIGURE_PALM_THICK_M  0.005f
-#define FIGURE_LEVEL_TRIS    20000
-#define FIGURE_LEVEL_SETTLE  15      /* ticks what is shown holds still before the mesh is remade */
-#define FIGURE_LEVEL_DRIFT   0.25f   /* of the shown half width, Bond off the mesh's middle */
 
 extern int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
                                 const int *rooms, int numrooms, float dt);
-extern int gevrRagdollFigureMesh(const float *tris, int ntris, const float origin[3], const int *rooms, int numrooms);
-extern int gevrRagdollFigureMeshMove(const float origin[3], const float rot[4], float dt);
-extern int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx);
+extern int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                                  const int *rooms, int numrooms, const float clip[5], float dt);
 extern f32 g_GlobalTimerDelta;
-
-typedef struct FigureShown {
-    f32 scale;      /* house world cm to a level unit */
-    f32 top;        /* the highest level y shown (the roof cut) */
-    f32 bottom;     /* and the lowest (the cutaway under the floor) */
-    f32 mid[2];     /* the level x, z in the middle of the table */
-    f32 half;       /* the level units shown either side of it */
-} FigureShown;
-
-#define FIGURE_LEVEL_NONE  0
-#define FIGURE_LEVEL_MESH  1
-#define FIGURE_LEVEL_EMPTY 2   /* made, but no floor shown: not tried again until that changes */
-static struct {
-    s32 made;
-    FigureShown shown;    /* what the mesh was made for */
-    f32 at[3];            /* the level spot its origin is */
-    f32 basis[9];         /* the level's axes in the house's world then, unit columns */
-    FigureShown pending;  /* a change waiting to settle */
-    s32 waiting;          /* pending holds one */
-    s32 settled;          /* ticks it has held still */
-} s_level;
 
 static s32 figureRooms(const GevrHouseStanPlace *pl, int *rooms)
 {
@@ -528,7 +502,7 @@ static s32 figureLevelToWorld(const f32 level[3], f32 world[3])
 }
 
 /* the table's map from the level to the house's world at a level spot: where it lands, the
- * level's axes there (unit columns, house world) and the house cm to a level unit */
+ * level's axes there (unit columns, house world: row major) and the house units to a level unit */
 static s32 figureLevelMap(const f32 at[3], f32 origin[3], f32 basis[9], f32 *scale)
 {
     const f32 d = 1000.0f;
@@ -572,101 +546,22 @@ static void figureQuat(const f32 m[9], f32 q[4])
     for (i = 0; i < 4; i++) q[i] /= l;
 }
 
-/* what the table shows now: 0 with no Diorama */
-static s32 figureShownNow(FigureShown *out, f32 at[3])
-{
-    f32 lo[3], hi[3], origin[3], basis[9];
-    if (!vr_mr_diorama_bounds(lo, hi)) return 0;
-    out->mid[0] = 0.5f * (lo[0] + hi[0]);
-    out->mid[1] = 0.5f * (lo[2] + hi[2]);
-    out->half = 0.5f * (hi[0] - lo[0]) / 1.42f;   /* vr_mr_diorama_bounds pads the turned square */
-    out->top = hi[1];
-    out->bottom = lo[1];
-    at[0] = out->mid[0]; at[1] = lo[1]; at[2] = out->mid[1];
-    return figureLevelMap(at, origin, basis, &out->scale);
-}
-
-static s32 figureShownDiffers(const FigureShown *a, const FigureShown *b)
-{
-    const f32 dx = a->mid[0] - b->mid[0], dz = a->mid[1] - b->mid[1];
-    return fabsf(a->scale - b->scale) > 0.01f * b->scale || fabsf(a->top - b->top) > 1.0f || fabsf(a->bottom - b->bottom) > 1.0f
-        || fabsf(a->half - b->half) > 0.01f * b->half
-        || dx * dx + dz * dz > (FIGURE_LEVEL_DRIFT * b->half) * (FIGURE_LEVEL_DRIFT * b->half);
-}
-
-typedef struct FigureLevelTris {
-    f32 *tris;
-    s32 n;
-    FigureShown shown;
-} FigureLevelTris;
-
-static void figureLevelTri(void *ctx, const float *a, const float *b, const float *c)
-{
-    FigureLevelTris *t = ctx;
-    const float *v[3] = { a, b, c };
-    const f32 cx = (a[0] + b[0] + c[0]) / 3.0f - t->shown.mid[0];
-    const f32 cy = (a[1] + b[1] + c[1]) / 3.0f;
-    const f32 cz = (a[2] + b[2] + c[2]) / 3.0f - t->shown.mid[1];
-    s32 i;
-    if (t->n >= FIGURE_LEVEL_TRIS || cy > t->shown.top || cy < t->shown.bottom || cx * cx + cz * cz > t->shown.half * t->shown.half) return;
-    for (i = 0; i < 3; i++)
-        if (!figureLevelToWorld(v[i], &t->tris[t->n * 9 + i * 3])) return;
-    t->n++;
-}
-
-static void figureLevelRemove(void)
-{
-    if (s_level.made == FIGURE_LEVEL_MESH) gevrRagdollFigureMesh(NULL, 0, NULL, NULL, 0);
-    s_level.made = FIGURE_LEVEL_NONE;
-    s_level.waiting = 0;
-}
-
-/* the level shown on the table, made or moved with it */
+/* the level shown on the table, placed as the table shows it now */
 static void figureLevel(const GevrHouseStanPlace *pl, f32 dt)
 {
-    FigureShown now;
-    f32 at[3], origin[3], basis[9];
-    if (!figureShownNow(&now, at)) { figureLevelRemove(); return; }
-    if (s_level.made && figureShownDiffers(&now, &s_level.shown)) {
-        if (!s_level.waiting || figureShownDiffers(&now, &s_level.pending)) {
-            s_level.pending = now;   /* still changing */
-            s_level.waiting = 1;
-            s_level.settled = 0;
-        } else if (++s_level.settled >= FIGURE_LEVEL_SETTLE) {
-            figureLevelRemove();
-        }
-    } else {
-        s_level.waiting = 0;
-    }
-    if (!s_level.made) {
-        static f32 tris[FIGURE_LEVEL_TRIS * 9];
-        FigureLevelTris t;
-        int rooms[64];
-        s32 room;
-        t.tris = tris; t.n = 0; t.shown = now;
-        for (room = 1; room < MAXROOMCOUNT; room++)
-            if (!gevrHouseLevelIsRoom(room)) gevrRagdollStanRoomTriangles(room, figureLevelTri, &t);
-        if (!figureLevelMap(at, origin, basis, &now.scale)) return;
-        if (t.n > 0 && !gevrRagdollFigureMesh(tris, t.n, origin, rooms, figureRooms(pl, rooms))) return;
-        s_level.made = t.n > 0 ? FIGURE_LEVEL_MESH : FIGURE_LEVEL_EMPTY;
-        s_level.shown = now;
-        s_level.waiting = 0;
-        memcpy(s_level.at, at, sizeof(at));
-        memcpy(s_level.basis, basis, sizeof(basis));
-        return;
-    }
-    /* moved with the table: turned by now's axes against the made ones' (R1 R0^T) */
-    if (s_level.made == FIGURE_LEVEL_MESH && figureLevelMap(s_level.at, origin, basis, &now.scale)) {
-        f32 m[9], q[4];
-        s32 r, c, k;
-        for (r = 0; r < 3; r++)
-            for (c = 0; c < 3; c++) {
-                m[r * 3 + c] = 0.0f;
-                for (k = 0; k < 3; k++) m[r * 3 + c] += basis[r * 3 + k] * s_level.basis[c * 3 + k];
-            }
-        figureQuat(m, q);
-        gevrRagdollFigureMeshMove(origin, q, dt);
-    }
+    f32 lo[3], hi[3], at[3], origin[3], basis[9], scale, q[4], clip[5], det;
+    int rooms[64];
+    if (!vr_mr_diorama_bounds(lo, hi)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
+    at[0] = 0.5f * (lo[0] + hi[0]); at[1] = lo[1]; at[2] = 0.5f * (lo[2] + hi[2]);
+    if (!figureLevelMap(at, origin, basis, &scale)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
+    det = basis[0] * (basis[4] * basis[8] - basis[5] * basis[7]) - basis[1] * (basis[3] * basis[8] - basis[5] * basis[6])
+        + basis[2] * (basis[3] * basis[7] - basis[4] * basis[6]);
+    if (det < 0.5f) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }   /* not a turn */
+    figureQuat(basis, q);
+    clip[0] = at[0]; clip[1] = at[2];
+    clip[2] = 0.5f * (hi[0] - lo[0]) / 1.42f;   /* vr_mr_diorama_bounds pads the turned square */
+    clip[3] = lo[1]; clip[4] = hi[1];
+    gevrRagdollFigureLevel(at, origin, q, scale, rooms, figureRooms(pl, rooms), clip, dt);
 }
 
 /* each open palm a thin box under the hand, facing the palm */
@@ -702,7 +597,7 @@ static void figureSurfaces(const GevrHouseStanPlace *pl, s32 any)
     if (!any || pl == NULL) {
         gevrRagdollFigureBox(0, NULL, NULL, NULL, NULL, 0, 0.0f);
         gevrRagdollFigureBox(1, NULL, NULL, NULL, NULL, 0, 0.0f);
-        figureLevelRemove();
+        gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f);
         return;
     }
     if (dt < 0.004f) dt = 0.004f;
@@ -716,8 +611,6 @@ void gevrHouseFigureBodiesForget(void)
 {
     s32 i;
     for (i = 0; i < FIGURE_BODIES; i++) s_body[i].serial = 0, s_body[i].held = 0;
-    s_level.made = FIGURE_LEVEL_NONE;   /* and the surfaces with them */
-    s_level.waiting = 0;
 }
 
 /* chr.c gevrMrRoomTick, each tick after the hands (and whenever the Diorama is off: then the

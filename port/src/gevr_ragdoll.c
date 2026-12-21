@@ -188,10 +188,10 @@ static void rdRelease(RdBody *rd)
     memset(rd,0,sizeof(*rd));
 }
 
-/* the figures' surfaces (gevrRagdollFigureBox, gevrRagdollFigureMesh): the palms' boxes, the
+/* the figures' surfaces (gevrRagdollFigureBox, gevrRagdollFigureLevel): the palms' boxes, the
  * table's level */
 #define RD_FIGURE_BOXES 2
-static int s_figBox[RD_FIGURE_BOXES]={-1,-1}, s_figMesh=-1;
+static int s_figBox[RD_FIGURE_BOXES]={-1,-1};
 static float s_figHalf[RD_FIGURE_BOXES][3];
 
 /* a surface under them gone or moved: the figures wake to fall or ride (Jolt leaves a body asleep
@@ -230,32 +230,18 @@ int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], c
     return 1;
 }
 
-int gevrRagdollFigureMesh(const float *tris, int ntris, const float origin[3], const int *rooms, int numrooms)
+int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                           const int *rooms, int numrooms, const float clip[5], float dt)
 {
-    if(s_figMesh>=0 && pdphysIsReady()) { pdphysPropDestroy(s_figMesh); rdFiguresWake(); }
-    s_figMesh=-1;
-    if(!tris || ntris<=0)return 1;
-    if(!pdphysIsReady())return 0;
-    int *ix=malloc((size_t)ntris*3*sizeof(int));
-    if(!ix)return 0;
-    for(int i=0;i<ntris*3;i++)ix[i]=i;
-    s_figMesh=pdphysPropCreateMesh(tris,ntris*3,ix,ntris,origin ? origin : tris);
-    free(ix);
-    if(s_figMesh<0)return 0;
-    pdphysPropSetRooms(s_figMesh,rooms,numrooms);
-    return 1;
-}
-
-int gevrRagdollFigureMeshMove(const float origin[3], const float rot[4], float dt)
-{
-    if(s_figMesh<0 || !pdphysIsReady())return 0;
-    pdphysPropMoveRot(s_figMesh,origin,rot,dt);
-    return 1;
+    if(!pdphysIsReady())return scale<=0;
+    const int made=pdphysLevelViewSet(levelAt,houseAt,rot,scale,rooms,numrooms,clip,dt);
+    if(made==2 || scale<=0)rdFiguresWake();   /* what they lay on went (and came again) */
+    return made!=0;
 }
 
 void gevrRagdollReset(void)
 {
-    s_figBox[0]=s_figBox[1]=s_figMesh=-1;   /* the world they were in goes */
+    s_figBox[0]=s_figBox[1]=-1;   /* the world they were in goes */
     for (int i=0;i<RD_BODIES;i++) rdRelease(&s_bodies[i]);
     memset(s_seen,0,sizeof(s_seen));
     rdWorldReset();

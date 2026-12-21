@@ -46,16 +46,17 @@ void gevrRagdollFigureRemove(unsigned serial);
  * the ragdoll toy models to fall and be placed onto too"), in the same world, touched only by
  * bodies in rooms (the figures' house's): box 0 and 1 (the open palms) at centre turned by rot
  * (x, y, z, w) with half extents half, moved over dt (0: put there), half NULL takes it away;
- * the mesh (the level shown on the table), ntris triangles of 9 floats, replacing the last,
- * none takes it away, its origin at origin (NULL: its first corner), and moved after with its
- * origin to origin, turned by rot from how it was made (the table slides and turns). 1 when
- * done; nothing is made before a figure starts the ragdoll. */
+ * and the level shown on the table: the level's own collision, as its dead fall on (floors,
+ * walls, ceilings, terrain, and its doors and objects near a figure), scaled by scale (house
+ * units to a level unit), the level spot levelAt at houseAt turned by rot, solid only inside
+ * clip (level units: centre x, z, radius, bottom y, top y), what the table shows; scale 0 takes
+ * it away (pdphysLevelViewSet). 1 when done; nothing is made before a figure starts the ragdoll. */
 int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
                          const int *rooms, int numrooms, float dt);
-int gevrRagdollFigureMesh(const float *tris, int ntris, const float origin[3], const int *rooms, int numrooms);
-int gevrRagdollFigureMeshMove(const float origin[3], const float rot[4], float dt);
+int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                           const int *rooms, int numrooms, const float clip[5], float dt);
 /* each triangle of a room's floors, the stan's walkable tiles (world units): the stage's own
- * collision, and the level on the Diorama's table for its figures. Returns how many. */
+ * collision. Returns how many. */
 int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx);
 
 /* Bean's cut triangles are posed on the CPU. Map cross-cut influences into

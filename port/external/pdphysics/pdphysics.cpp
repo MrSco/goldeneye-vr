@@ -33,6 +33,7 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 
@@ -302,6 +303,98 @@ static RoomSet g_QueryRooms;
 static RoomSet g_RagdollRooms[256];
 static RoomSet g_PropRooms[256];
 static RoomSet g_GeneratedRooms; // rooms with query surfaces (pdphysMarkRoomGenerated)
+
+// The level shown on the Diorama's table, for the figures in the house (pdphysLevelViewSet):
+// the level's own bodies' shapes, scaled and placed as the table shows them, in one kinematic
+// body, and a double of each level prop (doors, objects: pdphysPropSetOnTable). A ragdoll part
+// touches them as it would the level, only in the view's rooms and only where the table shows
+// the level (its circle, between the cutaway's bottom and the roof cut).
+constexpr uint64 kViewUserFlag = 1ull << 42; // the view's bodies: flag | prop handle + 1 (0: the level's)
+constexpr int kViewProps = 256;              // kMaxPropBodies
+struct LevelView {
+	bool on = false;
+	BodyID body;                  // the level's bodies, in one
+	std::vector<uint64> sources;  // each child's level body user data
+	BodyID props[kViewProps];     // each level prop's double
+	RefConst<Shape> propShape[kViewProps];
+	float scale = 0.0f;           // house metres to a level metre
+	unsigned version = 0;         // g_LevelVersion it was made from
+	Vec3 at = Vec3::sZero();      // the level spot (metres)...
+	RVec3 to = RVec3::sZero();    // ...shown here in the house (metres)
+	Quat rot = Quat::sIdentity(); // turned by this
+	RoomSet rooms;                // the house's: touched by ragdolls in them, and none of theirs shown
+	float clip[5] = {};           // level metres: centre x, z, radius, bottom, top
+};
+static LevelView g_View;
+static unsigned g_LevelVersion;   // bumped as level bodies come and go
+static bool g_PropOnTable[kViewProps];
+
+// The rules a ragdoll part's contact with a level body passes (data: the level body's user data)
+static bool ragdollLevelAllows(uint64 data)
+{
+	int group = (int) ((data >> kLevelGroupShift) & 0xff);
+
+	if (group >= 32 || (g_RagdollLevelGroups & (1u << group)) == 0) {
+		return false;
+	}
+
+	if (data & kLevelBackFlag) {
+		return false;
+	}
+
+	// Bodies on generated surfaces: the regular groups only stand in
+	// for rooms that have none yet (not seen)
+	if (group < PDPHYS_QUERY_GROUP_FIRST && (g_RagdollLevelGroups >> PDPHYS_QUERY_GROUP_FIRST) != 0
+			&& g_GeneratedRooms.Allows(data)) {
+		return false;
+	}
+
+	return true;
+}
+
+static bool roomsOverlap(const RoomSet &a, const RoomSet &b)
+{
+	if (!a.enabled || !b.enabled) {
+		return true;
+	}
+
+	bool overlap = false;
+	for (unsigned i = 0; i < sizeof(a.bits); i++) overlap |= (a.bits[i] & b.bits[i]) != 0;
+	return overlap;
+}
+
+// A ragdoll part touching the table's view: as the level, where the table shows it
+static ValidateResult viewValidate(const RoomSet &rooms, const Body &view, bool viewFirst,
+		RVec3Arg baseoffset, const CollideShapeResult &result)
+{
+	if (!g_View.on || !roomsOverlap(rooms, g_View.rooms)) {
+		return ValidateResult::RejectAllContactsForThisBodyPair;
+	}
+
+	if ((view.GetUserData() & 0xffff) == 0) {
+		// one level body alone is made a plain shape (StaticCompoundShapeSettings::Create)
+		uint32 source = 0;
+		if (view.GetShape()->GetSubType() == EShapeSubType::StaticCompound) {
+			const StaticCompoundShape *compound = static_cast<const StaticCompoundShape *>(view.GetShape());
+			SubShapeID rest;
+			source = compound->GetCompoundUserData(compound->GetSubShapeIndexFromID(viewFirst ? result.mSubShapeID1 : result.mSubShapeID2, rest));
+		}
+
+		if (source >= g_View.sources.size() || !ragdollLevelAllows(g_View.sources[source])) {
+			return ValidateResult::RejectContact;
+		}
+	}
+
+	RVec3 point = baseoffset + (viewFirst ? result.mContactPointOn1 : result.mContactPointOn2);
+	Vec3 level = g_View.at + g_View.rot.Conjugated() * Vec3(point - g_View.to) / g_View.scale;
+	float dx = level.GetX() - g_View.clip[0], dz = level.GetZ() - g_View.clip[1];
+
+	if (dx * dx + dz * dz > g_View.clip[2] * g_View.clip[2] || level.GetY() < g_View.clip[3] || level.GetY() > g_View.clip[4]) {
+		return ValidateResult::RejectContact;
+	}
+
+	return ValidateResult::AcceptContact;
+}
 constexpr int kMaxContactFlags = 256;
 std::mutex g_ContactMutex;
 float g_RagdollNewContact[kMaxContactFlags][PDPHYS_MAX_RAGDOLL_PARTS]; // fastest new impact per part since last read (m/s), 0 = none
@@ -345,33 +438,19 @@ public:
 	{
 		const Body *rd = (b1.GetUserData() & kRagdollUserFlag) ? &b1 : ((b2.GetUserData() & kRagdollUserFlag) ? &b2 : nullptr);
 		const Body *other = rd == &b1 ? &b2 : &b1;
+		if (rd && (other->GetUserData() & kViewUserFlag)) {
+			return viewValidate(g_RagdollRooms[rd->GetUserData() & 0xffff], *other, other == &b1, baseoffset, result);
+		}
 		if (rd && (other->GetUserData() & kPropUserFlag)) {
-			const RoomSet &a = g_RagdollRooms[rd->GetUserData() & 0xffff];
-			const RoomSet &b = g_PropRooms[other->GetUserData() & 0xffff];
-			if (a.enabled && b.enabled) {
-				bool overlap = false;
-				for (unsigned i = 0; i < sizeof(a.bits); i++) overlap |= (a.bits[i] & b.bits[i]) != 0;
-				if (!overlap) return ValidateResult::RejectAllContactsForThisBodyPair;
-			}
+			if (!roomsOverlap(g_RagdollRooms[rd->GetUserData() & 0xffff], g_PropRooms[other->GetUserData() & 0xffff]))
+				return ValidateResult::RejectAllContactsForThisBodyPair;
 		}
 
 		if (rd && !(other->GetUserData() & kRagdollUserFlag)
 				&& (other->GetObjectLayer() == Layers::STATIC || other->GetObjectLayer() == Layers::QUERY)) {
 			int handle = (int) (rd->GetUserData() & 0xffff);
-			int group = (int) ((other->GetUserData() >> kLevelGroupShift) & 0xff);
 
-			if (group >= 32 || (g_RagdollLevelGroups & (1u << group)) == 0) {
-				return ValidateResult::RejectAllContactsForThisBodyPair;
-			}
-
-			if (other->GetUserData() & kLevelBackFlag) {
-				return ValidateResult::RejectAllContactsForThisBodyPair;
-			}
-
-			// Bodies on generated surfaces: the regular groups only stand in
-			// for rooms that have none yet (not seen)
-			if (group < PDPHYS_QUERY_GROUP_FIRST && (g_RagdollLevelGroups >> PDPHYS_QUERY_GROUP_FIRST) != 0
-					&& g_GeneratedRooms.Allows(other->GetUserData())) {
+			if (!ragdollLevelAllows(other->GetUserData())) {
 				return ValidateResult::RejectAllContactsForThisBodyPair;
 			}
 
@@ -879,9 +958,11 @@ extern "C" void pdphysLevelClear(void)
 		bi.DestroyBodies(g_LevelBodies.data(), (int) g_LevelBodies.size());
 	}
 
+	pdphysLevelViewSet(nullptr, nullptr, nullptr, 0.0f, nullptr, 0, nullptr, 0.0f);
 	g_LevelBodies.clear();
 	g_LevelBodyTags.clear();
 	g_LevelBodyKeys.clear();
+	g_LevelVersion++;
 	g_LevelStats = pdphysLevelStats();
 	g_GeneratedRooms.Set(nullptr, 0);
 }
@@ -910,6 +991,7 @@ extern "C" void pdphysLevelRemoveRoomGroup(int roomnum, int group)
 		BodyInterface &bi = g_World->system.GetBodyInterface();
 		bi.RemoveBodies(remove.data(), (int) remove.size());
 		bi.DestroyBodies(remove.data(), (int) remove.size());
+		g_LevelVersion++;
 	}
 }
 
@@ -969,6 +1051,7 @@ extern "C" void pdphysLevelRemoveMover(int key)
 		BodyInterface &bi = g_World->system.GetBodyInterface();
 		bi.RemoveBodies(remove.data(), (int) remove.size());
 		bi.DestroyBodies(remove.data(), (int) remove.size());
+		g_LevelVersion++;
 	}
 }
 
@@ -1035,6 +1118,7 @@ static int levelAddRoomGroupAt(int roomnum, int group, int key, const float *pos
 		g_LevelBodies.push_back(id);
 		g_LevelBodyTags.push_back((roomnum << 4) | (group & 15));
 		g_LevelBodyKeys.push_back(key);
+		g_LevelVersion++;
 	}
 
 	if (!ok) {
@@ -2902,6 +2986,7 @@ namespace {
 
 void destroyPropBody(PropBody &pb)
 {
+	g_PropOnTable[&pb - g_PropBodies] = false;   // its handle's next prop is its own
 	if (pb.used && g_World) {
 		BodyInterface &bi = g_World->system.GetBodyInterface();
 		bi.RemoveBody(pb.id);
@@ -3225,4 +3310,146 @@ extern "C" void pdphysPropDestroy(int handle)
 	if (handle >= 0 && handle < kMaxPropBodies) {
 		destroyPropBody(g_PropBodies[handle]);
 	}
+}
+
+extern "C" void pdphysPropSetOnTable(int handle, int on)
+{
+	if (propLive(handle) && handle < kViewProps) g_PropOnTable[handle] = on != 0;
+}
+
+static void viewRemove(BodyID &id)
+{
+	if (!id.IsInvalid() && g_World) {
+		BodyInterface &bi = g_World->system.GetBodyInterface();
+		bi.RemoveBody(id);
+		bi.DestroyBody(id);
+	}
+	id = BodyID();
+}
+
+// Where a level body (position, rotation) is in the house through the table
+static void viewPose(RVec3Arg pos, QuatArg rot, RVec3 &outPos, Quat &outRot)
+{
+	outPos = g_View.to + g_View.rot * ((Vec3(pos) - g_View.at) * g_View.scale);
+	outRot = (g_View.rot * rot).Normalized();
+}
+
+// A level prop's double in the view: made, moved with it and the table, or taken away
+static void viewProp(int h, float dt, bool remake)
+{
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+
+	if (!g_View.on || !propLive(h) || !g_PropOnTable[h]) {
+		viewRemove(g_View.props[h]);
+		g_View.propShape[h] = nullptr;
+		return;
+	}
+
+	BodyID src = g_PropBodies[h].id;
+	RefConst<Shape> shape = bi.GetShape(src);
+	RVec3 pos;
+	Quat rot;
+	viewPose(bi.GetPosition(src), bi.GetRotation(src), pos, rot);
+
+	if (remake || g_View.props[h].IsInvalid() || shape != g_View.propShape[h]) {
+		viewRemove(g_View.props[h]);
+		BodyCreationSettings bcs(new ScaledShape(shape, Vec3::sReplicate(g_View.scale)), pos, rot, EMotionType::Kinematic, Layers::PROPS);
+		bcs.mFriction = bi.GetFriction(src);
+		bcs.mUserData = kViewUserFlag | (uint64) (h + 1);
+		bcs.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+		bcs.mMassPropertiesOverride.mMass = 1.0f;
+		bcs.mMassPropertiesOverride.mInertia = Mat44::sIdentity();
+		g_View.props[h] = bi.CreateAndAddBody(bcs, EActivation::DontActivate);
+		g_View.propShape[h] = shape;
+		return;
+	}
+
+	if (dt > 0.0f) bi.MoveKinematic(g_View.props[h], pos, rot, dt);
+	else bi.SetPositionAndRotation(g_View.props[h], pos, rot, EActivation::DontActivate);
+}
+
+extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+		const int *rooms, int numrooms, const float clip[5], float dt)
+{
+	if (!g_World) {
+		return 0;
+	}
+
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+
+	if (scale <= 0.0f || !levelAt || !houseAt || !rot || !clip) {
+		viewRemove(g_View.body);
+		g_View.on = false;
+		for (int h = 0; h < kViewProps; h++) viewProp(h, 0.0f, false);
+		g_View.sources.clear();
+		return 1;
+	}
+
+	bool remake = !g_View.on || g_View.version != g_LevelVersion || std::fabs(scale - g_View.scale) > 0.002f * g_View.scale;
+	g_View.at = vecFromUnits(levelAt);
+	g_View.to = RVec3(vecFromUnits(houseAt));
+	g_View.rot = Quat(rot[0], rot[1], rot[2], rot[3]).Normalized();
+	g_View.rooms.Set(rooms, numrooms);
+	for (int k = 0; k < 5; k++) g_View.clip[k] = toMetres(clip[k]);
+
+	if (remake) {
+		viewRemove(g_View.body);
+		g_View.on = false;
+		g_View.scale = scale;
+		g_View.version = g_LevelVersion;
+		g_View.sources.clear();
+		StaticCompoundShapeSettings compound;
+		float friction = 0.2f;
+
+		for (size_t i = 0; i < g_LevelBodies.size(); i++) {
+			BodyID id = g_LevelBodies[i];
+			uint64 data = bi.GetUserData(id);
+
+			// the house's own rooms are there already; a back copy never touches a ragdoll
+			if (g_View.rooms.enabled && g_View.rooms.Allows(data)) continue;
+			if (data & kLevelBackFlag) continue;
+
+			Vec3 local = (Vec3(bi.GetPosition(id)) - g_View.at) * scale;
+			compound.AddShape(local, bi.GetRotation(id), new ScaledShape(bi.GetShape(id), Vec3::sReplicate(scale)), (uint32) g_View.sources.size());
+			if (g_View.sources.empty()) friction = bi.GetFriction(id);
+			g_View.sources.push_back(data);
+		}
+
+		if (!g_View.sources.empty()) {
+			ShapeSettings::ShapeResult made = compound.Create();
+
+			if (made.HasError()) {
+				logf(PDPHYS_LOG_WARNING, "PHYSICS: the table's level failed: %s", made.GetError().c_str());
+			} else {
+				BodyCreationSettings bcs(made.Get(), g_View.to, g_View.rot, EMotionType::Kinematic, Layers::PROPS);
+				bcs.mFriction = friction;
+				bcs.mUserData = kViewUserFlag;
+				bcs.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
+				bcs.mMassPropertiesOverride.mMass = 1.0f;
+				bcs.mMassPropertiesOverride.mInertia = Mat44::sIdentity();
+				g_View.body = bi.CreateAndAddBody(bcs, EActivation::DontActivate);
+			}
+		}
+
+		g_View.on = true;   // the props' doubles come even with no level bodies yet
+	} else if (!g_View.body.IsInvalid()) {
+		if (dt > 0.0f) bi.MoveKinematic(g_View.body, g_View.to, g_View.rot, dt);
+		else bi.SetPositionAndRotation(g_View.body, g_View.to, g_View.rot, EActivation::DontActivate);
+	}
+
+	for (int h = 0; h < kViewProps; h++) viewProp(h, dt, remake);
+	return remake ? 2 : 1;
+}
+
+extern "C" int pdphysLevelViewToLevel(const float house[3], float level[3])
+{
+	if (!g_View.on || g_View.scale <= 0.0f) {
+		return 0;
+	}
+
+	Vec3 l = g_View.at + g_View.rot.Conjugated() * (Vec3(RVec3(vecFromUnits(house)) - g_View.to) / g_View.scale);
+	level[0] = l.GetX() * kUnitsPerMetre;
+	level[1] = l.GetY() * kUnitsPerMetre;
+	level[2] = l.GetZ() * kUnitsPerMetre;
+	return 1;
 }
