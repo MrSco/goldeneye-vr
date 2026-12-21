@@ -158,9 +158,17 @@ and then toss them to one hand and grab them with the other... have him land on 
 They're a ragdoll toy that I just plucked out." Online, a let-go copy (`vr_mr.cpp` mr_copy_toss,
 mr_toys_step) is a toy in the room, in slots 2 to 5 after the hands' two (`VR_MR_COPY_SLOTS`;
 `chr.c` draws and names every slot):
-- Let go, he flies on with the hand's speed (at most 4.2 m/s), spinning head over heels
+- He moves as the game's own ragdoll does, at his size (owner: "match the ragdoll physics
+  that's in the game... they're kind of heavy and they drop pretty fast"): the game's
+  (`pdphysics.cpp`, Jolt) is 9.81 m/s/s on a man 1.8 m tall, so a figure falls his height in
+  the time that ragdoll falls its own: gravity scaled by his height over 1.8 m (1.6 m/s/s for a
+  30 cm Bond; `vr_mr.cpp` mr_figure_g). Its damping (0.1 a second linear, 0.6 angular), its
+  friction 0.8 and no bounce. The dangle in the hand, solo's thrown and dropped figures and a
+  figure sliding off a tilted palm fall the same way.
+- Let go, he flies on with the hand's speed (at most 3 m/s: at a sixth of the gravity a
+  harder throw would cross the room), spinning head over heels
   along the throw. A palm turned over drops him the same way; he no longer vanishes.
-- He lands on the table or the floor, bounces a little, slides to a stop and falls over
+- He lands on the table or the floor without a bounce, slides to a stop and falls over
   onto his side, back or front. Walls keep him in the room.
 - On an open, level palm he lands standing, facing you, and rides it as a copy set down there.
 - Either empty hand closing on him (within 10 cm of the pinch, the grip closed under

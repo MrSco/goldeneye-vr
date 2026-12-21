@@ -886,6 +886,17 @@ static void mr_statue_pose(const float grip[3], const float gquat[4], const floa
  * Let go over an open level palm, he stands on it (MrPalm).
  */
 #define MR_COLLAR_FRAC 0.82f   /* the collar's height, of his height */
+/* The game's own ragdoll's physics, at the figure's size (owner, 2026-12-21: "match the ragdoll
+ * physics that's in the game... they're kind of heavy and they drop pretty fast compared to
+ * the physics and the ragdoll in the game"). The game's (pdphysics.cpp, Jolt) is the real
+ * world's 9.81 m/s/s on a man 1.8 m tall; a figure of heightM falls as that ragdoll looks to,
+ * his height in the same time: gravity scaled by heightM / 1.8 (a 30 cm Bond 1.6 m/s/s). Its
+ * damping too: linear 0.1, angular 0.6 a second; friction 0.8, no bounce. */
+#define MR_RAGDOLL_G         9.81f
+#define MR_RAGDOLL_MAN_M     1.80f
+#define MR_RAGDOLL_LIN_DAMP  0.1f
+#define MR_RAGDOLL_ANG_DAMP  0.6f
+static inline float mr_figure_g(float heightM) { return MR_RAGDOLL_G * heightM / MR_RAGDOLL_MAN_M; }
 #define MR_MIDDLE_FRAC 0.55f   /* his middle's (the weight's) */
 struct MrPinch {
     float bob[3], prev[3];
@@ -961,10 +972,11 @@ static void mr_pinch_pose(MrPinch &p, const float grip[3], const float gquat[4],
     /* balanced on end over the fingers he does not stay: the least push off it */
     if (p.bob[1] > pinch[1] && std::fabs(p.bob[0] - pinch[0]) + std::fabs(p.bob[2] - pinch[2]) < 1e-4f) p.bob[0] += 1e-3f;
     /* the weight: carried on by its own speed, damped, pulled down; then back on its rod */
-    const float keep = std::exp(-dt * 2.0f);
+    const float keep = std::exp(-dt * 1.5f);   /* the air's and his joints' */
+    const float g = mr_figure_g(heightM);
     for (int k = 0; k < 3; k++) {
         const float was = p.bob[k];
-        p.bob[k] += (p.bob[k] - p.prev[k]) * keep + (k == 1 ? -9.8f * dt * dt : 0.0f);
+        p.bob[k] += (p.bob[k] - p.prev[k]) * keep + (k == 1 ? -g * dt * dt : 0.0f);
         p.prev[k] = was;
     }
     float up[3] = { pinch[0] - p.bob[0], pinch[1] - p.bob[1], pinch[2] - p.bob[2] };
@@ -2451,7 +2463,7 @@ static void mr_copy_toss(int h, const float vel[3]) {
     const float y[3] = { 0.0f, 1.0f, 0.0f };
     float up[3], v[3] = { vel[0], vel[1], vel[2] };
     const float sp = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (sp > 4.2f) for (int k = 0; k < 3; k++) v[k] *= 4.2f / sp;
+    if (sp > 3.0f) for (int k = 0; k < 3; k++) v[k] *= 3.0f / sp;   /* his gravity a sixth: not across the house */
     s_copyEntity[t] = s_copyEntity[h];
     s_copyAge[t] = 0.0f;
     s_toyRest[t] = 0.0f;
@@ -2510,8 +2522,10 @@ static void mr_toys_step(const int grips[2], float dt) {
         mr_quat_rotate(q, y, up);
         const float lowWas = m[1] - std::fabs(up[1]) * half - 0.02f;
         /* flying: gravity, and his spin turning him */
-        v[1] -= 9.8f * dt;
-        for (int k = 0; k < 3; k++) m[k] += v[k] * dt;
+        const float g = mr_figure_g(MR_COPY_H(t));
+        v[1] -= g * dt;
+        const float lin = std::exp(-dt * MR_RAGDOLL_LIN_DAMP);
+        for (int k = 0; k < 3; k++) { v[k] *= lin; m[k] += v[k] * dt; }
         const float wl = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
         if (wl > 1e-4f) {
             const float a = wl * dt, s = std::sin(a * 0.5f) / wl;
@@ -2551,8 +2565,8 @@ static void mr_toys_step(const int grips[2], float dt) {
         const float sup = mr_scene_support_room(m[0], m[2], std::max(low, lowWas), 0.02f);
         if (low <= sup) {
             m[1] += sup - low;
-            if (v[1] < 0.0f) v[1] = v[1] < -0.8f ? -v[1] * 0.3f : 0.0f;
-            const float fr = std::exp(-dt * 8.0f);
+            if (v[1] < 0.0f) v[1] = 0.0f;   /* no bounce (the game's restitution 0) */
+            const float fr = std::exp(-dt * 8.0f * 0.8f);   /* its friction 0.8 */
             v[0] *= fr;
             v[2] *= fr;
             /* falling over: his up tipped down toward where it leans (his front if he stands straight) */
@@ -2569,14 +2583,14 @@ static void mr_toys_step(const int grips[2], float dt) {
             lean[0] /= ll; lean[2] /= ll;
             float ax[3] = { up[1] * lean[2] - up[2] * lean[1], up[2] * lean[0] - up[0] * lean[2], up[0] * lean[1] - up[1] * lean[0] };
             const float al = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
-            const float rate = 7.0f * std::fabs(up[1]);
+            const float rate = 7.0f * std::sqrt(g / 9.81f) * std::fabs(up[1]);   /* toppling as slowly as he falls */
             const float blend = mr_clamp(dt * 12.0f, 0.0f, 1.0f);
             for (int k = 0; k < 3; k++) w[k] += ((al > 1e-4f ? ax[k] / al * rate : 0.0f) - w[k]) * blend;
             const float sp = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
             if (sp < 0.06f && std::fabs(up[1]) < 0.2f) s_toyRest[t] += dt;
             else if (s_toyRest[t] < VR_MR_TOY_REST_S) s_toyRest[t] = 0.0f;
         } else {
-            const float keep = std::exp(-dt * 0.3f);
+            const float keep = std::exp(-dt * MR_RAGDOLL_ANG_DAMP);
             for (int k = 0; k < 3; k++) w[k] *= keep;
             if (s_toyRest[t] < VR_MR_TOY_REST_S) s_toyRest[t] = 0.0f;
         }
@@ -3258,7 +3272,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             mr_carry_on_palm(i, a);
             const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], 0.04f);
             if (a.pos[1] > supY) {
-                a.vel[1] -= 9.8f * dt;
+                a.vel[1] -= mr_figure_g(a.heightM) * dt;
                 a.pos[0] += a.vel[0] * dt;
                 a.pos[1] += a.vel[1] * dt;
                 a.pos[2] += a.vel[2] * dt;
@@ -3293,7 +3307,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                 }
                 mr_quat_norm(s_actorHoldQuat[i]);
             }
-            a.vel[1] -= 9.8f * dt;
+            a.vel[1] -= mr_figure_g(a.heightM) * dt;   /* the game's ragdoll's fall, at his size */
             a.pos[0] += a.vel[0] * dt;
             a.pos[1] += a.vel[1] * dt;
             a.pos[2] += a.vel[2] * dt;
@@ -3326,7 +3340,8 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             if (ph >= 0 && s_palm[ph].has) {
                 const MrPalm &p = s_palm[ph];
                 const float hl = std::sqrt(p.n[0] * p.n[0] + p.n[2] * p.n[2]);
-                const float slide = hl > 1e-3f ? 0.6f / hl : 0.0f;
+                /* downhill as fast as his gravity slides him (mr_figure_g) */
+                const float slide = hl > 1e-3f ? 0.6f * std::sqrt(mr_figure_g(a.heightM) / MR_RAGDOLL_G) / hl : 0.0f;
                 a.vel[0] = p.vel[0] + p.n[0] * slide;
                 a.vel[1] = std::max(0.0f, p.vel[1]);
                 a.vel[2] = p.vel[2] + p.n[2] * slide;

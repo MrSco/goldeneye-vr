@@ -607,7 +607,7 @@ static void test_pluck_room_diorama() {
     }
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_input(0, 0, 0.016f);
-    for (int f = 0; f < 45; f++) {
+    for (int f = 0; f < 120; f++) {   /* the game ragdoll's fall at his size: about a second */
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_input(0, 0, 0.016f);
     }
@@ -950,6 +950,17 @@ static void test_spectator_read_only_and_overview() {
         for (int k = 0; k < 300; k++) frame(1, 0, false);
         frame(0, 0, false);
         check(vr_mr_copy_held(1) == -1 && toy_slot(5) >= 2, "...let go higher over the palm, he falls");
+        {
+            /* as the game's ragdoll falls, at his size (owner, 2026-12-21: "match the ragdoll physics
+             * that's in the game... they're kind of heavy and they drop pretty fast"): the game's
+             * 9.81 m/s/s on a 1.8 m man, so 1.635 on a 30 cm figure: 8.4 cm in 0.32 s, not 50 */
+            float f0[3], f1[3];
+            vr_mr_copy_pose(toy_slot(5), f0, nullptr, nullptr);
+            for (int k = 0; k < 20; k++) frame(0, 0, false);
+            const bool still = toy_slot(5) >= 2 && vr_mr_copy_pose(toy_slot(5), f1, nullptr, nullptr);
+            check(still && nearf(f0[1] - f1[1], 0.5f * 9.81f * (0.30f / 1.80f) * 0.32f * 0.32f, 0.02f),
+                  "...falling as the game's ragdoll does at his size, a sixth of the room's gravity");
+        }
         for (int k = 0; k < 60 && vr_mr_copy_held(1) != 5; k++) frame(0, 0, false);
         float sc1 = 0.0f;
         int gr = 1;
@@ -1302,8 +1313,20 @@ static void test_palm() {
 
     /* tilt it 45 degrees: he slides off onto the table below */
     const float tilt[4] = { 0.0f, 0.0f, -0.38268343f, 0.92387953f };
-    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = tilt[k];
-    for (int f = 0; f < 90; f++) {
+    {   /* a hand tilts over a quarter second, not in a frame */
+        float from[4];
+        for (int k = 0; k < 4; k++) from[k] = s_gripQuat[1][k];
+        const float sg = (from[0] * tilt[0] + from[1] * tilt[1] + from[2] * tilt[2] + from[3] * tilt[3]) < 0.0f ? -1.0f : 1.0f;
+        for (int f = 1; f <= 15; f++) {
+            const float t = f / 15.0f;
+            float l = 0.0f;
+            for (int k = 0; k < 4; k++) { s_gripQuat[1][k] = from[k] * (1.0f - t) + tilt[k] * sg * t; l += s_gripQuat[1][k] * s_gripQuat[1][k]; }
+            for (int k = 0; k < 4; k++) s_gripQuat[1][k] /= std::sqrt(l);
+            vr_mr_pluck_begin_frame();
+            vr_mr_pluck_input(0, 0, 0.016f);
+        }
+    }
+    for (int f = 0; f < 180; f++) {   /* the game ragdoll's fall at his size */
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_input(0, 0, 0.016f);
     }
