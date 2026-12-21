@@ -29,6 +29,8 @@ void rdHouseUpdate(void) {}
 int rdHouseRoomWalled(int room) { (void)room; return 0; }
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby) { (void)include; (void)nearby; }
 int rdHouseFigureRoom(int room) { (void)room; return 0; }
+static int figuresLive;
+int rdHouseFiguresLive(void) { return figuresLive; }
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how) { (void)serial; (void)world; (void)how; }
 void rdHousePathLog(unsigned serial, float age, const float world[3]) { (void)serial; (void)age; (void)world; }
 int rdHouseTestThrow(float v[3]) { (void)v; return 0; }
@@ -382,6 +384,21 @@ static void figureChecks(void)
     gevrRagdollFigureRemove(s);
     assert(!gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==RD_BODIES-1);
     gevrRagdollReset();assert(countBodies()==0);
+    {
+        /* Ragdolls off, the last figure put back: the world waits while another may be plucked
+         * (the figures' house there, the Diorama on), not every room's mesh made again on each
+         * pluck; with the Diorama off it goes, as before */
+        VrRagdolls=0;figuresLive=1;
+        const unsigned f=gevrRagdollFigureMake(&sourceChr,1);
+        assert(f && pdphysIsReady());
+        gevrRagdollFigureRemove(f);
+        for(int t=0;t<3;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(pdphysIsReady() && countBodies()==0);
+        figuresLive=0;
+        g_GlobalTimer++;gevrRagdollTick(1);
+        assert(!pdphysIsReady());
+        VrRagdolls=1;   /* as the checks after expect */
+    }
 }
 
 static void capture_nocheck(void)
