@@ -7,12 +7,11 @@ gevr_house_figures.c's surfaces block, compiled here with the table, the palms a
 stubbed:
 a. each open palm is a thin box just under it, facing the palm's normal, in the house's rooms;
    a closed or absent palm has none.
-b. the level shown on the table is a mesh of its floors in the house's world: the shown floors
-   only (inside the table's circle, between the cutaway's bottom and the roof cut), never the
-   house's own rooms.
-c. the table sliding and turning moves the mesh rigidly (no remake); a change in what is shown
-   (scale, Bond far off the middle) remakes it only once settled.
-d. no Diorama, or no bodies: the surfaces go.
+b. the level shown on the table is the level's own collision placed as the table shows it: any
+   level spot lands where the table draws it in the house, turned and scaled with the table,
+   solid only inside what the table shows (its circle, the cutaway's bottom to the roof cut),
+   in the house's rooms; followed each tick as the table slides, turns and resizes.
+c. no Diorama, or no bodies: the surfaces go.
 """
 import shutil
 import subprocess
@@ -36,7 +35,6 @@ f32 g_GlobalTimerDelta = 1.0f;
 /* the house's world: 600 cm to the play metre, turned a quarter, moved */
 static void figurePlayToWorld(const f32 p[3], f32 w[3]) { w[0] = -p[2] * 600 + 1000; w[1] = p[1] * 600; w[2] = p[0] * 600 - 500; }
 static f32 gevrHousePlaceCm(const GevrHouseStanPlace *pl) { (void) pl; return 600.0f; }
-static int gevrHouseLevelIsRoom(int room) { return room == 5; }
 
 static int s_palmOk[2]; static float s_palmC[2][3], s_palmN[2][3];
 int vr_mr_palm_pose(int h, float c[3], float n[3]) { if (!s_palmOk[h]) return 0; memcpy(c, s_palmC[h], 12); memcpy(n, s_palmN[h], 12); return 1; }
@@ -63,27 +61,11 @@ int gevrRagdollFigureBox(int which, const float c[3], const float q[4], const fl
     if (h) { memcpy(s_boxC[which], c, 12); memcpy(s_boxQ[which], q, 16); memcpy(s_boxH[which], h, 12); s_boxRooms[which] = n; }
     return 1;
 }
-static int s_mesh, s_meshMade, s_meshTris, s_meshRooms, s_moved; static float s_meshV[64 * 9], s_meshO[3], s_moveO[3], s_moveQ[4];
-int gevrRagdollFigureMesh(const float *tris, int n, const float o[3], const int *rooms, int nr) {
-    (void) rooms;
-    s_mesh = tris != NULL && n > 0;
-    if (s_mesh) { s_meshMade++; s_meshTris = n; s_meshRooms = nr; memcpy(s_meshV, tris, (size_t) (n < 64 ? n : 64) * 36); memcpy(s_meshO, o, 12); s_moved = 0; }
-    return 1;
-}
-int gevrRagdollFigureMeshMove(const float o[3], const float q[4], float dt) { (void) dt; memcpy(s_moveO, o, 12); memcpy(s_moveQ, q, 16); s_moved = 1; return 1; }
-/* room 1 a floor on the table; 2 far outside it; 3 over the roof cut; 4 under the cutaway; 5 the house's own */
-static const float s_slab[2][9] = { { -300, 0, -200, 300, 0, -200, 300, 0, 400 }, { -300, 0, -200, 300, 0, 400, -300, 0, 400 } };
-int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *, const float *, const float *, const float *), void *ctx) {
-    float t[9]; int i;
-    if (room == 1) { for (i = 0; i < 2; i++) emit(ctx, s_slab[i], s_slab[i] + 3, s_slab[i] + 6); return 2; }
-    if (room < 2 || room > 5) return 0;
-    for (i = 0; i < 9; i++) t[i] = s_slab[0][i];
-    for (i = 0; i < 3; i++) {
-        if (room == 2) t[i * 3] += 50000;
-        if (room == 3) t[i * 3 + 1] += 5000;
-        if (room == 4) t[i * 3 + 1] -= 3000;
-    }
-    emit(ctx, t, t + 3, t + 6);
+static int s_level, s_levelRooms; static float s_at[3], s_to[3], s_rot[4], s_lscale, s_clip[5];
+int gevrRagdollFigureLevel(const float at[3], const float to[3], const float q[4], float scale, const int *rooms, int nr, const float clip[5], float dt) {
+    (void) rooms; (void) dt;
+    s_level = scale > 0;
+    if (s_level) { memcpy(s_at, at, 12); memcpy(s_to, to, 12); memcpy(s_rot, q, 16); s_lscale = scale; memcpy(s_clip, clip, 20); s_levelRooms = nr; }
     return 1;
 }
 
@@ -98,17 +80,17 @@ static void turn(const float q[4], const float v[3], float o[3]) {   /* v by the
 }
 static int near3(const float a[3], const float b[3], float e) { return fabsf(a[0] - b[0]) < e && fabsf(a[1] - b[1]) < e && fabsf(a[2] - b[2]) < e; }
 static void world(const float level[3], float w[3]) { float p[3]; vr_mr_world_to_play(level, p); figurePlayToWorld(p, w); }
-/* each mesh corner, as made, moved by the last move: where the table puts the level now */
-static int meshFollows(void) {
+/* level spots through the view handed over: where the table draws them in the house */
+static int levelFollows(void) {
+    static const float spots[4][3] = { { 100, 0, 200 }, { 900, 0, 200 }, { 100, 700, -400 }, { -1500, -50, 1300 } };
     int i, ok = 1;
-    for (i = 0; i < 6; i++) {
-        float local[3], v[3], want[3];
-        const float *level = s_slab[i / 3] + (i %% 3) * 3;
-        for (int k = 0; k < 3; k++) local[k] = s_meshV[i * 3 + k] - s_meshO[k];
-        turn(s_moveQ, local, v);
-        for (int k = 0; k < 3; k++) v[k] += s_moveO[k];
-        world(level, want);
-        ok &= near3(v, want, 0.5f);
+    for (i = 0; i < 4; i++) {
+        float d[3], v[3], want[3];
+        for (int k = 0; k < 3; k++) d[k] = (spots[i][k] - s_at[k]) * s_lscale;
+        turn(s_rot, d, v);
+        for (int k = 0; k < 3; k++) v[k] += s_to[k];
+        world(spots[i], want);
+        ok &= near3(v, want, 0.05f);
     }
     return ok;
 }
@@ -116,7 +98,6 @@ static int meshFollows(void) {
 int main(void) {
     GevrHouseStanPlace pl = { 100, 3 };
     float c[3], up[3] = { 0, 1, 0 }, n[3], want[3];
-    int made;
     /* a. the palms */
     s_palmOk[0] = 1; s_palmC[0][0] = 0.1f; s_palmC[0][1] = 0.8f; s_palmC[0][2] = 0.2f; s_palmN[0][1] = 1;
     figureSurfaces(&pl, 1);
@@ -132,32 +113,23 @@ int main(void) {
     want[0] = 0; want[1] = 0.8660254f; want[2] = 0.5f;   /* the palm's normal in the house's world */
     check(near3(n, want, 1e-3f), "a. a tilted palm: the box tilts with it");
     /* b. the level on the table */
-    check(s_mesh && s_meshTris == 2 && s_meshRooms == 3, "b. the table's floors only: not outside it, over the roof cut, under the cutaway or the house's own");
-    world(s_slab[0], want);
-    check(near3(s_meshV, want, 0.01f), "b. ...in the house's world, where the table shows them");
-    /* c. moved with the table */
-    made = s_meshMade;
+    check(s_level && levelFollows() && s_levelRooms == 3, "b. the level's collision where the table draws it, in the house's rooms");
+    check(fabsf(s_clip[0] - s_focus[0]) < 0.5f && fabsf(s_clip[1] - s_focus[2]) < 0.5f && fabsf(s_clip[2] - s_half) < 0.5f
+          && fabsf(s_clip[3] - (s_focus[1] - 100)) < 0.5f && fabsf(s_clip[4] - (s_focus[1] + s_top)) < 0.5f,
+          "b. ...solid only where the table shows it: its circle, the cutaway's bottom to the roof cut");
     s_yaw = 0.5f; s_pos[0] = 0.2f; s_pos[2] = -0.1f; s_focus[0] += 100;
     figureSurfaces(&pl, 1);
-    check(s_meshMade == made && s_moved && meshFollows(), "c. the table turned and slid, Bond a step on: the mesh moved, not remade");
-    for (int t = 0; t < 30; t++) { s_scale *= 1.02f; figureSurfaces(&pl, 1); }
-    check(s_meshMade == made && meshFollows() == 0, "c. resized: not remade while it is still changing");
-    for (int t = 0; t < 14; t++) figureSurfaces(&pl, 1);
-    check(s_meshMade == made, "c. ...nor before it has settled");
+    check(levelFollows(), "b. the table turned and slid, Bond a step on: it follows");
+    s_scale = 1.7f;
     figureSurfaces(&pl, 1);
-    check(s_meshMade == made + 1, "c. ...remade once settled");
-    figureSurfaces(&pl, 1);
-    check(meshFollows(), "c. ...and follows the table again");
-    s_focus[0] += 1500;
-    for (int t = 0; t < 1 + 15; t++) figureSurfaces(&pl, 1);   /* the step, then held still */
-    check(s_meshMade == made + 2, "c. Bond far off the middle it was made for: remade about him");
-    /* d. gone */
+    check(levelFollows() && fabsf(s_lscale - 0.6f / 1.7f) < 1e-3f, "b. resized: it follows, at the table's scale");
+    /* c. gone */
     s_dio = 0; figureSurfaces(&pl, 1);
-    check(!s_mesh && s_box[0], "d. no Diorama: no level (the palms stay)");
+    check(!s_level && s_box[0], "c. no Diorama: no level (the palms stay)");
     s_dio = 1; figureSurfaces(&pl, 1);
-    check(s_mesh, "d. ...and it comes back with it");
+    check(s_level, "c. ...and it comes back with it");
     figureSurfaces(&pl, 0);
-    check(!s_mesh && !s_box[0] && !s_box[1], "d. no bodies: no surfaces");
+    check(!s_level && !s_box[0] && !s_box[1], "c. no bodies: no surfaces");
     return fails ? 1 : 0;
 }
 """
