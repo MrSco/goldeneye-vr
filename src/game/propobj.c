@@ -13748,9 +13748,12 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                     gevrPullNoteHeldGun(prop, renderData.basemtx, gdl != NULL);
                 }
                 {
-                    /* the Diorama's aim line leaves Bond's own gun hand (bondview2.c), not
-                     * his eye: the hand's matrix (always written here, gevrPullNoteHeldGun),
-                     * from view space back to world */
+                    /* the Diorama's aim line leaves the tip of Bond's own gun (bondview2.c),
+                     * not his eye: where this gun's muzzle flash is drawn (model.c dogfnegx:
+                     * the gunfire node's matrix and its offset), each gun its own (owner,
+                     * 2026-12-21: "it should be the actual tip of the gun barrel"). A gun
+                     * with no flash node: the hand's matrix (always written here,
+                     * gevrPullNoteHeldGun). From view space back to world. */
                     extern int vr_mr_diorama_active(void);
                     extern void gevrMrDioramaSetMuzzle(const coord3d *world);
 
@@ -13758,11 +13761,33 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                         && chr->prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
                     {
                         coord3d hw;
-                        hw.x = renderData.basemtx->m[3][0];
-                        hw.y = renderData.basemtx->m[3][1];
-                        hw.z = renderData.basemtx->m[3][2];
-                        mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
-                        gevrMrDioramaSetMuzzle(&hw);
+                        ModelNode *fire = heldModel->obj->Skeleton == &skeleton_prop_weapon ? heldModel->obj->Switches[0] : NULL;
+                        Mtxf *firemtx = fire != NULL ? modelFindNodeMtx(heldModel, fire, 0) : NULL;
+
+                        if (firemtx != NULL)
+                        {
+                            const coord3d *o = &fire->Data->Gunfire.Offset;
+                            hw.x = o->f[0] * firemtx->m[0][0] + o->f[1] * firemtx->m[1][0] + o->f[2] * firemtx->m[2][0] + firemtx->m[3][0];
+                            hw.y = o->f[0] * firemtx->m[0][1] + o->f[1] * firemtx->m[1][1] + o->f[2] * firemtx->m[2][1] + firemtx->m[3][1];
+                            hw.z = o->f[0] * firemtx->m[0][2] + o->f[1] * firemtx->m[1][2] + o->f[2] * firemtx->m[2][2] + firemtx->m[3][2];
+                        }
+                        else
+                        {
+                            hw.x = renderData.basemtx->m[3][0];
+                            hw.y = renderData.basemtx->m[3][1];
+                            hw.z = renderData.basemtx->m[3][2];
+                        }
+                        if (isfinite(hw.x) && isfinite(hw.y) && isfinite(hw.z))
+                        {
+                            static s32 logged;
+                            mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
+                            gevrMrDioramaSetMuzzle(&hw);
+                            if (!logged)
+                            {
+                                logged = 1;
+                                sysLogPrintf(LOG_NOTE, "diorama: aim line from the %s", firemtx != NULL ? "gun's muzzle flash point" : "hand (no flash node)");
+                            }
+                        }
                     }
                 }
                 if (gdl != NULL && weaponIsGunfireVisible(prop))

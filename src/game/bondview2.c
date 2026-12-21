@@ -8340,6 +8340,56 @@ static void gevrShotFromEye(struct coord3d *origin, const struct coord3d *dir)
  * forward cone), completely decoupled from 6DoF controller tracking and the
  * floating overhead tabletop camera.
  */
+/*
+ * The Diorama's snap sees only what a shot from the muzzle could reach (owner, 2026-12-21:
+ * "we shouldn't snap to enemies if we don't have line of sight"): the level's drawn
+ * triangles between the two points, as a bullet meets them (bg.c bgTestBulletHitBackground,
+ * gevr_thirdperson.c's trace), over both ends' rooms and their neighbours.
+ */
+static s32 gevrDioLineClear(coord3d *from, s32 fromRoom, coord3d *to, s32 toRoom)
+{
+    s32 rooms[2 * (MAXPORTALSPERROOM + 1)];
+    s32 count = 0, r, k;
+    const f32 dx = to->x - from->x, dy = to->y - from->y, dz = to->z - from->z;
+    const f32 len = sqrtf(dx * dx + dy * dy + dz * dz);
+    const f32 s = get_room_data_float1();
+
+    if (len < 1.0f || g_BgPortals == NULL)
+    {
+        return TRUE;
+    }
+    if (fromRoom > 0)
+    {
+        rooms[count++] = fromRoom;
+        count += bgGetConnectedRooms(fromRoom, rooms + count, MAXPORTALSPERROOM);
+    }
+    if (toRoom > 0 && toRoom != fromRoom)
+    {
+        rooms[count++] = toRoom;
+        count += bgGetConnectedRooms(toRoom, rooms + count, MAXPORTALSPERROOM);
+    }
+    for (r = 0; r < count; r++)
+    {
+        HitThing hit;
+        s32 seen = FALSE;
+
+        if (rooms[r] <= 0 || rooms[r] >= g_MaxNumRooms || !g_BgRoomInfo[rooms[r]].vtx_batch_bounds) continue;
+        for (k = 0; k < r && !seen; k++) seen = rooms[k] == rooms[r];
+        if (seen) continue;
+        if (bgTestBulletHitBackground(from, to, rooms[r], &hit))
+        {
+            /* an infinite forward ray: a wall short of the target, not one past it */
+            const f32 t = ((hit.hitpos.x / s - from->x) * dx + (hit.hitpos.y / s - from->y) * dy
+                         + (hit.hitpos.z / s - from->z) * dz) / len;
+            if (isfinite(t) && t >= 0.0f && t < len - 20.0f)
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
 static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
 {
     extern PropRecord *g_OnScreenPropList[];
@@ -8360,6 +8410,15 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     }
 
     worig = g_CurrentPlayer->field_488.pos;
+    {
+        /* the shot leaves the tip of Bond's gun, where the aim line starts (propobj.c,
+         * gevrMrDioramaSetMuzzle); a reading more than 1.5 m from his eye is none */
+        const f32 mdx = s_gevrDioMuzzle.x - worig.x, mdy = s_gevrDioMuzzle.y - worig.y, mdz = s_gevrDioMuzzle.z - worig.z;
+        if (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
+        {
+            worig = s_gevrDioMuzzle;
+        }
+    }
     vorig = worig;
     mtx4TransformVecInPlace(w2v, &vorig);
 
@@ -8380,11 +8439,23 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     if (g_LastOnScreenProp != NULL)
     {
         const s32 manualPitch = (fabsf(aimPitch) > 0.08f);
+        const s32 fromRoom = g_CurrentPlayer->prop != NULL ? g_CurrentPlayer->prop->rooms[0] : 0;
+        /* a shot's spread over the body, never its head (owner, 2026-12-21: "we don't snap
+         * to their head and give free headshots... just make it a spread"): each shot a
+         * point of the torso, up to 22 up or down from its middle and 14 across (its
+         * middle 112 over the feet, the head from about 150) */
+        f32 bodyUp = 0.0f, bodyAcross = 0.0f;
+        if (spreadpos != NULL)
+        {
+            bodyUp     = (((f32) randomGetNext()) * 2.3283064e-10f * 2.0f - 1.0f) * 22.0f;
+            bodyAcross = (((f32) randomGetNext()) * 2.3283064e-10f * 2.0f - 1.0f) * 14.0f;
+        }
         for (pp = g_LastOnScreenProp; (--pp) >= g_OnScreenPropList;)
         {
             PropRecord *prop = *pp;
             struct coord3d tw;
             f32 hx, dy, hz, hdist, dist3, hDot, score;
+            s32 body = FALSE;
 
             if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN)) continue;
 
@@ -8400,6 +8471,7 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
                 tw.x = prop->pos.x;
                 tw.y = chr->ground + 112.0f;
                 tw.z = prop->pos.z;
+                body = TRUE;
             }
             else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL &&
                      (prop->obj->type == PROPDEF_CCTV || prop->obj->type == PROPDEF_AUTOGUN || prop->obj->type == PROPDEF_ALARM) &&
@@ -8434,6 +8506,22 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
                 score = hDot - (dist3 / 50000.0f);
             }
 
+            /* only one the muzzle sees: a wall or floor between, no snap */
+            if (score > bestScore && !gevrDioLineClear(&worig, fromRoom, &tw, prop->rooms[0]))
+            {
+                continue;
+            }
+            if (score > bestScore && body && spreadpos != NULL)
+            {
+                /* the shot's point on the torso: across is square to the line to it */
+                tw.y += bodyUp;
+                tw.x += -hz / hdist * bodyAcross;
+                tw.z +=  hx / hdist * bodyAcross;
+                hx = tw.x - worig.x;
+                dy = tw.y - worig.y;
+                hz = tw.z - worig.z;
+                dist3 = sqrtf(hx * hx + dy * dy + hz * hz);
+            }
             if (score > bestScore)
             {
                 bestScore = score;
