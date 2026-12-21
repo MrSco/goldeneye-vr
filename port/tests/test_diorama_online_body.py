@@ -134,7 +134,73 @@ def pluck_gates():
     good = len(drawn) == len(hides) and not missing and "!netSlotOccupied(p)" in copyprop
     print(("PASS" if good else "FAIL") + " g. no undrawn player is pluckable: an empty seat, a spectator, one out of"
           " the round or the shot (chr.c%s)" % (", missing " + " ".join(missing) if missing else ""))
+    ok &= good
+    # h. no player's body is a guard (owner, 2026-12-21: "the invisible bond in the beginning
+    # has guard on his health bar"): the players' bodies are chrs from the guards' own slots, so
+    # the guard list, compiled here, passes a guard and turns down every seat's body
+    good = guard_list_check(function(chr_c, "static ChrRecord *gevrMrPluckableGuard(s32 i)"))
+    print(("PASS" if good else "FAIL") + " h. the guard list takes guards only, never a player's body (an empty"
+          " seat's, the partner's or our own)")
     return ok & good
+
+
+GUARD_HARNESS = r'''
+#include <stdio.h>
+#include <stddef.h>
+typedef int s32;
+#define MAX_PLAYER_COUNT 4
+#define ACT_DIE 4
+#define ACT_DEAD 5
+#define CHRFLAG_HIDDEN 0x400
+#define CHRHIDDEN_REMOVE 0x20
+typedef struct PropRecord { int x; } PropRecord;
+typedef struct ChrRecord { void *model; PropRecord *prop; int actiontype; int chrflags; int hidden; } ChrRecord;
+struct player { PropRecord *prop; };
+static ChrRecord slots[6];
+static PropRecord props[6];
+static struct player players[4];
+static ChrRecord *g_ChrSlots = slots;
+static s32 g_NumChrSlots = 6;
+static struct player *g_playerPointers[MAX_PLAYER_COUNT];
+static struct player *g_CurrentPlayer;
+static s32 getPlayerCount(void) { return 2; }
+%s
+int main(void)
+{
+    static int model;
+    int i, bad = 0;
+    for (i = 0; i < 6; i++) { slots[i].model = &model; slots[i].prop = &props[i]; }
+    /* slots 0, 1 and 3 are seats' bodies: our own, the partner's, an empty seat's past the count */
+    for (i = 0; i < 4; i++) g_playerPointers[i] = &players[i];
+    players[0].prop = &props[0]; players[1].prop = &props[1]; players[3].prop = &props[3];
+    players[2].prop = NULL;
+    g_CurrentPlayer = &players[1];
+    for (i = 0; i < 6; i++)
+    {
+        const int guard = i == 2 || i == 4 || i == 5;
+        if ((gevrMrPluckableGuard(i) != NULL) != guard) { printf("slot %%d wrong\n", i); bad = 1; }
+    }
+    return bad;
+}
+'''
+
+
+def guard_list_check(func):
+    tmp = Path(tempfile.mkdtemp(prefix="gevr-dio-guards-"))
+    try:
+        src = tmp / "guards.c"
+        exe = tmp / ("guards.exe" if sys.platform == "win32" else "guards")
+        src.write_text(GUARD_HARNESS % func, encoding="utf-8")
+        built = subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O0", "-Wall", "-Wno-unused-function",
+                                str(src), "-o", str(exe)], capture_output=True, text=True)
+        if built.returncode != 0:
+            print(built.stderr)
+            return False
+        run = subprocess.run([str(exe)], capture_output=True, text=True)
+        print(run.stdout, end="")
+        return run.returncode == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main():

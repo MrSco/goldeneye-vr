@@ -4695,9 +4695,19 @@ void gevrMrStageReset(void)
 static ChrRecord *gevrMrPluckableGuard(s32 i)
 {
     ChrRecord *c;
+    s32 p;
     if (g_ChrSlots == NULL || i < 0 || i >= g_NumChrSlots) return NULL;
     c = &g_ChrSlots[i];
     if (c->model == NULL || c->prop == NULL || (g_CurrentPlayer != NULL && c->prop == g_CurrentPlayer->prop)) return NULL;
+    /* nobody's body, a seat empty or filled: the players' bodies are chrs from these same
+     * slots (init_GUARDdata_with_set_values), and a player is plucked as one (gevrMrCopyProp,
+     * only while the table draws him). Owner, 2026-12-21, co-op: "we still have that ghost...
+     * an invisible bond at the beginning... the invisible bond in the beginning has guard on
+     * his health bar": an empty seat's Bond, listed as a guard. */
+    for (p = 0; p < MAX_PLAYER_COUNT; p++)
+    {
+        if (g_playerPointers[p] != NULL && g_playerPointers[p]->prop == c->prop) return NULL;
+    }
     if (c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD) return NULL;
     if ((c->chrflags & CHRFLAG_HIDDEN) || (c->hidden & CHRHIDDEN_REMOVE)) return NULL;
     return c;
