@@ -4340,11 +4340,15 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && !spoilt && now - downat >= 1000) {
                     extern int VrMixedReality;
                     extern void vr_mr_recenter(void);
-                    const bool mpBlocked = netIsActive() ? !netLocalIsPermanentSpectator() : (getPlayerCount() > 1);
+                    /* The Diorama in every mode, online too (owner, 2026-12-21: co-op had
+                     * only Stereo and Flat). Only a split screen keeps the two: one table
+                     * cannot stand for several views. */
+                    extern int gevrLocalViewCount(void);
+                    const bool mpBlocked = gevrLocalViewCount() > 1;
                     const char *modeName;
                     const char *toastLabel;
                     if (mpBlocked) {
-                        /* Online & multiplayer: toggle only between Stereo VR and Flat screen */
+                        /* a split screen: toggle only between Stereo VR and Flat screen */
                         VrPlayMode = VrPlayMode ? 0 : 1;
                         modeName = VrPlayMode ? "stereo" : "screen";
                         toastLabel = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
@@ -4499,7 +4503,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 /* a spectator, or out of the round (docs/spectator.md): the Diorama's controls */
                 extern int gevrLocalWatches(void);
                 const bool permSpec = netIsActive() && gevrLocalWatches();
-                const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
+                extern int gevrLocalViewCount(void);
+                const bool mrAllowed = permSpec || gevrLocalViewCount() <= 1;   /* the cycle's rule, above */
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
                 vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */

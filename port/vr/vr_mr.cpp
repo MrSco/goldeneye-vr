@@ -283,9 +283,9 @@ extern "C" int vr_mr_mode(void) {
     /* a spectator in a player's eyes sees what they see, never the viewer's own
      * Diorama round them (vr_mr_spectator_eyes) */
     if (s_specEyes) return GEVR_MR_OFF;
-    /* Never allow the Diorama in online or splitscreen multiplayer: prevents
-     * dollhouse ceiling X-ray / third-person wall peeking in PvP and keeps
-     * multiplayer cameras & bodies 100% synced. Saved preference stays intact for Solo. */
+    /* Not in a split screen (input.c: one table cannot stand for several views).
+     * Online it plays as anywhere else since 2026-12-21 (owner: the Diorama
+     * everywhere); before, it was kept out of every online game. */
     if (s_mrBlockedMp != 0) return GEVR_MR_OFF;
     if (VrPlayMode == 0) return GEVR_MR_OFF;
     /* the Diorama only: a saved Window (scrapped 2026-12-01) plays as Stereo VR */

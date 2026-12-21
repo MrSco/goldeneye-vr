@@ -357,13 +357,20 @@ int main(void)
             check(VrMrDioramaScale == 180.0f, "Diorama scale reaches 1:180 max");
             gevrSettingSet(ds, gevrSettingDefault(ds));
         }
-        /* Strict online anti-cheat gating: active/late-join players locked out; ONLY permanent spectators unlocked */
+        /* The Diorama everywhere, online too (owner, 2026-12-21): an online player keeps it,
+         * and the spectator's own controls stay a spectator's */
         s_net = 1; s_permSpec = 0;
-        check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Online combatant/late-join locked to Flat/Stereo VR");
-        check(gevrSettingShown(find("Diorama scale")) == 0 && gevrSettingShown(find("Clean HUD")) == 0,
-              "Online combatant/late-join hides Diorama & spectator controls");
+        check(gevrSettingPositions(pm) == 3 && gevrSettingIndex(pm) == 2, "Online player keeps the Diorama");
+        check(gevrSettingShown(find("Diorama scale")) == 1 && gevrSettingShown(find("Clean HUD")) == 0,
+              "Online player sees Diorama scale, not the spectator's Clean HUD");
+        /* but not in a split screen: one table cannot stand for several views */
+        s_views = 2;
+        check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Split screen locked to Flat/Stereo VR");
+        check(gevrSettingShown(find("Diorama scale")) == 0, "Split screen hides the Diorama's rows");
+        gevrSettingSet(pm, 0);
         gevrSettingSet(pm, 2);
-        check(VrMixedReality == 0, "Online combatant/late-join cannot force Diorama via Play mode");
+        check(VrMixedReality == 0, "Split screen cannot force Diorama via Play mode");
+        s_views = 1;
         s_permSpec = 1;
         check(gevrSettingPositions(pm) == 3, "Permanent spectator unlocks the Diorama");
         gevrSettingSet(pm, 2);

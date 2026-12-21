@@ -110,6 +110,8 @@ void vrSettingsSave(void) { s_saves++; }
 bool netIsActive(void) { return s_net; }
 bool netIsHost(void) { return s_host; }
 bool netLocalIsPermanentSpectator(void) { return s_net && s_permSpec; }
+static int s_views = 1;
+int gevrLocalViewCount(void) { return s_views; }
 int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }
