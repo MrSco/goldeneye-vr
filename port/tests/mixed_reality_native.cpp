@@ -627,8 +627,38 @@ static void test_spectator_read_only_and_overview() {
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
         vr_mr_pluck_input(1, 0, 0.016f);
     }
-    check(vr_mr_room_actor_count() == 0 && vr_mr_room_bond_active() == 0,
-          "Read-only online mode completely disables Diorama character plucking");
+    check(vr_mr_room_actor_count() == 0 && vr_mr_room_bond_active() == 0 && vr_mr_room_is_plucked(0) == 0,
+          "Online, a pluck takes nobody out of the game: no room actor, Bond not plucked");
+    /* ...but a copy in the hand (owner, 2026-12-21: "only the one plucking sees anything
+     * different"): the hand holds it, its arm drawn, its panel over it */
+    check(vr_mr_copy_held() == 0, "Online, the off hand's pluck holds a copy of Bond");
+    float copyMtx[16];
+    int copyId = -1;
+    check(vr_mr_copy_held_view_mtx(&copyId, copyMtx) == 1 && copyId == 0, "...placed in the hand like a held figure");
+    float armScale = 0.0f;
+    int armGrip = 0;
+    check(vr_mr_hand_state(0, &armScale, &armGrip) == 1 && armGrip == 1, "...the off hand's arm drawn, gripping");
+    check(vr_mr_pluck_grip_busy() == 1, "...the grip busy while it holds the copy");
+    vr_mr_copy_tag("Guard", "HEALTH 50%", 0.5f, 0.0f);
+    check(vr_mr_spectator_tag_count() == 1, "...with its panel of health and stats");
+    s_gripPos[0][0] = 0.6f; s_gripPos[0][2] = -0.2f;   /* carried off the table */
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(1, 0, 0.016f);
+    check(vr_mr_copy_held() == 0 && vr_mr_room_actor_count() == 0, "...held off the table it is still only a copy");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.016f);
+    check(vr_mr_copy_held() == -1 && vr_mr_room_actor_count() == 0 && vr_mr_spectator_tag_count() == 0,
+          "...let go, the copy and its panel are gone and nothing lands in the room");
+    /* a guard's copy, then the Diorama switched off: gone */
+    s_gripPos[0][0] = 0.0f; s_gripPos[0][2] = -0.80f;
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
+    check(vr_mr_copy_held() == 5 && vr_mr_room_is_plucked(5) == 0, "Online, a guard's copy; the guard plays on");
+    vr_mr_room_clear();
+    check(vr_mr_copy_held() == -1, "...a cleared room lets the copy go");
 
     vr_mr_set_read_only(0);
     vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);

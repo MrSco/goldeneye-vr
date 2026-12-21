@@ -1457,6 +1457,7 @@ Gfx* lvlRender(Gfx* DL)
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
                 extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
+                extern Gfx *gevrMrCopyHeldRender(Gfx *gdl);
                 extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
                 /* a house round: the marks on the real walls (gevrHouseOccludeDepth drew
@@ -1467,6 +1468,7 @@ Gfx* lvlRender(Gfx* DL)
                 DL = gevrMrRoomRender(DL);
                 DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
                 DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
+                DL = gevrMrCopyHeldRender(DL);   /* online: a plucked guard's or player's copy, in the hand */
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)

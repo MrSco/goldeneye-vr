@@ -38,6 +38,7 @@
 #include "gevr_blood.h"
 #include "../../port/vr/vr_mr.h"
 #include "system.h"   /* sysLogPrintf */
+#include <stdio.h>
 #endif
 #include "propobj.h"
 #include "stan.h"
@@ -4690,6 +4691,157 @@ void gevrMrStageReset(void)
     sysLogPrintf(LOG_NOTE, "figures: the stage's figures forgotten for the new load");
 }
 
+/* a living guard: one the hands can pluck (entityId = slot + 1) */
+static ChrRecord *gevrMrPluckableGuard(s32 i)
+{
+    ChrRecord *c;
+    if (g_ChrSlots == NULL || i < 0 || i >= g_NumChrSlots) return NULL;
+    c = &g_ChrSlots[i];
+    if (c->model == NULL || c->prop == NULL || (g_CurrentPlayer != NULL && c->prop == g_CurrentPlayer->prop)) return NULL;
+    if (c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD) return NULL;
+    if ((c->chrflags & CHRFLAG_HIDDEN) || (c->hidden & CHRHIDDEN_REMOVE)) return NULL;
+    return c;
+}
+
+static void gevrMrAddGuardCandidates(const Mtxf *camMtx)
+{
+    extern f32 D_800364CC;
+    s32 i;
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *c = gevrMrPluckableGuard(i);
+        f32 wpos[3], vpos[3];
+        if (c == NULL) continue;
+        wpos[0] = c->prop->pos.x;
+        wpos[1] = c->ground + 95.0f;
+        wpos[2] = c->prop->pos.z;
+        gevrMrWorldToView(camMtx, wpos, vpos);
+        vr_mr_pluck_add_candidate(i + 1, 0, wpos, vpos, D_800364CC);
+    }
+}
+
+/* an online pluck's figure, by its entity id (vr_mr.h vr_mr_copy_held): a player (this one's
+ * Bond 0, the others VR_MR_COPY_PLAYER + player) or a guard (slot + 1); NULL when gone */
+static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
+{
+    extern int netPlayerIsSpectator(int slot);
+    *player = -1;
+    if (id == 0 || id >= VR_MR_COPY_PLAYER)
+    {
+        const s32 p = id == 0 ? get_cur_playernum() : id - VR_MR_COPY_PLAYER;
+        struct player *pl;
+        if (p < 0 || p >= MAX_PLAYER_COUNT || p >= getPlayerCount()) return NULL;
+        pl = g_playerPointers[p];
+        if (pl == NULL || pl->bonddead || pl->prop == NULL || pl->prop->chr == NULL
+            || pl->prop->chr->model == NULL || pl->prop->chr->model->obj == NULL || netPlayerIsSpectator(p))
+        {
+            return NULL;
+        }
+        *player = p;
+        return pl->prop;
+    }
+    {
+        ChrRecord *c = gevrMrPluckableGuard(id - 1);
+        return (c != NULL && c->model->obj != NULL) ? c->prop : NULL;
+    }
+}
+
+/*
+ * Online (co-op, Horde; owner, 2026-12-21): "plucking just shows stats and health and enemy
+ * moving and shooting and animating in the hand as a copy of what they are doing in the game
+ * and only the one plucking sees anything different". The off hand plucks as solo's does,
+ * a guard or a player, but takes a copy (vr_mr.cpp s_copyEntity): the figure plays on in the
+ * game and on the table, for everyone; the copy in the hand animates as it does
+ * (gevrMrCopyHeldRender), with its name, health and stats over it. Let go, it is gone.
+ */
+static void gevrMrCopyTick(void)
+{
+    extern int gevrSpectating(void);
+    extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
+    extern int gevrSpecPlayerVitals(int slot, float *health, float *armour);
+    extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
+    extern const char *netGetSlotName(int slot);
+    extern f32 D_800364CC;
+    const Mtxf *camMtx;
+    s32 h, p;
+    f32 dt;
+
+    if (!vr_mr_diorama_active() || g_CurrentPlayer->bonddead || gevrSpectating())
+    {
+        vr_mr_copy_release();
+        return;
+    }
+
+    vr_mr_pluck_begin_frame();
+    camMtx = camGetWorldToScreenMtxf();
+    if (camMtx != NULL)
+    {
+        for (p = 0; p < getPlayerCount() && p < MAX_PLAYER_COUNT; p++)
+        {
+            s32 player;
+            const s32 id = p == get_cur_playernum() ? 0 : VR_MR_COPY_PLAYER + p;
+            PropRecord *prop = gevrMrCopyProp(id, &player);
+            f32 wpos[3], vpos[3];
+            if (prop == NULL) continue;
+            wpos[0] = prop->pos.x;
+            wpos[1] = prop->chr->ground + 95.0f;
+            wpos[2] = prop->pos.z;
+            gevrMrWorldToView(camMtx, wpos, vpos);
+            vr_mr_pluck_add_candidate(id, id == 0, wpos, vpos, D_800364CC);
+        }
+        gevrMrAddGuardCandidates(camMtx);
+    }
+
+    dt = g_GlobalTimerDelta / 60.0f;
+    if (dt < 0.004f) dt = 0.004f;
+    if (dt > 0.05f)  dt = 0.05f;
+    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], dt);
+
+    for (h = 0; h < 2; h++)
+    {
+        f32 amp = 0.0f, dur = 0.0f;
+        if (vr_mr_pluck_take_haptic(h, &amp, &dur))
+        {
+            trigger_haptic_vibration_c(h, amp, dur);
+        }
+    }
+
+    /* the copy's panel: a player's name, place in the scores and vitals; a guard's health */
+    {
+        const s32 id = vr_mr_copy_held();
+        s32 player;
+        PropRecord *prop;
+        char stats[32];
+        f32 health = -1.0f, armour = -1.0f;
+        if (id < 0) return;
+        prop = gevrMrCopyProp(id, &player);
+        if (prop == NULL)
+        {
+            sysLogPrintf(LOG_NOTE, "mr_room: the copy's figure (id %d) is gone from the game: let go", id);
+            vr_mr_copy_release();
+            return;
+        }
+        if (player >= 0)
+        {
+            int pts = 0, kills = 0, losses = 0;
+            const char *name = netGetSlotName(player);
+            gevrPausePlayerStats(player, &pts, &kills, &losses);
+            gevrSpecPlayerVitals(player, &health, &armour);
+            snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", kills, losses, pts);
+            vr_mr_copy_tag(name != NULL && name[0] ? name : "Player", stats, health, armour);
+        }
+        else
+        {
+            ChrRecord *c = prop->chr;
+            health = c->maxdamage > 0.0f ? 1.0f - c->damage / c->maxdamage : 1.0f;
+            if (health < 0.0f) health = 0.0f;
+            if (health > 1.0f) health = 1.0f;
+            snprintf(stats, sizeof(stats), "HEALTH %d%%", (int)(health * 100.0f + 0.5f));
+            vr_mr_copy_tag("Guard", stats, health, 0.0f);
+        }
+    }
+}
+
 void gevrMrRoomTick(void)
 {
     extern s32 g_gevrStereo;
@@ -4717,8 +4869,21 @@ void gevrMrRoomTick(void)
         gevrHouseFiguresTick(g_GlobalTimerDelta / 60.0f);
         return;
     }
+    /* online (co-op, Horde): a pluck is a copy in the hand, the figure left in the game */
+    if (g_gevrStereo && vr_mr_active() && netIsActive() && g_CurrentPlayer != NULL)
+    {
+        if (vr_mr_room_actor_count() > 0)
+        {
+            vr_mr_room_clear();
+        }
+        gevrHouseFiguresHomeAll();
+        s_lastStage = -1;
+        gevrMrCopyTick();
+        return;
+    }
+    vr_mr_copy_release();
     /* a pluck lands in the level's figure house (gevr_house_level.c: the scan, else the play
-     * area); a level without one (online, Horde, a house too big for the stage) plucks nothing */
+     * area); a level without one (a house too big for the stage) plucks nothing */
     extern int gevrHouseLevelFigures(void);
     if (!g_gevrStereo || !vr_mr_active() || netIsActive() || !gevrHouseLevelFigures() || vr_mr_is_read_only()
         || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
@@ -4757,34 +4922,7 @@ void gevrMrRoomTick(void)
             vr_mr_pluck_add_candidate(0, 1, wpos, vpos, D_800364CC);
         }
 
-        /* Living guards (entityId = slot + 1) */
-        if (g_ChrSlots != NULL)
-        {
-            for (i = 0; i < g_NumChrSlots; i++)
-            {
-                ChrRecord *c = &g_ChrSlots[i];
-                f32 wpos[3], vpos[3];
-
-                if (c->model == NULL || c->prop == NULL || c->prop == g_CurrentPlayer->prop)
-                {
-                    continue;
-                }
-                if (c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD)
-                {
-                    continue;
-                }
-                if ((c->chrflags & CHRFLAG_HIDDEN) || (c->hidden & CHRHIDDEN_REMOVE))
-                {
-                    continue;
-                }
-
-                wpos[0] = c->prop->pos.x;
-                wpos[1] = c->ground + 95.0f;
-                wpos[2] = c->prop->pos.z;
-                gevrMrWorldToView(camMtx, wpos, vpos);
-                vr_mr_pluck_add_candidate(i + 1, 0, wpos, vpos, D_800364CC);
-            }
-        }
+        gevrMrAddGuardCandidates(camMtx);
     }
 
     dt = g_GlobalTimerDelta / 60.0f;
@@ -5032,24 +5170,14 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
  * and everything put back. Not gevrAvatarApply: a VR player's tracked arms would set
  * their hit boxes from the copy.
  */
+static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep);
+
 Gfx *gevrSpecHeldRender(Gfx *gdl)
 {
     extern s32 g_gevrStereo;
     s32 slot = -1;
     Mtxf base;
     struct player *pl;
-    PropRecord *prop;
-    ChrRecord *chr;
-    Model *model;
-    ModelRenderData renderdata;
-    coord3d origOff, heldOff;
-    f32 origRotY, feetOffset;
-    RenderPosView *origRenderPos;
-    RenderPosView *origRightRP = NULL, *origLeftRP = NULL, *origHatRP = NULL;
-    void *origField20;
-    u8 origFade;
-    u32 origChrFlags;
-    rgba_u8 origShade;
 
     if (!g_gevrStereo || !vr_mr_spectator_held_view_mtx(&slot, &base.m[0][0]))
     {
@@ -5065,7 +5193,40 @@ Gfx *gevrSpecHeldRender(Gfx *gdl)
     {
         return gdl;
     }
-    prop = pl->prop;
+    return gevrMrLiveCopyRender(gdl, pl->prop, &base);
+}
+
+/* an online player's plucked copy (gevrMrCopyTick): a guard or a player, as above */
+Gfx *gevrMrCopyHeldRender(Gfx *gdl)
+{
+    extern s32 g_gevrStereo;
+    s32 id = -1, player;
+    Mtxf base;
+    PropRecord *prop;
+
+    if (!g_gevrStereo || !vr_mr_copy_held_view_mtx(&id, &base.m[0][0]))
+    {
+        return gdl;
+    }
+    prop = gevrMrCopyProp(id, &player);
+    return prop != NULL ? gevrMrLiveCopyRender(gdl, prop, &base) : gdl;
+}
+
+static Gfx *gevrMrLiveCopyRender(Gfx *gdl, PropRecord *prop, Mtxf *basep)
+{
+    Mtxf base = *basep;
+    ChrRecord *chr;
+    Model *model;
+    ModelRenderData renderdata;
+    coord3d origOff, heldOff;
+    f32 origRotY, feetOffset;
+    RenderPosView *origRenderPos;
+    RenderPosView *origRightRP = NULL, *origLeftRP = NULL, *origHatRP = NULL;
+    void *origField20;
+    u8 origFade;
+    u32 origChrFlags;
+    rgba_u8 origShade;
+
     chr = prop->chr;
     model = chr->model;
 

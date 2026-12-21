@@ -13,6 +13,10 @@ Checked natively, the module's own functions with the game around them stubbed:
   c. a spectator, or no multiplayer body: nothing of this;
   d. online without the Diorama, or a flat screen: as before (no own body, the gun);
   e. solo's built third-person body still draws and hides the gun.
+And the online pluck (owner, 2026-12-21: a copy in the hand, the figure left in the game), whose
+three gates sat in three files: the off hand's grip reaches it online (input.c), the room tick
+sends an online game to the copy pluck before the solo one's gate (chr.c), and the copy is drawn
+in the room pass (lv.c). Its behaviour is test_mixed_reality's.
 """
 from pathlib import Path
 import shutil
@@ -102,7 +106,29 @@ def function(source, signature):
     return source[start:end]
 
 
+def pluck_gates():
+    """f. the online pluck's gates, in the source"""
+    ok = True
+    inp = (ROOT / "port/src/input.c").read_text(encoding="utf-8")
+    grip = [l for l in inp.splitlines() if "g_gevrMrRawGrips[0] =" in l]
+    good = len(grip) == 1 and "netIsActive" not in grip[0]
+    print(("PASS" if good else "FAIL") + " f. the off hand's grip reaches the pluck online (input.c)")
+    ok &= good
+    chr_c = (ROOT / "src/game/chr.c").read_text(encoding="utf-8")
+    tick = function(chr_c, "void gevrMrRoomTick(void)")
+    good = "gevrMrCopyTick();" in tick and tick.index("gevrMrCopyTick();") < tick.index("gevrHouseLevelFigures()")
+    print(("PASS" if good else "FAIL") + " f. an online game goes to the copy pluck before the solo gate (chr.c)")
+    ok &= good
+    lv = (ROOT / "src/game/lv.c").read_text(encoding="utf-8")
+    good = "DL = gevrMrCopyHeldRender(DL);" in lv
+    print(("PASS" if good else "FAIL") + " f. the copy is drawn in the room pass (lv.c)")
+    return ok & good
+
+
 def main():
+    if not pluck_gates():
+        print("FAILED")
+        return 1
     missing = [n for n in NAMES if n not in SOURCE]
     if missing:
         print("FAIL a. the online Diorama's body rule is there: missing " + ", ".join(missing))

@@ -189,6 +189,15 @@ static int   s_specHeldSlot = -1, s_specHeldHand = -1;
 static float s_specHeldRel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 static float s_specHeldQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 static float s_specHeldFeet[3];
+/* An online player's pluck (co-op, Horde; owner, 2026-12-21): a copy in the hand, as a
+ * spectator's, never the figure itself. The guard or player plays on in the game for
+ * everyone and on the table below; only this hand holds one more, animating as they do
+ * (chr.c gevrMrCopyHeldRender), with a panel of their health and stats. Let go anywhere,
+ * the copy is gone: nothing lands in the room, as a solo pluck's would. */
+static int   s_copyEntity = -1, s_copyHand = -1;
+static float s_copyRel[4]  = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float s_copyQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float s_copyFeet[3];
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -560,7 +569,7 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
 extern "C" void vr_mr_spectator_tags_clear(void) { s_specTagCount = 0; }
 extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
                                         float health, float armour) {
-    if (!s_specStereo || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
+    if ((!s_specStereo && s_copyHand < 0) || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
     MrSpecTag &t = s_specTags[s_specTagCount++];
     for (int i = 0; i < 3; i++) t.at[i] = at[i];
     snprintf(t.name, sizeof(t.name), "%s", name);
@@ -857,6 +866,27 @@ extern "C" void vr_mr_spectator_held(int slot, int hand) {
         s_specHeldHand = hand;
     }
     mr_statue_pose(gpos, gq, s_specHeldRel, VR_MR_HELD_FIGURE_M, s_specHeldQuat, s_specHeldFeet);
+}
+
+/* An online pluck's copy (s_copyEntity): let go, or the figure gone from the game */
+static void mr_copy_drop(void) {
+    if (s_copyHand >= 0 && !s_specStereo) s_specTagCount = 0;   /* its panel */
+    s_copyEntity = s_copyHand = -1;
+}
+extern "C" void vr_mr_copy_release(void) { mr_copy_drop(); }
+extern "C" int vr_mr_copy_held(void) { return s_copyEntity; }
+extern "C" int vr_mr_copy_held_view_mtx(int *entityId, float outMtx[16]) {
+    if (s_copyEntity < 0 || !outMtx) return 0;
+    mr_figure_view_mtx(s_copyFeet, s_copyQuat, 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
+    if (entityId) *entityId = s_copyEntity;
+    return 1;
+}
+/* its panel over its head, each frame: the name, a line of stats, health and armour (0..1) */
+extern "C" void vr_mr_copy_tag(const char *name, const char *stats, float health, float armour) {
+    if (s_copyEntity < 0) return;
+    if (!s_specStereo) s_specTagCount = 0;
+    const float at[3] = { s_copyFeet[0], s_copyFeet[1] + VR_MR_HELD_FIGURE_M + 0.03f, s_copyFeet[2] };
+    vr_mr_spectator_tag_add(at, name, stats, VR_MR_TAG_HELD, -1, health, armour);
 }
 
 /* the held copy's model-to-view matrix, as a room actor's (vr_mr_room_actor_view_mtx).
@@ -2179,6 +2209,7 @@ extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
 }
 
 extern "C" void vr_mr_room_clear(void) {
+    mr_copy_drop();
     std::memset(s_roomActors, 0, sizeof(s_roomActors));
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) s_roomActors[i].heldHand = -1;
     s_candCount = 0;
@@ -2268,7 +2299,8 @@ extern "C" void vr_mr_pluck_begin_frame(void) {
 extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                           const float worldPos[3], const float viewPos[3],
                                           float visScale) {
-    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
+    /* online (read-only) too: there a pluck takes a copy (s_copyEntity), chr.c gevrMrCopyTick */
+    if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
     if (vr_mr_room_is_plucked(entityId)) return;
 
     MrPluckCandidate &c = s_cands[s_candCount];
@@ -2344,7 +2376,8 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
 
 
-    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
+    if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
+        mr_copy_drop();
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
         s_palm[0].valid = s_palm[1].valid = false;
@@ -2402,6 +2435,21 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         }
         s_prevTip[h][0] = holdTip[0]; s_prevTip[h][1] = holdTip[1]; s_prevTip[h][2] = holdTip[2];
         s_prevTipValid[h] = true;
+
+        /* online: the copy in this hand turns with it; let go (or both grips), it is gone */
+        if (s_copyHand == h) {
+            if (!grips[h] || bothGrips) {
+                MR_LOGI("mr_room: let go of the copy (id=%d)", s_copyEntity);
+                mr_copy_drop();
+                if (!bothGrips) mr_queue_haptic(h, 0.25f, 0.03f);
+                s_gripHoldTime[h] = 0.0f;
+                s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
+            } else {
+                mr_statue_pose(holdTip, gquat, s_copyRel, VR_MR_HELD_FIGURE_M, s_copyQuat, s_copyFeet);
+            }
+            s_prevGrip[h] = grips[h];
+            continue;
+        }
 
         /* Check if this hand is currently holding an actor */
         int heldSlot = -1;
@@ -2627,6 +2675,19 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                     s_actorHoldAge[bestIdx] = 0.0f;
                     grabbedSlot = bestIdx;
                     mr_queue_haptic(h, 0.55f, 0.05f);
+                } else if (bestKind == 1 && s_mrReadOnly) {
+                    /* online: a copy, upright and facing the head as a solo pluck is, then
+                     * turning with the hand; the figure itself stays in the game */
+                    const MrPluckCandidate &c = s_cands[bestIdx];
+                    float yaw = 0.0f, q[4];
+                    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - holdTip[0]), s_headPos[2] - holdTip[2]);
+                    mr_quat_from_yaw(yaw, q);
+                    mr_statue_grab(gquat, q, s_copyRel);
+                    s_copyEntity = c.entityId;
+                    s_copyHand = h;
+                    mr_statue_pose(holdTip, gquat, s_copyRel, VR_MR_HELD_FIGURE_M, s_copyQuat, s_copyFeet);
+                    mr_queue_haptic(h, 0.65f, 0.06f);
+                    MR_LOGI("mr_room: a copy of %s (id=%d) in hand %d, the game keeps it", c.isBond ? "Bond" : "a figure", c.entityId, h);
                 } else if (bestKind == 1) {
                     const MrPluckCandidate &c = s_cands[bestIdx];
                     const int slot = mr_alloc_room_actor(c.entityId, c.isBond, h, holdTip);
@@ -2665,6 +2726,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                 break;
             }
         }
+        if (s_copyHand == 0) offHolding = true;
         const float targetCurl = (offHolding || grips[0] || s_grabbing) ? 1.0f : (s_hoverKind[0] != 0 ? 0.42f : 0.0f);
         const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
         s_offHandCurl += (targetCurl - s_offHandCurl) * rate;
@@ -2877,7 +2939,7 @@ extern "C" int vr_mr_diorama_base(float pos[3], int *onTable) {
 }
 
 extern "C" int vr_mr_pluck_grip_busy(void) {
-    if (s_dioSliding) return 1;
+    if (s_dioSliding || s_copyHand >= 0) return 1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) return 1;
     }
@@ -2901,7 +2963,8 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!gevrVrGripPosePlay(hand, gpos, gquat)) {
         return 0;
     }
-    const bool working = s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand);
+    const bool working = (s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand))
+                         || s_copyHand == hand;   /* an online pluck's copy, wherever the hand is */
     if (hand == 1 && !s_specStereo) {
         return 0;
     }
