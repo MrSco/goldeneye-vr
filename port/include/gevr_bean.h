@@ -84,10 +84,6 @@ void gevrBeanForgetModelStorage(const void *base, u32 size);
 void gevrBeanForgetWounds(struct Model *model);
 void gevrBeanCopyWounds(const struct Model *from, struct Model *to, size_t bytes);
 void gevrBeanModelApply(struct ModelFileHeader *header, const char *name);
-/* The floating hands' private loads (gevr_remote_arms.c): triangles with a corner
- * past the plane (p . plane[0..2] > plane[3], the model's own coordinates) are left
- * out of the models laid out until it is cleared (NULL) */
-void gevrBeanSetArmCut(const float *plane);
 /* Load a model's Bean mesh now, ahead of its first use (the watch arm at level load) */
 void gevrBeanPrewarm(const char *name);
 /* A level's front-load (#269): the loading screen's hook (flat screens) and

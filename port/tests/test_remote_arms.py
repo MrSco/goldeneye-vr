@@ -1,4 +1,4 @@
-"""Unit tests for floating remote VR arms (#423): gestures, selection, cuff, rig arm hiding."""
+"""Unit tests for floating remote VR arms (#423): gestures, eligibility, rig arm hiding."""
 from pathlib import Path
 import subprocess
 import tempfile

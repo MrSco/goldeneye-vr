@@ -3398,12 +3398,13 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 gDPNoOpTag(mrData.gdl++, 0x56620000 | (u8)chrfadealpha);
             }
 #endif
-#if defined(GEVR) && defined(GEVR_PC)
+#ifdef GEVR_PC
             {
-                /* test_remote_arms_whole.py: a floating-armed player's body left out (gevr_remote_arms.c) */
-                extern int gevrRemoteArmsTestHidesBody(ChrRecord *chr);
+                /* #423 tests: a view in this player's eyes (bondview2.c g_gevrTestEyes) sees no body of theirs */
+                extern s32 g_gevrTestEyes;
 
-                if (!gevrRemoteArmsTestHidesBody(chr))
+                if (!(g_gevrTestEyes >= 0 && chr->prop != NULL && chr->prop->type == PROP_TYPE_VIEWER
+                      && getPlayerPointerIndex(chr->prop) == g_gevrTestEyes))
                     drawjointlist(&mrData, chr->field_20);
             }
 #else

@@ -42,11 +42,27 @@ static void worldMatrix(Model *m,ModelNode *node,Mtxf *out) {
 }
 static void aimBone(const float from[3],const float to[3],const float original[3][3],float out[3][3]);
 
+static void captureTracked(GevrAvatarPose *p,struct player *pl,uint64_t *lastp);
 void gevrAvatarCapture(GevrAvatarPose *p,struct player *pl) {
     static uint64_t last;
-    static float yaw,anchor[3];
     memset(p,0,sizeof(*p));
     if(!g_gevrStereo || !gevrVrReady() || !gevrVrSessionFocused() || !pl || !pl->prop || pl->bonddead || pl->cameramode==1) {last=0;return;}
+    captureTracked(p,pl,&last);
+}
+#ifdef GEVR_PC
+/* #423 tests (gevr_remote_arms.c gevrRemoteArmsTestPose, GEVR_TEST_FAKE_AVATAR=3):
+ * a flat copy's pose captured as a headset's is, from its test controllers
+ * (flat_headset.c GEVR_TEST_STEREO_HANDS), its head its own eye */
+void gevrAvatarCaptureTest(GevrAvatarPose *p,struct player *pl) {
+    static uint64_t last;
+    memset(p,0,sizeof(*p));
+    if(!pl || !pl->prop || pl->bonddead || pl->cameramode==1) {last=0;return;}
+    captureTracked(p,pl,&last);
+}
+#endif
+static void captureTracked(GevrAvatarPose *p,struct player *pl,uint64_t *lastp) {
+    uint64_t last=*lastp;
+    static float yaw,anchor[3];
     Mtxf *v2w=currentPlayerGetViewToWorldMtxf();
     if(!v2w)return;
     float view[3][3];basis(v2w,view);
@@ -71,7 +87,7 @@ void gevrAvatarCapture(GevrAvatarPose *p,struct player *pl) {
     delta=remainderf(look-yaw,360);
     if(fabsf(delta)>65)yaw=look-copysignf(65,delta);
     yaw=remainderf(yaw,360);
-    p->body_yaw=remainderf(base+yaw,360);last=now;memcpy(anchor,pl->prop->pos.f,sizeof(anchor));
+    p->body_yaw=remainderf(base+yaw,360);last=now;*lastp=now;memcpy(anchor,pl->prop->pos.f,sizeof(anchor));
     for(int role=0;role<2;role++) {
         int ctrl=role==GUNRIGHT?1:0;
         float q[4],pos[3],grip[3][3],world[3][3];

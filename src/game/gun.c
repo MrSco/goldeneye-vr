@@ -7581,6 +7581,223 @@ void gunFireTankShell(s32 handnum)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * Another player's first-person hands (gunfire.c gevrRemoteHandsRender) are
+ * drawn by this file's own stereo code, as that player is the current one.
+ * Everything that draw leaves behind for the local hands (where the magazine,
+ * the off hand, the bat grip were drawn) is kept aside and put back, and the
+ * empty GE-X off hand is the one that player's gun gives, its fists clenched
+ * as that player grips (0..1: the off hand's, the gun hand's). This player's
+ * own clench has had this frame's tick first.
+ */
+static struct
+{
+    f32 clenchOff, clenchGun;
+    __typeof__(s_gevrGexDetonate) gevrGexDetonate;
+    __typeof__(s_gevrGexScreenRoot) gevrGexScreenRoot;
+    __typeof__(s_gevrGexScreenRootTimer) gevrGexScreenRootTimer;
+    __typeof__(s_gevrGexMagAt) gevrGexMagAt;
+    __typeof__(s_gevrGexWellAt) gevrGexWellAt;
+    __typeof__(s_gevrGexHeldAt) gevrGexHeldAt;
+    __typeof__(s_gevrGexMagPointsGun) gevrGexMagPointsGun;
+    __typeof__(s_gevrGexMagPointsValid) gevrGexMagPointsValid;
+    __typeof__(s_gevrGexSaddleAt) gevrGexSaddleAt;
+    __typeof__(s_gevrGexSaddleValid) gevrGexSaddleValid;
+    __typeof__(s_gevrGexLastMag) gevrGexLastMag;
+    __typeof__(s_gevrGexLastHeld) gevrGexLastHeld;
+    __typeof__(s_gevrGexLastGun) gevrGexLastGun;
+    __typeof__(s_gevrGexLastValid) gevrGexLastValid;
+    __typeof__(s_gevrGexLastHeldValid) gevrGexLastHeldValid;
+    __typeof__(s_gevrGexLastHeldGun) gevrGexLastHeldGun;
+    __typeof__(s_gevrGexPayloadOn) gevrGexPayloadOn;
+    __typeof__(s_gevrGexFall) gevrGexFall;
+    __typeof__(s_gevrBeanMagGun) gevrBeanMagGun;
+    __typeof__(s_gevrBeanMagInHand) gevrBeanMagInHand;
+    __typeof__(s_gevrBeanMagGunValid) gevrBeanMagGunValid;
+    __typeof__(s_gevrBeanMagInHandValid) gevrBeanMagInHandValid;
+    __typeof__(s_gevrBeanMagInHandGun) gevrBeanMagInHandGun;
+    __typeof__(s_gevrBeanMagAt) gevrBeanMagAt;
+    __typeof__(s_gevrBeanWellAt) gevrBeanWellAt;
+    __typeof__(s_gevrBeanTipAt) gevrBeanTipAt;
+    __typeof__(s_gevrBeanMagPointsGun) gevrBeanMagPointsGun;
+    __typeof__(s_gevrBeanMagPointsValid) gevrBeanMagPointsValid;
+    __typeof__(s_gevrGexForeAt) gevrGexForeAt;
+    __typeof__(s_gevrGexForeOff) gevrGexForeOff;
+    __typeof__(s_gevrGexForeValid) gevrGexForeValid;
+    __typeof__(s_gevrGexForeGun) gevrGexForeGun;
+    __typeof__(s_gevrGexRestPose) gevrGexRestPose;
+    __typeof__(s_gevrGexOffFrom) gevrGexOffFrom;
+    __typeof__(s_gevrGexOffHeld) gevrGexOffHeld;
+    __typeof__(s_gevrGexOffHeldItem) gevrGexOffHeldItem;
+    __typeof__(s_gevrGexOffHeldTimer) gevrGexOffHeldTimer;
+    __typeof__(s_gevrGexOffR2) gevrGexOffR2;
+    __typeof__(s_gevrGexOffChain) gevrGexOffChain;
+    __typeof__(s_gevrGexOffStale) gevrGexOffStale;
+    __typeof__(s_gevrGexOffHdr) gevrGexOffHdr;
+    __typeof__(s_gevrGexClenchGun) gevrGexClenchGun;
+    __typeof__(s_gevrGexClench) gevrGexClench;
+    __typeof__(s_gevrGexClenchPose) gevrGexClenchPose;
+    __typeof__(s_gevrGexOffEmpty) gevrGexOffEmpty;
+    __typeof__(s_gevrGexBatEnd) gevrGexBatEnd;
+    __typeof__(s_gevrGexBatAt) gevrGexBatAt;
+    __typeof__(s_gevrGexBatLine) gevrGexBatLine;
+    __typeof__(s_gevrBeanBatHand) gevrBeanBatHand;
+    __typeof__(s_gevrBeanBatGrip) gevrBeanBatGrip;
+    __typeof__(s_gevrBeanBatGripBase) gevrBeanBatGripBase;
+    __typeof__(s_gevrBeanBatGripSnap) gevrBeanBatGripSnap;
+    __typeof__(s_gevrBeanBatGripAt) gevrBeanBatGripAt;
+    __typeof__(s_gevrGexBatGrip) gevrGexBatGrip;
+    __typeof__(s_gevrGexBatGripOn) gevrGexBatGripOn;
+    __typeof__(s_gevrGexBatGripAt) gevrGexBatGripAt;
+    __typeof__(s_gevrGexWatch) gevrGexWatch;
+} s_gevrGexRemoteSaved;
+
+void gevrGexRemoteBegin(f32 clenchOff, f32 clenchGun)
+{
+    gevrGexClenchTick();
+    s_gevrGexRemoteSaved.clenchOff = VrFistClenchAmt;
+    s_gevrGexRemoteSaved.clenchGun = s_gevrGexClenchGun;
+    VrFistClenchAmt = VrFistClench ? clenchOff : 0.0f;
+    s_gevrGexClenchGun = VrFistClench ? clenchGun : 0.0f;
+    memcpy(&s_gevrGexRemoteSaved.gevrGexDetonate, &s_gevrGexDetonate, sizeof(s_gevrGexDetonate));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexScreenRoot, &s_gevrGexScreenRoot, sizeof(s_gevrGexScreenRoot));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexScreenRootTimer, &s_gevrGexScreenRootTimer, sizeof(s_gevrGexScreenRootTimer));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexMagAt, &s_gevrGexMagAt, sizeof(s_gevrGexMagAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexWellAt, &s_gevrGexWellAt, sizeof(s_gevrGexWellAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexHeldAt, &s_gevrGexHeldAt, sizeof(s_gevrGexHeldAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexMagPointsGun, &s_gevrGexMagPointsGun, sizeof(s_gevrGexMagPointsGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexMagPointsValid, &s_gevrGexMagPointsValid, sizeof(s_gevrGexMagPointsValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexSaddleAt, &s_gevrGexSaddleAt, sizeof(s_gevrGexSaddleAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexSaddleValid, &s_gevrGexSaddleValid, sizeof(s_gevrGexSaddleValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastMag, &s_gevrGexLastMag, sizeof(s_gevrGexLastMag));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastHeld, &s_gevrGexLastHeld, sizeof(s_gevrGexLastHeld));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastGun, &s_gevrGexLastGun, sizeof(s_gevrGexLastGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastValid, &s_gevrGexLastValid, sizeof(s_gevrGexLastValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastHeldValid, &s_gevrGexLastHeldValid, sizeof(s_gevrGexLastHeldValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexLastHeldGun, &s_gevrGexLastHeldGun, sizeof(s_gevrGexLastHeldGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexPayloadOn, &s_gevrGexPayloadOn, sizeof(s_gevrGexPayloadOn));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexFall, &s_gevrGexFall, sizeof(s_gevrGexFall));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagGun, &s_gevrBeanMagGun, sizeof(s_gevrBeanMagGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagInHand, &s_gevrBeanMagInHand, sizeof(s_gevrBeanMagInHand));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagGunValid, &s_gevrBeanMagGunValid, sizeof(s_gevrBeanMagGunValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagInHandValid, &s_gevrBeanMagInHandValid, sizeof(s_gevrBeanMagInHandValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagInHandGun, &s_gevrBeanMagInHandGun, sizeof(s_gevrBeanMagInHandGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagAt, &s_gevrBeanMagAt, sizeof(s_gevrBeanMagAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanWellAt, &s_gevrBeanWellAt, sizeof(s_gevrBeanWellAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanTipAt, &s_gevrBeanTipAt, sizeof(s_gevrBeanTipAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagPointsGun, &s_gevrBeanMagPointsGun, sizeof(s_gevrBeanMagPointsGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanMagPointsValid, &s_gevrBeanMagPointsValid, sizeof(s_gevrBeanMagPointsValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexForeAt, &s_gevrGexForeAt, sizeof(s_gevrGexForeAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexForeOff, &s_gevrGexForeOff, sizeof(s_gevrGexForeOff));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexForeValid, &s_gevrGexForeValid, sizeof(s_gevrGexForeValid));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexForeGun, &s_gevrGexForeGun, sizeof(s_gevrGexForeGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexRestPose, &s_gevrGexRestPose, sizeof(s_gevrGexRestPose));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffFrom, &s_gevrGexOffFrom, sizeof(s_gevrGexOffFrom));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffHeld, &s_gevrGexOffHeld, sizeof(s_gevrGexOffHeld));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffHeldItem, &s_gevrGexOffHeldItem, sizeof(s_gevrGexOffHeldItem));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffHeldTimer, &s_gevrGexOffHeldTimer, sizeof(s_gevrGexOffHeldTimer));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffR2, &s_gevrGexOffR2, sizeof(s_gevrGexOffR2));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffChain, &s_gevrGexOffChain, sizeof(s_gevrGexOffChain));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffStale, &s_gevrGexOffStale, sizeof(s_gevrGexOffStale));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffHdr, &s_gevrGexOffHdr, sizeof(s_gevrGexOffHdr));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexClenchGun, &s_gevrGexClenchGun, sizeof(s_gevrGexClenchGun));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexClench, &s_gevrGexClench, sizeof(s_gevrGexClench));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexClenchPose, &s_gevrGexClenchPose, sizeof(s_gevrGexClenchPose));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexOffEmpty, &s_gevrGexOffEmpty, sizeof(s_gevrGexOffEmpty));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatEnd, &s_gevrGexBatEnd, sizeof(s_gevrGexBatEnd));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatAt, &s_gevrGexBatAt, sizeof(s_gevrGexBatAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatLine, &s_gevrGexBatLine, sizeof(s_gevrGexBatLine));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanBatHand, &s_gevrBeanBatHand, sizeof(s_gevrBeanBatHand));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanBatGrip, &s_gevrBeanBatGrip, sizeof(s_gevrBeanBatGrip));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanBatGripBase, &s_gevrBeanBatGripBase, sizeof(s_gevrBeanBatGripBase));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanBatGripSnap, &s_gevrBeanBatGripSnap, sizeof(s_gevrBeanBatGripSnap));
+    memcpy(&s_gevrGexRemoteSaved.gevrBeanBatGripAt, &s_gevrBeanBatGripAt, sizeof(s_gevrBeanBatGripAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatGrip, &s_gevrGexBatGrip, sizeof(s_gevrGexBatGrip));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatGripOn, &s_gevrGexBatGripOn, sizeof(s_gevrGexBatGripOn));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexBatGripAt, &s_gevrGexBatGripAt, sizeof(s_gevrGexBatGripAt));
+    memcpy(&s_gevrGexRemoteSaved.gevrGexWatch, &s_gevrGexWatch, sizeof(s_gevrGexWatch));
+    s_gevrGexOffFrom = NULL;
+    s_gevrGexOffHdr = NULL;
+    s_gevrGexOffStale = FALSE;
+    s_gevrGexOffHeldTimer = -1;
+    s_gevrGexScreenRootTimer = -1;
+    s_gevrGexDetonate = FALSE;
+    memset(s_gevrGexFall, 0, sizeof(s_gevrGexFall));
+    memset(s_gevrGexPayloadOn, 0, sizeof(s_gevrGexPayloadOn));
+    memset(s_gevrGexWatch, 0, sizeof(s_gevrGexWatch));
+    memset(&s_gevrGexClench, 0, sizeof(s_gevrGexClench));
+    s_gevrGexBatGripOn = FALSE;
+    if (g_CurrentPlayer != NULL && gevrGexHeld(GUNRIGHT))
+    {
+        gevrGexOffCache(&g_CurrentPlayer->copy_of_body_obj_header[GUNRIGHT]);
+    }
+}
+
+void gevrGexRemoteEnd(void)
+{
+    VrFistClenchAmt = s_gevrGexRemoteSaved.clenchOff;
+    s_gevrGexClenchGun = s_gevrGexRemoteSaved.clenchGun;
+    memcpy(&s_gevrGexDetonate, &s_gevrGexRemoteSaved.gevrGexDetonate, sizeof(s_gevrGexDetonate));
+    memcpy(&s_gevrGexScreenRoot, &s_gevrGexRemoteSaved.gevrGexScreenRoot, sizeof(s_gevrGexScreenRoot));
+    memcpy(&s_gevrGexScreenRootTimer, &s_gevrGexRemoteSaved.gevrGexScreenRootTimer, sizeof(s_gevrGexScreenRootTimer));
+    memcpy(&s_gevrGexMagAt, &s_gevrGexRemoteSaved.gevrGexMagAt, sizeof(s_gevrGexMagAt));
+    memcpy(&s_gevrGexWellAt, &s_gevrGexRemoteSaved.gevrGexWellAt, sizeof(s_gevrGexWellAt));
+    memcpy(&s_gevrGexHeldAt, &s_gevrGexRemoteSaved.gevrGexHeldAt, sizeof(s_gevrGexHeldAt));
+    memcpy(&s_gevrGexMagPointsGun, &s_gevrGexRemoteSaved.gevrGexMagPointsGun, sizeof(s_gevrGexMagPointsGun));
+    memcpy(&s_gevrGexMagPointsValid, &s_gevrGexRemoteSaved.gevrGexMagPointsValid, sizeof(s_gevrGexMagPointsValid));
+    memcpy(&s_gevrGexSaddleAt, &s_gevrGexRemoteSaved.gevrGexSaddleAt, sizeof(s_gevrGexSaddleAt));
+    memcpy(&s_gevrGexSaddleValid, &s_gevrGexRemoteSaved.gevrGexSaddleValid, sizeof(s_gevrGexSaddleValid));
+    memcpy(&s_gevrGexLastMag, &s_gevrGexRemoteSaved.gevrGexLastMag, sizeof(s_gevrGexLastMag));
+    memcpy(&s_gevrGexLastHeld, &s_gevrGexRemoteSaved.gevrGexLastHeld, sizeof(s_gevrGexLastHeld));
+    memcpy(&s_gevrGexLastGun, &s_gevrGexRemoteSaved.gevrGexLastGun, sizeof(s_gevrGexLastGun));
+    memcpy(&s_gevrGexLastValid, &s_gevrGexRemoteSaved.gevrGexLastValid, sizeof(s_gevrGexLastValid));
+    memcpy(&s_gevrGexLastHeldValid, &s_gevrGexRemoteSaved.gevrGexLastHeldValid, sizeof(s_gevrGexLastHeldValid));
+    memcpy(&s_gevrGexLastHeldGun, &s_gevrGexRemoteSaved.gevrGexLastHeldGun, sizeof(s_gevrGexLastHeldGun));
+    memcpy(&s_gevrGexPayloadOn, &s_gevrGexRemoteSaved.gevrGexPayloadOn, sizeof(s_gevrGexPayloadOn));
+    memcpy(&s_gevrGexFall, &s_gevrGexRemoteSaved.gevrGexFall, sizeof(s_gevrGexFall));
+    memcpy(&s_gevrBeanMagGun, &s_gevrGexRemoteSaved.gevrBeanMagGun, sizeof(s_gevrBeanMagGun));
+    memcpy(&s_gevrBeanMagInHand, &s_gevrGexRemoteSaved.gevrBeanMagInHand, sizeof(s_gevrBeanMagInHand));
+    memcpy(&s_gevrBeanMagGunValid, &s_gevrGexRemoteSaved.gevrBeanMagGunValid, sizeof(s_gevrBeanMagGunValid));
+    memcpy(&s_gevrBeanMagInHandValid, &s_gevrGexRemoteSaved.gevrBeanMagInHandValid, sizeof(s_gevrBeanMagInHandValid));
+    memcpy(&s_gevrBeanMagInHandGun, &s_gevrGexRemoteSaved.gevrBeanMagInHandGun, sizeof(s_gevrBeanMagInHandGun));
+    memcpy(&s_gevrBeanMagAt, &s_gevrGexRemoteSaved.gevrBeanMagAt, sizeof(s_gevrBeanMagAt));
+    memcpy(&s_gevrBeanWellAt, &s_gevrGexRemoteSaved.gevrBeanWellAt, sizeof(s_gevrBeanWellAt));
+    memcpy(&s_gevrBeanTipAt, &s_gevrGexRemoteSaved.gevrBeanTipAt, sizeof(s_gevrBeanTipAt));
+    memcpy(&s_gevrBeanMagPointsGun, &s_gevrGexRemoteSaved.gevrBeanMagPointsGun, sizeof(s_gevrBeanMagPointsGun));
+    memcpy(&s_gevrBeanMagPointsValid, &s_gevrGexRemoteSaved.gevrBeanMagPointsValid, sizeof(s_gevrBeanMagPointsValid));
+    memcpy(&s_gevrGexForeAt, &s_gevrGexRemoteSaved.gevrGexForeAt, sizeof(s_gevrGexForeAt));
+    memcpy(&s_gevrGexForeOff, &s_gevrGexRemoteSaved.gevrGexForeOff, sizeof(s_gevrGexForeOff));
+    memcpy(&s_gevrGexForeValid, &s_gevrGexRemoteSaved.gevrGexForeValid, sizeof(s_gevrGexForeValid));
+    memcpy(&s_gevrGexForeGun, &s_gevrGexRemoteSaved.gevrGexForeGun, sizeof(s_gevrGexForeGun));
+    memcpy(&s_gevrGexRestPose, &s_gevrGexRemoteSaved.gevrGexRestPose, sizeof(s_gevrGexRestPose));
+    memcpy(&s_gevrGexOffFrom, &s_gevrGexRemoteSaved.gevrGexOffFrom, sizeof(s_gevrGexOffFrom));
+    memcpy(&s_gevrGexOffHeld, &s_gevrGexRemoteSaved.gevrGexOffHeld, sizeof(s_gevrGexOffHeld));
+    memcpy(&s_gevrGexOffHeldItem, &s_gevrGexRemoteSaved.gevrGexOffHeldItem, sizeof(s_gevrGexOffHeldItem));
+    memcpy(&s_gevrGexOffHeldTimer, &s_gevrGexRemoteSaved.gevrGexOffHeldTimer, sizeof(s_gevrGexOffHeldTimer));
+    memcpy(&s_gevrGexOffR2, &s_gevrGexRemoteSaved.gevrGexOffR2, sizeof(s_gevrGexOffR2));
+    memcpy(&s_gevrGexOffChain, &s_gevrGexRemoteSaved.gevrGexOffChain, sizeof(s_gevrGexOffChain));
+    memcpy(&s_gevrGexOffStale, &s_gevrGexRemoteSaved.gevrGexOffStale, sizeof(s_gevrGexOffStale));
+    memcpy(&s_gevrGexOffHdr, &s_gevrGexRemoteSaved.gevrGexOffHdr, sizeof(s_gevrGexOffHdr));
+    memcpy(&s_gevrGexClenchGun, &s_gevrGexRemoteSaved.gevrGexClenchGun, sizeof(s_gevrGexClenchGun));
+    memcpy(&s_gevrGexClench, &s_gevrGexRemoteSaved.gevrGexClench, sizeof(s_gevrGexClench));
+    memcpy(&s_gevrGexClenchPose, &s_gevrGexRemoteSaved.gevrGexClenchPose, sizeof(s_gevrGexClenchPose));
+    memcpy(&s_gevrGexOffEmpty, &s_gevrGexRemoteSaved.gevrGexOffEmpty, sizeof(s_gevrGexOffEmpty));
+    memcpy(&s_gevrGexBatEnd, &s_gevrGexRemoteSaved.gevrGexBatEnd, sizeof(s_gevrGexBatEnd));
+    memcpy(&s_gevrGexBatAt, &s_gevrGexRemoteSaved.gevrGexBatAt, sizeof(s_gevrGexBatAt));
+    memcpy(&s_gevrGexBatLine, &s_gevrGexRemoteSaved.gevrGexBatLine, sizeof(s_gevrGexBatLine));
+    memcpy(&s_gevrBeanBatHand, &s_gevrGexRemoteSaved.gevrBeanBatHand, sizeof(s_gevrBeanBatHand));
+    memcpy(&s_gevrBeanBatGrip, &s_gevrGexRemoteSaved.gevrBeanBatGrip, sizeof(s_gevrBeanBatGrip));
+    memcpy(&s_gevrBeanBatGripBase, &s_gevrGexRemoteSaved.gevrBeanBatGripBase, sizeof(s_gevrBeanBatGripBase));
+    memcpy(&s_gevrBeanBatGripSnap, &s_gevrGexRemoteSaved.gevrBeanBatGripSnap, sizeof(s_gevrBeanBatGripSnap));
+    memcpy(&s_gevrBeanBatGripAt, &s_gevrGexRemoteSaved.gevrBeanBatGripAt, sizeof(s_gevrBeanBatGripAt));
+    memcpy(&s_gevrGexBatGrip, &s_gevrGexRemoteSaved.gevrGexBatGrip, sizeof(s_gevrGexBatGrip));
+    memcpy(&s_gevrGexBatGripOn, &s_gevrGexRemoteSaved.gevrGexBatGripOn, sizeof(s_gevrGexBatGripOn));
+    memcpy(&s_gevrGexBatGripAt, &s_gevrGexRemoteSaved.gevrGexBatGripAt, sizeof(s_gevrGexBatGripAt));
+    memcpy(&s_gevrGexWatch, &s_gevrGexRemoteSaved.gevrGexWatch, sizeof(s_gevrGexWatch));
+}
+#endif
+
 const char g_GunHudIntegerFormat[] = "%d\n";
 const char aSD[] = "%s: %d\n";
 const char g_GunDeathCountFormat[] = "%s %d %s\n";
