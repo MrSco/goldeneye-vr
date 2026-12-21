@@ -9,6 +9,9 @@ a. gevr_house_level.c houseFiguresWanted, compiled here with its inputs stubbed,
    Diorama chosen or reachable, the PC rig's GEVR_HOUSE_FIGURES).
 b. gevr_house_setup.c gevrHouseSetupLevel gives the house no pads or furniture online, before it
    adds any (the setup's pads and the props stay every other machine's).
+c. bg.c gevrDioramaRoomShown and bgGetStageBoundsXZ, compiled here: the figures' house in use (a
+   figure plucked) leaves the table the level's, its rooms and its bounds; only a Your House
+   round's house drawn alone takes them.
 """
 import shutil
 import subprocess
@@ -87,6 +90,55 @@ def setup_check():
     return good
 
 
+TABLE = r"""
+#include <math.h>
+#include <stdio.h>
+typedef int s32;
+typedef float f32;
+typedef struct { struct { f32 x, y, z; } minbounds, maxbounds; } s_room_info;
+static int s_used, s_figures, s_inLevel, s_houseBounds;
+int gevrHouseLevelUsed(void) { return s_used; }
+int gevrHouseLevelFigures(void) { return s_figures; }
+int gevrHouseLevelInLevel(void) { return s_inLevel; }
+int gevrHouseLevelIsRoom(int room) { return room >= 10; }
+s32 gevrHouseStageBoundsXZ(f32 *a, f32 *b, f32 *c, f32 *d) { s_houseBounds++; *a = *c = 5000; *b = *d = 5100; return 1; }
+static s32 g_MaxNumRooms = 3;
+static f32 room_data_float2 = 1.0f;
+static s_room_info g_BgRoomInfo[3] = { { { 0, 0, 0 }, { 0, 0, 0 } }, { { -1000, 0, -1000 }, { 0, 0, 0 } }, { { 0, 0, 0 }, { 1000, 0, 1000 } } };
+%s
+static int fails;
+static void check(int ok, const char *what) { printf("%%s c. %%s\n", ok ? "PASS" : "FAIL", what); fails += !ok; }
+int main(void) {
+    f32 x0, x1, z0, z1;
+    s_used = 1; s_figures = 1;
+    check(gevrDioramaRoomShown(1) && gevrDioramaRoomShown(2), "a figure in the figures' house: the level's rooms still load on the table");
+    check(bgGetStageBoundsXZ(&x0, &x1, &z0, &z1) && !s_houseBounds && x0 == -1000 && x1 == 1000,
+          "...and the stage's bounds are the level's (a spectator's arena framing)");
+    s_figures = 0;
+    check(!gevrDioramaRoomShown(1) && gevrDioramaRoomShown(10), "a Your House round's house beside the level: its rooms alone");
+    check(bgGetStageBoundsXZ(&x0, &x1, &z0, &z1) && s_houseBounds == 1 && x0 == 5000, "...its bounds the stage's");
+    s_inLevel = 1;
+    check(gevrDioramaRoomShown(1), "...standing in the level: the level round it too");
+    return fails ? 1 : 0;
+}
+"""
+
+
+def table_check(tmp):
+    """c. the figures' house never takes the table from the level"""
+    bg = (ROOT / "src/game/bg.c").read_text(encoding="utf-8")
+    start = bg.index("extern int gevrHouseLevelUsed(void);")
+    bounds = function(bg, "int bgGetStageBoundsXZ(")
+    region = bg[start:bg.index(bounds) + len(bounds)]
+    src = tmp / "table.c"
+    exe = tmp / ("table.exe" if sys.platform == "win32" else "table")
+    src.write_text(TABLE % region, encoding="utf-8")
+    subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O0", "-Wall", str(src), "-o", str(exe), "-lm"], check=True)
+    run = subprocess.run([str(exe)], capture_output=True, text=True)
+    print(run.stdout, end="")
+    return run.returncode == 0
+
+
 def main():
     level = (ROOT / "port/src/gevr_house_level.c").read_text(encoding="utf-8")
     wanted = function(level, "static int houseFiguresWanted(void)")
@@ -99,6 +151,7 @@ def main():
         run = subprocess.run([str(exe)], capture_output=True, text=True)
         print(run.stdout, end="")
         ok = run.returncode == 0
+        ok &= table_check(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     ok &= setup_check()
