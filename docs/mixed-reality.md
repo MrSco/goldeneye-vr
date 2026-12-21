@@ -132,9 +132,10 @@ figures, an online pluck's copy and a spectator's held player alike.
   over his feet, against Bond's 180 units; `vr_mr_copy_set_tall`), so Jaws hangs lower from
   his collar and Oddjob higher (owner: "Jaws versus Oddjob versus Bond"). Solo's figures and a
   spectator's player take Bond's.
-- He is a pendulum on the pinch: his middle a weight under gravity on a rod from the collar
-  (Verlet, damped), so a moving hand swings him and a still one lets him hang straight down,
-  however the hand is turned. A hand jumping over 15 cm in a frame (tracking lost) hangs him afresh.
+- He hangs as the game's own ragdoll (`gevr_ragdoll.c` on pdphysics/Jolt, the one dead guards
+  use): his collar held at the pinch (`gevrRagdollFigureHold`), his limbs loose under it, so a
+  moving hand swings him and a still one lets him hang straight down. With no figures' house
+  to drop into, he hangs from the hand as he stands.
 - Every grab pinches him the same way, hanging straight down facing you, however he stood,
   lay or hung before (owner: "the user will just naturally turn their hand to hold them").
   His heading then follows the hand's turn about the vertical ("they should follow my wrist
@@ -150,40 +151,46 @@ figures, an online pluck's copy and a spectator's held player alike.
   turns him; he swings on a sweep and comes back in line; one hand points; the copy stands on either palm, rides it, is
   pinched up again and falls off when the palm tilts.
 
-### The toy
+### The toy: the game's ragdoll
 
 Owner, 2026-12-21: "they shouldn't just immediately disappear after you let them go... You
-should be able to throw them around and have them fade out... I want to be able to pluck them
-and then toss them to one hand and grab them with the other... have him land on my hand...
-They're a ragdoll toy that I just plucked out." Online, a let-go copy (`vr_mr.cpp` mr_copy_toss,
-mr_toys_step) is a toy in the room, in slots 2 to 5 after the hands' two (`VR_MR_COPY_SLOTS`;
-`chr.c` draws and names every slot):
-- He moves as the game's own ragdoll does, at his size (owner: "match the ragdoll physics
-  that's in the game... they're kind of heavy and they drop pretty fast"): the game's
-  (`pdphysics.cpp`, Jolt) is 9.81 m/s/s on a man 1.8 m tall, so a figure falls his height in
-  the time that ragdoll falls its own: gravity scaled by his height over 1.8 m (1.6 m/s/s for a
-  30 cm Bond; `vr_mr.cpp` mr_figure_g). Its damping (0.1 a second linear, 0.6 angular), its
-  friction 0.8 and no bounce. The dangle in the hand, solo's thrown and dropped figures and a
-  figure sliding off a tilted palm fall the same way.
-- Let go, he flies on with the hand's speed (at most 3 m/s: at a sixth of the gravity a
-  harder throw would cross the room), spinning head over heels
-  along the throw. A palm turned over drops him the same way; he no longer vanishes.
-- He lands on the table or the floor without a bounce, slides to a stop and falls over
-  onto his side, back or front. Walls keep him in the room.
-- On an open, level palm he lands standing, facing you, and rides it as a copy set down there.
-- Either empty hand closing on him (within 10 cm of the pinch, the grip closed under
-  0.35 s before) catches him, in the air or lying down. The pointing hand plucks him as it
-  plucks any figure. The other hand may not be holding a figure.
-- Lying still for 2.5 s (or 20 s after he was let go), he shrinks away in half a second,
-  his panel gone with him. Six copies at most: a seventh takes the oldest toy's place.
-- One copy of a figure at a time (owner: "don't make duplicate copies of the same character...
-  If you pull out the same one and it's already out, just replace it with the new one"):
-  plucking him from the table again takes the new copy, and his toy, or him on the other palm, goes.
-- He tumbles whole: one body, not a ragdoll's loose limbs, which keep the game's animation.
-- **Tests** (`test_mixed_reality`): let go, he falls, lies down, never sinks through what he lands
-  on and shrinks away; a throw carries him on, tumbling; tossed over the other palm he lands
-  standing on it, and the other hand plucks him off it; the other hand closing as he falls catches him at
-  once; a grab with the hand turned still pinches his collar straight down at the hand's measured pinch.
+should be able to throw them around... They're a ragdoll toy that I just plucked out", then,
+on a first hand-made version: "Why are you duplicating shit? We need to be reusing all these
+systems". So a figure off the table is the game's own ragdoll, no lookalike physics:
+- **One slot system** (`vr_mr.cpp` `s_copyEntity`, `VR_MR_COPY_SLOTS`): slots 0 and 1 are the
+  hands, 2 to 5 the toys. Solo, online (a local live copy; the figure stays in the game) and a
+  spectator's held player share it, and `chr.c` draws and names every slot
+  (`gevrMrFigurePanels`, `gevrMrDrawFigure`).
+- **The bridge** (`gevr_house_figures.c` `gevrHouseFigureBodies`, every tick, solo, online and
+  spectating): one ragdoll body per plucked figure, made in the figures' house at his size
+  (`gevrMrFigureBodyMake`), held by the collar, let go with the hand's speed (at most 3 m/s
+  in the room's metres), and its pose reported back (`vr_mr_figure_body`). A fresh pluck of the
+  same figure replaces his body ("don't make duplicate copies of the same character").
+- **Ragdoll while held; standing when set down gently** (owner: "if placed on other hand or
+  surface gently, they stand up and play animations like normal. if they get dropped then they
+  go ragdoll until they are placed up right nicely"): let go upright (his body's up within 37
+  degrees of vertical) and with the hand under 0.6 m/s, he stands: on the other palm he rides it,
+  over the table he goes back, on a surface within 4 cm he stands there (solo: a room actor,
+  walking as the game drives him). Otherwise he drops or flies as a ragdoll toy, and stays one
+  until a hand picks him up and sets him down nicely.
+- **What he lands on** (owner: "fallback to table, floor and palms only but either way also the
+  map itself should provide a surface"): the figures' house's floors, walls and furniture (the
+  scanned room, `rdHouseUpdate`), each open, level palm (a 10 cm box under the hand,
+  `gevrRagdollFigureBox`), and the level shown on the table: a mesh of its stan floors inside
+  the table's circle, between the cutaway's bottom and the roof cut (`gevrRagdollFigureMesh`),
+  made once and moved rigidly as the table slides and turns, remade once a change in scale,
+  roof cut or Bond's place has settled for 15 ticks. Taking a surface away wakes him to fall.
+- **The figures' house online** (owner: "turn the house on online since its just for the player
+  in diorama's view anyway"): in a headset for co-op, Horde and a spectator in any mode; never
+  split screen; online it has no pads or furniture (`gevr_house_setup.c`), so it changes no
+  other machine's game. House rounds (netRoundHouse) have no figures' house: no plucks there.
+- **Ragdolls off** in the options changes nothing here: the figures always use the ragdoll (GE
+  has no other physics to fall back to); the option governs dead guards.
+- **Tests**: `test_mixed_reality` (slots, gentle and rough put-downs, palms, online,
+  spectator), `test_ragdolls` (a real Jolt figure held, dropped, on a palm box, on and lifted with
+  the table's mesh, falling when each is taken away, another room's mesh ignored),
+  `test_figure_surfaces` (the palms' boxes and the table's mesh placed, moved and remade),
+  `test_house_figures_online`, `test_diorama_online_body`, `test_spectator`.
 
 ### Standing on your palm
 
