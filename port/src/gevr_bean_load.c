@@ -817,9 +817,41 @@ static void markTreeBuffers(struct beanDraw *draws, int count)
 					draws[j].tree = 1;
 }
 
-/* DAB gebeanstage.c clampCutouts: a forest wall repeats horizontally but
- * spans one picture vertically. Wrapping V samples snow at its clear top. */
-static void clampLevelCutouts(struct gevrBeanMesh *mesh, const uint8_t *texAlpha)
+/* The mean alpha of a picture's first and of its last row (DAB xblatex.c
+ * xblaTexImageEdgeAlpha()); 0 when the picture is not decoded. */
+static int levelTexEdgeAlpha(const struct gevrBeanMesh *mesh, int tex, int *first, int *last)
+{
+	const uint8_t *rgba;
+	int w, h;
+	uint32_t top = 0, bottom = 0;
+	if (tex < 0 || tex >= mesh->ntex || !gevrBeanTexture(mesh->standin[tex], &rgba, &w, &h) || w <= 0 || h <= 0)
+		return 0;
+	const uint8_t *end = rgba + (size_t)(h - 1) * (size_t)w * 4;
+	for (int x = 0; x < w; x++) {
+		top += rgba[x * 4 + 3];
+		bottom += end[x * 4 + 3];
+	}
+	*first = (int)(top / (uint32_t)w);
+	*last = (int)(bottom / (uint32_t)w);
+	return 1;
+}
+
+/*
+ * DAB gebeanstage.c clampCutouts(): a cut-out picture whose triangles keep v
+ * within one repeat is drawn with t clamped. Wrapped, the filter at its clear
+ * edge reached round to the far edge: Surface's forest wall (clear at the
+ * top, snow at the foot) drew its top edge as a line of snow across the sky.
+ *
+ * So is a picture of triangles the release fades by their vertices (fades,
+ * levelFadingTextures()) when their v starts at a repeat and runs on past it
+ * by less than half, and the picture is itself a fade - opaque at one edge,
+ * clear at the other - which does not repeat: the rows past its end are its
+ * clear edge's, not its opaque edge again. Dam's server room lamp throws a
+ * cone of light (v 0 at the lamp to 1.32 at the floor); wrapped, its foot was
+ * a band of the lamp end, a solid white skirt round a flat grey cone (#441).
+ */
+#define LEVEL_CLAMP_SLACK (1.0f / 32.0f)   /* of a repeat, past either end of a clamped cut-out */
+static void clampLevelCutouts(struct gevrBeanMesh *mesh, const uint8_t *texAlpha, const uint8_t *fades)
 {
 	float lo[MAX_TEX], hi[MAX_TEX];
 	for (int i = 0; i < MAX_TEX; i++) { lo[i] = 1e30f; hi[i] = -1e30f; }
@@ -832,9 +864,13 @@ static void clampLevelCutouts(struct gevrBeanMesh *mesh, const uint8_t *texAlpha
 			if (v > hi[t->tex]) hi[t->tex] = v;
 		}
 	}
-	for (int tex = 0; tex < mesh->ntex; tex++) {
-		float base = floorf(lo[tex] + 1.0f / 32.0f);
-		if (texAlpha[tex] && lo[tex] <= hi[tex] && hi[tex] <= base + 1 + 1.0f / 32.0f) {
+	for (int tex = 0; tex < mesh->ntex && tex < MAX_TEX; tex++) {
+		float base = floorf(lo[tex] + LEVEL_CLAMP_SLACK);
+		int first, last;
+		if (texAlpha[tex] && lo[tex] <= hi[tex] &&
+		    (hi[tex] <= base + 1 + LEVEL_CLAMP_SLACK ||
+		     (fades && fades[tex] && lo[tex] <= base + 1.0f / 2048.0f && hi[tex] < base + 1.5f &&
+		      levelTexEdgeAlpha(mesh, tex, &first, &last) && (first - last >= 0x80 || last - first >= 0x80)))) {
 			mesh->texClamp[tex] |= 2;
 			mesh->texClampBase[tex][1] = base;
 		}
@@ -2876,6 +2912,27 @@ static int markLevelShadows(struct gevrBeanMesh *mesh, const uint8_t *pass, int 
 	return marked;
 }
 
+/*
+ * DAB gebeanstage.c triFades(), per picture: whether any of its triangles is
+ * one the release fades by its vertices' alpha (below 0xf0, a fade and not a
+ * rounding), the picture having alpha or the draw being in the blended pass.
+ * Read as DAB's clampCutouts() reads it, after the twins are dropped and
+ * before the decal and shadow passes recolour faces (clampLevelCutouts()).
+ */
+static void levelFadingTextures(const struct gevrBeanMesh *mesh, const uint8_t *pass, int npass,
+                                const uint8_t *texAlpha, uint8_t *fades)
+{
+	memset(fades, 0, MAX_TEX);
+	for (int i = 0; i < mesh->ntris; i++) {
+		const struct gevrBeanTri *t = &mesh->tris[i];
+		const int blended = pass && i < npass && (pass[i] & LDECAL_PASS_BLEND);
+		if (t->tex < 0 || t->tex >= mesh->ntex || t->tex >= MAX_TEX || (!texAlpha[t->tex] && !blended))
+			continue;
+		if (t->rgba[3] < 0xf0 || t->rgba[7] < 0xf0 || t->rgba[11] < 0xf0)
+			fades[t->tex] = 1;
+	}
+}
+
 static int notePass(uint8_t **pass, int *cap, int index, uint8_t value)
 {
 	if (index >= *cap) {
@@ -3956,6 +4013,8 @@ int gevrBeanLoad(const char *source, int keepparts, struct gevrBeanMesh **out)
 		const int twins = dropLevelTwins(mesh, triPass, passCap < mesh->ntris ? passCap : mesh->ntris, texAlpha);
 		if (twins)
 			GEVR_BEAN_LOG("gevr bean: %s: %d opaque twins the release never shows left out\n", source, twins);
+		uint8_t fades[MAX_TEX];
+		levelFadingTextures(mesh, triPass, passCap < mesh->ntris ? passCap : mesh->ntris, texAlpha, fades);
 		const int unlit = paintLevelUnlit(mesh, triPass, passCap < mesh->ntris ? passCap : mesh->ntris, texAlpha,
 		                                 levelDecalScale(source), 0);
 		if (unlit)
@@ -3978,7 +4037,7 @@ int gevrBeanLoad(const char *source, int keepparts, struct gevrBeanMesh **out)
 		if (painted)
 			GEVR_BEAN_LOG("gevr bean: %s: %d blended triangles a later blended one paints over left out\n",
 			              source, painted);
-		clampLevelCutouts(mesh, texAlpha);
+		clampLevelCutouts(mesh, texAlpha, fades);
 		if (gevrBeanCacheStamp)
 			beanCacheLevelStore(mesh, source, levelKey);
 	} else if (!levelFade && rigidDecals)

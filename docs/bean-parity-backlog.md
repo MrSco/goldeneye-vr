@@ -34,7 +34,7 @@ xm = `port/src/xblamesh.c`, all Dab's. Size S/M/L.
 
 Room culling for GoldenEye's own cameras; corpse fade, scorch and crumple; node
 mode; boot sequence; Bean HD fill; paintUnlit; plain white decals and faces;
-level cut-out clamps; doorway gaps, reveals and slots; markBacked and markFights
+level cut-out clamps (both of clampCutouts' clauses: the fading lamp cone, #441); doorway gaps, reveals and slots; markBacked and markFights
 (f9ad4446); markDecals; markShadows; markWaterPictures and the water slide; room
 dealing; hidden rooms not drawn; release sky table and cap fade; release and CE
 fog; scrolling pictures; tinted glass; third-person muzzle flash; cut-out edge
