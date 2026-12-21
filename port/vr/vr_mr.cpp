@@ -214,7 +214,6 @@ static float s_figHead[VR_MR_COPY_SLOTS][3];
 static float s_figUp[VR_MR_COPY_SLOTS][3];
 static int   s_figStill[VR_MR_COPY_SLOTS];
 static int   s_figFresh[VR_MR_COPY_SLOTS];   /* plucked anew: a new body, not the old one's */
-static int   s_specHand = -1;                   /* the hand a spectator holds a player in (vr_mr_spectator_held) */
 #define VR_MR_TOY_FIRST    2
 #define VR_MR_TOY_CATCH_M  0.10f   /* a closing hand's pinch this near his body catches him */
 #define VR_MR_TOY_CATCH_S  0.35f   /* ...this soon after the grip closed */
@@ -608,9 +607,11 @@ extern "C" void vr_mr_spectator_eyes(int on) { s_specEyes = on ? 1 : 0; }
  * (bondview2.c hands it to the shaders) */
 extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_height(); }
 
+/* a spectator's laser where no figure is pointed at (gevr_spectator.c): 1 to its board, 4 to the
+ * arena's floor with a dot. A figure pointed at has the one pluck's ring and ray, as anyone's. */
 extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]) {
     if (hand < 0 || hand > 1) return;
-    s_specPtrMode[hand] = (s_specStereo && mode > 0 && from && to) ? mode : 0;
+    s_specPtrMode[hand] = (s_specStereo && (mode == 1 || mode == 4) && from && to) ? mode : 0;
     if (!s_specPtrMode[hand]) return;
     for (int i = 0; i < 3; i++) { s_specPtrA[hand][i] = from[i]; s_specPtrB[hand][i] = to[i]; }
 }
@@ -954,7 +955,6 @@ static void mr_copy_drop(int slot) {
     s_figStand[slot] = 0;
     s_figBody[slot] = 0;
     s_figFresh[slot] = 0;
-    if (slot == s_specHand) s_specHand = -1;
     if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
 }
 static void mr_copy_drop_all(void) { for (int i = 0; i < VR_MR_COPY_SLOTS; i++) mr_copy_drop(i); }
@@ -977,7 +977,6 @@ static void mr_fig_move(int from, int to) {
         s_figHead[to][k] = s_figHead[from][k];
         s_figUp[to][k] = s_figUp[from][k];
     }
-    if (from == s_specHand) s_specHand = -1;
     s_copyEntity[from] = -1;
     s_figStand[from] = 0;
     s_figBody[from] = 0;
@@ -1124,40 +1123,6 @@ extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float hea
         s_figUp[slot][k] = up[k];
     }
     mr_quat_up_yaw(up, yaw, s_copyQuat[slot]);
-}
-
-/* A spectator's plucked player (owner, 2026-12-02: "it should just leave a copy playing as is
- * but also show you a copy in your hand"; 2026-12-21: "make sure we're handling spectator
- * mode... no duplication of code"): gevr_spectator.c's grip on a player is hand slot `hand`
- * holding them as any pluck does, the game's ragdoll by the collar; let go, they fall as a toy.
- * Each tick: slot (the player) and hand, or -1 for none. */
-static void mr_fig_put_down(int h, const float holdTip[3]);
-extern "C" void vr_mr_spectator_held(int slot, int hand, float dt) {
-    float gpos[3], gq[4];
-    const int entityId = slot >= 0 ? VR_MR_COPY_PLAYER + slot : -1;
-    const bool ok = s_specStereo && entityId >= 0 && hand >= 0 && hand <= 1 && gevrVrGripPosePlay(hand, gpos, gq);
-    if (s_specHand >= 0 && (!ok || hand != s_specHand || s_copyEntity[s_specHand] != entityId)) {
-        /* let go: put down as any hand puts a figure down (upright and gently, he stands;
-         * else he falls, a toy); off the table (a player's eyes), he goes */
-        const int was = s_specHand;
-        float wp[3], wq[4];
-        s_specHand = -1;
-        if (s_copyEntity[was] >= 0 && !s_figStand[was]) {
-            if (s_specStereo && gevrVrGripPosePlay(was, wp, wq)) mr_fig_put_down(was, wp);
-            else mr_copy_drop(was);
-        }
-    }
-    if (!ok) return;
-    float pinch[3];
-    mr_pinch_point(gpos, gq, pinch);
-    if (s_specHand == hand && s_copyEntity[hand] == entityId) {
-        s_copyAge[hand] += dt > 0.0f && dt < 0.1f ? dt : 1.0f / 60.0f;
-        if (!s_figBody[hand]) mr_fig_hang(hand, pinch);   /* as pluck_input's held hand */
-        return;
-    }
-    mr_fig_pluck(hand, entityId, pinch);
-    s_specHand = hand;
-    MR_LOGI("mr_room: the spectator's hand %d holds player %d", hand, slot);
 }
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
@@ -2408,6 +2373,12 @@ static int   s_activeHand = 0;
 /* a hand points at a figure now (its ring and ray drawn) */
 extern "C" int vr_mr_pluck_hovering(void) { return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0; }
 extern "C" int vr_mr_pluck_pointing(int hand) { return hand >= 0 && hand <= 1 && s_hoverKind[hand] != 0 ? 1 : 0; }
+extern "C" int vr_mr_pluck_active_hand(void) { return s_activeHand; }
+/* A spectator's variation on the one pluck (gevr_spectator.c): a hand on its board beside the
+ * table neither points nor plucks nor catches, this frame */
+static int s_handBusy[2];
+extern "C" void vr_mr_pluck_hand_busy(int hand, int busy) { if (hand >= 0 && hand <= 1) s_handBusy[hand] = busy ? 1 : 0; }
+static bool mr_hand_busy(int h) { return s_specStereo && s_handBusy[h]; }
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]) {
     const float qi[4] = { -q[0], -q[1], -q[2], q[3] };
@@ -2802,42 +2773,17 @@ static void mr_hands_finish(const int grips[2], float dt) {
     }
 }
 
-/* A spectator's hands at the table, each frame (gevr_spectator.c gevrSpecVrHands, before its
- * held player, vr_mr_spectator_held): what any hand does with a figure (mr_hand_figure, the
- * palms) as a player's hands do; pointing at and plucking a player are gevr_spectator.c's, and
- * `claimed` (a bit per hand) the hands it has now, holding a player or its board. Every frame
- * both hands' speeds, so a let-go reads the flick it ended with. Off the table (ok 0) the hands
- * are forgotten. */
-extern "C" void vr_mr_spectator_hands(int ok, int gripL, int gripR, int claimed, float dt) {
-    if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
-    if (!ok || !s_specStereo) {
-        mr_hands_forget();
-        return;
-    }
-    const int grips[2] = { gripL ? 1 : 0, gripR ? 1 : 0 };
-    const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1)) || vr_mr_is_grabbing();
-    for (int h = 0; h < 2; h++) {
-        float gpos[3], gq[4];
-        s_hoverKind[h] = 0;
-        s_heldOverReturn[h] = false;
-        mr_grip_squeeze_age(h, grips, dt);
-        if (!grips[h]) s_gripPluckDone[h] = false;
-        if (!gevrVrGripPosePlay(h, gpos, gq)) {
-            s_prevTipValid[h] = false;
-            s_prevGrip[h] = grips[h];
-            continue;
-        }
-        float pinch[3];
-        mr_pinch_point(gpos, gq, pinch);
-        mr_hand_track(h, gpos, dt);
-        if (((claimed >> h) & 1) || h == s_specHand) {
-            if (grips[h]) s_gripPluckDone[h] = true;   /* its grip is the spectator's: no toy caught on it */
-        } else {
-            mr_hand_figure(h, grips, bothGrips, dt, gpos, pinch);
-        }
-        s_prevGrip[h] = grips[h];
-    }
-    mr_hands_finish(grips, dt);
+/* what hand h points at (the figure its ring is on): his entity (vr_mr.h vr_mr_copy_held's), and
+ * where its ring is; -1 at nothing. A spectator's trigger follows the player pointed at. */
+extern "C" int vr_mr_pluck_pointed(int hand, float at[3]) {
+    if (hand < 0 || hand > 1 || s_hoverKind[hand] == 0) return -1;
+    const int i = s_hoverIdx[hand];
+    int id = -1;
+    if (s_hoverKind[hand] == 1 && i >= 0 && i < s_candCount) id = s_cands[i].entityId;
+    else if (s_hoverKind[hand] == 2 && i >= 0 && i < VR_MR_ROOM_MAX_ACTORS) id = s_roomActors[i].entityId;
+    else if ((s_hoverKind[hand] == 3 || s_hoverKind[hand] == 4) && i >= 0 && i < VR_MR_COPY_SLOTS) id = s_copyEntity[i];
+    if (id >= 0 && at) for (int k = 0; k < 3; k++) at[k] = s_hoverPos[hand][k];
+    return id;
 }
 
 extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
@@ -2901,6 +2847,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         mr_pinch_point(holdTip, gquat, pinch);
 
         mr_hand_track(h, holdTip, dt);
+        if (mr_hand_busy(h) && grips[h]) s_gripPluckDone[h] = true;   /* its grip is the board's */
 
         if (mr_hand_figure(h, grips, bothGrips, dt, holdTip, pinch)) {
             s_prevGrip[h] = grips[h];
@@ -2943,7 +2890,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
          * hand at a time... You can pluck the same character with both hands and have a copy
          * in each hand"): while the other hand holds a figure, this one neither points nor
          * plucks. Nor while playing: a grip squeezed then plucks nothing until it opens again. */
-        if (mr_hand_fist(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S || h != s_activeHand) {
+        if (mr_hand_fist(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S || h != s_activeHand || mr_hand_busy(h)) {
             if (grips[h]) s_gripPluckDone[h] = true;
             s_lastHoverId[h] = -1;
             s_prevGrip[h] = grips[h];
@@ -3272,7 +3219,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!gevrVrGripPosePlay(hand, gpos, gquat)) {
         return 0;
     }
-    const bool working = (s_specStereo && s_specPtrMode[hand] != 0)
+    const bool working = (s_specStereo && (s_specPtrMode[hand] != 0 || s_hoverKind[hand] != 0))
                          || vr_mr_hand_holding(hand);   /* a figure or a copy, wherever the hand is */
     if (!working && !mr_point_in_return_zone(gpos)) {
         return 0;
@@ -3938,19 +3885,14 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
          * is rendered in gevrMrRenderOffHand via Fast3D in gunfire.c — no custom box hand).
          * Gunfire muzzle flashes use GoldenEye's real 3D barrel flash (gevr_heldgun.c)
          * rather than fake GL circles or laser lines! */
-        /* A spectator's pointer, a mouse pointer for each hand: a gold line to the
-         * figure it points at with a ring round its chest, brighter held; pointing at no
-         * one, a faint laser from the active hand only, with a dot where it meets the
-         * arena's floor (owner, 2026-12-02; gevr_spectator.c: modes 1 and 4) */
+        /* A spectator's laser pointing at no figure: from the pointing hand to its board,
+         * or to the arena's floor with a dot (owner, 2026-12-02; gevr_spectator.c). A figure
+         * pointed at has the pluck's ring and ray below, a spectator's as anyone's. */
         for (int h = 0; h < 2; h++) {
             const int pm = s_specPtrMode[h];
             if (pm == 1 || pm == 4) {
                 drawBeam(s_specPtrA[h], s_specPtrB[h], 0.0014f, 0.75f, 0.92f, 1.00f, 0.50f);
                 if (pm == 4) drawRingFace(s_specPtrB[h], 0.0f, 0.007f, 0.80f, 0.94f, 1.00f, 0.90f);
-            } else if (pm == 2 || pm == 3) {
-                const bool held = pm == 3;
-                drawBeam(s_specPtrA[h], s_specPtrB[h], held ? 0.0022f : 0.0016f, 0.98f, 0.82f, 0.25f, held ? 0.75f : 0.55f);
-                drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);
             }
         }
         mr_draw_spectator_tags(vp0, vp1);

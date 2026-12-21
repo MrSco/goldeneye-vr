@@ -4863,8 +4863,10 @@ static void gevrMrAddCandidates(void)
  * hand's is his copy. Held or let go, he is the game's ragdoll in the figures' house
  * (gevr_house_figures.c gevrHouseFigureBodies); put down upright and gently he stands, on a
  * palm or anywhere in the room (solo on the room's floor: his own chr on the game's AI there,
- * gevrHouseFiguresTick). A spectator's hands are gevr_spectator.c's (vr_mr_spectator_held):
- * here only their figures' bodies.
+ * gevrHouseFiguresTick). A spectator plucks the same way, a copy as online (owner, 2026-12-21:
+ * "everything's the same, except for slight variations"); gevr_spectator.c adds only its own:
+ * the trigger follows the player pointed at, a player pulled to the face is their eyes, and a
+ * hand on its board plucks nothing (vr_mr_pluck_hand_busy).
  */
 void gevrMrRoomTick(void)
 {
@@ -4881,6 +4883,7 @@ void gevrMrRoomTick(void)
     f32 dt;
     unsigned int clearCount = vr_mr_room_clear_count();
     const s32 online = netIsActive();
+    const s32 spectating = gevrSpectating();
 
     if (clearCount != s_lastClearCount)
     {
@@ -4905,13 +4908,10 @@ void gevrMrRoomTick(void)
         s_lastStage = -1;
         return;
     }
-    if (gevrSpectating())
-    {
-        gevrHouseFigureBodies();
-        return;
-    }
-    /* no figures' house (a house too big for the stage, or split screen): nothing is plucked */
-    if (!vr_mr_diorama_active() || g_CurrentPlayer->bonddead || !gevrHouseLevelFigures() || (!online && vr_mr_is_read_only()))
+    /* no figures' house (a house too big for the stage, or split screen): nothing is plucked; nor
+     * by a dead player, unless watching (out of the round, their Bond is dead) */
+    if (!vr_mr_diorama_active() || (g_CurrentPlayer->bonddead && !spectating) || !gevrHouseLevelFigures()
+        || (!online && vr_mr_is_read_only()))
     {
         vr_mr_copy_release(-1);
         if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
@@ -4945,7 +4945,7 @@ void gevrMrRoomTick(void)
         gevrHouseFiguresTick(dt);
     }
     gevrHouseFigureBodies();
-    gevrMrFigurePanels();
+    if (!spectating) gevrMrFigurePanels();   /* a spectator's go with its tags, every frame (gevr_spectator.c) */
 
     for (h = 0; h < 2; h++)
     {

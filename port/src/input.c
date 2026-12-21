@@ -4722,10 +4722,13 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                  * then (owner, 2026-12-21: "plucking should be disabled while you're like moving
                  * the joysticks around and like playing the game, like shooting") */
                 extern void vr_mr_pluck_note_play(int busy);
+                extern int gevrLocalWatches(void);
                 const float stick = 0.3f;
-                const bool busy = left.x * left.x + left.y * left.y > stick * stick
+                /* a spectator isn't playing: their sticks move the table and their trigger
+                 * follows the player pointed at (gevr_spectator.c gevrSpecVrHands) */
+                const bool busy = !(netIsActive() && gevrLocalWatches()) && (left.x * left.x + left.y * left.y > stick * stick
                     || right.x * right.x + right.y * right.y > stick * stick
-                    || get_button_state(0, "trigger") || get_button_state(1, "trigger");
+                    || get_button_state(0, "trigger") || get_button_state(1, "trigger"));
                 vr_mr_pluck_note_play(busy ? 1 : 0);
             }
             {

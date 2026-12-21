@@ -163,10 +163,14 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   (`gevrMrFigurePanels`, `gevrMrDrawFigure`). A fifth toy takes the place of the one let go
   longest ago (each let-go stamps a sequence). A held figure no body could be made for is drawn
   hanging from the hand, never an empty hand.
-- **One hand step** (`mr_hand_figure`, `mr_hands_finish`): a figure on a palm, one held, a toy
-  caught by a closing hand, and the palms. `vr_mr_pluck_input` and a spectator's
-  `vr_mr_spectator_hands` both run it; `gevr_spectator.c` keeps pointing, plucking players and
-  its board. Both hands' speeds are read every frame, so a flick as the grip opens is a throw.
+- **One pluck** (`vr_mr_pluck_input` from `chr.c` `gevrMrRoomTick`, solo, online and
+  spectating; owner, 2026-12-21: "everything's the same, except for slight variations"): the
+  pointing hand, the ring, the grip, a figure on a palm, a toy caught by a closing hand, the palms
+  (`mr_hand_figure`, `mr_hands_finish`). Solo plucks the figure out; online and a spectator take a
+  copy. A spectator's own, in `gevr_spectator.c` on top of it: the trigger follows the player the
+  ring is on (`vr_mr_pluck_pointed`), a player held and pulled to the face is their eyes, and a
+  hand on the board is busy (`vr_mr_pluck_hand_busy`) and plucks no one. Both hands' speeds are
+  read every frame, so a flick as the grip opens is a throw.
   The other grip while a hand holds a figure takes no table and drops nothing, for a player and a
   spectator alike.
 - **The bridge** (`gevr_house_figures.c` `gevrHouseFigureBodies`, every tick, solo, online and
