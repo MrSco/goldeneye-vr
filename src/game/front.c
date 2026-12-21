@@ -1193,6 +1193,31 @@ static void gevrCouchCoopLeave(void)
 #define GEVR_MP_SELECTABLE() (joyGetControllerCount() >= 2 || gevrOnlineAvailable())
 #endif
 #ifdef GEVR
+/* A co-op party ended from its menus (front.h): couch co-op's session and seats as its
+ * own leave does (gevrCouchCoopLeave); online, the goodbye Leave match gives (vr_menus.cpp
+ * gevrOnlinePartyEnd: the others hear it, the lobby service too), without its restart.
+ * boss.c forgets the session first: its end is not a dropped one's (a title reload: the
+ * legal screen, then the folders) */
+void gevrCoopPartyEnd(void)
+{
+    extern void bossNetSessionForget(void);
+    extern void gevrOnlinePartyEnd(void);
+
+#ifdef GEVR_FLAT
+    if (netCouchCoopActive())
+    {
+        gevrCouchCoopLeave();
+        sysLogPrintf(LOG_NOTE, "coop: the couch party ended from its menus");
+        return;
+    }
+#endif
+    if (!netIsActive()) return;
+    bossNetSessionForget();
+    gevrOnlinePartyEnd();
+    sysLogPrintf(LOG_NOTE, "coop: the party ended from its menus");
+}
+#endif
+#ifdef GEVR
 /* The Online folder (gevr_online.c, docs/in-game-launcher.md): Multiplayer's Online */
 extern s32 gevrOnlineFolderIsOpen(void);
 extern void gevrOnlineFolderOpen(void);
@@ -2612,7 +2637,8 @@ void init_menu05_fileselect(void)
 
 #ifdef GEVR
 #ifdef GEVR_FLAT
-    /* back to the folders from a couch co-op party's mission select: the party ends */
+    /* a couch co-op party here ends (its mission select's PREVIOUS ends it first and goes
+     * to the Coop Campaign page, gevrCoopPartyEnd: no route brings a live party here) */
     gevrCouchCoopLeave();
 #endif
     /* co-op (#94): the party arrives here past the legal screen, which reads the saves */
@@ -4366,7 +4392,10 @@ void interface_menu07_missionsel(void)
     else if (tab_prev_selected != 0)
     {
 #ifdef GEVR
-        /* co-op (#94): no mode select; back to the folders (an online host: its Hosting page) */
+        /* co-op (#94): no mode select. An online host: its Hosting page. Couch co-op (and
+         * a teammate, who follows the host's screens and presses nothing here): the party
+         * ends, back on the Coop Campaign page it began on. Not the folders: a folder
+         * chosen there is the party's mission select again (owner 2026-12-20) */
         if (gevrCoopSession())
         {
             if (gevrCoopHostsOnline())
@@ -4375,7 +4404,10 @@ void interface_menu07_missionsel(void)
                 gevrMpFolderOpenHosting();
                 return;
             }
-            frontChangeMenu(MENU_FILE_SELECT, 0);
+            gevrCoopPartyEnd();
+            gamemode = GAMEMODE_MULTI;
+            frontChangeMenu(MENU_MP_OPTIONS, 0);
+            gevrMpFolderOpenCoop();
             return;
         }
 #endif
@@ -5538,10 +5570,6 @@ void interface_menu0E_mpoptions(void)
                 gamemode = GAMEMODE_SOLO;
                 frontChangeMenu(MENU_MISSION_SELECT, FALSE);
                 set_cursor_to_stage_solo(0);
-                break;
-            case GEVR_MPFOLDER_FILES:
-                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-                frontChangeMenu(MENU_FILE_SELECT, 0);
                 break;
 #ifdef GEVR_FLAT
             case GEVR_MPFOLDER_LOCAL:
@@ -13752,6 +13780,16 @@ static Gfx *constructor_menu_mplobby(Gfx *DL)
 
 void frontChangeMenu(MENU menu, s32 reload)
 {
+#ifdef GEVR
+    /* the folders with a co-op party live lead back into it (a folder chosen: the host's
+     * Hosting page, the party's mission select), a loop with no way out (owner
+     * 2026-12-20). Every way there ends the party first (gevrCoopPartyEnd); the party's
+     * own first visit is net_core.c's menu_update, not this. test_coop_back.py */
+    if (menu == MENU_FILE_SELECT && gevrCoopSession())
+    {
+        sysLogPrintf(LOG_ERROR, "menu: to the folders with a co-op party live");
+    }
+#endif
     if ((menu == MENU_RUN_STAGE) || (menu == MENU_SPECTRUM_EMU))
     {
         is_emulating_spectrum = TRUE;

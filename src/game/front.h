@@ -509,8 +509,7 @@ enum {
     GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
     GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
     GEVR_MPFOLDER_COUCH = 3,  /* Coop Campaign on this screen: the join page, co-op */
-    GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
-    GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
+    GEVR_MPFOLDER_MISSIONS = 4    /* hosting co-op, START: the party's mission select */
 };
 /* whose cheats GoldenEye's Cheat Options page shows (front.c gevrCheatRowsBuild) */
 enum { GEVR_CHEATS_SOLO, GEVR_CHEATS_HOST, GEVR_CHEATS_PRACTICE };
@@ -521,6 +520,11 @@ void gevrMpFolderOpenCoop(void);
 void gevrMpFolderOpenHosting(void);
 /* once, after a co-op game hosted from the folder: the party's first file select goes to it */
 s32 gevrMpFolderTakeHosting(void);
+/* A co-op party ended from its menus (Back or Stop Hosting on the Hosting page, Back on
+ * the party's mission select): the others' goodbye, the session torn down, and the
+ * menus go on here: no restart, no title reload. The folders are never PREVIOUS's
+ * way out of a live party: choosing one there leads back into it */
+void gevrCoopPartyEnd(void);
 #endif
 
 #endif

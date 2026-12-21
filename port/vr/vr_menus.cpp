@@ -3865,6 +3865,16 @@ extern "C" void gevrLobbySessionStopped(void)
     gevrMpForgetSession();   // the folder then shows no join under way (a migration given up left one)
 }
 
+// A co-op party ended from its menus (front.c gevrCoopPartyEnd: the Hosting page's Back or
+// Stop Hosting): Leave match's goodbye without its restart, and the session's own words
+// ("Registering online lobby...", "Lobby online") gone from the folder's pages, which a
+// restart had cleared
+extern "C" void gevrOnlinePartyEnd(void)
+{
+    gevrLobbySessionStopped();
+    s_mp.onlineMessage.clear();
+}
+
 // Laser pointer (vr_openxr.cpp gevrVrScreenPointer): a controller pointed at
 // the screen is the mouse, and a trigger clicks. Returns whether it points.
 //
