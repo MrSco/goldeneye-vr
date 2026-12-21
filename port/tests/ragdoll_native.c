@@ -346,9 +346,18 @@ static void portChecks(void)
         for(int i=0;i<2;i++)assert(body->caps[i].numedges==8);
         Gfx *gl=calloc(16384,sizeof(Gfx));drawn=0;gevrRagdollRender(gl);assert(drawn>=1);frameFree();free(gl);
         assert(rdCut(body,body->body[9]) && body->ncaps>=4);
+        const int n64caps=body->ncaps,n64discs=body->ndiscs;
+        assert(n64discs<n64caps && !body->capsbean);
         /* Bean draws its own skin: CE's discs, both sides of each cut */
         beanDraws=1;rdBuildCaps(body);beanDraws=0;
-        assert(body->ndiscs==4 && body->ncaps==4);
+        assert(body->ndiscs==4 && body->ncaps==4 && body->capsbean);
+        /* Cut under Bean, then drawn under the N64 art (a live art-set switch): its own caps
+         * again at the draw, not Bean's bare discs (owner's headset test, 2026-12-21) */
+        gl=calloc(16384,sizeof(Gfx));gevrRagdollRender(gl);frameFree();free(gl);
+        assert(body->ncaps==n64caps && body->ndiscs==n64discs && !body->capsbean);
+        /* and back under Bean: the discs its rims cover */
+        beanDraws=1;gl=calloc(16384,sizeof(Gfx));gevrRagdollRender(gl);frameFree();free(gl);beanDraws=0;
+        assert(body->ndiscs==4 && body->ncaps==4 && body->capsbean);
         /* Bean's rims: closed only within CE's reach of their cut, 1.6 cut
          * radii from the joint on that side - not a cuff down the arm */
         const int cut=body->body[3],m=body->primary[cut];

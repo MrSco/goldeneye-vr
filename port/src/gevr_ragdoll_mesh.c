@@ -215,6 +215,7 @@ static void rdMergeSharedHoles(const RdBody *rd, const RdCapBuild *mb, RdEdge **
 void rdBuildCaps(RdBody *rd)
 {
     rd->ncaps = rd->ndiscs = 0;
+    rd->capsbean = gevrBeanDrawsModel(rd->model.obj) != 0;
     if (!rd->cuts) return;
     unsigned char covered[RD_PARTS][2] = {{0}};
     int merged[RD_PARTS];   /* a cut whose hole was capped with another's (that one), else -1 */
@@ -485,6 +486,11 @@ static Gfx *rdBridge(const RdBody *rd,int i,int j,const s16 point[3],Gfx *gdl)
  * the cap stays on the edge however the limb bends */
 Gfx *rdDrawCaps(RdBody *rd,Gfx *gdl)
 {
+    /* The caps are the art set's that drew the cut: Bean's rims cover the discs, the N64's
+     * are the mesh's own borders (rdBuildCaps). A body cut under one and drawn under the
+     * other (a live art-set switch) showed the wrong kind: cut on XBLA, then N64, only
+     * the bare discs poking out of the chest (owner's headset test, 2026-12-21). */
+    if(rd->cuts && rd->capsbean!=(gevrBeanDrawsModel(rd->model.obj)!=0))rdBuildCaps(rd);
     if(!rd->ncaps && !rd->nbean)return gdl;
     gDPPipeSync(gdl++);
     gSPTexture(gdl++,0,0,0,G_TX_RENDERTILE,G_OFF);

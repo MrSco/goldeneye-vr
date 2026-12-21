@@ -106,6 +106,7 @@ typedef struct RdBody {
     u8 visrooms[16];
     RdCap caps[RD_MAXCAPS];
     int ncaps, ndiscs;
+    int capsbean;     /* the art set the caps were built for: Bean draws the body (rdBuildCaps) */
     /* Bean skin rims this view (gevr_bean_caps.inc.h), drawn as fans */
     /* hub: the fan's middle, the cut's joint in matrix's space (hashub), else the rim's centre */
     struct { int matrix, nedges, piece, other, cut, hashub; float hub[3]; const s16 (*rim)[2][3]; } bean[RD_MAXBEAN];
