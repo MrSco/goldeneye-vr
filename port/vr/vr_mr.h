@@ -169,6 +169,11 @@ void vr_mr_copy_tags_begin(void);
 void vr_mr_copy_tag(int hand, const char *name, const char *stats, float health, float armour);
 /* a hand holding a figure: a plucked room actor or an online copy */
 int  vr_mr_hand_holding(int hand);
+/* input.c, each frame: the player is playing (a stick pushed, a trigger held); the hands
+ * neither point nor pluck then, nor for a quiet moment after */
+void vr_mr_pluck_note_play(int busy);
+/* a hand points at a figure now (its ring and ray drawn) */
+int  vr_mr_pluck_hovering(void);
 /* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
  * 4 at the arena's floor; from the hand to where it ends (play space) */
 void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);

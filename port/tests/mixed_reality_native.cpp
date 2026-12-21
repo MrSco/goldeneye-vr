@@ -658,8 +658,9 @@ static void test_spectator_read_only_and_overview() {
     vr_mr_pluck_input(0, 0, 0.016f);
     check(vr_mr_copy_held(0) == -1 && vr_mr_room_actor_count() == 0 && vr_mr_spectator_tag_count() == 0,
           "...let go, the copy and its panel are gone and nothing lands in the room");
-    /* a guard's copy in the off hand, Bond's in the main hand (owner, 2026-12-21: "we should be
-     * able to pluck with both hands"): the second grip is a pluck, not the table's two-grip move */
+    /* a guard's copy in the off hand; the main hand then plucks nothing (owner, 2026-12-21:
+     * "you should only be able to grab with one hand at a time... You can pluck the same
+     * character with both hands and have a copy in each hand, and it doesn't make any sense") */
     s_gripPos[0][0] = 0.0f; s_gripPos[0][2] = -0.80f;
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
@@ -670,16 +671,55 @@ static void test_spectator_read_only_and_overview() {
     s_gripPos[1][0] = 0.0f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.80f;
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
         vr_mr_pluck_input(1, 1, 0.016f);
     }
-    check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == 0, "...and the main hand plucks too: a copy in each hand");
-    check(vr_mr_hand_state(1, &armScale, &armGrip) == 1 && armGrip == 1, "...the main hand's arm drawn, gripping");
+    check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == -1 && vr_mr_pluck_hovering() == 0,
+          "...the other hand on the same guard neither points nor plucks: one at a time");
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(1, 0, 0.016f);
-    check(vr_mr_copy_held(0) == 5 && vr_mr_copy_held(1) == -1, "...each hand lets go of its own");
+    vr_mr_pluck_input(0, 1, 0.016f);
+    check(vr_mr_copy_held(0) == -1 && vr_mr_copy_held(1) == -1,
+          "...the off hand lets go; the main grip, squeezed while it was busy, plucks nothing");
+    for (int f = 0; f < 9; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(0, f < 2 ? 0 : 1, 0.016f);
+    }
+    check(vr_mr_copy_held(1) == 5, "...a fresh grip of the main hand then plucks him (both hands pluck)");
     vr_mr_room_clear();
     check(vr_mr_copy_held(0) == -1 && vr_mr_copy_held(1) == -1, "...a cleared room lets the copies go");
+    /* playing (owner, 2026-12-21: "plucking should be disabled while you're like moving the
+     * joysticks around and like playing the game, like shooting"): a stick or trigger in use,
+     * no hand points or plucks, until a quiet moment after */
+    s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
+    vr_mr_pluck_note_play(1);
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(f < 2 ? 0 : 1, 0, 0.016f);
+    }
+    check(vr_mr_copy_held(0) == -1 && vr_mr_pluck_hovering() == 0, "While playing, a hand on a guard neither points nor plucks");
+    vr_mr_pluck_note_play(0);
+    for (int f = 0; f < 20; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
+    check(vr_mr_copy_held(0) == -1 && vr_mr_pluck_hovering() == 0,
+          "...just after, still not: and the grip squeezed during play plucks nothing");
+    for (int f = 0; f < 60; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(0, 0, 0.016f);
+    }
+    check(vr_mr_pluck_hovering() == 1, "...a quiet moment after, the hand points at him again");
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(5, 0, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
+    check(vr_mr_copy_held(0) == 5, "...and a fresh grip plucks");
+    vr_mr_room_clear();
     s_gripPos[1][0] = 0.25f; s_gripPos[1][1] = 1.2f; s_gripPos[1][2] = -0.5f;
 
     vr_mr_set_read_only(0);

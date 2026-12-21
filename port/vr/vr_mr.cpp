@@ -2120,6 +2120,15 @@ static float s_actorGrabRelQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
 static bool  s_actorUseQuat[VR_MR_ROOM_MAX_ACTORS] = {};
 static unsigned int s_roomClearCount = 0u;
 static float s_handCurl[2]       = { 0.0f, 0.0f }; /* each hand: 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
+/* playing (input.c: a stick pushed or a trigger held), and how long since: the hands point and
+ * pluck only after a quiet moment (owner, 2026-12-21: pointing at characters "seems to interfere
+ * and distract while you're trying to actually play the game in diorama mode") */
+#define VR_MR_PLUCK_QUIET_S 0.75f
+static int   s_playBusy  = 0;
+static float s_playQuiet = VR_MR_PLUCK_QUIET_S;
+extern "C" void vr_mr_pluck_note_play(int busy) { s_playBusy = busy ? 1 : 0; }
+/* a hand points at a figure now (its ring and ray drawn) */
+extern "C" int vr_mr_pluck_hovering(void) { return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0; }
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]) {
     const float qi[4] = { -q[0], -q[1], -q[2], q[3] };
@@ -2398,6 +2407,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     }
 
     const int grips[2] = { leftGrip ? 1 : 0, rightGrip ? 1 : 0 };
+    s_playQuiet = s_playBusy ? 0.0f : std::min(s_playQuiet + dt, 10.0f);
     /* both grips move the table, unless a hand already holds a figure (owner, 2026-12-21:
      * "we should be able to pluck with both hands"): a figure in each hand is two plucks */
     const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1))
@@ -2547,6 +2557,18 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             s_gripPluckDone[h] = false;
         } else {
             s_gripHoldTime[h] += dt;
+        }
+
+        /* one pluck at a time (owner, 2026-12-21: "you should only be able to grab with one
+         * hand at a time... You can pluck the same character with both hands and have a copy
+         * in each hand"): while the other hand holds a figure or a copy, this one neither
+         * points nor plucks. Nor while playing: a grip squeezed then plucks nothing until it
+         * opens again. */
+        if (vr_mr_hand_holding(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S) {
+            if (grips[h]) s_gripPluckDone[h] = true;
+            s_lastHoverId[h] = -1;
+            s_prevGrip[h] = grips[h];
+            continue;
         }
 
         /* Find best hoverable target: already-plucked room actors OR un-plucked Diorama/Window candidates.

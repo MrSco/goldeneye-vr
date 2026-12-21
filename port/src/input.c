@@ -4719,6 +4719,17 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && leftGrip) ? 1 : 0;
             g_gevrMrRawGrips[1] = (!menu && !fitting && !adjusting && rightGrip) ? 1 : 0;   /* both hands pluck (owner, 2026-12-21) */
             {
+                /* playing (a stick pushed or a trigger held): the hands don't point or pluck
+                 * then (owner, 2026-12-21: "plucking should be disabled while you're like moving
+                 * the joysticks around and like playing the game, like shooting") */
+                extern void vr_mr_pluck_note_play(int busy);
+                const float stick = 0.3f;
+                const bool busy = left.x * left.x + left.y * left.y > stick * stick
+                    || right.x * right.x + right.y * right.y > stick * stick
+                    || get_button_state(0, "trigger") || get_button_state(1, "trigger");
+                vr_mr_pluck_note_play(busy ? 1 : 0);
+            }
+            {
                 static bool offResetWas = false;
                 const bool offReset = mrFlatCtrl && !menu && !fitting && !adjusting
                     && leftGrip && (get_button_state(0, "b") || get_button_state(0, "y"));
