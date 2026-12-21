@@ -482,7 +482,7 @@ static void figureWorldToPlay(const f32 world[3], f32 play[3])
 extern int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
                                 const int *rooms, int numrooms, float dt);
 extern int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
-                                  const int *rooms, int numrooms, const float clip[5], float dt);
+                                  const int *rooms, int numrooms, const float clip[10], float dt);
 extern f32 g_GlobalTimerDelta;
 
 static s32 figureRooms(const GevrHouseStanPlace *pl, int *rooms)
@@ -549,18 +549,17 @@ static void figureQuat(const f32 m[9], f32 q[4])
 /* the level shown on the table, placed as the table shows it now */
 static void figureLevel(const GevrHouseStanPlace *pl, f32 dt)
 {
-    f32 lo[3], hi[3], at[3], origin[3], basis[9], scale, q[4], clip[5], det;
+    f32 at[3], origin[3], basis[9], scale, q[4], clip[10], det;
     int rooms[64];
-    if (!vr_mr_diorama_bounds(lo, hi)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
-    at[0] = 0.5f * (lo[0] + hi[0]); at[1] = lo[1]; at[2] = 0.5f * (lo[2] + hi[2]);
+    /* solid where the renderer draws the level: the cutaway's square, bottom to top, the
+     * dollhouse cut */
+    if (!vr_mr_diorama_solid(clip)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
+    at[0] = clip[0]; at[1] = clip[7]; at[2] = clip[1];
     if (!figureLevelMap(at, origin, basis, &scale)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
     det = basis[0] * (basis[4] * basis[8] - basis[5] * basis[7]) - basis[1] * (basis[3] * basis[8] - basis[5] * basis[6])
         + basis[2] * (basis[3] * basis[7] - basis[4] * basis[6]);
     if (det < 0.5f) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }   /* not a turn */
     figureQuat(basis, q);
-    clip[0] = at[0]; clip[1] = at[2];
-    clip[2] = 0.5f * (hi[0] - lo[0]) / 1.42f;   /* vr_mr_diorama_bounds pads the turned square */
-    clip[3] = lo[1]; clip[4] = hi[1];
     gevrRagdollFigureLevel(at, origin, q, scale, rooms, figureRooms(pl, rooms), clip, dt);
 }
 

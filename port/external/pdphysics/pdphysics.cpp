@@ -325,7 +325,7 @@ struct LevelView {
 	RVec3 to = RVec3::sZero();    // ...shown here in the house (metres)
 	Quat rot = Quat::sIdentity(); // turned by this
 	RoomSet rooms;                // the house's: touched by ragdolls in them, and none of theirs shown
-	float clip[5] = {};           // level metres: centre x, z, radius, bottom, top
+	float clip[10] = {};          // level metres: centre x, z, right x, z, back x, z (unit), half, bottom, top, roof
 };
 static LevelView g_View;
 static unsigned g_LevelVersion;   // bumped as level bodies come and go
@@ -389,11 +389,16 @@ static ValidateResult viewValidate(const RoomSet &rooms, const Body &view, bool 
 		}
 	}
 
+	// where the renderer draws the level (vr_mr_diorama_solid): its square, bottom to top, and
+	// the level's own geometry (not its props) only under the dollhouse cut
 	RVec3 point = baseoffset + (viewFirst ? result.mContactPointOn1 : result.mContactPointOn2);
 	Vec3 level = g_View.at + g_View.rot.Conjugated() * Vec3(point - g_View.to) / g_View.scale;
-	float dx = level.GetX() - g_View.clip[0], dz = level.GetZ() - g_View.clip[1];
+	const float *c = g_View.clip;
+	float dx = level.GetX() - c[0], dz = level.GetZ() - c[1];
+	float across = dx * c[2] + dz * c[3], along = dx * c[4] + dz * c[5];
+	float top = (view.GetUserData() & 0xffff) == 0 ? std::min(c[8], c[9]) : c[8];
 
-	if (dx * dx + dz * dz > g_View.clip[2] * g_View.clip[2] || level.GetY() < g_View.clip[3] || level.GetY() > g_View.clip[4]) {
+	if (std::fabs(across) > c[6] || std::fabs(along) > c[6] || level.GetY() < c[7] || level.GetY() > top) {
 		return ValidateResult::RejectContact;
 	}
 
@@ -3412,7 +3417,7 @@ static void viewMakeCompound(Vec3Arg at)
 }
 
 extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
-		const int *rooms, int numrooms, const float clip[5], float dt)
+		const int *rooms, int numrooms, const float clip[10], float dt)
 {
 	if (!g_World) {
 		return 0;
@@ -3440,7 +3445,7 @@ extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3]
 	g_View.at = vecFromUnits(levelAt);
 	g_View.to = RVec3(vecFromUnits(houseAt));
 	g_View.rot = Quat(rot[0], rot[1], rot[2], rot[3]).Normalized();
-	for (int k = 0; k < 5; k++) g_View.clip[k] = toMetres(clip[k]);
+	for (int k = 0; k < 10; k++) g_View.clip[k] = (k >= 2 && k <= 5) ? clip[k] : toMetres(clip[k]);
 
 	if (remakeLevel) {
 		viewMakeCompound(g_View.at);

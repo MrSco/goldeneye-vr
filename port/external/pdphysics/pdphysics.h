@@ -325,11 +325,12 @@ void pdphysPropDestroy(int handle);
 // collision (every level body but those of rooms, the house's) scaled by scale (house units to
 // a level unit) with the level spot levelAt shown at houseAt, turned by rot (x, y, z, w);
 // moved over dt (0: put there). Touched only by ragdolls in rooms, and only inside clip (level
-// units: centre x, z, radius, bottom y, top y). Props marked by pdphysPropSetOnTable (the level's
+// units, vr_mr_diorama_solid's: a square about centre x, z on unit axes right x, z and back x, z,
+// half wide, from bottom y to top y, the level's own geometry only up to roof y). Props marked by pdphysPropSetOnTable (the level's
 // doors and objects) get a double there that follows them. scale 0 takes it all away.
 // 2 when what lay on it should wake (made anew, resized, a double gone), 1 moved, 0 no world.
 int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
-                       const int *rooms, int numrooms, const float clip[5], float dt);
+                       const int *rooms, int numrooms, const float clip[10], float dt);
 // A house spot to the level spot the table shows there, and level units to a house unit; 0
 // with no view
 int pdphysLevelViewToLevel(const float house[3], float level[3], float *levelPerHouse);

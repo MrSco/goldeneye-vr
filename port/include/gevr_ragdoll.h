@@ -49,12 +49,12 @@ void gevrRagdollFigureRemove(unsigned serial);
  * and the level shown on the table: the level's own collision, as its dead fall on (floors,
  * walls, ceilings, terrain, and its doors and objects near a figure), scaled by scale (house
  * units to a level unit), the level spot levelAt at houseAt turned by rot, solid only inside
- * clip (level units: centre x, z, radius, bottom y, top y), what the table shows; scale 0 takes
+ * clip (vr_mr_diorama_solid's ten values), what the table shows; scale 0 takes
  * it away (pdphysLevelViewSet). 1 when done; nothing is made before a figure starts the ragdoll. */
 int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
                          const int *rooms, int numrooms, float dt);
 int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
-                           const int *rooms, int numrooms, const float clip[5], float dt);
+                           const int *rooms, int numrooms, const float clip[10], float dt);
 /* each triangle of a room's floors, the stan's walkable tiles (world units): the stage's own
  * collision. Returns how many. */
 int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx);

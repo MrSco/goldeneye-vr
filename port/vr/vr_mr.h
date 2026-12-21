@@ -106,6 +106,10 @@ void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float ma
 void vr_mr_diorama_set_focus(const float bondPos[3], float floorY, int isIndoor, float worldYawDeg);
 int  vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut);
 int  vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+/* where the table shows the level solid, level units, as the renderer clips it: the square about
+ * (out[0], out[1]) x, z on the axes right (out[2], out[3]) and back (out[4], out[5]), out[6]
+ * half wide, y from out[7] to out[8]; room geometry only up to out[9] (the dollhouse cut) */
+int  vr_mr_diorama_solid(float out[10]);
 int  vr_mr_clip_matrix(const float camPos[3], const float camLook[3], const float camUp[3],
                        float visScale, float outMat[16]);
 int  vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],

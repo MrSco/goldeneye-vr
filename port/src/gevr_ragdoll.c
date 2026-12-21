@@ -231,7 +231,7 @@ int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], c
 }
 
 int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
-                           const int *rooms, int numrooms, const float clip[5], float dt)
+                           const int *rooms, int numrooms, const float clip[10], float dt)
 {
     if(!pdphysIsReady())return scale<=0;
     const int made=pdphysLevelViewSet(levelAt,houseAt,rot,scale,rooms,numrooms,clip,dt);

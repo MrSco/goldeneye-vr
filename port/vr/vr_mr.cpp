@@ -1699,27 +1699,55 @@ extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float cam
     return 1;
 }
 
+/* the cutaway the table shows, in level units: the square's half width about the focus (on
+ * mr_diorama_world_basis's axes) and its bottom and top; one place for the renderer's clip
+ * (vr_mr_clip_matrix, vr_mr_diorama_occlusion), the rooms drawn (vr_mr_diorama_bounds) and the
+ * figures' ragdolls (vr_mr_diorama_solid) */
+static void mr_dio_region(float *halfXZ, float *yMin, float *yMax) {
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
+                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
+    *halfXZ = radM * scale * MR_UNITS_PER_METRE;
+    *yMin = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
+    *yMax = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
+}
+
 extern "C" int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]) {
     if (!vr_mr_diorama_active() || !s_dioFocusValid) {
         return 0;
     }
-    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    /* Rotated square half-extent expanded by sqrt(2) for conservative world AABB */
-    const float halfXZ = radM * scale * MR_UNITS_PER_METRE * 1.42f;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float topY   = (s_dioIndoor && mr_roof_cut() == 1)
-        ? roofTopU
-        : MR_OUTDOOR_TOP_UNITS;
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
+    halfXZ *= 1.42f;   /* the turned square's half width, by sqrt(2): a world box round it */
 
     minWorld[0] = s_dioFocus[0] - halfXZ;
-    minWorld[1] = s_dioFloorY   - MR_DIORAMA_BELOW_FLOOR;
+    minWorld[1] = yMin;
     minWorld[2] = s_dioFocus[2] - halfXZ;
 
     maxWorld[0] = s_dioFocus[0] + halfXZ;
-    maxWorld[1] = s_dioFloorY   + topY;
+    maxWorld[1] = yMax;
     maxWorld[2] = s_dioFocus[2] + halfXZ;
+    return 1;
+}
+
+extern "C" int vr_mr_diorama_solid(float out[10]) {
+    if (!vr_mr_diorama_active() || !s_dioFocusValid || !out) {
+        return 0;
+    }
+    float halfXZ, yMin, yMax, wRight[3], wBack[3];
+    mr_dio_region(&halfXZ, &yMin, &yMax);
+    mr_diorama_world_basis(wRight, wBack);
+    out[0] = s_dioFocus[0]; out[1] = s_dioFocus[2];
+    out[2] = wRight[0];     out[3] = wRight[2];
+    out[4] = wBack[0];      out[5] = wBack[2];
+    out[6] = halfXZ;
+    out[7] = yMin;          out[8] = yMax;
+    /* the dollhouse cut (gfx_opengl.cpp, roof cut 1): room geometry over the floor's roof
+     * height (at least 1.8 m) is not drawn */
+    out[9] = mr_roof_cut() == 1
+        ? s_dioFloorY + MR_UNITS_PER_METRE * std::max(mr_roof_height(), 1.8f)
+        : yMax;
     return 1;
 }
 
@@ -1757,15 +1785,8 @@ extern "C" int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], 
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale   = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM    = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float halfXZ  = radM * scale * MR_UNITS_PER_METRE;
-    const float yMin    = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax    = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1)
-        ? roofTopU
-        : MR_OUTDOOR_TOP_UNITS);
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
     const float yMid    = 0.5f * (yMin + yMax);
     const float yHalf   = 0.5f * (yMax - yMin);
     if (halfXZ < 1.0f || yHalf < 1.0f) return 0;
@@ -1817,13 +1838,8 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale  = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM   = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float halfXZ = radM * scale * MR_UNITS_PER_METRE;
-    const float yMin   = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax   = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
     const float yMid   = 0.5f * (yMin + yMax);
     const float yHalf  = 0.5f * (yMax - yMin);
     if (halfXZ < 1.0f || yHalf < 1.0f) return 0;
