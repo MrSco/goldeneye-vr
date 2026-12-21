@@ -41,6 +41,22 @@ int gevrRagdollFigureHold(unsigned serial, const float collar[3]);
 void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
 void gevrRagdollFigureRemove(unsigned serial);
+/* ...and what they land on besides the house's own surfaces (owner, 2026-12-21: "fallback to
+ * table, floor and palms only but either way also the map itself should provide a surface for
+ * the ragdoll toy models to fall and be placed onto too"), in the same world, touched only by
+ * bodies in rooms (the figures' house's): box 0 and 1 (the open palms) at centre turned by rot
+ * (x, y, z, w) with half extents half, moved over dt (0: put there), half NULL takes it away;
+ * the mesh (the level shown on the table), ntris triangles of 9 floats, replacing the last,
+ * none takes it away, its origin at origin (NULL: its first corner), and moved after with its
+ * origin to origin, turned by rot from how it was made (the table slides and turns). 1 when
+ * done; nothing is made before a figure starts the ragdoll. */
+int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
+                         const int *rooms, int numrooms, float dt);
+int gevrRagdollFigureMesh(const float *tris, int ntris, const float origin[3], const int *rooms, int numrooms);
+int gevrRagdollFigureMeshMove(const float origin[3], const float rot[4], float dt);
+/* each triangle of a room's floors, the stan's walkable tiles (world units): the stage's own
+ * collision, and the level on the Diorama's table for its figures. Returns how many. */
+int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx);
 
 /* Bean's cut triangles are posed on the CPU. Map cross-cut influences into
  * their triangle's chosen piece at the captured pose, so skin cannot stretch. */
