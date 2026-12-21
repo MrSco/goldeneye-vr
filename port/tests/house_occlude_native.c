@@ -483,6 +483,38 @@ static void test_thickness(void)
     }
 }
 
+/* 2026-12-21 (review of the 0.6.6 batch): a stair whose top comes up at an upper room's outline,
+ * not through a stairwell in it. The outline's edge over the room under it gets the floor's
+ * thickness (slabs), but not across the stair's top: the stairwell's sides keep that way open,
+ * and so does the outline. A landing over the living room's front (z 0..0.7) only; the test
+ * house's stair (x 3.5..4.5) climbs to it from z 3.3, its top tread (2.6) at z 0.7..0.9. */
+static void test_stair_at_outline(void)
+{
+    static const float living[] = { 0, 0, 5, 0, 5, 4, 0, 4 };
+    static const float landing[] = { 0, 0, 5, 0, 5, 0.7f, 0, 0.7f };
+    GevrHouse h;
+    int k;
+    gevrHouseInit(&h);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, living, 4);
+    gevrHouseAddRoom(&h, 2.8f, 5.3f, landing, 4);
+    s_meshNv = s_meshNi = 0;
+    meshRect(0, 0, 5, 4, 0.0f);
+    meshRect(0, 0, 5, 0.7f, 2.8f);
+    for (k = 1; k <= 13; k++)
+        meshRect(3.5f, 3.3f - 0.2f * (float)k, 4.5f, 3.5f - 0.2f * (float)k, 0.2f * (float)k);
+    CHECK(gevrHouseAddMesh(&h, s_meshV, s_meshNv, s_meshI, s_meshNi) == 0);
+    CHECK(gevrHouseFindStairs(&h) == 1);
+    free(s_tris);
+    s_count = gevrHouseOccludersAt(&h, 0.0f, NULL, 0);
+    s_tris = malloc(sizeof(float) * 9 * (size_t)(s_count ? s_count : 1));
+    CHECK(s_tris && gevrHouseOccludersAt(&h, 0.0f, s_tris, s_count) == s_count);
+    /* the landing's edge over the living room, from its ceiling (2.5) up to the floor (2.8) */
+    CHECK(covered(1.0f, 2.65f, 0.7f) && covered(2.5f, 2.65f, 0.7f));
+    /* but none across the stair's top, where its walk comes up onto the landing */
+    CHECK(!covered(3.75f, 2.65f, 0.7f) && !covered(4.25f, 2.65f, 0.7f));
+    gevrHouseFree(&h);
+}
+
 int main(void)
 {
     test_walls_and_openings();
@@ -495,6 +527,7 @@ int main(void)
     test_stairwell();
     test_stair_treads();
     test_thickness();
+    test_stair_at_outline();
     free(s_tris);
     if (s_failed) return 1;
     printf("house_occlude_native: ok\n");

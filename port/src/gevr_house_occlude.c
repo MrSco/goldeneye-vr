@@ -557,8 +557,54 @@ static void slabEdge(const GevrHouse *h, float floorY, float x0, float z0, float
     }
 }
 
+/* a stair up to floorY whose tread is a step or less under it at (x, z): its top comes up there.
+ * Not its landing cells, at the floor's own height (the floor itself is there, a cell's width
+ * either side of the outline's edge) */
+static int stairTopAt(const GevrHouse *h, float floorY, float x, float z)
+{
+    int s;
+    float v;
+    for (s = 0; s < h->stairCount; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        if (fabsf(st->hi - floorY) >= 0.5f) continue;
+        if (stairCellAt(h, s, x, z, &v) && v == v && v >= st->hi - GEVR_HOUSE_STAIR_STEP && v < st->hi - 0.01f) return 1;
+    }
+    return 0;
+}
+
+/* an outline edge's piece of the floor over a room under it (slabEdge), but not where a stair's
+ * top comes up to that floor across it: the stairwell's sides keep that way open too (slabs).
+ * Near a stair the piece goes a stair cell at a time, each judged on its own. */
+static void slabOutlineEdge(const GevrHouse *h, float floorY, float x0, float z0, float x1, float z1, float drop, Out *o)
+{
+    const float cell = GEVR_HOUSE_STAIR_CELL;
+    const float dx = x1 - x0, dz = z1 - z0, len = sqrtf(dx * dx + dz * dz);
+    int s, near = 0, n, i;
+    if (len < 0.01f) return;
+    for (s = 0; s < h->stairCount && !near; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        const float sx1 = st->x0 + (float)st->nx * cell, sz1 = st->z0 + (float)st->nz * cell;
+        if (fabsf(st->hi - floorY) >= 0.5f) continue;
+        near = fminf(x0, x1) <= sx1 + cell && fmaxf(x0, x1) >= st->x0 - cell
+            && fminf(z0, z1) <= sz1 + cell && fmaxf(z0, z1) >= st->z0 - cell;
+    }
+    if (!near) {
+        slabEdge(h, floorY, x0, z0, x1, z1, drop, o);
+        return;
+    }
+    n = (int)ceilf(len / cell);
+    for (i = 0; i < n; i++) {
+        const float t0 = (float)i / (float)n, t1 = (float)(i + 1) / (float)n, tm = 0.5f * (t0 + t1);
+        const float mx = x0 + dx * tm, mz = z0 + dz * tm;
+        const float nx = -dz / len * 0.5f * cell, nz = dx / len * 0.5f * cell;
+        if (stairTopAt(h, floorY, mx + nx, mz + nz) || stairTopAt(h, floorY, mx - nx, mz - nz)) continue;
+        slabEdge(h, floorY, x0 + dx * t0, z0 + dz * t0, x0 + dx * t1, z0 + dz * t1, drop, o);
+    }
+}
+
 /* Each room's floor over a room under it: its outline's edges cut where the rooms under it end
- * (slabEdge), and its stairwell's sides but where the stair's walk comes up through them */
+ * (slabEdge), but where a stair's top comes up across one (slabOutlineEdge), and its stairwell's
+ * sides but where the stair's walk comes up through them */
 static void slabs(const GevrHouse *h, float drop, Out *o)
 {
     int r, k, s, i;
@@ -586,7 +632,7 @@ static void slabs(const GevrHouse *h, float drop, Out *o)
             }
             nt = uniqueSorted(ts, nt);
             for (q = 0; q + 1 < nt; q++)
-                slabEdge(h, up->floorY, a[0] + (b[0] - a[0]) * ts[q], a[1] + (b[1] - a[1]) * ts[q],
+                slabOutlineEdge(h, up->floorY, a[0] + (b[0] - a[0]) * ts[q], a[1] + (b[1] - a[1]) * ts[q],
                          a[0] + (b[0] - a[0]) * ts[q + 1], a[1] + (b[1] - a[1]) * ts[q + 1], drop, o);
         }
         for (s = 0; s < h->stairCount; s++) {
