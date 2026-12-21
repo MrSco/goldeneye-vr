@@ -1264,6 +1264,8 @@ int gevrRagdollBodies(void) { return VrRagdolls ? RD_BODIES : 0; }
  */
 #define RD_FIGURE_HOLD_FORCE 30000.0f   /* newtons: a hand's flick, at the house's six times */
 #define RD_FIGURE_HOLD_HZ 8.0f
+#define RD_FIGURE_TURN_HZ 1.5f         /* a held figure's heading after the hand's */
+#define RD_FIGURE_TURN_MAX 12.0f       /* radians a second at most */
 
 static RdBody *rdFigure(unsigned serial)
 {
@@ -1325,12 +1327,27 @@ unsigned gevrRagdollFigureMake(ChrRecord *chr, int room)
     return slot->serial;
 }
 
-int gevrRagdollFigureHold(unsigned serial, const float collar[3])
+int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw)
 {
     RdBody *b=rdFigure(serial);
     if(!b || !collar)return b!=NULL;
     const float chest[3]={collar[0],collar[1]-b->collardrop,collar[2]};
     pdphysRagdollPull(b->handle,b->body[1],chest,RD_FIGURE_HOLD_FORCE,RD_FIGURE_HOLD_HZ);
+    if(yaw) {
+        /* his heading turned towards the hand's (a wrist twisted about the line he hangs on),
+         * the chest and pelvis spun about the vertical, at most RD_FIGURE_TURN_MAX: the error wrapped,
+         * the game's atan2f being 0..2pi */
+        float now=0,err;
+        gevrRagdollFigurePose(serial,NULL,NULL,&now,NULL,NULL);
+        err=fmodf(*yaw-now,6.2831853f);
+        if(err>3.1415927f)err-=6.2831853f;
+        if(err<-3.1415927f)err+=6.2831853f;
+        float rate=err*6.2831853f*RD_FIGURE_TURN_HZ;
+        if(rate>RD_FIGURE_TURN_MAX)rate=RD_FIGURE_TURN_MAX;
+        if(rate<-RD_FIGURE_TURN_MAX)rate=-RD_FIGURE_TURN_MAX;
+        pdphysRagdollSpin(b->handle,b->body[1],rate);
+        if(b->body[0]>=0)pdphysRagdollSpin(b->handle,b->body[0],rate);   /* his pelvis with it, the limbs following */
+    }
     b->asleep=0; b->restset=0; b->restlogged=0;
     return 1;
 }

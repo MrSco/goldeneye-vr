@@ -37,7 +37,7 @@ Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
  * body, and whether it lies still; 0 once gone (removed, or out of the level). A figure's
  * body never ages, fades, turns solid or counts against Bodies stay, Ragdolls on or off. */
 unsigned gevrRagdollFigureMake(struct ChrRecord *chr, int room);
-int gevrRagdollFigureHold(unsigned serial, const float collar[3]);
+int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw);   /* yaw: his heading to turn to, or NULL */
 void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
 void gevrRagdollFigureRemove(unsigned serial);

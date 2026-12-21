@@ -2141,6 +2141,24 @@ extern "C" void pdphysRagdollPull(int handle, int part, const float target[3], f
 	}
 }
 
+extern "C" void pdphysRagdollSpin(int handle, int part, float yawrate)
+{
+	if (!g_World || !ragdollMovable(handle)) {
+		return;
+	}
+
+	Ragdoll &rd = g_Ragdolls[handle];
+
+	if (part < 0 || part >= rd.numparts) {
+		return;
+	}
+
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+	Vec3 av = bi.GetAngularVelocity(rd.bodies[part]);
+	av.SetY(yawrate);
+	bi.SetAngularVelocity(rd.bodies[part], av);
+}
+
 extern "C" void pdphysRagdollGetPartPos(int handle, int part, float outpos[3])
 {
 	if (!g_World || !ragdollLive(handle)

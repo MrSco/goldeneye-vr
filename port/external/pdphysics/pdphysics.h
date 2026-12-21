@@ -272,6 +272,11 @@ void pdphysRagdollSetSolid(int handle, int solid);
 // body hangs off the held part. Call every tick while holding; wakes the body.
 void pdphysRagdollPull(int handle, int part, const float target[3], float maxforce, float frequency);
 
+// Sets one part's turn rate about the world's up (radians a second, positive
+// turning +Z towards +X), its other spin kept: a held part turned as the hand
+// turns, the rest following through the joints. Call after pdphysRagdollPull.
+void pdphysRagdollSpin(int handle, int part, float yawrate);
+
 // Current position (PD units) of a part's centre of mass.
 void pdphysRagdollGetPartPos(int handle, int part, float outpos[3]);
 

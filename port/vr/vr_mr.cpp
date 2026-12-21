@@ -206,6 +206,8 @@ static unsigned s_copySeq[VR_MR_COPY_SLOTS], s_copySeqNext;   /* when each toy w
 static int   s_figStand[VR_MR_COPY_SLOTS];      /* standing: a hand's slot on its palm, a toy's where put down */
 static float s_figYaw[VR_MR_COPY_SLOTS];        /* his heading (mr_quat_from_yaw's) */
 static float s_figPalmYawRel[2];                /* on a palm: his heading against the hand's */
+static float s_figHoldYawRel[2];                /* held: his heading against the hand's, from the hold's start */
+static int   s_figHoldEntity[2] = { -1, -1 };   /* whose hold that is: a new hold measures afresh */
 /* his body as the game's ragdoll last reported it (vr_mr_figure_body): his head and his up */
 static int   s_figBody[VR_MR_COPY_SLOTS];
 static float s_figHead[VR_MR_COPY_SLOTS][3];
@@ -1073,15 +1075,27 @@ extern "C" void vr_mr_copy_tag(int slot, const char *name, const char *stats, fl
 /* For the game's ragdoll (gevr_house_figures.c), each tick: what each slot's figure is, his
  * collar's place held (the pinch now), and where he stands or was last (play metres) */
 extern "C" int vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw) {
+    if (slot >= 0 && slot < VR_MR_TOY_FIRST && (s_copyEntity[slot] < 0 || s_figStand[slot])) s_figHoldEntity[slot] = -1;
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return VR_MR_FIG_NONE;
     if (entityId) *entityId = s_copyEntity[slot];
     if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
     if (yaw) *yaw = s_figYaw[slot];
     if (s_figStand[slot]) return VR_MR_FIG_STAND;
     if (slot >= VR_MR_TOY_FIRST) return VR_MR_FIG_FREE;
+    float gpos[3], gq[4], hy = 0.0f;
+    const bool pose = gevrVrGripPosePlay(slot, gpos, gq);
+    if (pose && mr_hand_heading(gq, hy)) {
+        /* his heading follows the hand's turn about the vertical (owner: "they should follow
+         * my wrist twist"), from where it was as the hold began; the ragdoll turns to it
+         * (gevr_ragdoll.c gevrRagdollFigureHold) */
+        if (s_figHoldEntity[slot] != s_copyEntity[slot]) {
+            s_figHoldEntity[slot] = s_copyEntity[slot];
+            s_figHoldYawRel[slot] = s_figYaw[slot] - hy;
+        }
+        if (yaw) *yaw = hy + s_figHoldYawRel[slot];
+    }
     if (collar) {
-        float gpos[3], gq[4];
-        if (gevrVrGripPosePlay(slot, gpos, gq)) {
+        if (pose) {
             mr_pinch_point(gpos, gq, collar);
         } else {
             for (int k = 0; k < 3; k++) collar[k] = s_copyFeet[slot][k];

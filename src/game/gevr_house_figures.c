@@ -441,7 +441,7 @@ static FigureBody s_body[FIGURE_BODIES];
 
 extern PropRecord *gevrMrFigureProp(s32 entity);   /* chr.c */
 extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room);
-extern int gevrRagdollFigureHold(unsigned serial, const float collar[3]);
+extern int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw);
 extern void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 extern int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
 extern void gevrRagdollFigureRemove(unsigned serial);
@@ -670,9 +670,10 @@ void gevrHouseFigureBodies(void)
         }
         keep[b - s_body] = 1;
         if (st == VR_MR_FIG_HELD) {
-            f32 w[3];
+            f32 w[3], at[3], heading;
             figurePlayToWorld(collar, w);
-            gevrRagdollFigureHold(b->serial, w);
+            figureToWorld(feet, yaw, at, &heading);   /* his heading, the hand's turn (vr_mr_figure_state) */
+            gevrRagdollFigureHold(b->serial, w, &heading);
             b->held = 1;
         } else if (b->held) {
             gevrRagdollFigureLetGo(b->serial, FIGURE_THROW_MPS * gevrHousePlaceCm(pl));
