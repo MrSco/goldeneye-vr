@@ -1122,12 +1122,27 @@ static void test_spectator_read_only_and_overview() {
     vr_mr_room_clear();
 }
 
-/* Turning the table (right grip and stick) turns it about Bond: zoomed far out by a stage's edge
- * the framing threw him across it (owner, 2026-12-22, on Dam: "it would bump into invisible
- * geometry or something, and... jut way out"). Dam's own bounds and the zoom played at. */
+/* Turning the table (right grip and stick): about Bond in his usual place on it; about its own
+ * middle where a stage's edge has him elsewhere. Zoomed far out there the framing threw him
+ * across it (owner, 2026-12-22, on Dam: "it would bump into invisible geometry or something,
+ * and... jut way out"); turned about him, the map swung off it (seen on the headset at Dam's
+ * start). Dam's own bounds and start, and the zoom played at. */
 static void test_table_turn() {
     const float dam[4] = { -29747.0f, 27153.0f, -44680.0f, 36047.0f };
-    const float spots[][2] = { { 14610.0f, 2015.0f }, { 0.0f, 0.0f }, { -20000.0f, 30000.0f }, { 20000.0f, -30000.0f } };
+    const float spots[][2] = { { 14610.0f, 2015.0f }, { 0.0f, 0.0f }, { -20000.0f, 30000.0f }, { 20000.0f, -30000.0f },
+                               { 20167.0f, 16893.0f } };
+    /* how much of the table's square has the stage under it */
+    const auto covered = [&]() {
+        float q[10];
+        vr_mr_diorama_solid(q);
+        int in = 0;
+        for (int i = 0; i < 400; i++) {
+            const float a = ((i % 20) - 9.5f) / 10.0f * q[6], b = ((i / 20) - 9.5f) / 10.0f * q[6];
+            const float x = q[0] + a * q[2] + b * q[4], z = q[1] + a * q[3] + b * q[5];
+            in += x > dam[0] && x < dam[1] && z > dam[2] && z < dam[3];
+        }
+        return in / 400.0f;
+    };
     const float scaleWas = VrMrDioramaScale, radiusWas = VrMrDioramaRadius;
     const int modeWas = VrMixedReality;
     VrMixedReality = GEVR_MR_DIORAMA;
@@ -1137,16 +1152,24 @@ static void test_table_turn() {
         VrMrDioramaScale = scale;
         vr_mr_recenter();
         vr_mr_diorama_set_stage_bounds(dam[0], dam[1], dam[2], dam[3]);
-        float bond[3] = { spot[0], 165.0f, spot[1] }, at[3], from[3], drift = 0.0f;
+        float bond[3] = { spot[0], 165.0f, spot[1] }, at[3], from[3], last[3], drift = 0.0f, quick = 0.0f, least = 1.0f;
         vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
         check(vr_mr_world_to_play(bond, from) == 1, "Bond is on the table");
+        std::memcpy(last, from, sizeof(last));
+        const float before = covered();
         for (int f = 0; f < 72 * 3; f++) {
             vr_mr_diorama_orbit(2.2f / 72.0f);
             vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
             vr_mr_world_to_play(bond, at);
             drift = std::fmax(drift, std::hypot(at[0] - from[0], at[2] - from[2]));
+            quick = std::fmax(quick, std::hypot(at[0] - last[0], at[2] - last[2]) * 72.0f);
+            least = std::fmin(least, covered());
+            std::memcpy(last, at, sizeof(last));
         }
-        check(drift < 0.01f, "the table turned all the way round: Bond keeps his place on it");
+        if (scale == 23.0f && spot[0] >= 0.0f) check(drift < 0.01f, "zoomed in, the table turns about Bond: he keeps his place");
+        /* a turntable's rim goes at the turn's rate times the radius; a corner is drawn in as it turns */
+        check(quick < 2.2f * VrMrDioramaRadius * 1.1f, "the table turned all the way round: nobody thrown across it");
+        check(least > before * 0.85f, "...and the map stays on it");
         /* he walks on: the framing comes back, never faster than he moves by much */
         float fast = 0.0f, was[3];
         std::memcpy(was, at, sizeof(was));
