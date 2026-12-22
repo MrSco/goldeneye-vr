@@ -84,6 +84,9 @@ int gevrCoopHostGuards(void) { return netIsHost(); }
 int gevrCoopFastReinforcements(void) { return host_fast; }
 int netGetLocalSlot(void) { return (int)(world-worlds); }
 s32 getPlayerCount(void) { return 4; }
+/* none of the Diorama's copies here (gevr_toys.c) */
+#define GEVR_TOY_SLOTS 0
+s32 gevrToyThinks(void) { return FALSE; }
 s32 gevrBodyRetireForAi(ChrRecord *chr) { return FALSE; } /* online corpses use ordinary cleanup */
 u64 sysGetMicroseconds(void) { return now; }
 void netAllyHostTick(void) {}

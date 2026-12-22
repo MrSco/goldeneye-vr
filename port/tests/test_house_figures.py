@@ -112,7 +112,11 @@ def main():
         if not ok:
             failed.append(name)
 
-    log = play(build, rom, temp / 'fight', back=25)
+    for take in range(3):
+        log = play(build, rom, temp / f'fight{take}', back=25)
+        # a guard who has died by then (his own grenade, now and then) has no home to go to
+        if ', dead; ' not in log:
+            break
     check('a. the room is chosen for the figures', "house: chosen for the Diorama's figures: 3 rooms on 2 floors" in log)
     placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
     check('a. its floors go into Facility', placed is not None)

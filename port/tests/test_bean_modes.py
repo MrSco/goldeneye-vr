@@ -74,6 +74,8 @@ fixture = r'''
 #define LOGI(...) ((void)0)
 /* bondview2.c: a hit's push limited to unit length (not what this checks) */
 static void gevrHitPushDir(float *, float *) {}
+/* bondview2.c: co-op's watch up, a hit does not push him (nor this) */
+static int gevrWatchHoldsStill() { return 0; }
 /* port/include/hudaspect.h on a 4:3 screen: PORT_HUD_ASPECT emits nothing */
 #define GE_HUD_ASPECT_NONE 0x00u
 #define GE_HUD_ASPECT_LEFT 0x10u

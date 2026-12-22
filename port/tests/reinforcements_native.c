@@ -22,6 +22,9 @@ static bool network;
 static bool host, coop, host_fast;
 static s32 players = 1, free_slots = 64, next_slot = 1;
 static ChrRecord *physicsBody;
+/* none of the Diorama's copies here (gevr_toys.c) */
+#define GEVR_TOY_SLOTS 0
+s32 gevrToyThinks(void) { return FALSE; }
 s32 gevrRagdollSuppress(ChrRecord *chr) { return chr == physicsBody; }
 
 bool netIsActive(void) { return network; }
