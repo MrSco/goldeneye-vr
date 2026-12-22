@@ -7,6 +7,7 @@
 #ifdef GEVR
 #include "gevr_ragdoll.h"
 #include "gevr_ally.h"
+#include "gevr_toys.h"
 #include "net_horde.h"
 #endif
 #include <bondaicommands.h>
@@ -2572,7 +2573,7 @@ void play_sound_for_shot_actor(ChrRecord *self)
         }
     }
 
-    if (netIsActive()) chrobjSndCreatePostEventDamage(sndstate, &self->prop->pos);
+    if (netIsActive() && !gevrToyIs(self)) chrobjSndCreatePostEventDamage(sndstate, &self->prop->pos);
     else chrobjSndCreatePostEventDefault(sndstate, &self->prop->pos);
 }
 
@@ -2608,7 +2609,7 @@ s32 gevrHandleShotAt(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid
         gevrAchGameGuardHit(self);
     }
     /* Co-op (#94): a guard is hurt on the host, which runs it (net_coop.c) */
-    if (self->prop->type == PROP_TYPE_CHR && isPlayer)
+    if (self->prop->type == PROP_TYPE_CHR && isPlayer && !gevrToyIs(self))
     {
         s32 elsewhere = gevrCoopGuardHitElsewhere(self, hitpart, vector, weaponid, offset);
         if (elsewhere)
@@ -2911,8 +2912,9 @@ s32 chrlvExplosionDamage(ChrRecord *self, coord3d *arg1, f32 damage, s32 arg3)
     self_prop = self->prop;
 
 #ifdef GEVR
-    /* co-op (#94): a client's guards are hurt on the host, by its own copy of the blast */
-    if (self_prop->type == PROP_TYPE_CHR && gevrCoopPuppets())
+    /* co-op (#94): a client's guards are hurt on the host, by its own copy of the blast; a blast
+     * of the game's never reaches the Diorama's copies */
+    if ((self_prop->type == PROP_TYPE_CHR && gevrCoopPuppets()) || gevrToyIs(self))
     {
         return 0;
     }
@@ -7027,6 +7029,14 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
                 t2 *= 3.0f;
             }
 
+#ifdef GEVR
+            if (gevrToyShot(self, item))   /* the Diorama's copies: the figure he fights, not Bond */
+            {
+                self->shotbondsum = 0.0f;
+                *arg2 = 1;
+                return;
+            }
+#endif
             bondviewCallRecordDamageKills(t2, subroty, -1, 1);
 
             self->shotbondsum = 0.0f;
@@ -10050,7 +10060,7 @@ void chrlvActionTick(ChrRecord *self)
             self->sleep = 0;
 #ifdef GEVR
             /* a guard force pull disarmed goes for a gun or his fists (gevr_disarmed.c) */
-            if (!gevrAllyThink(self) && !gevrDisarmedThink(self))
+            if (!gevrToyThink(self) && !gevrAllyThink(self) && !gevrDisarmedThink(self))
 #endif
             ai(self, PROP_TYPE_CHR);
 

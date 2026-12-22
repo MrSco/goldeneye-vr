@@ -125,6 +125,7 @@ typedef struct RdBody {
     coord3d origin;
     u8 rooms[16];
     rgba_u8 shade;
+    const Mtxf *risen;   /* getting up (gevr_ragdoll_rise.c): his matrices in the world, off the physics */
 } RdBody;
 
 /* Row-vector affine convention used by GE and the CE C interface. */
@@ -166,6 +167,14 @@ static inline int rdPiece(const RdBody *rd, int part)
     return 0;
 }
 void *rdAlloc(RdBody *rd, size_t size);
+void rdRelease(RdBody *rd);
+RdBody *rdFigure(unsigned serial);
+Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room);
+void rdRisersReset(void);
+int rdRisers(void);   /* how many are getting up */
+Gfx *rdRisersDraw(Gfx *gdl, const Mtxf *worldToView, int *drawn);
+int gevrRagdollRiserFade(unsigned serial, float solid);
+int gevrRagdollRiserRemove(unsigned serial);
 ModelNode *rdNext(Model *model, ModelNode *node);
 void rdWorldInit(void);
 void rdWorldUpdate(void);

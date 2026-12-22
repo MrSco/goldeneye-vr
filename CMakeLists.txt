@@ -465,6 +465,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
 # src/game/gevr_thirdperson.c added 2026-11-05 (third person, #230).
 # port/src/gevr_disarm.c, src/game/gevr_disarmed.c added 2026-11-06 (disarmed guards).
 # src/game/gevr_speedrun.c added 2026-11-11 (speedrun timer).
+# src/game/gevr_toys.c, port/src/gevr_ragdoll_rise.c added 2026-12-22 (figures get up, and play on online).
 # src/game/gevr_diorama.c added 2026-12-22 (what a mission in the Diorama counts for).
 # src/game/gevr_ghost.c added 2026-11-11 (ghost race).
 # src/game/gevr_mpoptions.c added 2026-11-24 (the in-match Multiplayer Options folder).

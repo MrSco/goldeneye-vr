@@ -2050,6 +2050,21 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: players listed");
             continue;
         }
+        /* "tally": what this machine's game has counted, the players' kills and the mission's
+         * (the Diorama's copies count for nothing: gevr_toys.c) */
+        if (strcasecmp(word, "tally") == 0)
+        {
+            s32 i;
+
+            for (i = 0; i < 4 && i < getPlayerCount(); i++)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: tally: player %d kills %d, this life %d, health %.3f", i,
+                             g_playerPlayerData[i].kill_count, g_playerPointers[i] != NULL ? g_playerPointers[i]->kills_this_life : -1,
+                             g_playerPointers[i] != NULL ? (double) g_playerPointers[i]->bondhealth : -1.0);
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: tally: done");
+            continue;
+        }
         /* "chasenear<N>": the guards within 30 m of player N take a gun and the
          * persistent chase (global list 0x000D), so they run at the nearest player */
         if (strncasecmp(word, "chasenear", 9) == 0)
@@ -28191,6 +28206,14 @@ void bondviewUpdateGuardTankFlagsRelated(PropRecord *prop, s32 flag)
 {
     s32 playerIndex;
 
+#ifdef GEVR
+    /* the figure one of the Diorama's copies fights in the player's place (gevr_toys.c) */
+    if (prop->type == PROP_TYPE_CHR)
+    {
+        chrSetMoving(prop->chr, flag);
+        return;
+    }
+#endif
     playerIndex = getPlayerPointerIndex(prop);
 
     if (prop->chr != NULL)

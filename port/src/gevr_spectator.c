@@ -30,6 +30,7 @@
 #ifndef GEVR_MAX_PLAYERS
 #define GEVR_MAX_PLAYERS 8
 #endif
+extern int gevrToySource(int entity);   /* gevr_toys.c: whom a copy in the hand was made from */
 extern bool netIsActive(void);
 extern bool netLocalIsPermanentSpectator(void);
 extern int gevrLocalWatches(void);          /* a spectator, or out of the round (net_core.c) */
@@ -516,6 +517,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         int heldId = -1;
         const int figure = hand ? vr_mr_figure_state(h, &heldId, NULL, NULL, NULL) : VR_MR_FIG_NONE;
         if (figure != VR_MR_FIG_HELD) heldId = -1;
+        else heldId = gevrToySource(heldId);   /* a copy in the fist: whose eyes (gevr_toys.c) */
         s_vrHover[h] = pointedId >= VR_MR_COPY_PLAYER ? pointedId - VR_MR_COPY_PLAYER : -1;
         const int held = heldId >= VR_MR_COPY_PLAYER ? heldId - VR_MR_COPY_PLAYER : -1;
         /* the board beside the table (owner, 2026-12-10: "you should also be able to grab with

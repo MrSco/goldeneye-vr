@@ -36,6 +36,7 @@
 #include "gevr_ragdoll.h"
 #include "gevr_avatar.h"
 #include "gevr_blood.h"
+#include "gevr_toys.h"
 #include "../../port/vr/vr_mr.h"
 #include "system.h"   /* sysLogPrintf */
 #include <stdio.h>
@@ -129,7 +130,19 @@ static s32 gevrMrPropEntityId(PropRecord *prop)
     {
         return (s32)(prop->chr - g_ChrSlots) + 1;
     }
-    return -1;
+    return gevrToyEntity(prop->chr);
+}
+
+/* ...and back: whose character the figure is, Bond's (0), a guard's (slot + 1) or a copy's
+ * (gevr_toys.c); NULL when there is none */
+ChrRecord *gevrMrEntityChr(s32 entity)
+{
+    ChrRecord *chr;
+    if (entity == 0) return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL ? g_CurrentPlayer->prop->chr : NULL;
+    if (entity >= VR_MR_TOY_ENTITY) return gevrToyChr(entity);
+    if (entity < 1 || g_ChrSlots == NULL || entity > g_NumChrSlots) return NULL;
+    chr = &g_ChrSlots[entity - 1];
+    return chr->prop != NULL && chr->model != NULL ? chr : NULL;
 }
 #endif
 
@@ -1644,6 +1657,13 @@ PropRecord *init_GUARDdata_with_set_values(PropRecord *arg0, Model *arg1, struct
     var_s0 = NULL;
     var_v0 = 0;
 
+#ifdef GEVR
+    if (g_gevrToySlot >= 0)
+    {
+        var_s0 = &g_ChrSlots[g_NumChrSlots + g_gevrToySlot];   /* one of the Diorama's copies (gevr_toys.c) */
+    }
+    else
+#endif
     for (var_v0 = 0; var_v0 < g_NumChrSlots; var_v0++)
     {
         if (g_ChrSlots[var_v0].model == NULL)
@@ -2510,7 +2530,8 @@ s32 chrTick(PropRecord *prop)
      * place of its AI and animation here; on the host each guard acts on
      * one player, its AI and fire run as that player (set_cur_player).
      */
-    const s32 gevrPuppet = !gevrStill && prop->type == PROP_TYPE_CHR && gevrCoopPuppets();
+    const s32 gevrToy = gevrToyIs(prop->chr);   /* the Diorama's copy: this machine's own to run (gevr_toys.c) */
+    const s32 gevrPuppet = !gevrStill && !gevrToy && prop->type == PROP_TYPE_CHR && gevrCoopPuppets();
     s32 gevrTarget = -1;
     s32 gevrPrevPlayer = 0;
 #endif
@@ -2522,7 +2543,7 @@ s32 chrTick(PropRecord *prop)
     tickamount = g_ClockTimer;
 
 #ifdef GEVR
-    if (!gevrStill && prop->type == PROP_TYPE_CHR && gevrCoopHostGuards())
+    if (!gevrStill && !gevrToy && prop->type == PROP_TYPE_CHR && gevrCoopHostGuards())
     {
         gevrTarget = gevrCoopGuardTarget(chr);
     }
@@ -2558,6 +2579,12 @@ s32 chrTick(PropRecord *prop)
                 chrlvActionTick(chr);
                 g_gevrCoopGuardTick = FALSE;
                 set_cur_player(gevrPrevPlayer);
+            }
+            else if (gevrToy)
+            {
+                gevrToyEnter(chr);
+                chrlvActionTick(chr);
+                gevrToyLeave();
             }
             else
 #endif
@@ -3166,6 +3193,15 @@ gevr_hat_seated:
             g_gevrCoopGuardTick = FALSE;
             g_gevrCoopGuardViewToWorld = NULL;
             set_cur_player(gevrPrevPlayer);
+        }
+        else if (gevrToy)
+        {
+            if (!gevrStill)
+            {
+                gevrToyEnter(chr);
+                chrlvTriggerFireWeapon(chr);
+                gevrToyLeave();
+            }
         }
         else if (!gevrStill && !gevrPuppet)
 #endif
@@ -4523,6 +4559,13 @@ ChrRecord* chrFindByLiteralId(s32 index)
         }
     }
 
+#ifdef GEVR
+    /* the Diorama's copies, by numbers no guard has (gevr_toys.c): their lists' CHR_SELF */
+    for (i = g_NumChrSlots; gevrToyThinks() && i < g_NumChrSlots + GEVR_TOY_SLOTS; i++)
+    {
+        if (g_ChrSlots[i].model != NULL && g_ChrSlots[i].chrnum == index) return &g_ChrSlots[i];
+    }
+#endif
     return NULL;
 }
 
@@ -4747,7 +4790,7 @@ static void gevrMrAddGuardCandidates(const Mtxf *camMtx)
 
 /* an online pluck's figure, by its entity id (vr_mr.h vr_mr_copy_held): a player (this one's
  * Bond 0, the others VR_MR_COPY_PLAYER + player) or a guard (slot + 1); NULL when gone */
-static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
+PropRecord *gevrMrCopyProp(s32 id, s32 *player)
 {
     extern int netPlayerIsSpectator(int slot);
     extern _Bool netSlotOccupied(int slot);   /* net_core.c's own bool (test_net_bool_abi.py) */
@@ -4756,6 +4799,12 @@ static PropRecord *gevrMrCopyProp(s32 id, s32 *player)
     extern int netSpectatorHides(int slot);
     extern int gevrCoopCinemaHides(int player);
     *player = -1;
+    if (id >= VR_MR_TOY_ENTITY && id < VR_MR_COPY_PLAYER)
+    {
+        /* a copy: himself, whatever has become of whom he was made from */
+        ChrRecord *c = gevrToyChr(id);
+        return c != NULL && c->model->obj != NULL ? c->prop : NULL;
+    }
     if (id == 0 || id >= VR_MR_COPY_PLAYER)
     {
         const s32 p = id == 0 ? get_cur_playernum() : id - VR_MR_COPY_PLAYER;
@@ -4815,7 +4864,18 @@ void gevrMrFigurePanels(void)
             vr_mr_copy_release(h);
             continue;
         }
-        if (player >= 0)
+        if (player < 0 && gevrToyPlayer(id) >= 0)
+        {
+            /* a player's copy: their name and score, his own health */
+            const s32 of = gevrToyPlayer(id);
+            const char *name = netGetSlotName(of);
+            int pts = 0, kills = 0, losses = 0;
+            health = 1.0f - prop->chr->damage / prop->chr->maxdamage;
+            gevrPausePlayerStats(of, &pts, &kills, &losses);
+            snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", kills, losses, pts);
+            vr_mr_copy_tag(h, name != NULL && name[0] ? name : "Player", stats, health < 0.0f ? 0.0f : health, 0.0f);
+        }
+        else if (player >= 0)
         {
             int pts = 0, kills = 0, losses = 0;
             const char *name = netIsActive() ? netGetSlotName(player) : "Bond";
@@ -4905,6 +4965,7 @@ void gevrMrRoomTick(void)
     extern u64 sysGetMicroseconds(void);
     static s32 s_lastStage = -1;
     static unsigned int s_lastClearCount = 0;
+    static s32 s_mirror[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };   /* no copy could be made of him: not asked each tick */
     s32 h, curStage;
     f32 dt;
     unsigned int clearCount = vr_mr_room_clear_count();
@@ -4923,6 +4984,7 @@ void gevrMrRoomTick(void)
          * figures' own part alone */
         gevrHouseFiguresTick(g_GlobalTimerDelta / 60.0f);
         gevrHouseFigureBodies();
+        gevrToysTick();
         return;
     }
     if (!g_gevrStereo || !vr_mr_active() || g_CurrentPlayer == NULL)
@@ -4931,28 +4993,24 @@ void gevrMrRoomTick(void)
         if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
         gevrHouseFiguresHomeAll();
         gevrHouseFigureBodies();   /* their bodies go */
+        gevrToysTick();
         s_lastStage = -1;
         return;
     }
     /* no figures' house (a house too big for the stage, or split screen): nothing is plucked; nor
      * by a dead player. A spectator still points and plucks there (a "Your House" round, their
      * own Bond dead or none): the trigger follows by it, and a copy hangs from the hand */
-    if (!vr_mr_diorama_active() || (!spectating && (g_CurrentPlayer->bonddead || !gevrHouseLevelFigures()))
+    if (!vr_mr_diorama_active() || (!spectating && ((g_CurrentPlayer->bonddead && !online) || !gevrHouseLevelFigures()))
         || (!online && vr_mr_is_read_only()))
     {
         vr_mr_copy_release(-1);
         if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
         gevrHouseFiguresHomeAll();
         gevrHouseFigureBodies();
+        gevrToysTick();
         s_lastStage = -1;
         return;
     }
-    if (online && vr_mr_room_actor_count() > 0)
-    {
-        vr_mr_room_clear();   /* online nobody of the game stands in the room */
-        gevrHouseFiguresHomeAll();
-    }
-
     curStage = (s32) bossGetStageNum();
     if (curStage != s_lastStage)
     {
@@ -4967,11 +5025,27 @@ void gevrMrRoomTick(void)
     if (dt < 0.004f) dt = 0.004f;
     if (dt > 0.05f)  dt = 0.05f;
     vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], gevrMrHandsDt(sysGetMicroseconds()));
-    if (!online)
+    /* online and spectating the figure in the hand is a copy of his own from here on, and the rest
+     * is solo's (gevr_toys.c). With no room for one he is a picture of the live one, as he plays */
+    for (h = 0; h < VR_MR_COPY_SLOTS && (online || spectating); h++)
     {
-        gevrHouseFiguresTick(dt);
+        const s32 id = vr_mr_copy_held(h);
+        if (id >= 0 && !(id >= VR_MR_TOY_ENTITY && id < VR_MR_COPY_PLAYER) && !(s_mirror[h] == id))
+        {
+            s32 player;
+            PropRecord *prop = gevrMrCopyProp(id, &player);
+            const s32 toy = gevrToyMake(id, prop, player);
+            if (toy >= 0) vr_mr_copy_become(h, toy);
+            s_mirror[h] = toy >= 0 ? -1 : id;
+        }
+        else if (id != s_mirror[h])
+        {
+            s_mirror[h] = -1;
+        }
     }
+    gevrHouseFiguresTick(dt);
     gevrHouseFigureBodies();
+    gevrToysTick();
     if (!spectating) gevrMrFigurePanels();   /* a spectator's go with its tags, every frame (gevr_spectator.c) */
 
     for (h = 0; h < 2; h++)
@@ -5180,13 +5254,9 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         {
             continue;
         }
-        if (actor.isBond)
         {
-            prop = g_CurrentPlayer->prop;
-        }
-        else if (actor.entityId >= 1 && g_ChrSlots != NULL && actor.entityId <= g_NumChrSlots)
-        {
-            prop = g_ChrSlots[actor.entityId - 1].prop;
+            ChrRecord *c = gevrMrEntityChr(actor.entityId);
+            prop = c != NULL ? c->prop : NULL;
         }
         if (prop == NULL || prop->chr == NULL || prop->chr->model == NULL || prop->chr->model->obj == NULL)
         {

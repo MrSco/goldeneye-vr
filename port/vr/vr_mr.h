@@ -136,6 +136,7 @@ extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
 #define FLAT_DIORAMA_TILT_MIN 25.0f
 #define FLAT_DIORAMA_TILT_MAX 85.0f
 int  vr_mr_head_play(float out[3]);
+int  vr_mr_head_play_basis(float fwd[3], float up[3]);   /* ...and which way it looks */
 void vr_mr_flat_view(float pitchRad, float distM);
 /* a headset spectator's names over the figures, each frame (gevr_spectator.c): cleared,
  * then one a player; the pointed and followed ones with a stats line */
@@ -191,6 +192,11 @@ void vr_mr_pluck_hand_board(int hand, float metres);
  * all); their panels each tick: begin, then one per slot; a slot's pose (feet, turn), 0 when
  * empty; a standing one's model-to-view matrix */
 #define VR_MR_COPY_PLAYER 900
+/* online and spectating: the copy a pluck takes, a character of his own on this machine alone
+ * (gevr_toys.c), VR_MR_TOY_ENTITY + his number: from there on all of solo's flow is his */
+#define VR_MR_TOY_ENTITY  800
+/* chr.c, after the hands: the slot's figure is his copy now */
+void vr_mr_copy_become(int slot, int entityId);
 #define VR_MR_COPY_SLOTS  6
 int  vr_mr_copy_held(int slot);
 void vr_mr_copy_release(int slot);
@@ -204,10 +210,18 @@ int  vr_mr_copy_pose(int slot, float feet[3], float quat[4]);
 #define VR_MR_FIG_HELD  1
 #define VR_MR_FIG_FREE  2
 #define VR_MR_FIG_STAND 3
+#define VR_MR_FIG_RISE  4   /* getting up where he lay (gevr_ragdoll_rise.c) */
 int  vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw);
 void vr_mr_figure_body(int slot, const float feet[3], const float head[3], const float up[3], float yaw, int still);
-/* a let-go figure lying still a while fades out and is gone: how solid, 1 to 0 (dt: game time) */
-float vr_mr_toy_rest(int slot, float dt);
+/* a let-go figure lying still a while gets up (dt: game time): 1 once he has lain long enough */
+int  vr_mr_toy_rested(int slot, float dt);
+/* he starts: where he lay sorted out (an open palm, something in the room, the table's level),
+ * his spot there from his hips' and his heading taken; the slot he is in now */
+int  vr_mr_fig_rise(int slot, const float hips[3], float yaw);
+/* he is up, at feet facing yaw: standing on the palm, in the room (his own chr there, or the
+ * copy standing) 1; 0 when he goes back where he came from (off the table's level, or nothing
+ * under him): fade him, then vr_mr_copy_release */
+int  vr_mr_fig_risen(int slot, const float feet[3], float yaw);
 /* once after a fresh pluck into the slot (his old body, if any, goes for a new one) */
 int  vr_mr_figure_take_fresh(int slot);
 int  vr_mr_palm_pose(int hand, float c[3], float n[3]);
@@ -310,6 +324,8 @@ void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead)
 void vr_mr_room_release(int slot);
 int  vr_mr_room_actor_live(int entityId);
 int  vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling);
+/* the PC rig's too: a figure let go in the air there, a ragdoll (his slot) */
+int  vr_mr_fig_test_let_go(int entityId, const float play[3]);
 void vr_mr_reset_scene(void);
 void vr_mr_pluck_begin_frame(void);
 void vr_mr_pluck_add_candidate(int entityId, int isBond,

@@ -2352,6 +2352,7 @@ void proplvreset2(enum LEVELID stageId)
             }
         }
 #ifdef GEVR
+        if (withobjs) gevrHouseOwnFurniture(stageId);
         gevrDamBoatPrepare(stageId);
 #endif
     }

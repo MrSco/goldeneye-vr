@@ -140,7 +140,7 @@ static float s_aimLine[2][3];
  * ============================================================================ */
 static int   s_alphaBlendSupported = 0;
 static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen multiplayer (non-spectator) */
-static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
+static int   s_mrReadOnly          = 0; /* 1 online: the level's own figures stay in the game, a pluck takes a copy */
 static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
 static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
 static int   s_flatPlay            = 0; /* a player's Diorama on a flat screen (vr_mr_flat_play) */
@@ -205,13 +205,14 @@ static int   s_specBoardTipCount;
  * standing where he was put down. Held or free he is the game's own ragdoll (gevr_ragdoll.c,
  * through gevr_house_figures.c), at life size in the figures' house: he hangs by his collar
  * from the pinch, and let go he falls, tumbles and lies where he lands until a hand picks him
- * up again (owner: "ragdoll while plucked with grip but if placed on other hand or surface
+ * up again or he gets up by himself (gevr_ragdoll_rise.c) (owner: "ragdoll while plucked with grip but if placed on other hand or surface
  * gently, they stand up and play animations like normal. if they get dropped then they go
- * ragdoll until they are placed up right nicely"). Standing he plays as the game plays him:
- * online and a spectator's, a live copy of the figure, who plays on in the game for everyone
- * (chr.c gevrMrCopyHeldRender); solo the same on a palm, and put down on the room's floor he
- * is a room actor, his own chr on the game's AI there (step 7). Solo a figure in a slot is out
- * of the level (vr_mr_room_is_plucked); online never.
+ * ragdoll"). Standing on a palm he plays as the game plays him (chr.c gevrMrCopyHeldRender);
+ * on his feet in the room he is a room actor, his own chr on the game's AI there (step 7).
+ * Solo the figure is the level's own, out of it while he is here (vr_mr_room_is_plucked);
+ * online and spectating the pluck takes a copy with a character of his own on this machine
+ * alone (gevr_toys.c), and all the rest is the same (owner, 2026-12-22: "it should just work
+ * just like solo").
  */
 static_assert(VR_MR_COPY_SLOTS == 6, "the slots' initialisers below");
 static int   s_copyEntity[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };
@@ -220,6 +221,9 @@ static float s_copyFeet[VR_MR_COPY_SLOTS][3];
 static float s_copyAge[VR_MR_COPY_SLOTS];
 static unsigned s_copySeq[VR_MR_COPY_SLOTS], s_copySeqNext;   /* when each toy was let go: the oldest goes first */
 static int   s_figStand[VR_MR_COPY_SLOTS];      /* standing: a hand's slot on its palm, a toy's where put down */
+/* getting up, and on what: his body's own animation, standing for everything else here */
+enum { MR_RISE_NONE = 0, MR_RISE_PALM, MR_RISE_ROOM, MR_RISE_LEVEL, MR_RISE_AWAY };
+static int   s_figRise[VR_MR_COPY_SLOTS];
 static float s_figYaw[VR_MR_COPY_SLOTS];        /* his heading (mr_quat_from_yaw's) */
 static float s_figPalmYawRel[2];                /* on a palm: his heading against the hand's */
 static float s_figHoldYawRel[2];                /* held: his heading against the hand's, from the hold's start */
@@ -231,16 +235,15 @@ static float s_figUp[VR_MR_COPY_SLOTS][3];
 static int   s_figStill[VR_MR_COPY_SLOTS];
 static int   s_figFresh[VR_MR_COPY_SLOTS];   /* plucked anew: a new body, not the old one's */
 #define VR_MR_TOY_FIRST    2
-/* a toy lying still this long fades out and is gone (owner, 2026-12-21: "have them fade out"):
- * solo he is back in the level, online his copy only goes. Still within VR_MR_TOY_STRAY_M of
+/* a toy lying still this long gets up again (owner, 2026-12-22: "unless they're dead, they will
+ * eventually get back up", after 2026-12-21's "have them fade out"). Still within VR_MR_TOY_STRAY_M of
  * where he lay, in the room or on the table's map: a body asleep wakes and settles again each
  * time the map moves or something steps by it (headset log, 2026-12-22: 17 times in three
  * minutes, the same spot), and a map sliding with Bond carries him along */
-#define VR_MR_TOY_REST_S   2.5f
-#define VR_MR_TOY_FADE_S   0.5f
+#define VR_MR_TOY_REST_S   1.5f
 #define VR_MR_TOY_STRAY_M  0.05f
-#define VR_MR_TOY_PALM_M   0.10f   /* this near an open palm he lies in the hand: he stays */
-static float s_toyRest[VR_MR_COPY_SLOTS];        /* seconds he has lain still, then faded */
+#define VR_MR_TOY_PALM_M   0.10f   /* this near an open palm he lies in the hand: he gets up on it */
+static float s_toyRest[VR_MR_COPY_SLOTS];        /* seconds he has lain still */
 static float s_toyRoomAt[VR_MR_COPY_SLOTS][6];   /* where: his feet and head in the room, */
 static float s_toyLevelAt[VR_MR_COPY_SLOTS][6];  /* and on the table, in the level */
 #define VR_MR_TOY_CATCH_M  0.10f   /* a closing hand's pinch this near his body catches him */
@@ -248,6 +251,7 @@ static float s_toyLevelAt[VR_MR_COPY_SLOTS][6];  /* and on the table, in the lev
 #define VR_MR_PLACE_MPS    0.6f    /* put down: the hand slower than this as it lets go, */
 #define VR_MR_PLACE_UP     0.8f    /* him upright (his up within 37 degrees of the vertical), */
 #define VR_MR_PLACE_GAP_M  0.04f   /* and his feet this near what is under them */
+#define VR_MR_RISE_GAP_M   0.12f   /* a body lying: his lowest this near it (the scan's mesh and its boxes differ) */
 static float s_gripSqueezeAge[2] = { 1.0f, 1.0f };   /* seconds since each grip last closed */
 /* each plucked figure's drawn height against a 30 cm Bond's (1), by entity id: chr.c measures
  * his posed model as it draws him (gevrMrLiveCopyRender). Jaws is taller, Oddjob shorter:
@@ -1012,10 +1016,16 @@ static void mr_copy_drop(int slot) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS) return;
     s_copyEntity[slot] = -1;
     s_figStand[slot] = 0;
+    s_figRise[slot] = MR_RISE_NONE;
     s_figBody[slot] = 0;
     s_figFresh[slot] = 0;
     s_toyRest[slot] = 0.0f;
     if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
+}
+/* he is himself out of the table: solo's figures, and a copy with a character of his own
+ * (gevr_toys.c). Not a live figure of an online game: that one plays on in the game */
+static bool mr_fig_own(int entityId) {
+    return !s_mrReadOnly || (entityId >= VR_MR_TOY_ENTITY && entityId < VR_MR_COPY_PLAYER);
 }
 static void mr_copy_drop_all(void) { for (int i = 0; i < VR_MR_COPY_SLOTS; i++) mr_copy_drop(i); }
 
@@ -1026,6 +1036,7 @@ static void mr_fig_move(int from, int to) {
     s_copyAge[to] = s_copyAge[from];
     s_copySeq[to] = s_copySeq[from];
     s_figStand[to] = s_figStand[from];
+    s_figRise[to] = s_figRise[from] = MR_RISE_NONE;   /* taken as he got up: he hangs again */
     s_figYaw[to] = s_figYaw[from];
     s_figBody[to] = s_figBody[from];
     s_figStill[to] = s_figStill[from];
@@ -1101,6 +1112,9 @@ static void mr_fig_pluck(int h, int entityId, const float pinch[3]) {
     mr_fig_hang(h, pinch);
 }
 
+extern "C" void vr_mr_copy_become(int slot, int entityId) {
+    if (slot >= 0 && slot < VR_MR_COPY_SLOTS && s_copyEntity[slot] >= 0) s_copyEntity[slot] = entityId;
+}
 extern "C" void vr_mr_copy_release(int slot) { if (slot < 0) mr_copy_drop_all(); else mr_copy_drop(slot); }
 extern "C" int vr_mr_copy_held(int slot) { return slot >= 0 && slot < VR_MR_COPY_SLOTS ? s_copyEntity[slot] : -1; }
 /* a standing figure's model-to-view matrix (the live copy's); 0 for one that is a body. A hand's
@@ -1108,6 +1122,7 @@ extern "C" int vr_mr_copy_held(int slot) { return slot >= 0 && slot < VR_MR_COPY
  * is drawn so too, hanging from the pinch (mr_fig_hang), never an empty hand */
 extern "C" int vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !outMtx) return 0;
+    if (s_figRise[slot]) return 0;   /* his body getting up is drawn (gevr_ragdoll_rise.c) */
     if (!s_figStand[slot] && (slot >= VR_MR_TOY_FIRST || s_figBody[slot])) return 0;
     mr_figure_view_mtx(s_copyFeet[slot], nullptr, s_figYaw[slot], VR_MR_HELD_FIGURE_M, outMtx);
     if (entityId) *entityId = s_copyEntity[slot];
@@ -1124,7 +1139,6 @@ extern "C" int vr_mr_copy_pose(int slot, float feet[3], float quat[4]) {
 extern "C" void vr_mr_copy_tags_begin(void) { if (!s_specStereo) s_specTagCount = 0; }
 extern "C" void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return;
-    if (s_toyRest[slot] > VR_MR_TOY_REST_S) return;   /* fading out */
     float at[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot) + 0.03f, s_copyFeet[slot][2] };
     if (s_figBody[slot] && !s_figStand[slot]) {
         for (int k = 0; k < 3; k++) at[k] = s_figHead[slot][k];
@@ -1141,6 +1155,12 @@ extern "C" int vr_mr_figure_state(int slot, int *entityId, float collar[3], floa
     if (entityId) *entityId = s_copyEntity[slot];
     if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
     if (yaw) *yaw = s_figYaw[slot];
+    if (s_figRise[slot] == MR_RISE_LEVEL) {   /* on the table's level: his spot there goes with the map */
+        float at[3];
+        if (vr_mr_world_to_play(s_toyLevelAt[slot], at)) for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = at[k];
+        if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
+    }
+    if (s_figRise[slot]) return VR_MR_FIG_RISE;
     if (s_figStand[slot]) return VR_MR_FIG_STAND;
     if (slot >= VR_MR_TOY_FIRST) return VR_MR_FIG_FREE;
     float gpos[3], gq[4], hy = 0.0f;
@@ -1188,6 +1208,16 @@ extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float hea
 }
 
 static float mr_fig_reach(int slot, const float p[3]);
+static bool mr_point_in_return_zone(const float p[3]);
+static void mr_fig_stand_room(int slot, const float at[3], float yaw);
+/* the open palm a let-go figure lies on, none on it already: the hand, or -1 */
+static int mr_fig_palm(int slot) {
+    for (int h = 0; h < 2; h++) {
+        float c[3], n[3];
+        if (s_copyEntity[h] < 0 && vr_mr_palm_pose(h, c, n) && mr_fig_reach(slot, c) < VR_MR_TOY_PALM_M) return h;
+    }
+    return -1;
+}
 static bool mr_play_to_world(const float play[3], float outWorld[3]);
 static float mr_dist3(const float a[3], const float b[3]) {
     const float d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
@@ -1195,14 +1225,10 @@ static float mr_dist3(const float a[3], const float b[3]) {
 }
 
 /* a toy's rest, each tick after his body's report: dt the game's own time (none while it stands
- * still: he may hang in the air). How solid he is, 1 to 0; at 0 he is gone, his slot empty */
-extern "C" float vr_mr_toy_rest(int slot, float dt) {
-    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !s_figBody[slot]) return 1.0f;
-    for (int h = 0; h < 2; h++) {
-        float c[3], n[3];
-        if (vr_mr_palm_pose(h, c, n) && mr_fig_reach(slot, c) < VR_MR_TOY_PALM_M) { s_toyRest[slot] = 0.0f; return 1.0f; }
-    }
-    if (s_toyRest[slot] <= VR_MR_TOY_REST_S) {
+ * still: he may hang in the air). 1 once he has lain still long enough to get up */
+extern "C" int vr_mr_toy_rested(int slot, float dt) {
+    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !s_figBody[slot]) return 0;
+    if (mr_fig_palm(slot) < 0) {   /* (on an open palm he lies as still as the hand can keep him) */
         float now[6], room = 0.0f, level = 0.0f;
         for (int k = 0; k < 3; k++) { now[k] = s_copyFeet[slot][k]; now[3 + k] = s_figHead[slot][k]; }
         for (int e = 0; e < 6; e += 3) {
@@ -1218,13 +1244,16 @@ extern "C" float vr_mr_toy_rest(int slot, float dt) {
         if (strayed && !s_figStill[slot]) s_toyRest[slot] = 0.0f;
     }
     s_toyRest[slot] += dt;
-    const float solid = 1.0f - (s_toyRest[slot] - VR_MR_TOY_REST_S) / VR_MR_TOY_FADE_S;
-    if (solid > 0.0f) return std::fmin(solid, 1.0f);
-    MR_LOGI("mr_room: figure %d lay still %.1f s and faded out (slot %d)", s_copyEntity[slot], VR_MR_TOY_REST_S, slot);
-    mr_copy_drop(slot);
-    return 0.0f;
+    return s_toyRest[slot] > VR_MR_TOY_REST_S;
 }
 
+extern "C" int vr_mr_head_play_basis(float fwd[3], float up[3]) {
+    const float f[3] = { 0.0f, 0.0f, -1.0f }, u[3] = { 0.0f, 1.0f, 0.0f };
+    if (!s_headValid) return 0;
+    mr_quat_rotate(s_headQuat, f, fwd);
+    mr_quat_rotate(s_headQuat, u, up);
+    return 1;
+}
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
  * hand brings a figure to the face (gevr_spectator.c) */
 extern "C" int vr_mr_head_play(float out[3]) {
@@ -2628,7 +2657,65 @@ static void mr_fig_take(int h, int from) {
 }
 
 static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], float yaw);
-static bool mr_point_in_return_zone(const float p[3]);
+
+/* a slot's figure on his feet in the room at at facing yaw, put down or got up: his own chr on
+ * the game's AI in the room's house (gevr_house_figures.c), solo's or a copy (gevr_toys.c); a
+ * live figure the copies had no room for stands as he is in the game */
+static void mr_fig_stand_room(int slot, const float at[3], float yaw) {
+    const int id = s_copyEntity[slot];
+    if (mr_fig_own(id) && mr_alloc_room_actor(id, id == 0, at, yaw) >= 0) {
+        MR_LOGI("mr_room: figure %d on his feet in the room: his own chr there", id);
+        mr_copy_drop(slot);
+        return;
+    }
+    const int t = slot >= VR_MR_TOY_FIRST ? slot : mr_toy_slot();
+    if (t < 0) { mr_copy_drop(slot); return; }
+    mr_fig_move(slot, t);
+    mr_fig_stand(t, at, yaw);
+    s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
+    MR_LOGI("mr_room: figure %d stands where he was put down (slot %d)", id, t);
+}
+
+/* he gets up where he lay (vr_mr.h): his spot is under his hips, on what holds him there. He
+ * stands for all the rest of this file (a hand takes him as one standing) and his body draws */
+extern "C" int vr_mr_fig_rise(int slot, const float hips[3], float yaw) {
+    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !hips) return slot;
+    const int palm = mr_fig_palm(slot);
+    if (palm >= 0) {
+        float py = 0.0f;
+        mr_fig_move(slot, palm);
+        mr_fig_stand(palm, s_palm[palm].c, yaw);
+        s_figPalmYawRel[palm] = mr_hand_heading(s_palm[palm].q, py) ? yaw - py : 0.0f;
+        s_figRise[palm] = MR_RISE_PALM;
+        MR_LOGI("mr_room: figure %d gets up on hand %d", s_copyEntity[palm], palm);
+        return palm;
+    }
+    float at[3] = { hips[0], hips[1], hips[2] };
+    const float low = std::fmin(hips[1], std::fmin(s_copyFeet[slot][1], s_figHead[slot][1]));
+    const float sup = mr_scene_support_room(hips[0], hips[2], hips[1], 0.0f);
+    int on = MR_RISE_AWAY;
+    if (mr_point_in_return_zone(hips) && low - sup > VR_MR_PLACE_GAP_M) on = MR_RISE_LEVEL;   /* on the map, over the table */
+    else if (low - sup < VR_MR_RISE_GAP_M) on = MR_RISE_ROOM;
+    at[1] = on == MR_RISE_ROOM ? sup : low;
+    mr_fig_stand(slot, at, yaw);
+    s_figRise[slot] = on;
+    if (on == MR_RISE_LEVEL) mr_play_to_world(at, s_toyLevelAt[slot]);
+    MR_LOGI("mr_room: figure %d gets up %s (slot %d)", s_copyEntity[slot],
+            on == MR_RISE_ROOM ? "in the room" : on == MR_RISE_LEVEL ? "on the table's level" : "where he lay", slot);
+    return slot;
+}
+
+extern "C" int vr_mr_fig_risen(int slot, const float feet[3], float yaw) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !s_figRise[slot] || !feet) return 1;
+    const int on = s_figRise[slot];
+    if (on == MR_RISE_LEVEL || on == MR_RISE_AWAY) return 0;
+    s_figRise[slot] = MR_RISE_NONE;
+    if (on == MR_RISE_PALM) return 1;   /* he stands in the palm's middle, as one put there */
+    const float at[3] = { feet[0], s_copyFeet[slot][1], feet[2] };
+    mr_fig_stand_room(slot, at, yaw);
+    return 1;
+}
 
 /* hand h lets go of its figure, his feet where they are: put down gently and upright on the
  * other hand's open palm or on something in the room, he stands there (solo on the room's
@@ -2662,28 +2749,10 @@ static void mr_fig_put_down(int h, const float holdTip[3]) {
     const float sup = mr_scene_support_room(feet[0], feet[2], feet[1], VR_MR_PLACE_GAP_M);   /* within 4 cm over his feet */
     if (gentle && feet[1] - sup < VR_MR_PLACE_GAP_M) {
         const float at[3] = { feet[0], sup, feet[2] };
-        if (!s_mrReadOnly) {
-            /* solo: his own chr in the room's house, on the game's AI (gevr_house_figures.c) */
-            const int a = mr_alloc_room_actor(s_copyEntity[h], s_copyEntity[h] == 0, at, s_figYaw[h]);
-            if (a >= 0) {
-                MR_LOGI("mr_room: figure %d put down in the room: his own chr there", s_copyEntity[h]);
-                mr_copy_drop(h);
-                mr_queue_haptic(h, 0.30f, 0.04f);
-                return;
-            }
-        } else {
-            const int t = mr_toy_slot();
-            if (t >= 0) {
-                const float yaw = s_figYaw[h];
-                mr_fig_move(h, t);
-                mr_fig_stand(t, at, yaw);
-                s_copyAge[t] = 0.0f;
-                s_copySeq[t] = ++s_copySeqNext;
-                mr_queue_haptic(h, 0.30f, 0.04f);
-                MR_LOGI("mr_room: figure %d stands where he was put down (slot %d)", s_copyEntity[t], t);
-                return;
-            }
-        }
+        const float yaw = s_figYaw[h];
+        mr_fig_stand_room(h, at, yaw);
+        mr_queue_haptic(h, 0.30f, 0.04f);
+        return;
     }
     mr_fig_let_go(h);
     mr_queue_haptic(h, 0.25f, 0.03f);
@@ -2890,11 +2959,13 @@ static bool mr_hand_figure(int h, const int grips[2], bool bothGrips, float dt, 
         const MrPalm &pm = s_palm[h];
         if (grips[h] && !s_prevGrip[h]) {
             s_figStand[h] = 0;
+            s_figRise[h] = MR_RISE_NONE;
             s_gripPluckDone[h] = true;
             mr_queue_haptic(h, 0.55f, 0.05f);
         } else if (!pm.has || !pm.valid) {
             MR_LOGI("mr_room: figure %d slid off the palm of hand %d", s_copyEntity[h], h);
             s_figStand[h] = 0;
+            s_figRise[h] = MR_RISE_NONE;
             mr_fig_let_go(h);
         }
         return true;
@@ -3358,8 +3429,23 @@ extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3
     return mr_alloc_room_actor(entityId, isBond, play, yaw);
 }
 
+extern "C" int vr_mr_fig_test_let_go(int entityId, const float play[3]) {
+    const int t = play ? mr_toy_slot() : -1;
+    if (t < 0) return -1;
+    s_copyEntity[t] = entityId;
+    s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
+    s_figStand[t] = s_figBody[t] = 0;
+    s_figFresh[t] = 1;
+    s_figYaw[t] = 0.0f;
+    s_toyRest[t] = 0.0f;
+    mr_quat_from_yaw(0.0f, s_copyQuat[t]);
+    for (int k = 0; k < 3; k++) s_copyFeet[t][k] = play[k];
+    return t;
+}
+
 extern "C" int vr_mr_room_is_plucked(int entityId) {
-    if (!s_mrReadOnly) {   /* solo: a figure in a hand or a toy left the game; online the game keeps him */
+    if (mr_fig_own(entityId)) {   /* a figure in a hand or a toy left the game; online the game keeps the live one */
         for (int s = 0; s < VR_MR_COPY_SLOTS; s++) if (s_copyEntity[s] == entityId) return 1;
     }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {

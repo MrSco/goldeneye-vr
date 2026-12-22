@@ -172,7 +172,7 @@ void *rdAlloc(RdBody *rd, size_t size)
     return m->bytes;
 }
 
-static void rdRelease(RdBody *rd)
+void rdRelease(RdBody *rd)
 {
     if (rd->used) pdphysRagdollDestroy(rd->handle);
     gevrBeanForgetWounds(&rd->model);
@@ -251,6 +251,7 @@ void gevrRagdollReset(void)
 {
     s_figBox[0]=s_figBox[1]=-1;   /* the world they were in goes */
     for (int i=0;i<RD_BODIES;i++) rdRelease(&s_bodies[i]);
+    rdRisersReset();
     memset(s_seen,0,sizeof(s_seen));
     rdWorldReset();
     pdphysShutdown();
@@ -1174,7 +1175,7 @@ void gevrRagdollTick(int ticks60)
         for(int i=0;i<RD_BODIES;i++)if(s_bodies[i].used && !s_bodies[i].figure)rdRelease(&s_bodies[i]);
         memset(s_seen,0,sizeof(s_seen));
     }
-    const int figures=rdFigures();
+    const int figures=rdFigures()+rdRisers();
     if(!VrRagdolls && !figures) {
         /* Ragdolls off and no figure about: the world goes, unless one may be plucked again any
          * moment (the Diorama's figures, Ragdolls on or off): then it waits, still, rather than
@@ -1291,7 +1292,7 @@ int gevrRagdollBodies(void) { return VrRagdolls ? RD_BODIES : 0; }
 #define RD_FIGURE_TURN_HZ 1.5f         /* a held figure's heading after the hand's */
 #define RD_FIGURE_TURN_MAX 12.0f       /* radians a second at most */
 
-static RdBody *rdFigure(unsigned serial)
+RdBody *rdFigure(unsigned serial)
 {
     for(int i=0;serial && i<RD_BODIES;i++)if(s_bodies[i].used && s_bodies[i].figure && s_bodies[i].serial==serial)return &s_bodies[i];
     return NULL;
@@ -1426,11 +1427,12 @@ int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *
     return 1;
 }
 
-/* how solid he is drawn, 1 to 0: the dead's own fade, timed by vr_mr.cpp (vr_mr_toy_rest) */
+/* how solid he is drawn, 1 to 0: the dead's own fade, timed by gevr_house_figures.c */
 void gevrRagdollFigureFade(unsigned serial, float solid)
 {
     RdBody *b=rdFigure(serial);
     if(b)b->alpha=255.0f*solid;
+    else gevrRagdollRiserFade(serial,solid);
 }
 
 void gevrRagdollFigureRemove(unsigned serial)
@@ -1440,6 +1442,7 @@ void gevrRagdollFigureRemove(unsigned serial)
         sysLogPrintf(LOG_NOTE,"ragdoll: figure %u removed",b->serial);
         rdRelease(b);
     }
+    else gevrRagdollRiserRemove(serial);
 }
 
 static void rdPushPiece(RdBody *b, int part, const float v[3]);
@@ -1832,13 +1835,14 @@ int gevrRagdollRemap(const Model *model,int owner,int matrix,float p[3],float n[
 /* One body through worldToView. In the level (room 0) fogged and faded by distance as the
  * living guard was, and paired with itself a tick earlier for the frames between ticks; in
  * the Diorama's room (room 1) lit as the room's figures are (chr.c gevrMrRoomRender). */
-static Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room)
+Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room)
 {
     b->model.render_pos=dynAllocate(b->matrices*sizeof(RenderPosView));
     if(!b->model.render_pos)return gdl;
     for(int j=0;j<b->matrices;j++) {
         Mtxf world;
-        rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
+        if(b->risen)world=b->risen[j];
+        else rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
         rdMul(&world,worldToView,&b->model.render_pos[j].pos);
     }
     b->nbean=0; /* this view's Bean rims arrive during subdraw */
@@ -1934,5 +1938,6 @@ Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *view, int *drawn)
         gdl=rdDrawBody(gdl,b,i,worldToView,1);
         (*drawn)++;
     }
+    gdl=rdRisersDraw(gdl,worldToView,drawn);
     return gdl;
 }

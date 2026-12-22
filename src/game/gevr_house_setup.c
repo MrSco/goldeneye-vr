@@ -36,6 +36,15 @@
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the level's things that stood where the house stands are gone (step 10 part 3): done once a load */
 static s32 s_cutCleared;
+/*
+ * Online the figures' house is this machine's alone (gevr_house_level.c). Its pads, paths and
+ * furniture are made as solo's, but in a setup of their own, never the level's: the level's pads,
+ * paths and object numbers stay every other machine's. The copies that play in the room
+ * (gevr_toys.c) tick with it in the level's place (owner, 2026-12-22: "it should just work just
+ * like solo"; the furniture "shouldn't have been" off).
+ */
+static stagesetup s_ownSetup, s_levelSetup;
+static s32 s_own, s_ownOn;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
 static u8 *s_furniture;
 static s32 s_furnitureCount, s_furnitureLogged;
@@ -100,6 +109,7 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
     for (def = g_CurrentSetup.propDefs; def->type != PROPDEF_END; def = (PropDefHeaderRecord *)((u32 *)def + sizepropdef(def)))
         ;
     before = (size_t)((u8 *)def - (u8 *)g_CurrentSetup.propDefs);
+    if (s_own) before = 0;   /* the furniture alone: the level's objects are the level's */
     endBytes = (size_t)sizepropdef(def) * 4;
     {
         ObjectRecord probe;
@@ -162,7 +172,7 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
     s_furniture = stream + before;
     s_furnitureCount = made;
     s_furnitureLogged = 0;
-    gevrArenaPropsMoved(g_CurrentSetup.propDefs, stream);
+    if (!s_own) gevrArenaPropsMoved(g_CurrentSetup.propDefs, stream);
     g_CurrentSetup.propDefs = (PropDefHeaderRecord *)stream;
     g_CurrentSetup.boundpads = bpads;
     sysLogPrintf(LOG_NOTE, "house: %d of %d furniture boxes are solid objects (%d high or flat ones not; bound pads from %d)",
@@ -1513,6 +1523,24 @@ done:
 
 extern bool netIsActive(void);
 
+void gevrHouseOwnSetup(s32 on)
+{
+    if (!s_own || on == s_ownOn) return;
+    if (on) s_levelSetup = g_CurrentSetup;
+    g_CurrentSetup = on ? s_ownSetup : s_levelSetup;
+    s_ownOn = on;
+}
+
+void gevrHouseOwnFurniture(s32 stage)
+{
+    extern void domakedefaultobj(s32 stage, ObjectRecord *obj, s32 cmdindex);
+    s32 i;
+    if (!s_own || !s_furniture) return;
+    gevrHouseOwnSetup(1);
+    for (i = 0; i < s_furnitureCount; i++) domakedefaultobj(stage, (ObjectRecord *)s_furniture + i, 0);
+    gevrHouseOwnSetup(0);
+}
+
 void gevrHouseSetupLevel(void)
 {
     const GevrHousePads *hp = gevrHouseLevelPads();
@@ -1530,13 +1558,10 @@ void gevrHouseSetupLevel(void)
     houseFreeOccluders();
     for (n = 0; n < 4; n++) houseOccOldFree(&s_occOld[n]);
     gevrHouseDecalsClear(&s_decals);   /* a run's marks last until the level loads again */
+    s_own = s_ownOn = 0;
     if (!hp || !pl || hp->count <= 0) return;
-    /* online the figures' house is this machine's alone (gevr_house_level.c): none of its pads
-     * or furniture, so the setup's pads and the props stay every other machine's */
-    if (netIsActive() && gevrHouseLevelFigures()) {
-        sysLogPrintf(LOG_NOTE, "house: online, the figures' room has no pads or furniture");
-        return;
-    }
+    s_own = netIsActive() && gevrHouseLevelFigures();
+    s_levelSetup = g_CurrentSetup;
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;
     if (g_CurrentSetup.pathwaypoints) while (g_CurrentSetup.pathwaypoints[oldWays].padID >= 0) oldWays++;
@@ -1544,6 +1569,7 @@ void gevrHouseSetupLevel(void)
     /* pads from 10000 are the engine's bound-pad encoding */
     if (oldPads + n + GEVR_HOUSE_STATION_PADS + HOUSE_JOIN_CHAIN_PADS >= 9000) {
         sysLogPrintf(LOG_WARNING, "house: %d pads after the level's %d pass the pad ids; no house pads", n, oldPads);
+        s_own = 0;
         return;
     }
     /* and after them, Horde's stations' (gevr_house_station.c places them) */
@@ -1606,6 +1632,11 @@ void gevrHouseSetupLevel(void)
         houseJoinLevel(pads, ways, groups, oldPads, oldWays, oldGroups, n, oldPads + n + GEVR_HOUSE_STATION_PADS);
     s_cutCleared = 0;
     houseSetupFurniture(pl);
+    if (s_own) {
+        s_ownSetup = g_CurrentSetup;
+        g_CurrentSetup = s_levelSetup;
+        sysLogPrintf(LOG_NOTE, "house: online, the figures' room keeps its pads and furniture to itself");
+    }
     for (i = 0; i < gevrHouseLevelBreachCount(); i++)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
     /* the Diorama's figures' house: when a figure first lands in it (gevrHouseFiguresUse), not at
