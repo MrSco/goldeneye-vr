@@ -406,6 +406,38 @@ void gevrMrDioramaSetMuzzle(const coord3d *world)
     s_gevrDioMuzzleFrames = 0;
 }
 
+/*
+ * Where his aim and shots start in the Diorama: the gun as his body was last drawn; with none
+ * drawn lately, where he last held it aiming, by his facing now. The game draws only what its
+ * camera sees, and over a big table he stands under the viewer's chin, out of it while the
+ * viewer looks where he aims: the line then left his head (owner, 2026-12-21: "the aiming laser
+ * in diorama mode is coming from player head instead of gun barrel"). 1: a gun drawn now.
+ */
+static s32 gevrDioMuzzleAt(const struct player *pl, coord3d *out)
+{
+    static f32 s_held[3] = { 55.0f, 12.0f, -25.0f };   /* ahead, right and up of the eye: a gun aimed */
+    const coord3d *eye = &pl->field_488.pos;
+    const f32 rad = pl->vv_theta * (M_PI_F / 180.0f);
+    const f32 s = sinf(rad), c = cosf(rad);   /* he faces (-s, 0, c), his right (-c, 0, -s) */
+    const f32 dx = s_gevrDioMuzzle.x - eye->x, dy = s_gevrDioMuzzle.y - eye->y, dz = s_gevrDioMuzzle.z - eye->z;
+
+    if (s_gevrDioMuzzleFrames <= 2 && dx * dx + dy * dy + dz * dz < 150.0f * 150.0f)
+    {
+        if (s_gevrMrSightTimer > 0.0f)
+        {
+            s_held[0] = dz * c - dx * s;
+            s_held[1] = -dx * c - dz * s;
+            s_held[2] = dy;
+        }
+        *out = s_gevrDioMuzzle;
+        return TRUE;
+    }
+    out->x = eye->x - s * s_held[0] - c * s_held[1];
+    out->y = eye->y + s_held[2];
+    out->z = eye->z + c * s_held[0] - s * s_held[1];
+    return FALSE;
+}
+
 /* Perfect Dark's vr_rotate_vector_by_quaternion (bondwalk.c): q * v * q^-1. */
 static void gevrRotateByQuat(struct coord3d *v, const f32 q[4])
 {
@@ -3509,16 +3541,23 @@ void gevrStereoFrame(s32 inlevel)
                 coord3d aimAt;
                 float from[3], to[3];
                 const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
-                const f32 mdx = s_gevrDioMuzzle.x - pl->field_488.pos.x;
-                const f32 mdy = s_gevrDioMuzzle.y - pl->field_488.pos.y;
-                const f32 mdz = s_gevrDioMuzzle.z - pl->field_488.pos.z;
-                /* (a gun more than 1.5 m from his eye is no reading of it: the eye then) */
-                const coord3d *start = (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
-                    ? &s_gevrDioMuzzle : &pl->field_488.pos;
+                coord3d start;
+                const s32 drawn = gevrDioMuzzleAt(pl, &start);
                 const int line = armed && VrAimSight && gevrMrDioramaShowSight() && !vr_mr_room_bond_active()
                     && pl->watch_animation_state == 0 && !pl->mpmenuon && !pl->bonddead
                     && gevrStereoAimCachedWorld(GUNRIGHT, &aimAt)
-                    && vr_mr_world_to_play(start->f, from) && vr_mr_world_to_play(aimAt.f, to);
+                    && vr_mr_world_to_play(start.f, from) && vr_mr_world_to_play(aimAt.f, to);
+                if (line)
+                {
+                    static s32 lastDrawn = -1;   /* for a headset log */
+                    if (drawn != lastDrawn)
+                    {
+                        lastDrawn = drawn;
+                        sysLogPrintf(LOG_NOTE, "diorama: the aim line leaves %s (item %d, %.0f %.0f %.0f from the eye)",
+                                     drawn ? "the gun" : "where the gun was held (not drawn now)", pl->hands[GUNRIGHT].weaponnum,
+                                     start.x - pl->field_488.pos.x, start.y - pl->field_488.pos.y, start.z - pl->field_488.pos.z);
+                    }
+                }
                 if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
                 vr_mr_set_aim_line(line, from, to);
             }
@@ -8508,16 +8547,8 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
         return FALSE;
     }
 
-    worig = g_CurrentPlayer->field_488.pos;
-    {
-        /* the shot leaves the tip of Bond's gun, where the aim line starts (propobj.c,
-         * gevrMrDioramaSetMuzzle); a reading more than 1.5 m from his eye is none */
-        const f32 mdx = s_gevrDioMuzzle.x - worig.x, mdy = s_gevrDioMuzzle.y - worig.y, mdz = s_gevrDioMuzzle.z - worig.z;
-        if (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
-        {
-            worig = s_gevrDioMuzzle;
-        }
-    }
+    /* the shot leaves the tip of Bond's gun, where the aim line starts */
+    gevrDioMuzzleAt(g_CurrentPlayer, &worig);
     vorig = worig;
     mtx4TransformVecInPlace(w2v, &vorig);
 
