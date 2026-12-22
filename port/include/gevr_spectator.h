@@ -47,12 +47,9 @@ int  gevrSpecFloorText(char *out, int size);   /* "FLOOR 2 OF 3", "" with one fl
  * their view on the virtual screen, their gun in hand. Never stereo where they stand:
  * the world moving under a still body sickens (owner, the same day) */
 int  gevrSpecEyesOnScreen(void);    /* the stereo decision's (bondview2.c): the screen now */
-/* the hand whose pointer shows (vr_openxr.cpp: the menu laser's, the controller whose
- * button was pressed last; flat_headset.c: the right) */
-int  gevrVrPointerHand(void);
-/* a headset's hands at the table: each points like a mouse (a line drawn out of it,
- * vr_mr.cpp); the trigger follows the figure pointed at, the grip plucks it and
- * pulled toward the face watches from its eyes */
+/* a headset's hands at the table, on top of the one pluck (vr_mr.cpp vr_mr_pluck_input):
+ * the trigger follows the player pointed at, one held and pulled toward the face is
+ * their eyes, and a grip takes the board */
 void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR);
 int  gevrSpecHandHover(int hand);   /* the figure a hand points at or holds, -1 */
 int  gevrSpecVrPointed(void);       /* either hand's, held first, -1 */

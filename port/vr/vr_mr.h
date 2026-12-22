@@ -157,12 +157,23 @@ int  vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3
 int  vr_mr_spectator_board_held(void);
 /* the roofs' view: 0 off, 1 Dollhouse, 2 View (the watch's own while watching) */
 int  vr_mr_diorama_roof_cut(void);
+/* a headset in a player's eyes: no Diorama of the viewer's own */
+void vr_mr_spectator_eyes(int on);
+/* the table's middle in the world, where the arena's sounds are heard from (0: none) */
+int  vr_mr_diorama_focus(float out[3]);
+/* the table's size: the watch's own, or while watching the spectator's (vr_mr_spectator_session) */
+float *vr_mr_diorama_scale_ref(void);
+float *vr_mr_diorama_radius_ref(void);
 /* A spectator's variation on the one pluck (vr_mr_pluck_input; gevr_spectator.c): what a hand
- * points at (an entity as vr_mr_copy_held's, -1, and where its ring is), the hand that points,
- * and a hand on the board, which neither points nor plucks this frame */
+ * points at (an entity as vr_mr_copy_held's, -1, and where its ring is), the hand that points
+ * (vr_mr_pluck_point: this one now, its trigger pulled), a hand holding the board, which neither
+ * points nor plucks, and how far along a hand's pointer the board is (metres, 0 not on it): only
+ * a figure nearer than that, and right on the pointer, is pointed at */
 int  vr_mr_pluck_pointed(int hand, float at[3]);
 int  vr_mr_pluck_active_hand(void);
+void vr_mr_pluck_point(int hand);
 void vr_mr_pluck_hand_busy(int hand, int busy);
+void vr_mr_pluck_hand_board(int hand, float metres);
 /* The figures out of the table, solo, online and a spectator's alike (vr_mr.cpp). VR_MR_COPY_SLOTS
  * of them: slots 0 and 1 the hands' (held, or standing on that hand's palm), the rest let go
  * (free, or standing where put down). Held or free, a figure is the game's ragdoll in the
@@ -207,8 +218,8 @@ void vr_mr_set_pinch_reach(float metres);
 int  vr_mr_pluck_hovering(void);
 /* ...that hand (only the active one points: the last squeezed, or the one moving) */
 int  vr_mr_pluck_pointing(int hand);
-/* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
- * 4 at the arena's floor; from the hand to where it ends (play space) */
+/* a hand's own laser, each frame (a figure pointed at has the pluck's ring and ray instead):
+ * mode 0 off, 1 at nothing or the board, 4 at the arena's floor; from the hand to where it ends (play space) */
 void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
 
 /* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */

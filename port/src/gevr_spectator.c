@@ -68,18 +68,7 @@ extern int gevrPauseMatchClock(char *text, unsigned size);                      
 extern void gevrHudMessagesClear(void);   /* bondview2.c: the HUD's messages left from play */
 extern int netLocalSeatOfSlot(int slot);
 /* the Diorama (vr_mr.cpp) */
-extern void vr_mr_spectator_diorama(int stereo, int flat);
-extern void vr_mr_spectator_eyes(int on);
 extern int gevrVrReady(void);   /* vr_openxr.cpp, flat_headset.c */
-extern void vr_mr_flat_view(float pitchRad, float distM);
-extern void vr_mr_diorama_orbit(float deltaRad);
-extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
-extern void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
-extern float vr_mr_diorama_spectator_fit_scale(void);
-extern int vr_mr_diorama_focus(float out[3]);
-extern float *vr_mr_diorama_scale_ref(void);    /* the watch's own table size (vr_mr_spectator_session) */
-extern float *vr_mr_diorama_radius_ref(void);
-extern void vr_mr_spectator_session(int on);
 #define SPEC_SCALE (*vr_mr_diorama_scale_ref())
 extern int VrMrSpectatorCleanHud;
 
@@ -359,33 +348,16 @@ void gevrSpecSetLabelRects(int count, const int slots[], const float rects[][4])
 /* ---- A headset's hands over the table ---- */
 
 extern int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]);   /* vr_input.cpp */
-extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
-extern int vr_mr_head_play(float out[3]);
-extern int vr_mr_diorama_active(void);
 extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration);
 extern void gevrNotifyModeChange(const char *text);
-extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
-extern void vr_mr_spectator_tags_clear(void);
-extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
-                                    float health, float armour);
-extern void vr_mr_spectator_board_hide(void);
-extern int vr_mr_spectator_board_rows(void);   /* -1: no board up */
-extern void vr_mr_spectator_board_title(const char *title, const char *clock);
-extern void vr_mr_spectator_board_floor(const char *floor);
-extern void vr_mr_spectator_board_tips(const char *text);
-extern int vr_mr_diorama_roof_cut(void);   /* the watch's roofs: 0 off, 1 Dollhouse, 2 View */
 extern int VrSwapJoysticks, VrLeftHandedMode;   /* vr_input.cpp: the sticks' hands */
-extern int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
-extern int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
 extern void vrSettingsSave(void);
-extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
-                                      float health, float armour);
 extern void gevrMrFigurePanels(void);   /* chr.c: the panels of the figures out of the table */
-enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3, SPEC_TAG_HELD = 4 };   /* vr_mr.h VR_MR_TAG_* */
 
 static int s_vrHover[2] = { -1, -1 };   /* the player each hand points at (the pluck's ring on them) */
 static int s_vrHeld[2] = { -1, -1 };    /* the player each hand's fist holds (a copy, vr_mr.cpp) */
 static int s_vrTrigWas[2], s_vrGripWas[2];
+static int s_vrTrigWait[2];             /* a trigger that made its hand the pointing one: acts next frame */
 
 int gevrSpecHandHover(int hand) { return hand >= 0 && hand < 2 ? (s_vrHeld[hand] >= 0 ? s_vrHeld[hand] : s_vrHover[hand]) : -1; }
 
@@ -482,7 +454,7 @@ static void specVrTags(int ok) {
         for (int i = 0; i < hud.rows; i++) {
             const GevrSpecRow *r = &hud.row[i];
             vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,
-                                      r->slot == pointed ? SPEC_TAG_POINTED : r->followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN,
+                                      r->slot == pointed ? VR_MR_TAG_POINTED : r->followed ? VR_MR_TAG_FOLLOWED : VR_MR_TAG_PLAIN,
                                       r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1,
                                       r->health, r->armour);
         }
@@ -493,15 +465,15 @@ static void specVrTags(int ok) {
         int alive = 0;
         if (!gevrSpecPlayerPos(slot, eye, &feetY, &alive) || !alive || !specVrFigure(slot, feet, top)) continue;
         const int above = specAboveCut(feetY);
-        const int style = slot == pointed ? SPEC_TAG_POINTED : slot == followed ? SPEC_TAG_FOLLOWED
-                        : above ? SPEC_TAG_OFF_FLOOR : SPEC_TAG_PLAIN;
-        if (VrMrSpectatorCleanHud && style != SPEC_TAG_POINTED) continue;
+        const int style = slot == pointed ? VR_MR_TAG_POINTED : slot == followed ? VR_MR_TAG_FOLLOWED
+                        : above ? VR_MR_TAG_OFF_FLOOR : VR_MR_TAG_PLAIN;
+        if (VrMrSpectatorCleanHud && style != VR_MR_TAG_POINTED) continue;
         const char *slotName = netGetSlotName(slot);
         char name[32];
         /* on a floor over the cut: "^" before the name (their body is cut away) */
         snprintf(name, sizeof(name), "%s%s", above ? "^ " : "", slotName ? slotName : "Player");
         char stats[28] = "";
-        if (style != SPEC_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
+        if (style != VR_MR_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
         const int team = netGetActiveSlotTeam(slot);
         float vh, va;   /* every tag: their health and armour bars */
         specVitals(slot, &vh, &va);
@@ -526,7 +498,7 @@ static void specVrNote(const char *what, int slot) {
  * at the Diorama do (vr_mr.cpp vr_mr_pluck_input from chr.c gevrMrRoomTick): one pointing hand,
  * the pluck's ring on the figure, the grip a copy of him in the hand (the one on the table plays
  * on), put down, stood on a palm or thrown as any. A spectator's own, on top: the trigger follows
- * the player pointed at (off the players it backs out to the whole arena, and there frames the
+ * the player pointed at (off the players, a guard too, it backs out to the whole arena, and there frames the
  * arena afresh); a player held and pulled toward the face (a hand's length nearer, or up to it)
  * is their eyes; the board beside the table is taken with a grip and plucks nothing; and
  * pointing at no one, a faint laser to the arena's floor.
@@ -542,17 +514,20 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         /* the player the pluck's ring is on, and the one this hand's fist holds (a copy) */
         const int pointedId = hand ? vr_mr_pluck_pointed(h, at) : -1;
         int heldId = -1;
-        if (hand && vr_mr_figure_state(h, &heldId, NULL, NULL, NULL) != VR_MR_FIG_HELD) heldId = -1;
+        const int figure = hand ? vr_mr_figure_state(h, &heldId, NULL, NULL, NULL) : VR_MR_FIG_NONE;
+        if (figure != VR_MR_FIG_HELD) heldId = -1;
         s_vrHover[h] = pointedId >= VR_MR_COPY_PLAYER ? pointedId - VR_MR_COPY_PLAYER : -1;
         const int held = heldId >= VR_MR_COPY_PLAYER ? heldId - VR_MR_COPY_PLAYER : -1;
         /* the board beside the table (owner, 2026-12-10: "you should also be able to grab with
          * a grip and move the hud panel around maybe since it could hinder users view of map at
-         * times"): pointed at, it is in front of any figure further along; a grip on it holds
-         * it on the pointer (vr_mr.cpp vr_mr_spectator_board_hold) and that hand plucks no one
-         * (vr_mr_pluck_hand_busy); while it is held both grips are not the table's (input.c).
-         * Let go, it stays. */
+         * times"): pointed at, it is in front of any figure further along (vr_mr_pluck_hand_board);
+         * a grip on it holds it on the pointer (vr_mr.cpp vr_mr_spectator_board_hold) and that hand
+         * plucks no one (vr_mr_pluck_hand_busy); while it is held both grips are not the table's
+         * (input.c). Let go, it stays. A hand with a figure, in the fist or on the palm, has none:
+         * its grip is the figure's. */
         float boardAt[3], boardT = 0.0f;
-        int onBoard = hand && heldId < 0 && vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        int onBoard = hand && figure == VR_MR_FIG_NONE && vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        vr_mr_pluck_hand_board(h, onBoard ? boardT : 0.0f);
         if (onBoard && pointedId >= 0) {
             const float d[3] = { at[0] - hp[0], at[1] - hp[1], at[2] - hp[2] };
             if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < boardT) onBoard = 0;   /* the figure is nearer */
@@ -568,7 +543,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             }
         }
         if (s_vrBoardHand == h) onBoard = vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
-        vr_mr_pluck_hand_busy(h, onBoard || s_vrBoardHand == h);
+        vr_mr_pluck_hand_busy(h, s_vrBoardHand == h);
         if (onBoard || s_vrBoardHand == h) s_vrHover[h] = -1;
         /* a player taken in the fist: brought to the face, their eyes */
         if (held >= 0 && s_vrHeld[h] != held) {
@@ -587,6 +562,8 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 for (int k = 0; k < 2; k++) {
                     vr_mr_spectator_pointer(k, 0, NULL, NULL);
                     vr_mr_pluck_hand_busy(k, 0);
+                    vr_mr_pluck_hand_board(k, 0.0f);
+                    s_vrTrigWait[k] = 0;
                 }
                 vr_mr_spectator_tags_clear();
                 gevrSpecJumpIn(held);
@@ -594,10 +571,18 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 return;
             }
         }
-        /* the trigger: the player pointed at followed; pointing at no one, the active hand's
-         * backs out to the whole arena */
-        if (ok && hand && trig[h] && !s_vrTrigWas[h] && heldId < 0 && !onBoard && s_vrBoardHand != h
-            && (s_vrHover[h] >= 0 || (pointedId < 0 && h == vr_mr_pluck_active_hand()))) {
+        /* the trigger: the player pointed at followed; at no player (a guard too), out to the
+         * whole arena. The other hand's makes it the pointing one, as a squeeze does, and acts
+         * the next frame, when the pluck has what it points at; not while a fist holds a figure */
+        int pull = (trig[h] && !s_vrTrigWas[h]) || s_vrTrigWait[h];
+        s_vrTrigWait[h] = 0;
+        if (pull && hand && h != vr_mr_pluck_active_hand() && heldId < 0 && !onBoard && s_vrBoardHand != h
+            && vr_mr_figure_state(1 - h, NULL, NULL, NULL, NULL) != VR_MR_FIG_HELD) {
+            vr_mr_pluck_point(h);
+            s_vrTrigWait[h] = 1;
+            pull = 0;
+        }
+        if (pull && hand && heldId < 0 && !onBoard && s_vrBoardHand != h && h == vr_mr_pluck_active_hand()) {
             const int pointed = s_vrHover[h];
             if (pointed < 0 && s_arena) {
                 /* the arena already: framed afresh, as it was at the start */

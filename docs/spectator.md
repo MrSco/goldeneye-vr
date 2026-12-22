@@ -193,12 +193,14 @@ show a pad's binds in its own names too.
   gently over the other open palm they stand on it, a flick makes a toy. A spectator's own, in
   `gevr_spectator.c` `gevrSpecVrHands`: the trigger follows the player the ring is on
   (`vr_mr_pluck_pointed`) and the HUD shows their card (place, points, kills, deaths, device,
-  ping: `gevrSpecCardText`); the pointing hand's trigger at no one backs out to the arena, and
-  there frames it afresh. A player held and pulled 15 cm toward the face, or up to it, is their
+  ping: `gevrSpecCardText`); at no player (a guard too) it backs out to the arena, and there
+  frames it afresh. The other hand's trigger makes that hand the pointing one and does the same. A player held and pulled 15 cm toward the face, or up to it, is their
   eyes (the copy let go, `vr_mr_copy_release`). Pointing at no one, the pointing hand shows a
   faint laser to a dot where it meets the arena's floor (lines out of both hands all the time
   were too much, none at all made aiming hard: owner). A hand on the board beside the table
-  takes it with its grip and plucks no one (`vr_mr_pluck_hand_busy`). A spectator's sticks and
+  takes it with its grip and plucks no one (`vr_mr_pluck_hand_busy`); the board hides the figures
+  past it, not one before it (`vr_mr_pluck_hand_board`). All this in a "Your House" round too,
+  which has no figures' house: a copy hangs from the hand there, and let go in the air it goes. A spectator's sticks and
   trigger are never "playing" (input.c `vr_mr_pluck_note_play`): they move the table and follow.
 - **A headset spectator's arms**: the hand that points (its laser or the ring on a figure)
   or holds a player shows its arm, as the off hand's watch arm shows over the table

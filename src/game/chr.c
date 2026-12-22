@@ -4909,8 +4909,9 @@ void gevrMrRoomTick(void)
         return;
     }
     /* no figures' house (a house too big for the stage, or split screen): nothing is plucked; nor
-     * by a dead player, unless watching (out of the round, their Bond is dead) */
-    if (!vr_mr_diorama_active() || (g_CurrentPlayer->bonddead && !spectating) || !gevrHouseLevelFigures()
+     * by a dead player. A spectator still points and plucks there (a "Your House" round, their
+     * own Bond dead or none): the trigger follows by it, and a copy hangs from the hand */
+    if (!vr_mr_diorama_active() || (!spectating && (g_CurrentPlayer->bonddead || !gevrHouseLevelFigures()))
         || (!online && vr_mr_is_read_only()))
     {
         vr_mr_copy_release(-1);

@@ -161,7 +161,7 @@ static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHei
 static inline float &mr_scale(void) { return s_specSession ? s_specScale : VrMrDioramaScale; }
 static inline float &mr_radius(void) { return s_specSession ? s_specRadius : VrMrDioramaRadius; }
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
- * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
+ * 1 pointing at nothing or the board, 4 at the arena's floor; from the hand to where it ends */
 static int   s_specPtrMode[2];
 /* the names over the figures (vr_mr_spectator_tag_add): this frame's, drawn in vr_mr_end_eye_pass */
 struct MrSpecTag {
@@ -860,14 +860,6 @@ static bool mr_hand_heading(const float q[4], float &yaw) {
         if (v[0] * v[0] + v[2] * v[2] > 0.09f) { yaw = mr_atan2(-v[0], v[2]); return true; }
     }
     return false;
-}
-
-/* a figure's heading (mr_quat_from_yaw's: its +Z is (-sin y, 0, cos y)) */
-static float mr_quat_yaw(const float q[4], float fallback) {
-    const float z[3] = { 0.0f, 0.0f, 1.0f };
-    float v[3];
-    mr_quat_rotate(q, z, v);
-    return v[0] * v[0] + v[2] * v[2] > 1e-4f ? mr_atan2(-v[0], v[2]) : fallback;
 }
 
 /* the pinch: where the drawn hand's thumb meets its index, ahead of the palm (on the grip's
@@ -2374,9 +2366,13 @@ static int   s_activeHand = 0;
 extern "C" int vr_mr_pluck_hovering(void) { return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0; }
 extern "C" int vr_mr_pluck_pointing(int hand) { return hand >= 0 && hand <= 1 && s_hoverKind[hand] != 0 ? 1 : 0; }
 extern "C" int vr_mr_pluck_active_hand(void) { return s_activeHand; }
-/* A spectator's variation on the one pluck (gevr_spectator.c): a hand on its board beside the
- * table neither points nor plucks nor catches, this frame */
+/* A spectator's variation on the one pluck (gevr_spectator.c): its trigger makes a hand the
+ * pointing one, as a squeeze does; a hand holding its board beside the table neither points nor
+ * plucks nor catches; and the board a hand's pointer meets hides the figures past it */
+extern "C" void vr_mr_pluck_point(int hand) { if (hand >= 0 && hand <= 1) s_activeHand = hand; }
 static int s_handBusy[2];
+static float s_handBoard[2];   /* metres along the pointer, 0 not on the board */
+extern "C" void vr_mr_pluck_hand_board(int hand, float metres) { if (hand >= 0 && hand <= 1) s_handBoard[hand] = metres > 0.0f ? metres : 0.0f; }
 extern "C" void vr_mr_pluck_hand_busy(int hand, int busy) { if (hand >= 0 && hand <= 1) s_handBusy[hand] = busy ? 1 : 0; }
 static bool mr_hand_busy(int h) { return s_specStereo && s_handBusy[h]; }
 
@@ -2614,7 +2610,7 @@ extern "C" void vr_mr_pluck_begin_frame(void) {
 extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                           const float worldPos[3], const float viewPos[3],
                                           float visScale) {
-    /* online (read-only) too: there a pluck takes a copy (s_copyEntity), chr.c gevrMrCopyTick */
+    /* online (read-only) too: there a pluck takes a copy (s_copyEntity), chr.c gevrMrRoomTick */
     if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
     if (vr_mr_room_is_plucked(entityId)) return;
 
@@ -2905,11 +2901,20 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         int bestIdx = -1;
         float bestPt[3] = {};
         bool bestUsedRay = false;
+        const float boardM = s_specStereo ? s_handBoard[h] : 0.0f;
 
         auto scoreCapsule = [&](const float pBot[3], float heightM, const float centerPt[3],
                                 float directRad, float rayRad, float maxRayDist,
                                 int kind, int idx, int uniqueId) {
             const float L = std::max(0.04f, heightM);
+            if (boardM > 0.0f) {
+                /* the pointer is on a spectator's board: only a figure before it (measured as
+                 * gevr_spectator.c does, hand to ring), and one the pointer really meets */
+                const float bx = centerPt[0] - gpos[0], by = centerPt[1] - gpos[1], bz = centerPt[2] - gpos[2];
+                if (std::sqrt(bx * bx + by * by + bz * bz) >= boardM) return;
+                directRad = std::min(directRad, 0.05f);
+                rayRad = 0.015f;
+            }
             const float stickyMul = (uniqueId == s_lastHoverId[h]) ? 1.25f : 1.0f;
             const float stickyBias = (uniqueId == s_lastHoverId[h]) ? -0.03f : 0.0f;
 
@@ -2951,7 +2956,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             const float ry = (tip[1] + fwd[1] * t) - (pBot[1] + s);
             const float rz = (tip[2] + fwd[2] * t) - pBot[2];
             const float perp = std::sqrt(rx * rx + ry * ry + rz * rz);
-            const float coneR = (rayRad + t * 0.085f) * stickyMul;
+            const float coneR = (rayRad + t * (boardM > 0.0f ? 0.035f : 0.085f)) * stickyMul;
             if (perp <= coneR) {
                 const float sc = 0.30f + perp + t * 0.04f + stickyBias;
                 if (sc < bestScore) {
@@ -3104,7 +3109,7 @@ static bool mr_room_bond_live(void) {
 
 extern "C" int vr_mr_room_bond_active(void) {
     if (!s_mrReadOnly) {   /* solo Bond in a hand, on a palm or a toy */
-        for (int s = 0; s < 6; s++) if (s_copyEntity[s] == 0) return 1;
+        for (int s = 0; s < VR_MR_COPY_SLOTS; s++) if (s_copyEntity[s] == 0) return 1;
     }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].isBond) return mr_room_bond_live() ? 0 : 1;
@@ -3169,7 +3174,7 @@ extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3
 
 extern "C" int vr_mr_room_is_plucked(int entityId) {
     if (!s_mrReadOnly) {   /* solo: a figure in a hand or a toy left the game; online the game keeps him */
-        for (int s = 0; s < 6; s++) if (s_copyEntity[s] == entityId) return 1;
+        for (int s = 0; s < VR_MR_COPY_SLOTS; s++) if (s_copyEntity[s] == entityId) return 1;
     }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].entityId == entityId) return 1;
