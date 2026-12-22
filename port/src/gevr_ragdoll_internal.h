@@ -102,8 +102,8 @@ typedef struct RdBody {
     int dk;           /* DK Mode at death: the head and arms as chr.c draws them (rdBuildParts) */
     u32 cutpaint[RD_PARTS]; /* Paintball Mode: each cut's paint, RGBA (rdPaintColour), 0 for blood */
     int doorhit;      /* a moving door touched it: it fades in RD_DOOR_FADE_S (gevrRagdollDoorFade) */
-    /* the Diorama's figure (gevrRagdollFigureMake): never ages out, fades or turns solid; held by
-     * the collar, collardrop below it is the chest's middle; up and fwd, the figure's own up and
+    /* the Diorama's figure (gevrRagdollFigureMake): never ages out or turns solid, fades only
+     * by gevrRagdollFigureFade; held by the collar, collardrop below it is the chest's middle; up and fwd, the figure's own up and
      * facing in the pelvis's frame */
     int figure;
     float holdat[3]; int holdset;   /* where his chest was held last tick (gevrRagdollFigureHold) */

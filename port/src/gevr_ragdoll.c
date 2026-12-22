@@ -1426,6 +1426,13 @@ int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *
     return 1;
 }
 
+/* how solid he is drawn, 1 to 0: the dead's own fade, timed by vr_mr.cpp (vr_mr_toy_rest) */
+void gevrRagdollFigureFade(unsigned serial, float solid)
+{
+    RdBody *b=rdFigure(serial);
+    if(b)b->alpha=255.0f*solid;
+}
+
 void gevrRagdollFigureRemove(unsigned serial)
 {
     RdBody *b=rdFigure(serial);

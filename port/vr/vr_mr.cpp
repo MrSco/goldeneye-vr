@@ -215,6 +215,18 @@ static float s_figUp[VR_MR_COPY_SLOTS][3];
 static int   s_figStill[VR_MR_COPY_SLOTS];
 static int   s_figFresh[VR_MR_COPY_SLOTS];   /* plucked anew: a new body, not the old one's */
 #define VR_MR_TOY_FIRST    2
+/* a toy lying still this long fades out and is gone (owner, 2026-12-21: "have them fade out"):
+ * solo he is back in the level, online his copy only goes. Still within VR_MR_TOY_STRAY_M of
+ * where he lay, in the room or on the table's map: a body asleep wakes and settles again each
+ * time the map moves or something steps by it (headset log, 2026-12-22: 17 times in three
+ * minutes, the same spot), and a map sliding with Bond carries him along */
+#define VR_MR_TOY_REST_S   2.5f
+#define VR_MR_TOY_FADE_S   0.5f
+#define VR_MR_TOY_STRAY_M  0.05f
+#define VR_MR_TOY_PALM_M   0.10f   /* this near an open palm he lies in the hand: he stays */
+static float s_toyRest[VR_MR_COPY_SLOTS];        /* seconds he has lain still, then faded */
+static float s_toyRoomAt[VR_MR_COPY_SLOTS][6];   /* where: his feet and head in the room, */
+static float s_toyLevelAt[VR_MR_COPY_SLOTS][6];  /* and on the table, in the level */
 #define VR_MR_TOY_CATCH_M  0.10f   /* a closing hand's pinch this near his body catches him */
 #define VR_MR_TOY_CATCH_S  0.35f   /* ...this soon after the grip closed */
 #define VR_MR_PLACE_MPS    0.6f    /* put down: the hand slower than this as it lets go, */
@@ -947,6 +959,7 @@ static void mr_copy_drop(int slot) {
     s_figStand[slot] = 0;
     s_figBody[slot] = 0;
     s_figFresh[slot] = 0;
+    s_toyRest[slot] = 0.0f;
     if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
 }
 static void mr_copy_drop_all(void) { for (int i = 0; i < VR_MR_COPY_SLOTS; i++) mr_copy_drop(i); }
@@ -963,6 +976,7 @@ static void mr_fig_move(int from, int to) {
     s_figStill[to] = s_figStill[from];
     s_figFresh[to] = s_figFresh[from];
     s_figFresh[from] = 0;
+    s_toyRest[to] = s_toyRest[from] = 0.0f;   /* caught or let go: he lies anew */
     for (int k = 0; k < 4; k++) s_copyQuat[to][k] = s_copyQuat[from][k];
     for (int k = 0; k < 3; k++) {
         s_copyFeet[to][k] = s_copyFeet[from][k];
@@ -1055,6 +1069,7 @@ extern "C" int vr_mr_copy_pose(int slot, float feet[3], float quat[4]) {
 extern "C" void vr_mr_copy_tags_begin(void) { if (!s_specStereo) s_specTagCount = 0; }
 extern "C" void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour) {
     if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return;
+    if (s_toyRest[slot] > VR_MR_TOY_REST_S) return;   /* fading out */
     float at[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot) + 0.03f, s_copyFeet[slot][2] };
     if (s_figBody[slot] && !s_figStand[slot]) {
         for (int k = 0; k < 3; k++) at[k] = s_figHead[slot][k];
@@ -1115,6 +1130,44 @@ extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float hea
         s_figUp[slot][k] = up[k];
     }
     mr_quat_up_yaw(up, yaw, s_copyQuat[slot]);
+}
+
+static float mr_fig_reach(int slot, const float p[3]);
+static bool mr_play_to_world(const float play[3], float outWorld[3]);
+static float mr_dist3(const float a[3], const float b[3]) {
+    const float d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+/* a toy's rest, each tick after his body's report: dt the game's own time (none while it stands
+ * still: he may hang in the air). How solid he is, 1 to 0; at 0 he is gone, his slot empty */
+extern "C" float vr_mr_toy_rest(int slot, float dt) {
+    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !s_figBody[slot]) return 1.0f;
+    for (int h = 0; h < 2; h++) {
+        float c[3], n[3];
+        if (vr_mr_palm_pose(h, c, n) && mr_fig_reach(slot, c) < VR_MR_TOY_PALM_M) { s_toyRest[slot] = 0.0f; return 1.0f; }
+    }
+    if (s_toyRest[slot] <= VR_MR_TOY_REST_S) {
+        float now[6], room = 0.0f, level = 0.0f;
+        for (int k = 0; k < 3; k++) { now[k] = s_copyFeet[slot][k]; now[3 + k] = s_figHead[slot][k]; }
+        for (int e = 0; e < 6; e += 3) {
+            float at[3];
+            room = std::fmax(room, mr_dist3(now + e, s_toyRoomAt[slot] + e));
+            level = std::fmax(level, vr_mr_world_to_play(s_toyLevelAt[slot] + e, at) ? mr_dist3(now + e, at) : 1.0e6f);
+        }
+        const bool strayed = s_toyRest[slot] <= 0.0f || std::fmin(room, level) > VR_MR_TOY_STRAY_M;
+        if (strayed || s_figStill[slot]) {
+            for (int k = 0; k < 6; k++) s_toyRoomAt[slot][k] = now[k];
+            for (int e = 0; e < 6; e += 3) mr_play_to_world(now + e, s_toyLevelAt[slot] + e);
+        }
+        if (strayed && !s_figStill[slot]) s_toyRest[slot] = 0.0f;
+    }
+    s_toyRest[slot] += dt;
+    const float solid = 1.0f - (s_toyRest[slot] - VR_MR_TOY_REST_S) / VR_MR_TOY_FADE_S;
+    if (solid > 0.0f) return std::fmin(solid, 1.0f);
+    MR_LOGI("mr_room: figure %d lay still %.1f s and faded out (slot %d)", s_copyEntity[slot], VR_MR_TOY_REST_S, slot);
+    mr_copy_drop(slot);
+    return 0.0f;
 }
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
@@ -2585,6 +2638,21 @@ extern "C" int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) {
     outPlay[1] = s_dioPos[1] + ty;
     outPlay[2] = s_dioPos[2] - tx * sd + tz * cd;
     return 1;
+}
+
+/* ...and back: the level's spot shown at a play-space point */
+static bool mr_play_to_world(const float play[3], float outWorld[3]) {
+    if (!vr_mr_diorama_active() || !s_dioPlaced || !s_dioFocusValid) return false;
+    const float units = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
+    float wRight[3], wBack[3];
+    mr_diorama_world_basis(wRight, wBack);
+    const float cd = std::cos(s_dioYaw), sd = std::sin(s_dioYaw);
+    const float px = play[0] - s_dioPos[0], pz = play[2] - s_dioPos[2];
+    const float tx = (px * cd - pz * sd) * units, tz = (px * sd + pz * cd) * units;
+    outWorld[0] = s_dioFocus[0] + tx * wRight[0] + tz * wBack[0];
+    outWorld[1] = s_dioFloorY + (play[1] - s_dioPos[1]) * units;
+    outWorld[2] = s_dioFocus[2] + tx * wRight[2] + tz * wBack[2];
+    return true;
 }
 
 static bool mr_point_in_return_zone(const float p[3]) {

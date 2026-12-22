@@ -163,6 +163,12 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   (`gevrMrFigurePanels`, `gevrMrDrawFigure`). A fifth toy takes the place of the one let go
   longest ago (each let-go stamps a sequence). A held figure no body could be made for is drawn
   hanging from the hand, never an empty hand.
+- **Lying still he goes** (owner: "have them fade out"): 2.5 s of the game's time after a toy
+  comes to rest he fades in half a second, as the game's dead do, and is gone (`vr_mr_toy_rest`):
+  online his copy only, solo he is back in the level where he was. Still means within 5 cm of
+  where he lay, in the room or on the table's map, so a body that wakes and settles again, or
+  rides the map as Bond walks, still counts. Not in an open palm, nor for one set down standing;
+  a hand can catch him as he fades.
 - **One pluck** (`vr_mr_pluck_input` from `chr.c` `gevrMrRoomTick`, solo, online and
   spectating; owner, 2026-12-21: "everything's the same, except for slight variations"): the
   pointing hand, the ring, the grip, a figure on a palm, a toy caught by a closing hand, the palms

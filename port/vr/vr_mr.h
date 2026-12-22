@@ -198,6 +198,8 @@ int  vr_mr_copy_pose(int slot, float feet[3], float quat[4]);
 #define VR_MR_FIG_STAND 3
 int  vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw);
 void vr_mr_figure_body(int slot, const float feet[3], const float head[3], const float up[3], float yaw, int still);
+/* a let-go figure lying still a while fades out and is gone: how solid, 1 to 0 (dt: game time) */
+float vr_mr_toy_rest(int slot, float dt);
 /* once after a fresh pluck into the slot (his old body, if any, goes for a new one) */
 int  vr_mr_figure_take_fresh(int slot);
 int  vr_mr_palm_pose(int hand, float c[3], float n[3]);

@@ -444,6 +444,7 @@ extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 w
 extern int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt);
 extern void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 extern int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
+extern void gevrRagdollFigureFade(unsigned serial, float solid);
 extern void gevrRagdollFigureRemove(unsigned serial);
 
 static FigureBody *figureBodyOf(s32 entity)
@@ -696,6 +697,12 @@ void gevrHouseFigureBodies(void)
         len = sqrtf(pu[0] * pu[0] + pu[1] * pu[1] + pu[2] * pu[2]);
         for (i = 0; i < 3; i++) pu[i] = len > 1e-6f ? pu[i] / len : (i == 1);
         vr_mr_figure_body(slot, pf, ph, pu, pyaw, still);
+        {
+            /* lying still a while he fades as the game's dead do, and is gone (vr_mr.cpp) */
+            const f32 solid = st == VR_MR_FIG_FREE ? vr_mr_toy_rest(slot, g_ClockTimer / 60.0f) : 1.0f;
+            gevrRagdollFigureFade(b->serial, solid);
+            if (solid <= 0.0f) keep[b - s_body] = 0;
+        }
     }
     for (i = 0; i < FIGURE_BODIES; i++)
         if (s_body[i].serial && !keep[i]) figureBodyRemove(&s_body[i]);
