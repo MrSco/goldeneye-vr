@@ -203,6 +203,18 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   as the level's rooms load, waking what lay on it. Doors and objects are found by a figure's
   reach on the table, so a zoomed-out table still finds the crate under his feet. Taking a
   surface away wakes him to fall: a prop's double goes with the prop, its riders woken at once.
+- **As a toy, not a giant** (owner, 2026-12-21: "the gravity and physics is way to floaty"): the
+  house is six times the room, so the world's gravity there was a sixth of the room's. Each figure
+  falls at the room's own (`pdphysRagdollSetToy`, `gevrHousePlaceCm` / 100), and a held one keeps
+  up with the hand's own speed instead of trailing it.
+- **Plucked clean** (owner: "they stretch and are stuck to the map before the pluck out"): his body
+  is made hanging from the hand, his legs down in the table's level. Until he hangs clear of
+  everything he is a ghost: nothing touches him. So again when something holds him back from the
+  hand, so he is never stretched between the two. Let go still in the level, he is lifted out on
+  to it (`pdphysRagdollRelease`).
+- **The level over the room's furniture** (owner: "they rest on an invisible level floor above where
+  the level map floor is"): inside the square the table shows, where the level is under a figure,
+  the room's own floor, couch or desk standing up through it is not there for him; elsewhere it is.
 - **Turning with the wrist**: held, his heading is the hand's turn about the vertical since the
   hold began (`vr_mr_figure_state`), and the ragdoll's chest and pelvis are steered to it
   (`gevrRagdollFigureHold`, at most 12 rad/s), his limbs following.
@@ -263,7 +275,9 @@ table snap above feels good on its own.
   - the sprint builds running any way.
 - **The aim line** (Display > Aim line, Diorama, on by default) is part of the crosshair:
   it shows only while the sight does (the right stick aiming, or firing), from Bond's gun
-  hand to the sight's point, where the shot lands (no dot: the crosshair is there). Its first version
+  hand to the sight's point, where the shot lands (no dot: the crosshair is there). With Bond out
+  of the game camera's sight (a big table, looking where he aims) his gun is not drawn: the line
+  and the shot then start where he last held it aiming, turned with him, never at his eye. Its first version
   came out of his eye and pointed one way whatever the aim: it read the sight's cached
   point, which is view space, as a world position (fixed in 4d96e971).
 - **Glass and chrome reflections** stay with the world in the Diorama (after 0.5.34).

@@ -106,6 +106,7 @@ typedef struct RdBody {
      * the collar, collardrop below it is the chest's middle; up and fwd, the figure's own up and
      * facing in the pelvis's frame */
     int figure;
+    float holdat[3]; int holdset;   /* where his chest was held last tick (gevrRagdollFigureHold) */
     float collardrop, figup[3], figfwd[3];
     float doorfade;   /* seconds since */
     u8 visrooms[16];

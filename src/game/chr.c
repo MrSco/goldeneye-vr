@@ -5252,7 +5252,7 @@ Gfx *gevrMrCopyHeldRender(Gfx *gdl)
  * his feet at world (the figures' house, world units) facing worldYaw (the game's: forward
  * (sin, 0, cos)), the body made from that pose in room. 0 when none could be made. */
 #define GEVR_MR_POSE_MAX 256
-unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room)
+unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room, f32 gravity)
 {
     static Mtxf s_pose[GEVR_MR_POSE_MAX];
     ChrRecord *chr = prop != NULL ? prop->chr : NULL;
@@ -5283,8 +5283,8 @@ unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw
     base.m[3][3] = 1.0f;
     gevrMrPoseFigure(chr, &base, s_pose, &was);
     {
-        extern unsigned gevrRagdollFigureMake(ChrRecord *chr, int room);
-        serial = gevrRagdollFigureMake(chr, room);
+        extern unsigned gevrRagdollFigureMake(ChrRecord *chr, int room, float gravity);
+        serial = gevrRagdollFigureMake(chr, room, gravity);
     }
     gevrMrUnposeFigure(chr, &was);
     return serial;

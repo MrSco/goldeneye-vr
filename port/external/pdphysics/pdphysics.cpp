@@ -15,6 +15,7 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <thread>
 #include <mutex>
+#include <atomic>
 #include <unordered_set>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -53,6 +54,10 @@ namespace {
 // Perfect Dark units are ~centimetres; Jolt is tuned for metres.
 constexpr float kUnitsPerMetre = 100.0f;
 constexpr float kRagdollLinearDamping = 0.1f;
+constexpr float kToyKeptBack = 0.35f;     // m: a held toy this far from the hand is caught on something
+constexpr float kToyClear = 0.1f;         // s: a ghost clear of everything this long is solid
+constexpr float kToyOver = 0.4f;          // m: the level's floor is looked for from this over a toy's pelvis...
+constexpr float kToyLevelDepth = 100.0f;  // m: ...this far down
 inline float toMetres(float units) { return units / kUnitsPerMetre; }
 inline float toUnits(float metres) { return metres * kUnitsPerMetre; }
 template <class V> inline void storeUnits(const V &p, float out[3]) { out[0] = toUnits((float) p.GetX()); out[1] = toUnits((float) p.GetY()); out[2] = toUnits((float) p.GetZ()); }
@@ -365,6 +370,32 @@ static bool roomsOverlap(const RoomSet &a, const RoomSet &b)
 	return overlap;
 }
 
+// Where a house spot is on the table: the level spot (metres), and whether it is inside the
+// square the table shows
+static Vec3 viewLevelSpot(RVec3Arg point)
+{
+	return g_View.at + g_View.rot.Conjugated() * Vec3(point - g_View.to) / g_View.scale;
+}
+
+static bool viewInSquare(Vec3Arg level)
+{
+	const float *c = g_View.clip;
+	float dx = level.GetX() - c[0], dz = level.GetZ() - c[1];
+	return std::fabs(dx * c[2] + dz * c[3]) <= c[6] && std::fabs(dx * c[4] + dz * c[5]) <= c[6];
+}
+
+// The Diorama's toys (pdphysRagdollSetToy), by ragdoll handle
+struct Toy {
+	bool on = false;
+	bool held = false;            // pulled since the last step (pdphysRagdollHold)
+	bool ghost = false;           // held and in among the level: nothing stops him till he is clear
+	float clear = 0.0f;           // seconds he has been clear of everything as a ghost
+	bool level = false;           // the table shows the level under him: the room's own surfaces
+	                              // inside its square are not there for him
+	std::atomic<bool> touched { false }; // a ghost's part was in something this step
+};
+static Toy g_Toys[256];
+
 // A ragdoll part touching the table's view: as the level, where the table shows it
 static ValidateResult viewValidate(const RoomSet &rooms, const Body &view, bool viewFirst,
 		RVec3Arg baseoffset, const CollideShapeResult &result)
@@ -392,13 +423,11 @@ static ValidateResult viewValidate(const RoomSet &rooms, const Body &view, bool 
 	// where the renderer draws the level (vr_mr_diorama_solid): its square, bottom to top, and
 	// the level's own geometry (not its props) only under the dollhouse cut
 	RVec3 point = baseoffset + (viewFirst ? result.mContactPointOn1 : result.mContactPointOn2);
-	Vec3 level = g_View.at + g_View.rot.Conjugated() * Vec3(point - g_View.to) / g_View.scale;
+	Vec3 level = viewLevelSpot(point);
 	const float *c = g_View.clip;
-	float dx = level.GetX() - c[0], dz = level.GetZ() - c[1];
-	float across = dx * c[2] + dz * c[3], along = dx * c[4] + dz * c[5];
 	float top = (view.GetUserData() & 0xffff) == 0 ? std::min(c[8], c[9]) : c[8];
 
-	if (std::fabs(across) > c[6] || std::fabs(along) > c[6] || level.GetY() < c[7] || level.GetY() > top) {
+	if (!viewInSquare(level) || level.GetY() < c[7] || level.GetY() > top) {
 		return ValidateResult::RejectContact;
 	}
 
@@ -442,8 +471,47 @@ static uint64 livingPairKey(BodyID a, BodyID b)
 // another body (Jolt calls this once per new contact, not while resting)
 class RagdollContactListener : public ContactListener {
 public:
-	// A ragdoll part only touches level geometry of the rooms it's in
+	// A Diorama toy: a ghost touches nothing (but is told what it is in), and the room's own
+	// surfaces give way to the level the table shows over them
 	ValidateResult OnContactValidate(const Body &b1, const Body &b2, RVec3Arg baseoffset, const CollideShapeResult &result) override
+	{
+		ValidateResult verdict = Validate(b1, b2, baseoffset, result);
+
+		if (verdict == ValidateResult::RejectAllContactsForThisBodyPair || verdict == ValidateResult::RejectContact) {
+			return verdict;
+		}
+
+		for (int i = 0; i < 2; i++) {
+			const Body &rd = i ? b2 : b1, &other = i ? b1 : b2;
+
+			if (!(rd.GetUserData() & kRagdollUserFlag)) {
+				continue;
+			}
+
+			Toy &toy = g_Toys[rd.GetUserData() & 0xff];
+			const bool itself = (other.GetUserData() & kRagdollUserFlag) && ((rd.GetUserData() ^ other.GetUserData()) & 0xffff) == 0;
+
+			if (!toy.on || itself) {
+				continue;
+			}
+
+			if (toy.level && g_View.on && !(other.GetUserData() & (kRagdollUserFlag | kPropUserFlag | kViewUserFlag))
+					&& (other.GetObjectLayer() == Layers::STATIC || other.GetObjectLayer() == Layers::QUERY)
+					&& viewInSquare(viewLevelSpot(baseoffset + (i ? result.mContactPointOn1 : result.mContactPointOn2)))) {
+				return ValidateResult::RejectContact;
+			}
+
+			if (toy.ghost) {
+				if (result.mPenetrationDepth > 0.0f) toy.touched = true;
+				return ValidateResult::RejectContact;
+			}
+		}
+
+		return verdict;
+	}
+
+	// A ragdoll part only touches level geometry of the rooms it's in
+	ValidateResult Validate(const Body &b1, const Body &b2, RVec3Arg baseoffset, const CollideShapeResult &result)
 	{
 		const Body *rd = (b1.GetUserData() & kRagdollUserFlag) ? &b1 : ((b2.GetUserData() & kRagdollUserFlag) ? &b2 : nullptr);
 		const Body *other = rd == &b1 ? &b2 : &b1;
@@ -1709,6 +1777,7 @@ void destroyRagdoll(Ragdoll &rd)
 	rd.filter = nullptr;
 	rd.numparts = 0;
 	rd.used = false;
+	g_Toys[&rd - g_Ragdolls].on = false;
 	g_RagdollRoomsUnionDirty = true;
 }
 
@@ -2085,6 +2154,13 @@ extern "C" void pdphysRagdollClampSpeed(int handle, const float ref[3], float ma
 
 extern "C" void pdphysRagdollPull(int handle, int part, const float target[3], float maxforce, float frequency)
 {
+	const float still[3] = { 0.0f, 0.0f, 0.0f };
+	pdphysRagdollHold(handle, part, target, still, maxforce, frequency, 12.0f * kUnitsPerMetre);
+}
+
+extern "C" void pdphysRagdollHold(int handle, int part, const float target[3], const float velocity[3], float maxforce,
+		float frequency, float maxspeed)
+{
 	if (!g_World || !ragdollMovable(handle)) {
 		return;
 	}
@@ -2117,13 +2193,41 @@ extern "C" void pdphysRagdollPull(int handle, int part, const float target[3], f
 		bi.ActivateBody(rd.bodies[i]);
 	}
 
+	Toy &toy = g_Toys[handle];
+	float gravity = bi.GetGravityFactor(id);
+	float hung = 0.0f; // a toy's whole weight is the hand's, not his chest's alone
+
+	if (toy.on) {
+		// in among things as he is picked up (the table's level round him), or kept back from the
+		// hand by them: through them till he hangs clear, never stretched between the two
+		if (!toy.held) {
+			toy.ghost = true;
+			toy.clear = 0.0f;
+		} else if (!toy.ghost && (Vec3(bi.GetCenterOfMassPosition(id)) - vecFromUnits(target)).Length() > kToyKeptBack) {
+			toy.ghost = true;
+			toy.clear = 0.0f;
+		}
+
+		toy.held = true;
+
+		for (int i = 0; i < rd.numparts; i++) {
+			BodyLockRead lock(g_World->system.GetBodyLockInterface(), rd.bodies[i]);
+
+			if (i != part && lock.Succeeded() && lock.GetBody().GetMotionProperties() != nullptr) {
+				float inv = lock.GetBody().GetMotionProperties()->GetInverseMass();
+				hung += inv > 0.0f ? 1.0f / inv : 0.0f;
+			}
+		}
+	}
+
 	float mass = 1.0f / invmass;
 	float w = 2.0f * 3.14159265f * frequency;
 	Vec3 x = Vec3(bi.GetCenterOfMassPosition(id));
 	Vec3 v = bi.GetLinearVelocity(id);
 	Vec3 t = vecFromUnits(target);
-	Vec3 accel = (t - x) * (w * w) - v * (2.0f * w) - g_World->system.GetGravity();
-	Vec3 force = accel * mass;
+	Vec3 up = -g_World->system.GetGravity() * gravity;
+	Vec3 accel = (t - x) * (w * w) + (vecFromUnits(velocity) - v) * (2.0f * w) + up;
+	Vec3 force = accel * mass + up * hung;
 	float len = force.Length();
 
 	if (len > maxforce && len > 0.0f) {
@@ -2136,8 +2240,160 @@ extern "C" void pdphysRagdollPull(int handle, int part, const float target[3], f
 	// being flung absurdly fast
 	bi.SetAngularVelocity(id, bi.GetAngularVelocity(id) * 0.85f);
 
-	if (v.Length() > 12.0f) {
-		bi.SetLinearVelocity(id, v * (12.0f / v.Length()));
+	float fastest = toMetres(maxspeed);
+
+	if (v.Length() > fastest) {
+		bi.SetLinearVelocity(id, v * (fastest / v.Length()));
+	}
+}
+
+// Every surface of the table's level on the way from 'from' (metres) straight down 'depth' metres,
+// where the table shows it: the highest's height, or false
+static bool viewFloorUnder(RVec3Arg from, float depth, float &height)
+{
+	if (!g_World || !g_View.on || g_View.body.IsInvalid()) {
+		return false;
+	}
+
+	class OnlyView final : public BodyFilter {
+	public:
+		bool ShouldCollideLocked(const Body &body) const override { return body.GetID() == g_View.body; }
+	};
+
+	RRayCast ray(from, Vec3(0.0f, -depth, 0.0f));
+	RayCastSettings settings;
+	AllHitCollisionCollector<CastRayCollector> hits;
+	g_World->system.GetNarrowPhaseQuery().CastRay(ray, settings, hits, {}, {}, OnlyView());
+	bool found = false;
+
+	for (const RayCastResult &hit : hits.mHits) {
+		BodyLockRead lock(g_World->system.GetBodyLockInterface(), hit.mBodyID);
+
+		if (!lock.Succeeded()) {
+			continue;
+		}
+
+		RVec3 point = ray.GetPointOnRay(hit.mFraction);
+		CollideShapeResult as;
+		as.mContactPointOn1 = as.mContactPointOn2 = Vec3::sZero();
+		as.mSubShapeID1 = as.mSubShapeID2 = hit.mSubShapeID2;
+
+		if (viewValidate(g_View.rooms, lock.GetBody(), false, point, as) == ValidateResult::AcceptContact
+				&& (!found || (float) point.GetY() > height)) {
+			height = (float) point.GetY();
+			found = true;
+		}
+	}
+
+	return found;
+}
+
+// How far (metres) the ragdoll would have to rise to have none of the table's level between his
+// highest part's height and any part's lowest point: 0 clear of it. (A contact does not tell: a
+// limb mostly through a floor is behind it, and the floor has one side.)
+static float viewSunk(const Ragdoll &rd)
+{
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+	float top = -1e30f, rise = 0.0f;
+
+	for (int i = 0; i < rd.numparts; i++) {
+		top = std::max(top, (float) bi.GetCenterOfMassPosition(rd.bodies[i]).GetY());
+	}
+
+	for (int i = 0; i < rd.numparts; i++) {
+		RVec3 at = bi.GetCenterOfMassPosition(rd.bodies[i]);
+		float low = bi.GetTransformedShape(rd.bodies[i]).GetWorldSpaceBounds().mMin.GetY();
+		float height;
+
+		if (viewFloorUnder(RVec3(at.GetX(), top, at.GetZ()), top - low, height)) {
+			rise = std::max(rise, height - low);
+		}
+	}
+
+	return rise;
+}
+
+extern "C" void pdphysRagdollSetToy(int handle, float gravity)
+{
+	if (!g_World || !ragdollLive(handle)) {
+		return;
+	}
+
+	Ragdoll &rd = g_Ragdolls[handle];
+	Toy &toy = g_Toys[handle];
+	toy.on = true;
+	toy.held = toy.ghost = toy.level = false;
+	toy.clear = 0.0f;
+	toy.touched = false;
+
+	for (int i = 0; i < rd.numparts; i++) {
+		g_World->system.GetBodyInterface().SetGravityFactor(rd.bodies[i], gravity);
+	}
+}
+
+extern "C" int pdphysRagdollIsGhost(int handle)
+{
+	return ragdollLive(handle) && g_Toys[handle].on && g_Toys[handle].ghost;
+}
+
+extern "C" float pdphysRagdollRelease(int handle, float maxrise)
+{
+	if (!g_World || !ragdollMovable(handle) || !g_Toys[handle].on) {
+		return 0.0f;
+	}
+
+	Ragdoll &rd = g_Ragdolls[handle];
+	Toy &toy = g_Toys[handle];
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+	const bool ghost = toy.ghost;
+	toy.held = toy.ghost = false;
+
+	if (!ghost) {
+		return 0.0f;
+	}
+
+	float rise = viewSunk(rd);
+	rise = std::min(rise, toMetres(maxrise));
+
+	for (int i = 0; rise > 0.0f && i < rd.numparts; i++) {
+		bi.SetPosition(rd.bodies[i], bi.GetPosition(rd.bodies[i]) + Vec3(0.0f, rise, 0.0f), EActivation::Activate);
+	}
+
+	return rise * kUnitsPerMetre;
+}
+
+// Before a step: whether the table's level is under each toy. After it: a ghost clear of
+// everything for a moment is solid again
+static void toysBefore()
+{
+	for (int h = 0; h < kMaxRagdolls; h++) {
+		Toy &toy = g_Toys[h];
+
+		if (!toy.on || !g_Ragdolls[h].used) {
+			continue;
+		}
+
+		toy.touched = false;
+		float height;
+		RVec3 at = g_World->system.GetBodyInterface().GetCenterOfMassPosition(g_Ragdolls[h].bodies[0]);
+		toy.level = viewFloorUnder(at + Vec3(0.0f, kToyOver, 0.0f), kToyLevelDepth, height);
+	}
+}
+
+static void toysAfter(float dt)
+{
+	for (int h = 0; h < kMaxRagdolls; h++) {
+		Toy &toy = g_Toys[h];
+
+		if (!toy.on || !toy.ghost) {
+			continue;
+		}
+
+		toy.clear = toy.touched || viewSunk(g_Ragdolls[h]) > 0.0f ? 0.0f : toy.clear + dt;
+
+		if (toy.clear >= kToyClear) {
+			toy.ghost = false;
+		}
 	}
 }
 
@@ -3001,7 +3257,9 @@ extern "C" void pdphysStep(float dt)
 		}
 	}
 
+	toysBefore();
 	g_World->system.Update(dt, steps, g_TempAllocator, g_JobSystem);
+	toysAfter(dt);
 
 	unblockOverlaps(dt);
 	unstraddleWalls();

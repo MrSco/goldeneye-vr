@@ -429,7 +429,7 @@ void gevrHouseFiguresTick(f32 dt)
  * and gently) or gone, the body goes, and the live figure is drawn standing instead.
  */
 #define FIGURE_BODIES VR_MR_COPY_SLOTS
-#define FIGURE_THROW_MPS 3.0f   /* the fastest a figure leaves the hand, in the room's metres a second */
+#define FIGURE_THROW_MPS 6.0f   /* the fastest a figure leaves the hand, in the room's metres a second */
 
 typedef struct FigureBody {
     s32 entity;       /* vr_mr.cpp's entity id, valid with serial */
@@ -440,8 +440,8 @@ typedef struct FigureBody {
 static FigureBody s_body[FIGURE_BODIES];
 
 extern PropRecord *gevrMrFigureProp(s32 entity);   /* chr.c */
-extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room);
-extern int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw);
+extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room, f32 gravity);
+extern int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt);
 extern void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 extern int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
 extern void gevrRagdollFigureRemove(unsigned serial);
@@ -659,7 +659,7 @@ void gevrHouseFigureBodies(void)
                 continue;
             }
             figureToWorld(feet, yaw, world, &worldYaw);
-            s_body[i].serial = gevrMrFigureBodyMake(prop, world, worldYaw, pl->firstRoom);
+            s_body[i].serial = gevrMrFigureBodyMake(prop, world, worldYaw, pl->firstRoom, gevrHousePlaceCm(pl) / 100.0f);
             if (!s_body[i].serial) {
                 if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
                 continue;   /* held, he hangs from the hand as he is */
@@ -676,7 +676,7 @@ void gevrHouseFigureBodies(void)
             figureToWorld(feet, yaw, at, &heading);   /* his heading, the hand's turn (vr_mr_figure_state) */
             /* only while the physics steps: with the clock stopped each frame's pull would add up,
              * and he would be flung as it runs again */
-            if (g_ClockTimer > 0) gevrRagdollFigureHold(b->serial, w, &heading);
+            if (g_ClockTimer > 0) gevrRagdollFigureHold(b->serial, w, &heading, g_ClockTimer / 60.0f);
             b->held = 1;
         } else if (b->held) {
             gevrRagdollFigureLetGo(b->serial, FIGURE_THROW_MPS * gevrHousePlaceCm(pl));

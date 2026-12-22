@@ -196,13 +196,21 @@ static float s_figHalf[RD_FIGURE_BOXES][3];
 
 /* a surface under them gone or moved: the figures wake to fall or ride (Jolt leaves a body asleep
  * on what is taken away from under it, as the movers' riders, rdMoverWake) */
+/* a figure woken starts his rest anew: the time he had lain there put him straight back to sleep,
+ * hung in the air where the surface had been (rdRest) */
+static void rdFigureRestless(RdBody *b)
+{
+    b->asleep=0; b->restset=0; b->restlogged=0; b->stillbody=0;
+    memset(b->still,0,sizeof(b->still)); memset(b->shake,0,sizeof(b->shake)); memset(b->jittime,0,sizeof(b->jittime));
+}
+
 static void rdFiguresWake(void)
 {
     for(int i=0;i<RD_BODIES;i++) {
         RdBody *b=&s_bodies[i];
         if(!b->used || !b->figure)continue;
         pdphysRagdollKeepAwake(b->handle,0.5f);
-        b->asleep=0; b->restset=0; b->restlogged=0;
+        rdFigureRestless(b);
     }
 }
 
@@ -1210,7 +1218,7 @@ void gevrRagdollTick(int ticks60)
         float before[3];memcpy(before,b->joints[b->root].m[3],sizeof(before));
         if(!(b->asleep && asleep))pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
         if(!asleep && b->age<12.0f && rdHouseFigureRoom(b->rooms[0]))rdHousePathLog(b->serial,b->age,b->joints[b->root].m[3]);
-        if(b->asleep && !asleep)rdRewakeLog(b);
+        if(b->asleep && !asleep) { rdRewakeLog(b); if(b->figure)rdFigureRestless(b); }
         if(!b->asleep && asleep) {
             b->rewakefrom=b->age;
             if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3],"lies still"); }
@@ -1267,13 +1275,18 @@ int gevrRagdollBodies(void) { return VrRagdolls ? RD_BODIES : 0; }
 /*
  * The Diorama's figures (gevr_ragdoll.h, gevr_house_figures.c): a chr plucked off the table is a
  * body of this ragdoll in the figures' house, at life size there, so held, dropped and thrown
- * he hangs, falls and lands as a guard shot in the level does, at the room's sixth (owner,
+ * he hangs, falls and lands as a guard shot in the level does, at the room's sixth, under the
+ * room's own gravity (gravity: the house's metres to a real one, so a toy thirty centimetres tall
+ * falls as one, not as a giant six times off; owner, 2026-12-21: "way to floaty") (owner,
  * 2026-12-21: "ragdoll while plucked with grip... if they get dropped then they go ragdoll
  * until they are placed up right nicely"; "we need to be reusing all these systems"). Held, his
  * chest is pulled (pdphysRagdollPull) to hang below the collar: the rest of him hangs off it.
  */
-#define RD_FIGURE_HOLD_FORCE 30000.0f   /* newtons: a hand's flick, at the house's six times */
+#define RD_FIGURE_HOLD_FORCE 120000.0f  /* newtons: a hand's flick, at the house's six times */
+#define RD_FIGURE_HOLD_SPEED 9000.0f   /* units/s: a hand's fastest there (15 m/s) */
+#define RD_FIGURE_HOLD_JUMP 400.0f     /* units in a tick: a hand found again, not moved */
 #define RD_FIGURE_HOLD_HZ 8.0f
+#define RD_FIGURE_RISE 200.0f          /* units: he is ~180 tall */
 #define RD_FIGURE_TURN_HZ 1.5f         /* a held figure's heading after the hand's */
 #define RD_FIGURE_TURN_MAX 12.0f       /* radians a second at most */
 
@@ -1283,7 +1296,7 @@ static RdBody *rdFigure(unsigned serial)
     return NULL;
 }
 
-unsigned gevrRagdollFigureMake(ChrRecord *chr, int room)
+unsigned gevrRagdollFigureMake(ChrRecord *chr, int room, float gravity)
 {
     if(!chr || !chr->prop || !chr->model || !chr->model->obj || !chr->model->render_pos
         || chr->model->obj->Skeleton!=&skeleton_guard || room<0 || room>=MAXROOMCOUNT)return 0;
@@ -1309,6 +1322,7 @@ unsigned gevrRagdollFigureMake(ChrRecord *chr, int room)
     rdBuildParts(slot,parts,still);
     slot->handle=pdphysRagdollCreate(parts,slot->count);
     if(slot->handle<0) { rdRelease(slot); return 0; }
+    pdphysRagdollSetToy(slot->handle,gravity);
     slot->used=1; slot->serial=++s_serial; slot->alpha=255;
     /* the collar: his neck (the head's joint), over his chest's middle */
     {
@@ -1337,12 +1351,17 @@ unsigned gevrRagdollFigureMake(ChrRecord *chr, int room)
     return slot->serial;
 }
 
-int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw)
+int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt)
 {
     RdBody *b=rdFigure(serial);
     if(!b || !collar)return b!=NULL;
     const float chest[3]={collar[0],collar[1]-b->collardrop,collar[2]};
-    pdphysRagdollPull(b->handle,b->body[1],chest,RD_FIGURE_HOLD_FORCE,RD_FIGURE_HOLD_HZ);
+    /* the hand's own speed, so he keeps up with it instead of trailing after */
+    float speed[3]={0,0,0},d=0;
+    for(int k=0;k<3;k++){float x=chest[k]-b->holdat[k];d+=x*x;}
+    if(b->holdset && dt>0 && d<RD_FIGURE_HOLD_JUMP*RD_FIGURE_HOLD_JUMP)for(int k=0;k<3;k++)speed[k]=(chest[k]-b->holdat[k])/dt;
+    memcpy(b->holdat,chest,sizeof(b->holdat)); b->holdset=1;
+    pdphysRagdollHold(b->handle,b->body[1],chest,speed,RD_FIGURE_HOLD_FORCE,RD_FIGURE_HOLD_HZ,RD_FIGURE_HOLD_SPEED);
     if(yaw) {
         /* his heading turned towards the hand's (a wrist twisted about the line he hangs on),
          * the chest and pelvis spun about the vertical, at most RD_FIGURE_TURN_MAX: the error wrapped,
@@ -1358,7 +1377,7 @@ int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *y
         pdphysRagdollSpin(b->handle,b->body[1],rate);
         if(b->body[0]>=0)pdphysRagdollSpin(b->handle,b->body[0],rate);   /* his pelvis with it, the limbs following */
     }
-    b->asleep=0; b->restset=0; b->restlogged=0;
+    rdFigureRestless(b);
     return 1;
 }
 
@@ -1367,6 +1386,9 @@ void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed)
     RdBody *b=rdFigure(serial);
     const float none[3]={0,0,0};
     if(!b)return;
+    b->holdset=0;
+    const float rise=pdphysRagdollRelease(b->handle,RD_FIGURE_RISE);   /* out of the table's level, on to it */
+    if(rise>0)sysLogPrintf(LOG_NOTE,"ragdoll: figure %u let go in among the level, %.0f units up on to it",serial,rise);
     if(maxSpeed>0)pdphysRagdollClampSpeed(b->handle,none,maxSpeed);
     pdphysRagdollKeepAwake(b->handle,0.5f);
 }

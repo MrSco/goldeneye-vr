@@ -272,6 +272,21 @@ void pdphysRagdollSetSolid(int handle, int solid);
 // body hangs off the held part. Call every tick while holding; wakes the body.
 void pdphysRagdollPull(int handle, int part, const float target[3], float maxforce, float frequency);
 
+// The same for a target moving at velocity (units/s, followed with no lag), the held part's own
+// speed at most maxspeed units/s. A toy (pdphysRagdollSetToy) is held by his whole weight.
+void pdphysRagdollHold(int handle, int part, const float target[3], const float velocity[3], float maxforce,
+                       float frequency, float maxspeed);
+
+// A Diorama toy: falls at gravity times the world's (a world shown small: its real metres'),
+// passes through everything as he is picked up, and whenever something keeps him from the hand,
+// until he hangs clear of it (a ghost); and inside the square the table shows, where the table's
+// level is under him, only the level is there, not the room's own furniture and floors.
+void pdphysRagdollSetToy(int handle, float gravity);
+int pdphysRagdollIsGhost(int handle);
+// The hand lets go of a toy: solid from here; one still in among the table's level is lifted out
+// on to it, at most maxrise units. Returns how far (units).
+float pdphysRagdollRelease(int handle, float maxrise);
+
 // Sets one part's turn rate about the world's up (radians a second, positive
 // turning +Z towards +X), its other spin kept: a held part turned as the hand
 // turns, the rest following through the joints. Call after pdphysRagdollPull.

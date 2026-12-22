@@ -36,8 +36,8 @@ Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
  * Pose: the feet and head, the facing (the game's yaw: forward (sin, 0, cos)) and up of its
  * body, and whether it lies still; 0 once gone (removed, or out of the level). A figure's
  * body never ages, fades, turns solid or counts against Bodies stay, Ragdolls on or off. */
-unsigned gevrRagdollFigureMake(struct ChrRecord *chr, int room);
-int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw);   /* yaw: his heading to turn to, or NULL */
+unsigned gevrRagdollFigureMake(struct ChrRecord *chr, int room, float gravity);   /* gravity: times the level's */
+int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt);   /* yaw: his heading to turn to, or NULL */
 void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
 int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
 void gevrRagdollFigureRemove(unsigned serial);
