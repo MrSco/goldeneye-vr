@@ -1576,26 +1576,29 @@ def main():
             pause(0.8)
             # every frame shown for a while (the input script's burst: game frames and the
             # redraws between them), as a tracer lives a few game frames and a shot is one frame
-            name = f'tracers_{shooter.name}_fire'
-            at = len(watcher.lines)
-            watcher.script(f'0 burst {name} 96')
-            wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
-            fired = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
-            pause(1.0)
+            # (up to three, along each shot logged: a guard's hit moves the shooter's aim)
+            fired, seen, best, lines = [], [], [], []
+            for attempt in range(3):
+                name = f'tracers_{shooter.name}_fire{attempt}'
+                at = len(watcher.lines)
+                watcher.script(f'0 burst {name} 96')
+                wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
+                fired += sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+                pause(1.0)
+                drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
+                lines = list(dict.fromkeys(tuple(float(v) for v in m.groups()) for m in drawn))[-8:]
+                seen, best = tracer_seen(fired, lines, base)
+                if seen:
+                    break
             made = watcher.findall(TRACER_MADE.format(s=s, i=item), since[watcher.name])
-            drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
             impacts = watcher.findall(r'shot: ', since[watcher.name])
             scheck(f'{label}: the shooter\'s copy makes its body\'s tracer on the watcher', bool(made),
                    f'{len(made)} beam lines, {len(impacts)} shot lines')
             scheck(f'{label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
             if not drawn:
                 continue
-            line = tuple(float(v) for v in drawn[-1].groups())
-            streaks = [tracer_streak(p, line, base) for p in fired]
-            seen = [p.name for p, (n, along, across) in zip(fired, streaks)
-                    if n >= 12 and along >= 12 and across <= 1.5]
-            log(f'  {label}: line {line}, orange on it (pixels/length/spread) '
-                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in streaks if n))
+            log(f'  {label}: lines {lines}, best orange on each (pixels/length/spread) '
+                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
             scheck(f'{label}: the tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
                    f'{len(seen)} of {len(fired)} frames: {", ".join(seen[:6]) or "none"} '
                    '(12 pixels or more, 12 long, 1.5 spread at most)')
