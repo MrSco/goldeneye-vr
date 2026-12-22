@@ -109,10 +109,12 @@ settles there when let go. Ours:
   shows only as the off hand comes within 20 cm of it (owner: a ring always round it was
   clutter). Grip it, with nothing to pluck under the hand, and it slides along the table
   top; two grips turn and scale it as before.
-- **Turning it with the stick** (right grip held): the table turns about Bond, who keeps his place
-  on it. The framing that keeps the empty void off the table (`vr_mr_diorama_set_focus`) depends on
-  the turn, and zoomed far out by a stage's edge it threw him up to 2.4 m across the table; his
-  place now moves to that framing only as he walks or the table is resized (`s_dioPlaceR`).
+- **Turning it with the stick** (right grip held): about Bond where he has his usual place on the
+  table, a little behind its middle; he stays there. Where a stage's edge has him elsewhere
+  (zoomed far out), about the table's own middle, a turntable, so the map stays on it
+  (`vr_mr_diorama_orbit`). The framing that keeps the empty void off the table
+  (`vr_mr_diorama_set_focus`) differs at every angle, and followed as it turned it threw him up to
+  2.4 m across the table; his place now moves to it only as he walks or the table is resized.
   Test: `test_table_turn` in `test_mixed_reality`, on Dam's bounds.
 - **Tests** (`test_table_snap`): no table, 65 cm below the eyes; the scene arrives and the
   untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to

@@ -279,6 +279,8 @@ static float s_dioFocus[3]    = { 0.0f, 0.0f, 0.0f };
 static float s_dioLastBond[3] = { 0.0f, 0.0f, 0.0f };
 /* where the focus is from Bond, in metres on the table's axes: his place on the table
  * (vr_mr_diorama_set_focus), and the zoom and radius it was last framed at */
+#define VR_MR_DIORAMA_BIAS 0.35f   /* his usual place: this much of the radius behind the middle */
+#define VR_MR_DIORAMA_KEEP 0.72f   /* and by a stage's edge no further than this from it */
 static float s_dioPlaceR = 0.0f, s_dioPlaceB = 0.0f, s_dioPlaceScale = 1.0f, s_dioPlaceRad = 1.0f;
 static bool  s_dioPlaceSet    = false;
 static float s_dioFloorY      = 0.0f;
@@ -1564,7 +1566,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float bondR = bondPos[0] * wRight[0] + bondPos[2] * wRight[2];
         const float bondB = bondPos[0] * wBack[0]  + bondPos[2] * wBack[2];
         const float padEdge  = halfXZ * 0.88f;
-        const float keepBond = halfXZ * 0.72f;
+        const float keepBond = halfXZ * VR_MR_DIORAMA_KEEP;
 
         /* Center smaller stages completely; on larger stages, bias forward into the
          * level (-wBack) and clamp against stage edges so empty void never wastes half
@@ -1577,7 +1579,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         }
         fR = mr_clamp(fR, bondR - keepBond, bondR + keepBond);
 
-        float fB = bondB - halfXZ * 0.35f;
+        float fB = bondB - halfXZ * VR_MR_DIORAMA_BIAS;
         if (sMaxB - sMinB <= 2.0f * padEdge) {
             fB = 0.5f * (sMinB + sMaxB);
         } else {
@@ -1587,8 +1589,8 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
 
         /* That framing changes as the table turns: zoomed far out by a stage's edge, turning it
          * threw Bond up to 2.4 m across the table at 12 m/s (owner, 2026-12-22: "it would bump
-         * into invisible geometry... jut way out of whack"). So he keeps his place on the table
-         * while it turns about him, and it moves to the framing only as he walks or the table is
+         * into invisible geometry... jut way out of whack"). So his place on the table only turns
+         * with it (vr_mr_diorama_orbit), and moves to the framing only as he walks or the table is
          * resized, no faster than that (a clamp moves no faster than he does: walking without a
          * turn frames as ever). */
         const float units = scale * MR_UNITS_PER_METRE;
@@ -1606,8 +1608,8 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
             s_dioPlaceR += dr * f;
             s_dioPlaceB += db * f;
         }
-        s_dioPlaceR = mr_clamp(s_dioPlaceR, -0.72f * radM, 0.72f * radM);
-        s_dioPlaceB = mr_clamp(s_dioPlaceB, -0.72f * radM, 0.72f * radM);
+        s_dioPlaceR = mr_clamp(s_dioPlaceR, -0.95f * radM, 0.95f * radM);
+        s_dioPlaceB = mr_clamp(s_dioPlaceB, -0.95f * radM, 0.95f * radM);
         s_dioPlaceScale = scale;
         s_dioPlaceRad = radM;
         fR = bondR + s_dioPlaceR * units;
@@ -1701,12 +1703,34 @@ extern "C" void vr_mr_diorama_orbit(float deltaRad) {
     s_dioUserYaw += deltaRad;
     while (s_dioUserYaw >  MR_PI) s_dioUserYaw -= 2.0f * MR_PI;
     while (s_dioUserYaw < -MR_PI) s_dioUserYaw += 2.0f * MR_PI;
-    if (s_dioFocusValid && s_dioSpecOverview == 0) {
-        /* about Bond, not the table's middle: he stays where he is on it */
-        const float c = std::cos(deltaRad), s = std::sin(deltaRad);
-        const float x = s_dioFocus[0] - s_dioLastBond[0], z = s_dioFocus[2] - s_dioLastBond[2];
-        s_dioFocus[0] = s_dioLastBond[0] + x * c - z * s;
-        s_dioFocus[2] = s_dioLastBond[2] + x * s + z * c;
+    if (!s_dioFocusValid || s_dioSpecOverview != 0 || !s_dioPlaceSet) return;
+    /* About Bond where he has his usual place on the table, a little behind its middle: he stays
+     * there. Where a stage's edge has him elsewhere (zoomed far out), about the table's middle,
+     * a turntable: the map shown stays on the table, which turned about him swung off it. */
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
+    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float off   = std::hypot(s_dioPlaceR, s_dioPlaceB + VR_MR_DIORAMA_BIAS * radM);
+    const float t     = mr_clamp(off / (VR_MR_DIORAMA_BIAS * radM), 0.0f, 1.0f);
+    const float c = std::cos(deltaRad), s = std::sin(deltaRad);
+    /* the focus about the pivot, t of the way from him to it */
+    const float x = (s_dioFocus[0] - s_dioLastBond[0]) * (1.0f - t), z = (s_dioFocus[2] - s_dioLastBond[2]) * (1.0f - t);
+    s_dioFocus[0] += x * c - z * s - x;
+    s_dioFocus[2] += x * s + z * c - z;
+    /* and his place on the table with it (its axes turned by as much: about its middle the place
+     * turns the other way), drawn in from a corner, which would turn out past the table's side */
+    const float r = s_dioPlaceR * t, b = s_dioPlaceB * t;
+    s_dioPlaceR += r * c + b * s - r;
+    s_dioPlaceB += b * c - r * s - b;
+    const float len = std::hypot(s_dioPlaceR, s_dioPlaceB), most = VR_MR_DIORAMA_KEEP * radM;
+    if (len > most) {
+        const float in = std::max(most, len - 0.5f * radM * std::fabs(deltaRad)) / len;
+        const float dr = s_dioPlaceR * (in - 1.0f) * scale, db = s_dioPlaceB * (in - 1.0f) * scale;
+        float wRight[3], wBack[3];
+        mr_diorama_world_basis(wRight, wBack);
+        s_dioPlaceR *= in;
+        s_dioPlaceB *= in;
+        s_dioFocus[0] += dr * wRight[0] + db * wBack[0];
+        s_dioFocus[2] += dr * wRight[2] + db * wBack[2];
     }
 }
 
