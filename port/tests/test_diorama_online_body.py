@@ -51,7 +51,9 @@ static s32 g_CameraMode = CAMERAMODE_FP, g_PlayerIsInTank, g_gevrStereo = 1;
 static int VrThirdPerson, s_net, s_players = 1, s_dio, s_spec;
 static bool netIsActive(void) { return s_net; }
 static s32 getPlayerCount(void) { return s_players; }
-static s32 get_cur_playernum(void) { return 0; }
+static s32 s_cur, s_local;
+static s32 get_cur_playernum(void) { return s_cur; }
+static int netGetLocalSlot(void) { return s_local; }
 static int vr_mr_active(void) { return s_dio; }
 static int vr_mr_diorama_active(void) { return s_dio; }
 static int vr_mr_wants_third_person(void) { return s_dio; }
@@ -66,7 +68,7 @@ static PropRecord prop;
 static int failed;
 static void check(const char *label, int body, int gun)
 {
-    const int gotBody = gevrTpDrawsOwnBody(0) != 0, gotGun = gevrTpHidesGun() != 0;
+    const int gotBody = gevrTpDrawsOwnBody(s_cur) != 0, gotGun = gevrTpHidesGun() != 0;
     const int ok = gotBody == body && gotGun == gun;
     printf("%%s %%s (own body %%d, gun hidden %%d)\n", ok ? "PASS" : "FAIL", label, gotBody, gotGun);
     failed += !ok;
@@ -81,6 +83,10 @@ static void online(void)
 int main(void)
 {
     online(); check("a. online co-op in the Diorama: Bond on the table, no first-person gun", 1, 1);
+    /* co-op as the guest (slot 1): the host's pass runs on this headset too */
+    online(); s_local = 1; s_cur = 1; check("a. a guest's own pass: the same", 1, 1);
+    s_cur = 0; check("a. the host's pass on a guest's headset: no second body, its gun not ours", 0, 0);
+    s_local = s_cur = 0;
     online(); s_players = 1; check("a. online Horde alone in the Diorama: the same", 1, 1);
     online(); s_p.pause_state = 1; check("b. paused: the eye's view", 0, 0);
     online(); s_p.bonddead = 1; check("b. dead: the eye's view", 0, 0);

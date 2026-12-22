@@ -356,8 +356,7 @@ static void figureChecks(void)
         for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&otherRoom,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
         assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<60);
         /* the level shown lower than the room's own floor (a couch, a desk, the floor in the way
-         * of it): he goes on down to the level (owner, 2026-12-21: "they rest on an invisible level
-         * floor above where the level map floor is") */
+         * of it): he goes on down to the level */
         houseAt[1]=-60;
         DROP_ON();
         fprintf(stderr,"figure on the level under the room's floor: feet %.0f head %.0f\n",feet[1],head[1]);
@@ -416,6 +415,35 @@ static void figureChecks(void)
             pdphysRagdollGetPartPos(b->handle,b->body[1],at);
             fprintf(stderr,"figure falling 0.32 s: %.0f units\n",from-at[1]);
             assert(from-at[1]>250 && from-at[1]<340);
+        }
+        /* Bond walks up a slope, a stair: the map sinks under a toy lying on it, too slowly to wake
+         * him, and he was left lying in the air over it, up to 100 (17 cm of the room; owner,
+         * 2026-12-21: "they rest on an invisible level floor above where the level map floor is").
+         * He goes with it at any speed; sideways and turned too; and when it jumps */
+        houseAt[1]=200;
+        for(float sink=0.05f;sink<4;sink*=3) {
+            houseAt[0]=houseAt[2]=0;houseAt[1]=200;DROP_ON();
+            const float over=low-200,x0=feet[0];
+            assert(over>-5 && over<35 && still);
+            while(houseAt[1]>110) { houseAt[1]-=sink;houseAt[0]+=sink;gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            for(int t=0;t<120;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure as the map sinks %.2f a tick: %.0f over it before, %.0f after\n",sink,over,fminf(feet[1],head[1])-houseAt[1]);
+            assert(fabsf(fminf(feet[1],head[1])-houseAt[1]-over)<6);
+            if(sink<0.4f)assert(fabsf(feet[0]-x0-houseAt[0])<8);   /* and stays on his spot of it */
+        }
+        {
+            houseAt[0]=0;houseAt[1]=200;DROP_ON();
+            const float over=low-200;
+            houseAt[1]=350;   /* Bond taken elsewhere: all at once, up past him */
+            for(int t=0;t<120;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure as the map jumps: %.0f over it, was %.0f\n",fminf(feet[1],head[1])-350,over);
+            assert(fabsf(fminf(feet[1],head[1])-350-over)<8);
+            clip[0]=4000;     /* his spot of it no longer shown: he falls */
+            for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<90);
+            clip[0]=0;houseAt[1]=100;
         }
         /* taken away under him: he falls */
         DROP_ON();

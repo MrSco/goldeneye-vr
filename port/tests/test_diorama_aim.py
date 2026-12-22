@@ -14,7 +14,7 @@ source with the game around them stubbed (a wall is a plane the stubbed level tr
   d. many shots at him: each lands on his torso, spread over it, none at head height;
   e. the shot leaves the gun's muzzle when it was drawn this frame (propobj.c), else where he
      last held it aiming, turned with him, never his eye (owner, 2026-12-21: "the aiming laser in
-     diorama mode is coming from player head": out of the game camera's sight he is not drawn);
+     diorama mode is coming from player head");
   h. a teammate's shot seen at the Diorama keeps its owner's aim, never this player's.
 The muzzle point itself: f. propobj.c takes it from gevr_heldgun.c gevrHeldGunMuzzle, the
 gun's first-person muzzle-flash node (switch 3: gunfire.c's first-person flash and shot
@@ -290,6 +290,10 @@ def main():
     good = ("gevrHeldGunMuzzle(prop, renderData.basemtx, heldModel, &hw)" in PROPOBJ
             and "gevrMrDioramaSetMuzzle(&hw);" in PROPOBJ
             and "s32 gevrHeldGunMuzzle(" in HELDGUN and "h->Switches[3]->Data" in function(HELDGUN, "s32 gevrHeldGunMuzzle("))
+    chr_c = (ROOT / "src/game/chr.c").read_text(encoding="utf-8")
+    posed = re.search(r"prop == g_CurrentPlayer->prop && vr_mr_diorama_active\(\)\)\s*\{\s*headSwitchVisible = 1;", chr_c)
+    print(("PASS" if posed else "FAIL") + " f. Bond is posed at the Diorama wherever the viewer looks, so it is always read (chr.c)")
+    ok &= posed is not None
     print(("PASS" if good else "FAIL") + " f. the aim line starts at the gun's first-person muzzle node (propobj.c, gevr_heldgun.c)")
     ok &= good
     # g. every gun that fires has that node in the cartridge; only what is no gun has none
