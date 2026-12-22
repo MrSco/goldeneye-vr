@@ -55,6 +55,7 @@ namespace {
 constexpr float kUnitsPerMetre = 100.0f;
 constexpr float kRagdollLinearDamping = 0.1f;
 constexpr float kToyKeptBack = 0.35f;     // m: a held toy this far from the hand is caught on something
+constexpr float kToyMapJump = 0.3f;       // m: the map moved this far in a tick jumped
 constexpr float kToyClear = 0.1f;         // s: a ghost clear of everything this long is solid
 constexpr float kToyOver = 0.4f;          // m: the level's floor is looked for from this over a toy's pelvis...
 constexpr float kToyLevelDepth = 100.0f;  // m: ...this far down
@@ -393,6 +394,7 @@ struct Toy {
 	bool level = false;           // the table shows the level under him: the room's own surfaces
 	                              // inside its square are not there for him
 	std::atomic<bool> touched { false }; // a ghost's part was in something this step
+	std::atomic<bool> onTable { false }; // lies on what the table shows (kept as he sleeps): he goes with it
 };
 static Toy g_Toys[256];
 
@@ -641,6 +643,17 @@ public:
 	{
 		SlopeGrip(b1, b2, manifold, settings);
 		PassThrough(b1, b2, manifold, settings);
+		OnTable(b1, b2);
+	}
+
+	// A Diorama toy touching the table's level or an object of it
+	static void OnTable(const Body &b1, const Body &b2)
+	{
+		if ((b1.GetUserData() & kRagdollUserFlag) && (b2.GetUserData() & kViewUserFlag)) {
+			g_Toys[b1.GetUserData() & 0xff].onTable = true;
+		} else if ((b2.GetUserData() & kRagdollUserFlag) && (b1.GetUserData() & kViewUserFlag)) {
+			g_Toys[b2.GetUserData() & 0xff].onTable = true;
+		}
 	}
 
 	void OnContactRemoved(const SubShapeIDPair &pair) override
@@ -653,6 +666,7 @@ public:
 	void OnContactAdded(const Body &b1, const Body &b2, const ContactManifold &manifold, ContactSettings &settings) override
 	{
 		SlopeGrip(b1, b2, manifold, settings);
+		OnTable(b1, b2);
 
 		if (PassThrough(b1, b2, manifold, settings)) {
 			return; // walked over: no thud, no impact, doesn't end an animation blend
@@ -2325,6 +2339,7 @@ extern "C" void pdphysRagdollSetToy(int handle, float gravity)
 	toy.held = toy.ghost = toy.level = false;
 	toy.clear = 0.0f;
 	toy.touched = false;
+	toy.onTable = false;
 
 	for (int i = 0; i < rd.numparts; i++) {
 		g_World->system.GetBodyInterface().SetGravityFactor(rd.bodies[i], gravity);
@@ -2374,6 +2389,7 @@ static void toysBefore()
 		}
 
 		toy.touched = false;
+		if (!pdphysRagdollIsAsleep(h)) toy.onTable = false; // this step's contacts say
 		float height;
 		RVec3 at = g_World->system.GetBodyInterface().GetCenterOfMassPosition(g_Ragdolls[h].bodies[0]);
 		toy.level = viewFloorUnder(at + Vec3(0.0f, kToyOver, 0.0f), kToyLevelDepth, height);
@@ -3705,6 +3721,64 @@ static void viewMakeCompound(Vec3Arg at)
 	g_View.compound = made.Get();
 }
 
+// The table's level about to be shown at levelAt, to, rot, scale instead of as it was: a toy lying
+// asleep on it goes with it, rigidly, and any toy on it when it jumps or changes size. Bond
+// walking moves the map under them all the time, and too slowly down for a sleeping body to
+// follow: he was left lying in the air over it. True: one's place is no longer shown, or the map
+// changed size round him: the toys should wake.
+static bool viewCarryToys(Vec3Arg at, RVec3Arg to, QuatArg rot, float scale)
+{
+	if (!g_View.on || g_View.scale <= 0.0f) {
+		return false;
+	}
+
+	BodyInterface &bi = g_World->system.GetBodyInterface();
+	const bool resized = std::fabs(scale - g_View.scale) > 1e-5f * g_View.scale;
+	Quat turn = (rot * g_View.rot.Conjugated()).Normalized();
+	bool woke = false;
+
+	for (int h = 0; h < kMaxRagdolls; h++) {
+		Toy &toy = g_Toys[h];
+		Ragdoll &rd = g_Ragdolls[h];
+
+		if (!toy.on || !rd.used || toy.held || !toy.onTable) {
+			continue;
+		}
+
+		// the spot he lies on: the level's floor under him, else himself (on a crate)
+		RVec3 root = bi.GetCenterOfMassPosition(rd.bodies[0]), spot = root;
+		float height;
+
+		if (viewFloorUnder(root + Vec3(0.0f, 0.1f, 0.0f), 0.6f, height)) {
+			spot.SetY(height);
+		}
+
+		Vec3 level = viewLevelSpot(spot);
+		RVec3 goes = to + rot * ((level - at) * scale);
+		Vec3 move = Vec3(goes - spot);
+
+		// his level spot no longer inside what is shown (or shown at another size): he wakes
+		const float *c = g_View.clip;
+		woke |= resized || !viewInSquare(level) || level.GetY() < c[7] - 0.01f || level.GetY() > std::min(c[8], c[9]) + 0.01f;
+
+		if (move.Length() < 1e-6f && turn.IsClose(Quat::sIdentity(), 1e-12f)) {
+			continue;
+		}
+
+		if (!pdphysRagdollIsAsleep(h) && !resized && move.Length() < kToyMapJump) {
+			continue; // awake, he rides it by its friction
+		}
+
+		for (int i = 0; i < rd.numparts; i++) {
+			RVec3 p = bi.GetPosition(rd.bodies[i]);
+			bi.SetPositionAndRotation(rd.bodies[i], goes + turn * Vec3(p - spot), (turn * bi.GetRotation(rd.bodies[i])).Normalized(),
+					EActivation::DontActivate);
+		}
+	}
+
+	return woke;
+}
+
 extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
 		const int *rooms, int numrooms, const float clip[10], float dt)
 {
@@ -3731,9 +3805,18 @@ extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3]
 	const bool remakeLevel = !g_View.on || g_View.version != g_LevelVersion
 			|| memcmp(wasRooms.bits, g_View.rooms.bits, sizeof(wasRooms.bits)) != 0;
 	const bool rescale = remakeLevel || std::fabs(scale - g_View.scale) > 0.002f * g_View.scale;
-	g_View.at = vecFromUnits(levelAt);
-	g_View.to = RVec3(vecFromUnits(houseAt));
-	g_View.rot = Quat(rot[0], rot[1], rot[2], rot[3]).Normalized();
+	const Vec3 newAt = vecFromUnits(levelAt);
+	const RVec3 newTo = RVec3(vecFromUnits(houseAt));
+	const Quat newRot = Quat(rot[0], rot[1], rot[2], rot[3]).Normalized();
+	const bool rewake = viewCarryToys(newAt, newTo, newRot, scale);
+
+	if (g_View.on && Vec3(newTo + newRot * ((g_View.at - newAt) * scale) - g_View.to).Length() >= kToyMapJump) {
+		dt = 0.0f; // it jumped (Bond taken elsewhere): put there, not swept through the toys
+	}
+
+	g_View.at = newAt;
+	g_View.to = newTo;
+	g_View.rot = newRot;
 	for (int k = 0; k < 10; k++) g_View.clip[k] = (k >= 2 && k <= 5) ? clip[k] : toMetres(clip[k]);
 
 	if (remakeLevel) {
@@ -3747,7 +3830,7 @@ extern "C" int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3]
 
 	// the compound was made about built: the level spot at sits (at - built) from its origin
 	RVec3 pos = g_View.to + g_View.rot * ((g_View.built - g_View.at) * scale);
-	bool woke = false;
+	bool woke = rewake;
 
 	if (!g_View.compound) {
 		woke |= !g_View.body.IsInvalid();

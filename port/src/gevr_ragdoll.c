@@ -1216,7 +1216,7 @@ void gevrRagdollTick(int ticks60)
         /* Still asleep after the step: the pose has not changed (CE :1691) */
         const int asleep=pdphysRagdollIsAsleep(b->handle);
         float before[3];memcpy(before,b->joints[b->root].m[3],sizeof(before));
-        if(!(b->asleep && asleep))pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
+        if(!(b->asleep && asleep) || b->figure)pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
         if(!asleep && b->age<12.0f && rdHouseFigureRoom(b->rooms[0]))rdHousePathLog(b->serial,b->age,b->joints[b->root].m[3]);
         if(b->asleep && !asleep) { rdRewakeLog(b); if(b->figure)rdFigureRestless(b); }
         if(!b->asleep && asleep) {
@@ -1224,6 +1224,7 @@ void gevrRagdollTick(int ticks60)
             if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3],"lies still"); }
         }
         b->asleep=asleep;
+        /* (a figure lying still on the table's map goes with it: pdphysLevelViewSet) */
         rdRest(b,dt,asleep);
         rdCrossCheck(b,before,dt);
         /* A piece cut off that fell out of the level sleeps where it is: one

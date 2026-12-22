@@ -212,8 +212,11 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   everything he is a ghost: nothing touches him. So again when something holds him back from the
   hand, so he is never stretched between the two. Let go still in the level, he is lifted out on
   to it (`pdphysRagdollRelease`).
-- **The level over the room's furniture** (owner: "they rest on an invisible level floor above where
-  the level map floor is"): inside the square the table shows, where the level is under a figure,
+- **He goes with the map** (owner: "they rest on an invisible level floor above where the level map
+  floor is"): Bond walking up a slope sinks the map under a figure lying on it, too slowly to wake
+  him, and he was left up to 17 cm over it. Asleep on it he now moves with it, sideways and turned
+  too (`pdphysLevelViewSet`, `viewCarryToys`); where his spot is no longer shown he wakes and falls.
+- **The level over the room's furniture**: inside the square the table shows, where the level is under a figure,
   the room's own floor, couch or desk standing up through it is not there for him; elsewhere it is.
 - **Turning with the wrist**: held, his heading is the hand's turn about the vertical since the
   hold began (`vr_mr_figure_state`), and the ragdoll's chest and pelvis are steered to it
@@ -275,9 +278,10 @@ table snap above feels good on its own.
   - the sprint builds running any way.
 - **The aim line** (Display > Aim line, Diorama, on by default) is part of the crosshair:
   it shows only while the sight does (the right stick aiming, or firing), from Bond's gun
-  hand to the sight's point, where the shot lands (no dot: the crosshair is there). With Bond out
-  of the game camera's sight (a big table, looking where he aims) his gun is not drawn: the line
-  and the shot then start where he last held it aiming, turned with him, never at his eye. Its first version
+  hand to the sight's point, where the shot lands (no dot: the crosshair is there). Bond is
+  posed every tick wherever the viewer looks, so the tip is always read; and only from this
+  headset's own Bond (a guest's headset also ran the host's pass, whose gun stood for ours, too
+  far off to be believed, and the line left the head: owner, 2026-12-21). Its first version
   came out of his eye and pointed one way whatever the aim: it read the sight's cached
   point, which is view space, as a world position (fixed in 4d96e971).
 - **Glass and chrome reflections** stay with the world in the Diorama (after 0.5.34).
