@@ -43,6 +43,7 @@
 #include "system.h"
 
 extern bool netIsActive(void);
+extern int netGetLocalSlot(void);
 extern s32 g_gevrStereo;
 extern int vr_mr_active(void);
 extern int vr_mr_wants_third_person(void);
@@ -131,6 +132,9 @@ static s32 gevrTpDioramaMpBody(void)
     struct player *p = g_CurrentPlayer;
 
     if (!g_gevrStereo || !vr_mr_diorama_active() || p == NULL || p->prop == NULL) return FALSE;
+    /* this headset's own player: the others' passes run here too, and each drew its own player's
+     * body again, whose gun then stood for ours (the aim line left Bond's head: owner, 2026-12-21) */
+    if (netIsActive() && get_cur_playernum() != netGetLocalSlot()) return FALSE;
     if (!netIsActive() && getPlayerCount() < 2) return FALSE;   /* solo: the built body */
     if (s_body != NULL || gevrSpectating()) return FALSE;
     if (p->bodyModel == NULL || p->prop->chr == NULL) return FALSE;

@@ -2750,6 +2750,18 @@ after_position_update:
     if (gevrMrPlucked && vr_mr_room_actor_live(gevrMrEid) && !gevrRagdollSuppress(chr)) headSwitchVisible = 1;
     else if (gevrRagdollSuppress(chr) || gevrMrPlucked) headSwitchVisible = 0;
     else if (gevrRagdollNeedsPose(chr)) headSwitchVisible = 1;
+    else
+    {
+        /* Bond at the Diorama is posed every tick, wherever the viewer looks: the aim line and
+         * his shots leave the tip of his gun's barrel, read from the gun in his hand as he is
+         * posed (propobj.c, gevrMrDioramaSetMuzzle) */
+        extern int vr_mr_diorama_active(void);
+        if (prop->type == PROP_TYPE_VIEWER && !g_gevrExtraPass && g_CurrentPlayer != NULL
+            && prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
+        {
+            headSwitchVisible = 1;
+        }
+    }
 #endif
     if (headSwitchVisible)
     {

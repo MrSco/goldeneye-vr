@@ -407,11 +407,10 @@ void gevrMrDioramaSetMuzzle(const coord3d *world)
 }
 
 /*
- * Where his aim and shots start in the Diorama: the gun as his body was last drawn; with none
- * drawn lately, where he last held it aiming, by his facing now. The game draws only what its
- * camera sees, and over a big table he stands under the viewer's chin, out of it while the
- * viewer looks where he aims: the line then left his head (owner, 2026-12-21: "the aiming laser
- * in diorama mode is coming from player head instead of gun barrel"). 1: a gun drawn now.
+ * Where his aim and shots start in the Diorama: the tip of his gun's barrel, read as his body is
+ * posed each tick (chr.c poses him wherever the viewer looks; propobj.c reads it). For the frame
+ * or two before he is first posed there, where he last held it aiming, by his facing now, never
+ * his head (owner, 2026-12-21: "coming from player head instead of gun barrel"). 1: read now.
  */
 static s32 gevrDioMuzzleAt(const struct player *pl, coord3d *out)
 {
