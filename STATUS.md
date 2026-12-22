@@ -37,7 +37,9 @@ Four-model code review 2026-12-21: every confirmed finding fixed with a test
 furniture, spectator hands and grips, house in every online headset mode, held
 fallback draw, wrist twist, table rooms/bounds, Ragdolls-off rebuilds). Then a
 spectator's Diorama hands made the one pluck (vr_mr_pluck_input; gevr_spectator.c
-keeps only trigger-follow, pull-to-face eyes, the board's busy hand). APK on
+keeps only trigger-follow, pull-to-face eyes, the board's busy hand). Second
+review (Opus 5.6) fixed: the spectator's hands in house rounds and at the board,
+co-op teammates' shots and aim at the Diorama, split screen's 360 pad. APK on
 the headset; owner headset round owed; release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
