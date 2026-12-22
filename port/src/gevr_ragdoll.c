@@ -1159,6 +1159,13 @@ void gevrRagdollTick(int ticks60)
         if(s_frame-(*m)->retired>=3) { RdMemory *old=*m; *m=old->next; free(old); }
         else m=&(*m)->next;
     }
+    if(!VrRagdolls) {
+        /* Ragdolls off: the dead are the game's own bodies again (gevrRagdollSuppress), so theirs
+         * here go at once, though the world stays for the Diorama's figures; and forgotten, so
+         * Ragdolls on again takes them afresh */
+        for(int i=0;i<RD_BODIES;i++)if(s_bodies[i].used && !s_bodies[i].figure)rdRelease(&s_bodies[i]);
+        memset(s_seen,0,sizeof(s_seen));
+    }
     const int figures=rdFigures();
     if(!VrRagdolls && !figures) {
         /* Ragdolls off and no figure about: the world goes, unless one may be plucked again any
