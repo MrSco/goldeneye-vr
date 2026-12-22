@@ -95,13 +95,31 @@ void gevrPosePush(GevrPoseHistory *h,const GevrAvatarPose *input,const float anc
     }
     h->pose[h->count]=p;h->time[h->count++]=now;
 }
+/*
+ * A late packet is not a lost hand (owner, 2026-12-22, after test_remote_ik_sweep_play.py under a
+ * full test run: 40 of 40 of its jumps were this). The connection pausing a tenth of a second let go
+ * of a tracked hand, the arm sinking towards the body's own animation, and the next packet
+ * snapped it back, most of the way to its new place in one frame. Now:
+ * - a hand tracked in the last packet to come is held for POSE_STALL and then let go, gone as the
+ *   history starts over (500 ms, gevrPosePush); one the packets say is not tracked goes as before;
+ * - after a pause the pose glides from where it stood to the new one over the presentation delay,
+ *   its hold on the arm with it.
+ */
+#define POSE_DELAY 50000    /* presentation delay, local receive timeline */
+#define POSE_STALL 300000
+#define POSE_LOST  100000
+#define POSE_FADE  200000
+static float poseHold(uint64_t age,uint64_t grace) {
+    return clamp(1-((float)age-(float)grace)/POSE_FADE,0,1);
+}
 int gevrPoseSample(const GevrPoseHistory *h,uint64_t now,GevrAvatarPose *out,float weight[3]) {
     memset(weight,0,3*sizeof(float));
     if(!h->count || now<h->time[h->count-1])return 0;
-    uint64_t at=now>50000?now-50000:0; /* 50 ms presentation delay, local receive timeline */
+    uint64_t at=now>POSE_DELAY?now-POSE_DELAY:0;
     int a=0;while(a+1<h->count && h->time[a+1]<=at)a++;
     int b=a+1<h->count?a+1:a;
-    float t=a==b?0:clamp((float)(at>h->time[a]?at-h->time[a]:0)/(h->time[b]-h->time[a]),0,1);
+    const uint64_t gap=h->time[b]-h->time[a],from=gap>POSE_DELAY?h->time[b]-POSE_DELAY:h->time[a];
+    float t=a==b?0:clamp((float)(at>from?at-from:0)/(h->time[b]-from),0,1);
     *out=h->pose[a];
     for(int j=0;j<3;j++) {
         const GevrTrackedPose *pa=j?&h->pose[a].hand[j-1]:&h->pose[a].head;
@@ -120,8 +138,10 @@ int gevrPoseSample(const GevrPoseHistory *h,uint64_t now,GevrAvatarPose *out,flo
             float trig=gevrPoseGestureTrigger(ga)*(1-t)+gevrPoseGestureTrigger(gb)*t;
             out->hand_gesture[role]=gevrPosePackGesture(grip,trig);
         }
-        if(h->valid_time[j] && now>=h->valid_time[j])
-            weight[j]=clamp(1-((float)(now-h->valid_time[j])-100000)/200000,0,1);
+        if(h->valid_time[j] && now>=h->valid_time[j]) {
+            const float was=poseHold(gap,POSE_STALL);   /* let go of in the pause before b */
+            weight[j]=poseHold(now-h->valid_time[j],h->valid_time[j]==h->time[h->count-1]?POSE_STALL:POSE_LOST)*(was+(1-was)*t);
+        }
     }
     /* The torso yaw rides with the head: no interpolation from an untracked start. */
     float ya=h->pose[b].body_yaw;

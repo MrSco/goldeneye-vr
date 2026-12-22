@@ -55,8 +55,8 @@ static void testGestures(void)
     b.hand_gesture[1] = gevrPosePackGesture(0.0f, 1.0f);
     gevrPosePush(&h, &a, anchor, 1, 1, 1000000);
     gevrPosePush(&h, &b, anchor, 1, 1, 1100000);
-    /* Sample at t=0.5 (now = 1100000 -> presentation delay 50ms -> at = 1050000) */
-    assert(gevrPoseSample(&h, 1100000, &out, w));
+    /* Sample at t=0.5 (now = 1125000 -> presentation delay 50ms -> at = 1075000: a pause's pose glides over the last 50 ms) */
+    assert(gevrPoseSample(&h, 1125000, &out, w));
     assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[0]) - 0.5f) < 0.08f);
     assert(fabsf(gevrPoseGestureTrigger(out.hand_gesture[0]) - 0.25f) < 0.08f);
     assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[1]) - 0.5f) < 0.08f);
