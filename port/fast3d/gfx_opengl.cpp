@@ -2233,7 +2233,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
          * above head height (~2.45m) across the whole diorama so every enemy inside tunnels
          * and indoor rooms is visible when zoomed out. */
         append_line(fs_buf, &fs_len, "            if (mrDollhouse) {");
-        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 1.8);");
+        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 0.5);");
         append_line(fs_buf, &fs_len, "                if (mrH > mrRoofH) mrFade = 0.0;");
         append_line(fs_buf, &fs_len, "                else if (mrH > mrRoofH - mrM * 0.30) mrFade = min(mrFade, clamp((mrRoofH - mrH) / (mrM * 0.30), 0.0, 1.0));");
         append_line(fs_buf, &fs_len, "            }");

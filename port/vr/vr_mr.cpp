@@ -160,10 +160,22 @@ static float s_specRoofHeight      = 2.5f;
 static int   s_specSession         = 0;
 static float s_specScale           = 30.0f;
 static float s_specRadius          = 1.15f;
-static inline int &mr_roof_cut(void) { return s_specSession ? s_specRoofCut : VrMrDioramaRoofCut; }
-static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHeight : VrMrDioramaRoofHeight; }
-static inline float &mr_scale(void) { return s_specSession ? s_specScale : VrMrDioramaScale; }
-static inline float &mr_radius(void) { return s_specSession ? s_specRadius : VrMrDioramaRadius; }
+/* A player's on a flat screen: its own zoom (VrFlatDioramaZoom), a table as wide as the picture
+ * seen from FLAT_PLAY_DIST_M, and the Dollhouse roofs (nobody leans round them here) */
+#define FLAT_PLAY_DIST_M 1.0f
+static int   s_flatRoofCut         = 1;
+static float s_flatRoofHeight      = 2.5f;
+static float s_flatRadius          = 2.0f;
+static inline int &mr_roof_cut(void) { return s_specSession ? s_specRoofCut : s_flatPlay ? s_flatRoofCut : VrMrDioramaRoofCut; }
+static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHeight : s_flatPlay ? s_flatRoofHeight : VrMrDioramaRoofHeight; }
+/* A ceiling low over Bond, metres over his floor (vr_mr_diorama_set_ceiling; none: high): the cut
+ * goes under it, or a vent's own roof hid him (Facility's start, 2026-12-22) */
+#define MR_NO_CEILING 99.0f
+static float s_dioCeiling          = MR_NO_CEILING;
+static int   s_dioSpecOverview     = 0;   /* the whole arena framed, not Bond */
+static inline float mr_roof_cut_height(void) { return std::fmin(mr_roof_height(), std::fmax(s_dioCeiling - 0.08f, 0.5f)); }
+static inline float &mr_scale(void) { return s_specSession ? s_specScale : s_flatPlay ? VrFlatDioramaZoom : VrMrDioramaScale; }
+static inline float &mr_radius(void) { return s_specSession ? s_specRadius : s_flatPlay ? s_flatRadius : VrMrDioramaRadius; }
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
  * 1 pointing at nothing or the board, 4 at the arena's floor; from the hand to where it ends */
 static int   s_specPtrMode[2];
@@ -298,7 +310,6 @@ static float s_dioUserYaw     = 0.0f; /* extra tabletop spin from grab */
 static bool  s_dioStageBoundsValid = false;
 static float s_dioStageMinX = 0.0f, s_dioStageMaxX = 0.0f;
 static float s_dioStageMinZ = 0.0f, s_dioStageMaxZ = 0.0f;
-static int   s_dioSpecOverview    = 0;
 static bool  s_dioSpecAutoFitDone = false;
 static float s_dioSpecPanX        = 0.0f;
 static float s_dioSpecPanZ        = 0.0f;
@@ -367,6 +378,7 @@ extern "C" int vr_mr_mode(void) {
     /* a spectator in a player's eyes sees what they see, never the viewer's own
      * Diorama round them (vr_mr_spectator_eyes) */
     if (s_specEyes) return GEVR_MR_OFF;
+    if (s_flatPlay) return GEVR_MR_DIORAMA;
     /* Never where online players fight each other: the dollhouse's X-ray of
      * ceilings and walls is an edge in PvP. Since 2026-12-21 online co-op and Horde have it
      * (owner), as solo does; never a split screen (one table cannot stand for
@@ -378,7 +390,6 @@ extern "C" int vr_mr_mode(void) {
 }
 
 extern "C" int vr_mr_active(void) {
-    if (s_flatPlay) return GEVR_MR_DIORAMA;
     return ((g_gevrStereo != 0 || s_specFlat || s_flatPlay) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
 }
 
@@ -427,6 +438,12 @@ extern "C" int vr_mr_diorama_active(void) {
     return (vr_mr_active() && vr_mr_mode() == GEVR_MR_DIORAMA) ? 1 : 0;
 }
 
+/* the Diorama a player plays in, a headset's or a flat screen's: Bond on the table steered by the
+ * twin stick, his shots from his gun. Not a flat screen's spectator's, who only looks on */
+extern "C" int vr_mr_diorama_playing(void) {
+    return (g_gevrStereo != 0 || s_flatPlay) && vr_mr_diorama_active() ? 1 : 0;
+}
+
 extern "C" int vr_mr_suppress_head_walk(void) {
     return vr_mr_diorama_active();
 }
@@ -438,12 +455,6 @@ extern "C" int vr_mr_wants_third_person(void) {
 
 /* ============================================================================
  * Placement & Two-Grip Grab
-/* the Diorama a player plays in, a headset's or a flat screen's: Bond on the table steered by the
- * twin stick, his shots from his gun. Not a flat screen's spectator's, who only looks on */
-extern "C" int vr_mr_diorama_playing(void) {
-    return (g_gevrStereo != 0 || s_flatPlay) && vr_mr_diorama_active() ? 1 : 0;
-}
-
  * ============================================================================ */
 static void mr_head_forward_xz(float &fx, float &fz) {
     const float fwdLocal[3] = { 0.0f, 0.0f, -1.0f };
@@ -616,6 +627,7 @@ extern "C" float *vr_mr_diorama_scale_ref(void) { return &mr_scale(); }
 extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 
 static void mr_copy_drop_all(void);
+static bool s_flatTable;   /* the table stands as a flat screen's player last had it (vr_mr_flat_play) */
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
@@ -627,7 +639,6 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
         mr_spectator_replace();
     s_specStereo = st;
     s_specFlat = fl;
-static bool s_flatTable;   /* the table stands as a flat screen's player last had it (vr_mr_flat_play) */
     if (st || fl) s_flatTable = false, s_flatPlay = 0;
 }
 
@@ -654,7 +665,14 @@ extern "C" void vr_mr_spectator_eyes(int on) { s_specEyes = on ? 1 : 0; }
 
 /* the Dollhouse cut's height in game metres, the spectator's own while watching
  * (bondview2.c hands it to the shaders) */
-extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_height(); }
+extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_cut_height(); }
+/* each frame before the camera (bondview2.c): the ceiling just over Bond, 0 for none so low; eased,
+ * so the walls' tops do not jump as he passes under one */
+extern "C" void vr_mr_diorama_set_ceiling(float metresOverFloor) {
+    const float want = metresOverFloor > 0.0f && s_dioSpecOverview == 0 ? metresOverFloor : MR_NO_CEILING;
+    const float now = std::fmin(s_dioCeiling, mr_roof_height() + 0.08f), to = std::fmin(want, mr_roof_height() + 0.08f);
+    s_dioCeiling = std::fabs(to - now) < 0.01f ? want : now + (to - now) * 0.2f;
+}
 
 /* a spectator's laser where no figure is pointed at (gevr_spectator.c): 1 to its board, 4 to the
  * arena's floor with a dot. A figure pointed at has the one pluck's ring and ray, as anyone's. */
@@ -1829,8 +1847,9 @@ extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float cam
 static void mr_dio_region(float *halfXZ, float *yMin, float *yMax) {
     const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
     const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
+    const float roofTopU = std::min(std::max(MR_INDOOR_ROOF_SLICE_UNITS,
+                                             mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f),
+                                    std::max(s_dioCeiling - 0.08f, 0.5f) * MR_UNITS_PER_METRE);
     *halfXZ = radM * scale * MR_UNITS_PER_METRE;
     *yMin = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
     *yMax = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
@@ -1869,7 +1888,7 @@ extern "C" int vr_mr_diorama_solid(float out[10]) {
     /* the dollhouse cut (gfx_opengl.cpp, roof cut 1): room geometry over the floor's roof
      * height (at least 1.8 m) is not drawn */
     out[9] = mr_roof_cut() == 1
-        ? s_dioFloorY + MR_UNITS_PER_METRE * std::max(mr_roof_height(), 1.8f)
+        ? s_dioFloorY + MR_UNITS_PER_METRE * std::min(std::max(mr_roof_height(), 1.8f), mr_roof_cut_height())
         : yMax;
     return 1;
 }

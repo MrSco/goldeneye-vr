@@ -547,11 +547,30 @@ static void gevrMuzzleStarFaceEye(Mtxf *m)
 }
 #endif
 
+#ifdef GEVR
+extern s32 gevrDioHandPlace(Mtxf *m, coord3d *at);   /* bondview2.c: the Diorama's, at Bond's own gun */
+#endif
+
 /* The thrown and launched items' shot, from the hand's throw matrix and muzzle
  * (throw_item_pos_related, field_B58); FALSE for an item that launches nothing.
  * GEVR: also gevrUnseenHandFire's, for a copy no view draws. */
 static s32 gunLaunchHandProjectile(GUNHAND handnum, ITEM_IDS item)
 {
+#ifdef GEVR
+    {
+        coord3d at;   /* for a log: a Diorama's throws and rounds leave Bond's gun, not the camera (gevrDioHandPlace) */
+        static s32 s_said = -1;
+        if (item != s_said && gevrDioHandPlace(NULL, &at))
+        {
+            const coord3d *me = &g_CurrentPlayer->prop->pos;
+            const struct hand *h = &g_CurrentPlayer->hands[handnum];
+            const f32 dx = h->throw_item_pos_related.m[3][0] - me->x, dz = h->throw_item_pos_related.m[3][2] - me->z;
+            const f32 bx = h->field_B58.x - me->x, bz = h->field_B58.z - me->z;
+            s_said = item;
+            sysLogPrintf(LOG_NOTE, "diorama: item %d fires %.0f cm from Bond, its muzzle %.0f", item, sqrtf(dx * dx + dz * dz), sqrtf(bx * bx + bz * bz));
+        }
+    }
+#endif
     if (item == ITEM_GRENADELAUNCH)
     {
         gunSpawnGLGrenade(handnum);
@@ -1453,6 +1472,9 @@ void gunUpdateAndFire(GUNHAND handnum)
     else
 #endif
     matrix_4x4_multiply_homogeneous(currentPlayerGetViewToWorldMtxf(), &hand->gunmtx_camspace, &hand->throw_item_pos_related);
+#ifdef GEVR
+    gevrDioHandPlace(&hand->throw_item_pos_related, NULL);   /* the Diorama: Bond's own gun (bondview2.c) */
+#endif
     gunViewmodelShownTest(handnum, item, hand);
 
 #ifdef GEVR
@@ -1642,6 +1664,7 @@ void gunUpdateAndFire(GUNHAND handnum)
                     hand->field_B64 /= D_800364CC;
                 }
             }
+            if (gevrDioHandPlace(NULL, &hand->field_B58)) hand->field_B64 = 0.0f;
 #endif
 
             if (hand->field_87D != 0)
@@ -1735,6 +1758,7 @@ void gunUpdateAndFire(GUNHAND handnum)
                     hand->field_B64 /= D_800364CC;   /* as the muzzle point above */
                 }
             }
+            if (gevrDioHandPlace(NULL, NULL)) hand->field_B64 = 0.0f;   /* (its point is the throw matrix's) */
 #endif
         }
 
@@ -10274,12 +10298,27 @@ void gunDrawSight(Gfx **gdl) {
     }
 #endif
 
+#ifdef GEVR_FLAT
+    /* the Diorama on a flat screen: where the mouse points, or the aim lands (bondview2.c) */
+    extern s32 gevrFlatDioSight(f32 xy[2]);
+    f32 dioxy[2];
+    const s32 diosight = gevrFlatDioSight(dioxy);
+    if (diosight == 0) return;
+    if (diosight > 0 || ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))) {
+#else
     if ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE)) {
+#endif
         sp54 = *gdl;
         texSelect(&sp54, crosshairimage, 4, 0, 0);
 
         xypos[0] = g_CurrentPlayer->crosshair_angle.f[0];
         xypos[1] = g_CurrentPlayer->crosshair_angle.f[1];
+#ifdef GEVR_FLAT
+        if (diosight > 0) {
+            xypos[0] = dioxy[0];
+            xypos[1] = dioxy[1];
+        }
+#endif
         halfedxy[0] = 16.0f;
         halfedxy[1] = 16.0f;
 
@@ -10298,27 +10337,12 @@ void gunDrawSight(Gfx **gdl) {
         halfedxy[1] = halfedxy[1] * g_GunSightAspectRatio;
 #endif
         display_image_at_position(&sp54, xypos, halfedxy, 0x20, 0x20, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0x6E, (crosshairimage->level > 0), 0);
-#ifdef GEVR_FLAT
-    /* the Diorama on a flat screen: where the mouse points, or the aim lands (bondview2.c) */
-    extern s32 gevrFlatDioSight(f32 xy[2]);
-    f32 dioxy[2];
-    const s32 diosight = gevrFlatDioSight(dioxy);
-    if (diosight == 0) return;
-    if (diosight > 0 || ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))) {
-#else
         *gdl = sp54;
-#endif
     }
 }
 
 
 void inc_curplayer_hitcount_with_weapon(ITEM_IDS item, SHOT_REGISTER shot_register) {
-#ifdef GEVR_FLAT
-        if (diosight > 0) {
-            xypos[0] = dioxy[0];
-            xypos[1] = dioxy[1];
-        }
-#endif
 
     if (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_PLAYER_STAT_HIT)) {
         g_playerPerm->shot_count[shot_register] = g_playerPerm->shot_count[shot_register]+1;

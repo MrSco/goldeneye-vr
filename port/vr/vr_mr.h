@@ -117,6 +117,7 @@ int  vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
 int  vr_mr_diorama_viewer_yaw(float *yawDegOut);
 void vr_mr_diorama_orbit(float deltaRad);
 void vr_mr_diorama_set_spectator_overview(int active);
+void vr_mr_diorama_set_ceiling(float metresOverFloor);   /* a ceiling low over Bond (0 none): the roofs' cut goes under it */
 int  vr_mr_diorama_spectator_overview(void);
 void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
 /* A spectator's Diorama, whatever the Play mode (docs/spectator.md): in the headset

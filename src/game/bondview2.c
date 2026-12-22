@@ -437,6 +437,46 @@ static s32 gevrDioMuzzleAt(const struct player *pl, coord3d *out)
     return FALSE;
 }
 
+extern int vr_mr_diorama_playing(void);   /* vr_mr.cpp: a headset's Diorama, or a flat screen's player's */
+
+/*
+ * What leaves this player's hand in the Diorama (a grenade, a mine, a knife, a rocket, a tracer, a
+ * shell, the flash's light) leaves the tip of the gun Bond holds on the table, turned as he faces:
+ * the first-person gun it is placed by is the viewer's, out over the table by the camera or in the
+ * giant's own hand. m: the throw matrix to place (NULL: none), at: the muzzle point (NULL: none).
+ * FALSE where no Diorama is played in, or for another player's gun (gunfire.c).
+ */
+s32 gevrDioHandPlace(Mtxf *m, coord3d *at)
+{
+    coord3d tip;
+    f32 rad, s, c;
+
+    if (!vr_mr_diorama_playing() || g_CurrentPlayer == NULL
+        || (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
+    {
+        return FALSE;
+    }
+    gevrDioMuzzleAt(g_CurrentPlayer, &tip);
+    if (at != NULL)
+    {
+        *at = tip;
+    }
+    if (m != NULL)
+    {
+        rad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+        s = sinf(rad);
+        c = cosf(rad);
+        /* the gun's left, up and ahead (gevrGripAxes); he faces (-s, 0, c) */
+        matrix_4x4_set_identity(m);
+        m->m[0][0] = c;    m->m[0][2] = s;
+        m->m[2][0] = -s;   m->m[2][2] = c;
+        m->m[3][0] = tip.x;
+        m->m[3][1] = tip.y;
+        m->m[3][2] = tip.z;
+    }
+    return TRUE;
+}
+
 /* Perfect Dark's vr_rotate_vector_by_quaternion (bondwalk.c): q * v * q^-1. */
 static void gevrRotateByQuat(struct coord3d *v, const f32 q[4])
 {
@@ -1411,6 +1451,9 @@ static void gevrAimWatchTick(s32 inlevel)
     }
 }
 
+#ifdef GEVR_FLAT
+static s32 g_gevrDioAimFrames;   /* "dioaim<N>": frames left (gevrFlatDioramaFrame) */
+#endif
 /* gevr_cheat.txt "hitch<ms>x<frames>": slow frames still to come, and how much slower */
 s32 g_gevrHitchMs, g_gevrHitchFrames;
 
@@ -1451,9 +1494,6 @@ static void gevrCheatProbe(s32 inlevel)
         /* "stall": freeze the game thread 7 s - tests the watchdog stack dump */
         if (strcasecmp(word, "stall") == 0)
         {
-#ifdef GEVR_FLAT
-static s32 g_gevrDioAimFrames;   /* "dioaim<N>": frames left (gevrFlatDioramaFrame) */
-#endif
             sysLogPrintf(LOG_NOTE, "cheathook: stalling the game thread for 7 s");
             sysSleep(70000000);
             continue;
@@ -2087,6 +2127,16 @@ static s32 g_gevrDioAimFrames;   /* "dioaim<N>": frames left (gevrFlatDioramaFra
             gevrLogList((s32) strtol(word + 4, NULL, 0));
             continue;
         }
+#ifdef GEVR_FLAT
+        /* "dioaim<N>": in a flat screen's Diorama, the crosshair kept on the nearest guard in sight
+         * for N frames, as a player follows him with the mouse (test_flat_diorama_play.py) */
+        if (strncasecmp(word, "dioaim", 6) == 0)
+        {
+            g_gevrDioAimFrames = atoi(word + 6);
+            sysLogPrintf(LOG_NOTE, "cheathook: dioaim %d", g_gevrDioAimFrames);
+            continue;
+        }
+#endif
         /* "chrs": every character, its number, body, list, place, state and the players it could see; "chrlist<chrnum>x<list>"
          * (list in hex): that character starts the list, as a level's AI_SetChrAiList starts it
          * (#428's play test: Control's Boris to the armory, Natalya's first sight of Bond) */
@@ -2127,16 +2177,6 @@ static s32 g_gevrDioAimFrames;   /* "dioaim<N>": frames left (gevrFlatDioramaFra
                     {
                         list = g_CurrentSetup.ailists[k].ID;
                         break;
-#ifdef GEVR_FLAT
-        /* "dioaim<N>": in a flat screen's Diorama, the crosshair kept on the nearest guard in sight
-         * for N frames, as a player follows him with the mouse (test_flat_diorama_play.py) */
-        if (strncasecmp(word, "dioaim", 6) == 0)
-        {
-            g_gevrDioAimFrames = atoi(word + 6);
-            sysLogPrintf(LOG_NOTE, "cheathook: dioaim %d", g_gevrDioAimFrames);
-            continue;
-        }
-#endif
                     }
                 }
                 sysLogPrintf(LOG_NOTE, "cheathook: chrs: chr %d body %d list 0x%04x +%d at %.0f %.0f %.0f room %d, %s, "
@@ -3437,46 +3477,6 @@ static void gevrTexpackMessage(s32 inlevel)
     }
 }
 
-void gevrStereoFrame(s32 inlevel)
-{
-    s32 opening;
-
-    gevrTexpackMessage(inlevel);
-    {
-        extern void gevrAchGameToastFrame(s32 inlevel);   /* gevr_achievements_game.c: an unlock's message */
-        gevrAchGameToastFrame(inlevel);
-    }
-    gevrCheatProbe(inlevel);
-    gevrWarpProbe(inlevel);
-    opening = gevrWatchOpeningByGesture(inlevel);
-    extern bool netIsActive(void);
-    extern int netGetLocalSlot(void);
-    extern int gevrLocalViewCount(void);
-    struct player *pl = (netIsActive() && netGetLocalSlot() >= 0 && g_playerPointers[netGetLocalSlot()]) ? g_playerPointers[netGetLocalSlot()] : g_CurrentPlayer;
-    extern int gevrSpecDioramaWanted(void);   /* gevr_spectator.c: a spectator starts at the Diorama */
-    extern int gevrSpecEyesOnScreen(void);    /* and sees a player's eyes on the screen */
-    s32 want = inlevel
-        && (VrPlayMode != 0 || gevrSpecDioramaWanted())
-        && !gevrSpecEyesOnScreen()
-        && gevrVrReady()
-        && pl != NULL
-        && (gevrLocalViewCount() == 1)
-        /* Multiplayer plays in CAMERAMODE_NONE: bondviewAdvanceCameraMode
-         * leaves it there after the CAMERAMODE_MP swirl, and MoveBond runs in
-         * it. Demanding FP kept an online match on the screen, and holding
-         * the right stick click could not switch it (user, #62). */
-        && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
-        && pl->cameramode != 1
-        && (pl->pause_state == 0 || opening)
-        && (!pl->bonddead || gevrSpecDioramaWanted());   /* out of the round: the Diorama (gevrSlotOut) */
-
-    if (want && !s_gevrStereoWas)
-    {
-        gevrStereoRecenter();
-        sysLogPrintf(LOG_NOTE, "stereo: on (theta %.1f)", pl->vv_theta);
-    }
-    else if (!want && s_gevrStereoWas)
-    {
 /*
  * The Diorama's twin stick, once a frame, the same in a headset and on a flat screen: the move
  * stick turns Bond to run its way, the aim stick (or a flat screen's mouse, s_gevrDioAimAt) turns
@@ -3846,6 +3846,46 @@ s32 gevrFlatDioSight(f32 xy[2])
 }
 #endif
 
+void gevrStereoFrame(s32 inlevel)
+{
+    s32 opening;
+
+    gevrTexpackMessage(inlevel);
+    {
+        extern void gevrAchGameToastFrame(s32 inlevel);   /* gevr_achievements_game.c: an unlock's message */
+        gevrAchGameToastFrame(inlevel);
+    }
+    gevrCheatProbe(inlevel);
+    gevrWarpProbe(inlevel);
+    opening = gevrWatchOpeningByGesture(inlevel);
+    extern bool netIsActive(void);
+    extern int netGetLocalSlot(void);
+    extern int gevrLocalViewCount(void);
+    struct player *pl = (netIsActive() && netGetLocalSlot() >= 0 && g_playerPointers[netGetLocalSlot()]) ? g_playerPointers[netGetLocalSlot()] : g_CurrentPlayer;
+    extern int gevrSpecDioramaWanted(void);   /* gevr_spectator.c: a spectator starts at the Diorama */
+    extern int gevrSpecEyesOnScreen(void);    /* and sees a player's eyes on the screen */
+    s32 want = inlevel
+        && (VrPlayMode != 0 || gevrSpecDioramaWanted())
+        && !gevrSpecEyesOnScreen()
+        && gevrVrReady()
+        && pl != NULL
+        && (gevrLocalViewCount() == 1)
+        /* Multiplayer plays in CAMERAMODE_NONE: bondviewAdvanceCameraMode
+         * leaves it there after the CAMERAMODE_MP swirl, and MoveBond runs in
+         * it. Demanding FP kept an online match on the screen, and holding
+         * the right stick click could not switch it (user, #62). */
+        && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
+        && pl->cameramode != 1
+        && (pl->pause_state == 0 || opening)
+        && (!pl->bonddead || gevrSpecDioramaWanted());   /* out of the round: the Diorama (gevrSlotOut) */
+
+    if (want && !s_gevrStereoWas)
+    {
+        gevrStereoRecenter();
+        sysLogPrintf(LOG_NOTE, "stereo: on (theta %.1f)", pl->vv_theta);
+    }
+    else if (!want && s_gevrStereoWas)
+    {
         /* Back to the screen: hang it where the player is looking now. The
          * watch too, once (#385: it opened where the screen was last placed,
          * beside or behind a player who had turned round since), but not when
@@ -8801,6 +8841,81 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     Mtxf *w2v = camGetWorldToScreenMtxf();
     struct coord3d vorig, vdir, worig;
     f32 rad, len, aimFwdX, aimFwdZ, aimPitch;
+/* How high the ceiling just over Bond is over his floor, metres, when it is lower than the
+ * Diorama's roofs are cut (a vent, a crawl space): 0 for none so low (vr_mr_diorama_set_ceiling) */
+static f32 gevrDioLowCeiling(f32 floorY)
+{
+    s32 rooms[MAXPORTALSPERROOM + 1], count, r;
+    coord3d from = g_CurrentPlayer->field_488.pos, to;
+    const f32 s = get_room_data_float1();
+    f32 low = 1e9f;
+
+    if (g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop->rooms[0] <= 0 || g_BgPortals == NULL) return 0.0f;
+    from.y = floorY + 40.0f;
+    to = from;
+    to.y = floorY + 200.0f;
+    rooms[0] = g_CurrentPlayer->prop->rooms[0];
+    count = 1 + bgGetConnectedRooms(rooms[0], rooms + 1, MAXPORTALSPERROOM);
+    for (r = 0; r < count; r++)
+    {
+        HitThing hit;
+        if (rooms[r] <= 0 || rooms[r] >= g_MaxNumRooms || !g_BgRoomInfo[rooms[r]].vtx_batch_bounds) continue;
+        if (bgTestBulletHitBackground(&from, &to, rooms[r], &hit))
+        {
+            const f32 y = hit.hitpos.y / s;
+            if (isfinite(y) && y > from.y && y < low) low = y;
+        }
+    }
+    return low < to.y ? (low - floorY) / 100.0f : 0.0f;
+}
+
+/*
+ * The gun's tip is a metre before him: a guard nearer than that stood behind it and no shot could
+ * reach him, and a gun put through a wall shot the far side (found playing the flat Diorama,
+ * 2026-12-22). There the shot starts at Bond himself, at the gun's height: at: the tip, moved.
+ */
+static void gevrDioPointBlank(coord3d *at)
+{
+    extern PropRecord *g_OnScreenPropList[];
+    extern PropRecord **g_LastOnScreenProp;
+    const coord3d *me = &g_CurrentPlayer->field_488.pos;
+    const f32 rad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+    const f32 fx = -sinf(rad), fz = cosf(rad);
+    const f32 gx = at->x - me->x, gz = at->z - me->z, reach = sqrtf(gx * gx + gz * gz);
+    coord3d body;
+    s32 near = FALSE;
+    PropRecord **pp;
+
+    body.x = me->x;
+    body.y = at->y;
+    body.z = me->z;
+    for (pp = g_LastOnScreenProp; g_LastOnScreenProp != NULL && !near && (--pp) >= g_OnScreenPropList;)
+    {
+        PropRecord *prop = *pp;
+        f32 dx, dz, d;
+
+        if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN) || prop->type != PROP_TYPE_CHR || prop->chr == NULL
+            || prop->chr->actiontype == ACT_DIE || prop->chr->actiontype == ACT_DEAD
+            || fabsf(prop->chr->ground + 100.0f - body.y) > 150.0f)
+        {
+            continue;
+        }
+        dx = prop->pos.x - me->x;
+        dz = prop->pos.z - me->z;
+        d = sqrtf(dx * dx + dz * dz);
+        near = d < reach + 35.0f && dx * fx + dz * fz > d * 0.5f;
+    }
+    if (!near && g_CurrentPlayer->prop != NULL)
+    {
+        coord3d from = body, to = *at;
+        near = !gevrDioLineClear(&from, g_CurrentPlayer->prop->rooms[0], &to, 0);
+    }
+    if (near)
+    {
+        *at = body;
+    }
+}
+
     f32 bestScore = -1.0f;
     struct coord3d bestWorldDir;
     s32 haveTarget = FALSE;
@@ -8822,6 +8937,7 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     aimFwdZ =  cosf(rad);
     aimPitch = s_gevrMrDioramaPitch;
 
+    gevrDioPointBlank(&worig);
     vdir.x = aimFwdX * cosf(aimPitch);
     vdir.y = sinf(aimPitch);
     vdir.z = aimFwdZ * cosf(aimPitch);
@@ -20253,7 +20369,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
             vr_mr_diorama_set_spectator_overview(gevrLocalWatches());
-            vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
+            {
+                extern void vr_mr_diorama_set_ceiling(float metresOverFloor);
+                vr_mr_diorama_set_ceiling(vr_mr_diorama_playing() && !gevrSpectating() ? gevrDioLowCeiling(floorY) : 0.0f);
+            }
+            /* the way he faces now: a teleport's new facing reaches s_gevrBaseYaw only at his next
+             * tick (gevrStereoApplyHead), and the table placed anew by it lay along the old one */
+            vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor,
+                                    gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta)));
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
                 extern void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
@@ -20274,6 +20397,13 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 }
                 else
                 {
+                    /* and played in, the level's roofs, cliffs and walls cut at the roof height over
+                     * Bond's floor, outdoors too, guards and objects whole: a headset's Dollhouse
+                     * (vr_mr_diorama_solid's top, in the box's -1..1) */
+                    extern int vr_mr_diorama_solid(float out[10]);
+                    f32 solid[10], roof = -1e6f;
+                    if (vr_mr_diorama_playing() && vr_mr_diorama_solid(solid) && solid[8] > solid[7] + 1.0f)
+                        roof = (solid[9] - 0.5f * (solid[7] + solid[8])) / (0.5f * (solid[8] - solid[7]));
                 gevrVrSetWorldScale(dioramaUnitsPerM * D_800364CC);
                 if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
                 {
@@ -20397,13 +20527,6 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
     if (g_gevrStereo && getCurrentPlayerWeaponId(GUNRIGHT) == ITEM_TANKSHELLS && get_ptr_for_players_tank() != NULL)
     {
         extern int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]);   /* vr_input.cpp */
-                    /* and played in, the level's roofs, cliffs and walls cut at the roof height over
-                     * Bond's floor, outdoors too, guards and objects whole: a headset's Dollhouse
-                     * (vr_mr_diorama_solid's top, in the box's -1..1) */
-                    extern int vr_mr_diorama_solid(float out[10]);
-                    f32 solid[10], roof = -1e6f;
-                    if (vr_mr_diorama_playing() && vr_mr_diorama_solid(solid) && solid[8] > solid[7] + 1.0f)
-                        roof = (solid[9] - 0.5f * (solid[7] + solid[8])) / (0.5f * (solid[8] - solid[7]));
         f32 p[3], q[4];
 
         if (gevrVrGripPosePlay(1, p, q))
