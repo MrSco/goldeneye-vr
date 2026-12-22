@@ -19,6 +19,7 @@ int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
 int VrVoiceTalk, VrTalkGesture, VrMuteOthers;   /* Options > Voice, Talk; a headset's Talk gesture */
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
+int VrFlatDiorama; float VrFlatDioramaZoom = 12.0f, VrFlatDioramaTilt = 58.0f;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
 #ifdef GEVR_FLAT

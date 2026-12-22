@@ -49,7 +49,7 @@ draw = replace(draw, '        if (ImGui::SmallButton("Send debug log")) gevrDebu
 options = function('static void gevrOptionsPage(')
 icloud_guard = '#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)\n            if (gevrCloudAvailable()) {'
 options = replace(options, icloud_guard, '#if 1\n            if (s_testICloud) {')
-update = function('static void gevrUpdateLine(')
+update = function('static void gevrUpdateLine(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad, float right)\n{')
 # Controls > Spectating, the headset's table of gestures (GEVR_FLAT is not defined here)
 spectate = function('static void gevrSpectateRow(') + '\n' + function('static void gevrSpectateControlsPage(const ImVec4 &gold)\n{')
 fixture = (root / 'port/tests/options_fit_native.cpp').read_text(encoding='utf-8')

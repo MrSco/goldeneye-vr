@@ -15,6 +15,8 @@ source with the game around them stubbed (a wall is a plane the stubbed level tr
   e. the shot leaves the gun's muzzle when it was drawn this frame (propobj.c), else where he
      last held it aiming, turned with him, never his eye (owner, 2026-12-21: "the aiming laser in
      diorama mode is coming from player head");
+  i. point blank: a guard nearer than the gun's tip, or the tip through a wall: the shot starts at
+     Bond himself, so it meets him, and the wall's near side (playing the flat Diorama, 2026-12-22);
   h. a teammate's shot seen at the Diorama keeps its owner's aim, never this player's.
 The muzzle point itself: f. propobj.c takes it from gevr_heldgun.c gevrHeldGunMuzzle, the
 gun's first-person muzzle-flash node (switch 3: gunfire.c's first-person flash and shot
@@ -210,6 +212,25 @@ int main(void)
     shoot(0, &o, &v);
     snprintf(d, sizeof d, "origin %%.0f %%.0f %%.0f", o.x, o.y, o.z);
     check("e. ...turned with him", fabsf(o.x + 25.0f) < 0.01f && fabsf(o.y - 140.0f) < 0.01f && fabsf(o.z - 30.0f) < 0.01f, d);
+    /* point blank: a guard nearer than the gun's tip, and the tip through a wall */
+    s_bond.vv_theta = 0.0f;
+    s_gevrDioMuzzle.x = 0.0f; s_gevrDioMuzzle.y = 120.0f; s_gevrDioMuzzle.z = 100.0f;
+    s_gevrDioMuzzleFrames = 0;
+    s_guard.pos.x = 5.0f; s_guard.pos.z = 60.0f;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "origin %%.0f %%.0f %%.0f dir %%.2f %%.2f %%.2f", o.x, o.y, o.z, v.x, v.y, v.z);
+    check("i. a guard nearer than the gun's tip: from Bond, at him", o.z == 0.0f && o.y == 120.0f && v.z > 0.9f, d);
+    s_guard.pos.x = 60.0f; s_guard.pos.z = 500.0f;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "origin %%.0f %%.0f %%.0f", o.x, o.y, o.z);
+    check("i. ...farther off, from the tip again", o.z == 100.0f, d);
+    s_wallZ = 60.0f;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "origin %%.0f %%.0f %%.0f", o.x, o.y, o.z);
+    check("i. the gun through a wall: the shot meets this side of it", o.z == 0.0f, d);
+    s_wallZ = 0.0f;
+    s_gevrDioMuzzle.x = 30.0f; s_gevrDioMuzzle.y = 140.0f; s_gevrDioMuzzle.z = 25.0f;
+    shoot(0, &o, &v);
     s_gevrMrSightTimer = 0.0f;   /* his arm down: no aim to remember */
     s_gevrDioMuzzle.x = -5.0f; s_gevrDioMuzzle.y = 60.0f; s_gevrDioMuzzle.z = 5.0f;
     s_gevrDioMuzzleFrames = 0;
@@ -245,6 +266,7 @@ static s32 netIsActive(void) { return s_net; }
 static s32 get_cur_playernum(void) { return s_cur; }
 static s32 netGetLocalSlot(void) { return 0; }
 int vr_mr_diorama_active(void) { return s_dio; }
+int vr_mr_diorama_playing(void) { return s_dio; }
 static s32 gevrMrDioramaShot(s32 h, coord2d *s, struct coord3d *o, struct coord3d *d) { (void)h; (void)s; (void)d; o->x = 1; return TRUE; }
 static s32 gevrStereoShot(s32 h, coord2d *s, struct coord3d *o, struct coord3d *d) { (void)h; (void)s; (void)d; o->x = 2; return TRUE; }
 static void gevrShotFromEye(struct coord3d *o, struct coord3d *d) { (void)o; (void)d; s_eye++; }
@@ -280,7 +302,7 @@ def owners_shot():
 
 
 def main():
-    sigs = ["static s32 gevrDioMuzzleAt(", "static s32 gevrDioLineClear(", "static s32 gevrMrDioramaShot("]
+    sigs = ["static s32 gevrDioMuzzleAt(", "static s32 gevrDioLineClear(", "static void gevrDioPointBlank(", "static s32 gevrMrDioramaShot("]
     missing = [s for s in sigs if s not in VIEW]
     if missing:
         print("FAIL the Diorama's line test and shot are there: missing " + ", ".join(missing))

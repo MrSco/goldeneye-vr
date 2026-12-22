@@ -1122,6 +1122,58 @@ static void test_spectator_read_only_and_overview() {
     vr_mr_room_clear();
 }
 
+extern "C" float vr_mr_diorama_roof_height(void);
+/* A player's Diorama on a flat screen (owner, 2026-12-22), and the roofs' cut under a low ceiling */
+static void test_flat_play() {
+    const int stereoWas = g_gevrStereo, playWas = VrPlayMode, mrWas = VrMixedReality;
+    const float tableWas = VrMrDioramaScale;
+    g_gevrStereo = 0; VrPlayMode = 0; VrMixedReality = GEVR_MR_OFF;
+    vr_mr_diorama_set_stage_bounds(-29747.0f, 27153.0f, -44680.0f, 36047.0f);
+    check(!vr_mr_diorama_active() && !vr_mr_diorama_playing(), "a flat screen, no Diorama");
+    vr_mr_flat_play(2);
+    check(vr_mr_diorama_active() && vr_mr_diorama_playing() && vr_mr_flat_diorama_active() && !vr_mr_wants_passthrough()
+          && !vr_mr_diorama_chosen(), "played in on a flat screen: the Diorama, no headset's things");
+    const float bond[3] = { 20167.0f, 165.0f, 16893.0f };   /* Dam's start, by the stage's edge */
+    float at[3], from[3], cam[3], look[3], up[3];
+    vr_mr_diorama_set_focus(bond, 0.0f, 0, 30.0f);
+    check(vr_mr_diorama_camera(cam, look, up, nullptr) == 1 && look[1] < -0.7f, "seen from over it");
+    check(vr_mr_world_to_play(bond, from) == 1 && std::hypot(from[0], from[2]) < 0.2f, "Bond near the picture's middle");
+    for (int f = 0; f < 200; f++) { vr_mr_diorama_orbit(0.03f); vr_mr_flat_play(1); vr_mr_diorama_set_focus(bond, 0.0f, 0, 30.0f); }
+    vr_mr_world_to_play(bond, at);
+    check(std::hypot(at[0] - from[0], at[2] - from[2]) < 0.01f, "...and there as the table turns");
+    float yaw = 0.0f, back = 0.0f;
+    vr_mr_diorama_viewer_yaw(&yaw);
+    vr_mr_flat_play(0);
+    check(!vr_mr_diorama_active(), "the watch: the ordinary screen");
+    vr_mr_flat_play(1);
+    vr_mr_diorama_set_focus(bond, 0.0f, 0, 200.0f);
+    vr_mr_diorama_viewer_yaw(&back);
+    check(nearf(yaw, back, 0.5f), "...and back: the table as it was left");
+    VrFlatDioramaZoom = 500.0f;
+    vr_mr_flat_play(1);
+    check(VrFlatDioramaZoom == VR_MR_DIORAMA_SCALE_MAX && VrMrDioramaScale == tableWas, "its zoom is its own, clamped");
+    VrFlatDioramaZoom = 12.0f;
+    float box[10];
+    vr_mr_diorama_set_focus(bond, 0.0f, 0, 30.0f);
+    vr_mr_diorama_solid(box);
+    check(nearf(box[9], 250.0f, 1.0f) && box[8] > 1000.0f, "outdoors the level's roofs and cliffs cut 2.5 m over his floor");
+    for (int f = 0; f < 60; f++) vr_mr_diorama_set_ceiling(1.07f);
+    vr_mr_diorama_solid(box);
+    check(nearf(box[9], 99.0f, 2.0f) && nearf(vr_mr_diorama_roof_height(), 0.99f, 0.02f), "in a vent, under its ceiling");
+    vr_mr_diorama_set_focus(bond, 0.0f, 1, 30.0f);
+    vr_mr_diorama_solid(box);
+    check(box[8] < 105.0f, "...indoors the box too");
+    for (int f = 0; f < 60; f++) vr_mr_diorama_set_ceiling(0.0f);
+    vr_mr_diorama_solid(box);
+    check(nearf(box[9], 250.0f, 1.0f), "...and out of it again as before");
+    vr_mr_spectator_diorama(0, 1);
+    check(vr_mr_diorama_active() && !vr_mr_diorama_playing(), "a flat spectator's is watched, not played in");
+    vr_mr_spectator_diorama(0, 0);
+    g_gevrStereo = stereoWas; VrPlayMode = playWas; VrMixedReality = mrWas;
+    vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);
+    vr_mr_recenter();
+}
+
 /* Turning the table (right grip and stick): about Bond in his usual place on it; about its own
  * middle where a stage's edge has him elsewhere. Zoomed far out there the framing threw him
  * across it (owner, 2026-12-22, on Dam: "it would bump into invisible geometry or something,
@@ -1914,6 +1966,7 @@ int main() {
     test_table_snap();
     test_palm();
     test_table_turn();
+    test_flat_play();
     test_spectator_read_only_and_overview();
     test_spectator_any_screen();
     test_spectator_board();

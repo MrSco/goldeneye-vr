@@ -324,14 +324,15 @@ int main(void)
     {
         VrPlayMode = 0;
         VrMixedReality = 0;
-        static const char *const play[] = { "Play mode", "Third person", "  Distance", "  Height", "  Shoulder", "Show stats",
+        static const char *const play[] = { "Play mode", "Third person", "  Distance", "  Height", "  Shoulder", "Diorama", "Show stats",
                                             "Speedrun timer", "Ghost race", "Master volume", "Music", "Sound effects" };
+        const int flat = gevrSettingShown(find("Diorama"));   /* a flat game's row */
         int ids[48], n = gevrSettingSectionRows(GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER, ids, 48);
-        check(n == 11, "Play: the play mode, third person and its camera, stats, the speedrun timer and ghost race, the volumes");
+        check(n == 11 + flat, "Play: the play mode, third person and its camera, a flat screen's Diorama, stats, the speedrun timer and ghost race, the volumes");
         for (int i = 0; i < n; i++) {
             GevrSettingInfo info;
             gevrSettingInfo(ids[i], &info);
-            check(!strcmp(info.label, play[i]), "Play's rows in order");
+            check(!strcmp(info.label, play[i + (!flat && i >= 5)]), "Play's rows in order");
         }
         /* Unified Play mode: Flat screen, Stereo VR, Diorama (the Window was scrapped 2026-12-01) */
         int pm = find("Play mode");
@@ -432,6 +433,19 @@ int main(void)
     check(gevrSettingBlocked(find("Third person")) != NULL && !gevrSettingShown(find("  Distance")),
           "third person is the flat screen's");
     VrPlayMode = 0;
+    /* the Diorama on a flat screen (docs/mixed-reality.md): a flat game's row, its own camera */
+    gevrSettingsSetContextOverride(GEVR_CTX_PC_FLAT);
+    VrThirdPerson = 1;
+    check(gevrSettingShown(find("Diorama")) && !gevrSettingShown(find("  Zoom")) && gevrSettingShown(find("  Distance")),
+          "a flat game offers the Diorama");
+    VrFlatDiorama = 1;
+    check(gevrSettingShown(find("  Zoom")) && gevrSettingShown(find("  Tilt")) && !gevrSettingShown(find("  Distance"))
+          && gevrSettingBlocked(find("Third person")) != NULL, "...on, it has its camera and third person waits");
+    gevrSettingsSetContextOverride(GEVR_CTX_QUEST);
+    check(!gevrSettingShown(find("Diorama")) && !gevrSettingShown(find("  Zoom")) && gevrSettingBlocked(find("Third person")) == NULL,
+          "a headset has its own, in Play mode");
+    VrFlatDiorama = 0;
+    gevrSettingsSetContextOverride(0);
 
     /* The ally: GoldenEye, co-op or Horde, the host's; its parts need it on. */
     VrAlly = 0;

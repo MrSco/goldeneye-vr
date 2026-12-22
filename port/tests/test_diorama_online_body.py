@@ -56,6 +56,8 @@ static s32 get_cur_playernum(void) { return s_cur; }
 static int netGetLocalSlot(void) { return s_local; }
 static int vr_mr_active(void) { return s_dio; }
 static int vr_mr_diorama_active(void) { return s_dio; }
+static int s_flatDio;   /* a flat screen's player's */
+static int vr_mr_diorama_playing(void) { return s_dio && (g_gevrStereo || s_flatDio); }
 static int vr_mr_wants_third_person(void) { return s_dio; }
 static int gevrSpectating(void) { return s_spec; }
 static Model *s_body;

@@ -507,7 +507,7 @@ def main():
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
-                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood'),
+                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -1602,6 +1602,27 @@ def main():
             shooter.script('0 axis righttrigger 0 10')
             pause(1.0)
 
+    def diorama():
+        """both play in the Diorama on their flat screens (--ini FlatDiorama=1; docs/mixed-reality.md):
+        each has its own table and its own Bond on it, a rocket leaves his own gun and not the
+        camera, and the watch is the ordinary screen's"""
+        invincible()
+        for c in copies:
+            wait(f'{c.name}: the Diorama', lambda: c.find(r'diorama: played on the flat screen'), 20)
+            scheck(f'{c.name} plays in the Diorama', c.find(r'diorama: played on the flat screen'))
+            scheck(f'{c.name}: no first-person gun or built body', not c.find(r'thirdperson: body built'))
+        for c, other in ((host, client), (client, host)):
+            since = len(c.lines)
+            cheat(c, 'hold25 ammo6_9', r'cheathook: ammo type 6 -> \d+')
+            pause(3.0)
+            c.script('0 axis righttrigger 1 200')
+            wait(f'{c.name}: a rocket', lambda: c.find(r'diorama: item 25 fires', since), 10)
+            m = c.find(r'diorama: item 25 fires (\d+) cm from Bond, its muzzle (\d+)', since)
+            scheck(f"{c.name}: the rocket leaves its Bond's gun", m and int(m.group(1)) < 200 and int(m.group(2)) < 200,
+                   m.group(0) if m else 'no rocket')
+            shot(c, f'diorama_{c.name}')
+            scheck(f'{other.name} is still in its own', not other.find(r'diorama: left on the flat screen'))
+
     def guardtracers():
         """guards the host runs fire at one player, the other looking on from beside it: each
         screen draws their tracers (owner 2026-12-20: "enemy tracers" online). Fresh guards each
@@ -2152,7 +2173,7 @@ def main():
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
-                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood}
+                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood, 'diorama': diorama}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
