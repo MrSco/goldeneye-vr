@@ -4855,6 +4855,19 @@ static void gevrMrAddCandidates(void)
     gevrMrAddGuardCandidates(camMtx);
 }
 
+/* the hands' own time since their last tick, in seconds: the real clock. They move while the game's
+ * stands still (g_ClockTimer 0: the controls locked), and measured by that a slow hand was fast: a
+ * gentle put-down a throw. us: now; one long gap counts as a tenth of a second. */
+static f32 gevrMrHandsDt(u64 us)
+{
+    static u64 s_last;
+    f32 dt = s_last != 0 && us > s_last ? (f32) (us - s_last) * 1e-6f : 1.0f / 60.0f;
+    s_last = us;
+    if (dt < 0.001f) dt = 0.001f;
+    if (dt > 0.1f)   dt = 0.1f;
+    return dt;
+}
+
 /*
  * The Diorama's hands, each tick (docs/mixed-reality.md), one flow solo, online and spectating
  * (owner, 2026-12-21: "consistency, polish, no duplication of code for the same shit
@@ -4877,6 +4890,7 @@ void gevrMrRoomTick(void)
     extern int gevrSpectating(void);
     extern _Bool netIsActive(void);
     extern void gevrHouseFigureBodies(void);
+    extern u64 sysGetMicroseconds(void);
     static s32 s_lastStage = -1;
     static unsigned int s_lastClearCount = 0;
     s32 h, curStage;
@@ -4940,7 +4954,7 @@ void gevrMrRoomTick(void)
     dt = g_GlobalTimerDelta / 60.0f;
     if (dt < 0.004f) dt = 0.004f;
     if (dt > 0.05f)  dt = 0.05f;
-    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], dt);
+    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], gevrMrHandsDt(sysGetMicroseconds()));
     if (!online)
     {
         gevrHouseFiguresTick(dt);

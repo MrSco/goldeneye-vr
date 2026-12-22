@@ -493,6 +493,7 @@ extern int gevrRagdollFigureBox(int which, const float centre[3], const float ro
 extern int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
                                   const int *rooms, int numrooms, const float clip[10], float dt);
 extern f32 g_GlobalTimerDelta;
+extern s32 g_ClockTimer;
 
 static s32 figureRooms(const GevrHouseStanPlace *pl, int *rooms)
 {
@@ -673,7 +674,9 @@ void gevrHouseFigureBodies(void)
             f32 w[3], at[3], heading;
             figurePlayToWorld(collar, w);
             figureToWorld(feet, yaw, at, &heading);   /* his heading, the hand's turn (vr_mr_figure_state) */
-            gevrRagdollFigureHold(b->serial, w, &heading);
+            /* only while the physics steps: with the clock stopped each frame's pull would add up,
+             * and he would be flung as it runs again */
+            if (g_ClockTimer > 0) gevrRagdollFigureHold(b->serial, w, &heading);
             b->held = 1;
         } else if (b->held) {
             gevrRagdollFigureLetGo(b->serial, FIGURE_THROW_MPS * gevrHousePlaceCm(pl));
