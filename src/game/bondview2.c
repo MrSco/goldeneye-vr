@@ -813,13 +813,11 @@ static void gevrChrBumpOut(struct coord3d *move_offset)
         dx = g_CurrentPlayer->field_488.collision_position.x - chr->prop->pos.x;
         dz = g_CurrentPlayer->field_488.collision_position.z - chr->prop->pos.z;
         {
-            /* the overlap with the guard's own collision diamond (chr.c: chrwidth to each corner),
-             * as the walk's tests measure it; a player only touching it is not inside */
-            const f32 w = chr->chrwidth;
-            const f32 diamond[8] = { w, 0.0f, 0.0f, w, -w, 0.0f, 0.0f, -w };
-            const f32 depth = g_CurrentPlayer->field_488.collision_radius - gevrPolygonClearance(diamond, 4, dx, dz);
+            /* as the walks' own tests measure it, his and the guard's both: a player only touching
+             * a guard, whichever of the two walked up to the other, is not inside */
+            const f32 depth = gevrGuardOverlap(g_CurrentPlayer->field_488.collision_radius, chr->chrwidth, dx, dz);
 
-            if (w <= 0.0f || depth <= 0.5f)
+            if (depth <= 0.5f)
             {
                 continue;
             }
