@@ -38,6 +38,13 @@ int main(void) {
   * live in Xenia); the far end of the level (z under 2782) reaches 80000 */
  { float reach; assert(gevrBeanFogRange(33,16892,0,&reach,rgb)&&reach==15000);
    assert(gevrBeanFogRange(33,2000,0,&reach,rgb)&&reach==80000); }
+ /* the intro's cameras: the release's own rows (Dam's mountains stand 20000 to 27000 off the
+  * jetty, clear there and gone in the spawn's fog; owner, 2026-12-21), else the level's */
+ { float reach; assert(gevrBeanFogRange(900+33,16892,0,&reach,rgb)&&reach==75000);
+   assert(rgb[0]==0x10&&rgb[1]==0x30&&rgb[2]==0x60);
+   assert(gevrBeanFogRange(900+43,9161,1,&reach,rgb)&&reach==40000&&rgb[0]==0x20&&rgb[1]==0x10&&rgb[2]==0x10);
+   assert(gevrBeanFogRange(900+34,9161,0,&reach,rgb)&&reach==5000&&rgb[0]==0x10&&rgb[1]==0x20&&rgb[2]==0x10);
+   assert(!gevrBeanFogRange(900+20,9161,0,&reach,rgb)); }
  const int stages[]={22,23,24,25,27,28,29,30,31,32,33,34,35,36,37,38,39,41,43};
  for(unsigned i=0;i<sizeof(stages)/sizeof(stages[0]);i++) {
   float reach; assert(gevrBeanFogRange(stages[i],9161,0,&reach,rgb));

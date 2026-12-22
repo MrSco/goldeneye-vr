@@ -3,12 +3,15 @@
 The page drew the Meta Touch pair whatever the player held. With a gamepad connected it now
 draws an Xbox 360 pad (the owner's STL, port/src/gevr_pad360_model_data.c; src/game/gevr_touch.c
 gevrPadRender), its parts moving and lighting as they are held, over lists of what each control
-does from the player's binds in the N64 page's words. Without a pad the Touch pair stays.
+does from the player's binds in the N64 page's words. A player on the keyboard and mouse sees
+those (port/src/gevr_kbm_model_data.c, gevrKbmRender); until 2026-12-21 it was the Touch pair,
+its parts jumping with what the stack held (owner: "they kind of glitch out").
 
   a. a virtual gamepad plays: the log says the page shows the 360 pad, the pad's white body is
      on the page, and holding RT and A lights their rows (RT: Fire, A / X: Weapon) and not LT's
-  b. the class's other side, the keyboard alone (no pad connected): the Touch pair stays, and
-     nothing white stands where the pad would
+  b. the keyboard alone (no pad connected): the log says the page shows the keyboard and mouse,
+     white caps stand on it, the picture is the same shot after shot at rest, and holding W and
+     the left mouse button lights their rows (WASD: Move, L-Click: Fire) and not the right one's
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's) and the ROM (GEVR_GE_ROM);
 gevr_run_tests.py gives them.
@@ -40,6 +43,7 @@ def row_box(right, row, width=30):
 
 
 RT, LT, AX = row_box(True, 0, 16), row_box(False, 0, 16), row_box(True, 4)
+WASD, LCLICK, RCLICK = row_box(False, 0), row_box(True, 1), row_box(True, 2)
 
 
 def script(pad):
@@ -63,6 +67,13 @@ def script(pad):
         t += 350
     if pad:
         lines += [f'{t} axis righttrigger 1.0 2400', f'{t} pad a 2400']
+        t += 900
+        for k in range(3):
+            lines.append(f'{t} shot held_{k}')
+            t += 350
+        t += 1200
+    else:
+        lines += [f'{t} key W 2400', f'{t} click 2400']
         t += 900
         for k in range(3):
             lines.append(f'{t} shot held_{k}')
@@ -130,20 +141,30 @@ def main():
     shots, log, folder = play(build, rom, pad=False)
     folders.append(folder)
     body = best(shots.get('rest', []), PAD)
-    print(f'keyboard: pad white {body}')
-    if 'watch controls: the 360 pad' in log or 'watch controls: the Touch controllers' not in log:
-        failures.append('keyboard: the page did not keep the Touch controllers')
-    if len(shots.get('rest', [])) < 3:
+    rest, held = shots.get('rest', []), shots.get('held', [])
+    print(f'keyboard: white {body}, held WASD {best(held, WASD)}, L-Click {best(held, LCLICK)}, '
+          f'R-Click {best(held, RCLICK)} (at rest WASD {best(rest, WASD)})')
+    if 'watch controls: the keyboard and mouse' not in log:
+        failures.append('keyboard: the page never showed the keyboard and mouse')
+    if len(rest) < 3 or len(held) < 3:
         failures.append(f'keyboard: shots missing ({folder})')
-    elif body > 3000:
-        failures.append(f'keyboard: something white stands where the pad would ({body} pixels)')
+    else:
+        if body < 15000:
+            failures.append(f'keyboard: no white keyboard on the page ({body} white pixels)')
+        whites = sorted(white(im, PAD) for im in rest)
+        if whites[-1] - whites[-2] > 400:
+            failures.append(f'keyboard: it moves with nothing held ({whites})')
+        if best(held, WASD) < 40 or best(held, LCLICK) < 40:
+            failures.append('keyboard: W and the left button held, their rows did not light')
+        if best(held, RCLICK) > 10 or best(rest, WASD) > 10:
+            failures.append('keyboard: a row lit that was not held')
 
     if failures:
         print('FAIL: ' + '; '.join(failures))
         return 1
     for f in folders:
         shutil.rmtree(f, ignore_errors=True)
-    print('PASS: a gamepad shows the 360 pad, its held controls lit; the keyboard keeps the Touch controllers')
+    print('PASS: a gamepad shows the 360 pad and the keyboard and mouse themselves, what is held lit')
     return 0
 
 

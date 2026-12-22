@@ -1,9 +1,10 @@
 """The watch's Controls page meshes and the 360 pad's lists, checked from the source.
 
 src/game/gevr_touch.c draws the Touch pairs (port/src/gevr_touch_model_data.c) and, with a
-gamepad connected, the Xbox 360 pad (port/src/gevr_pad360_model_data.c): each lit per vertex
+gamepad connected, the Xbox 360 pad (port/src/gevr_pad360_model_data.c), and to a player on the
+keyboard and mouse those (port/src/gevr_kbm_model_data.c): each lit per vertex
 into one shared buffer of GEVR_TOUCH_MAXVERTS, through GoldenEye's 16-vertex loads. For every
-mesh of both files:
+mesh of the files:
 
   a. its vertices fit the buffer (gevrMeshLight writes them all; past it the draw is refused)
   b. every load holds at most 16 vertices, its triangles index inside it, its vertices inside
@@ -70,8 +71,15 @@ def main():
     header = (ROOT / 'port/include/gevr_pad360_model.h').read_text(encoding='utf-8')
     padparts = len(re.findall(r'^\s+GEVR_PAD_\w+,', header[header.index('enum {'):header.index('GEVR_PAD_PARTS')], re.M))
     found = meshes(ROOT / 'port/src/gevr_touch_model_data.c', 7) + meshes(ROOT / 'port/src/gevr_pad360_model_data.c', padparts)
-    if len(found) != 9:
-        failures.append(f'{len(found)} meshes found, want 8 Touch sides and the pad')
+    kbmheader = (ROOT / 'port/include/gevr_kbm_model.h').read_text(encoding='utf-8')
+    kbmdata = (ROOT / 'port/src/gevr_kbm_model_data.c').read_text(encoding='utf-8')
+    keys = int(re.search(r'GEVR_KBM_PARTS = GEVR_KBM_KEYS \+ (\d+)', kbmheader).group(1))
+    codes = re.findall(r'^    \{ (?:SDL_SCANCODE_\w+|0), (?:SDL_SCANCODE_\w+|0) \},$', kbmdata, re.M)
+    if len(codes) != keys:
+        failures.append(f'the keyboard: {len(codes)} keys with scancodes, {keys} parts')
+    found += meshes(ROOT / 'port/src/gevr_kbm_model_data.c', 4 + keys)
+    if len(found) != 10:
+        failures.append(f'{len(found)} meshes found, want 8 Touch sides, the pad and the keyboard and mouse')
     for name, verts, words, stated, parts in found:
         check_mesh(name, verts, words, stated, parts, maxverts, failures)
 
