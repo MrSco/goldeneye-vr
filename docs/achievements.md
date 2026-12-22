@@ -83,6 +83,8 @@ Multiplayer's sets, decided here (not the Xbox's, whose maps differ):
   players, except DK mode, Paintball and Line mode (looks only). Turning one
   off mid-mission doesn't clear it; the next stage does. The first run's scan
   of the saves runs with GE-X on too (the saves are the campaign's).
+- **The Diorama spoils the mission too** (owner, 2026-12-22): over 3 s of play in it, in a headset
+  or on a flat screen (`gevr_diorama.c`, docs/mixed-reality.md).
 - **Low Blow** (an unarmed player's kill) waits for the match's end: a quit
   or the warm-up drops it. Unarmed means both hands empty or fists; for a
   remote player's copy, the weapon the owner last showed alive

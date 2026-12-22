@@ -155,7 +155,7 @@ show a pad's binds in its own names too.
   flat camera is the same Diorama camera as the headset's, at the world's own size,
   so the single-view shaders' cutaway box (`gfx_opengl_set_diorama_clip`) rebuilds
   each vertex's view position from the projection's scales; the level's fog is off
-  for those frames (`gfx_set_fog_suppressed`, `bgfog.c`) and the far plane past
+  in every Diorama, a headset's too, (`gfx_set_fog_suppressed`, `bgfog.c`) and the far plane past
   the arena (`lv.c`).
 - **Framing**: following a player, the table's middle moves to them
   (`vr_mr_diorama_spectator_pan_to`) and the view closes in (a headset's table

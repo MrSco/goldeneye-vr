@@ -272,6 +272,57 @@ Mario stands on a flat palm held under him and falls off when it tilts
   dropped on the palm lands on it, rides it 10 cm across and 5 cm up, turns 90 degrees
   with it, and a 45 degree tilt drops him to the table below.
 
+### On a flat screen
+
+Owner, 2026-12-22: "the diorama view on the flat PC build that should work too... played as a
+twin-stick shooter... you'd use the mouse to aim around and point the crosshair, and then you just
+have to hold down a key like shift or something to move the mouse, the map around or resize with
+control". Play > General > **Diorama** (every flat build: PC, phones, TV, browser), with Zoom and
+Tilt under it; solo, online co-op and Horde, as the headset's; never where players fight each other
+nor in a split screen. It is the headset's Diorama, not a second one:
+- **What it shares**: the table, its framing and turn (`vr_mr.cpp`), the twin stick
+  (`bondview2.c` gevrDioTwinStick, one function for both), Bond's body (`gevr_thirdperson.c`),
+  his aim, snap and shots (`gevrMrDioramaShot`). Code that asks "is a Diorama played in here"
+  asks `vr_mr_diorama_playing` (a headset's, or a flat screen's player's; a flat spectator's
+  is only watched); `vr_mr_diorama_active` is any of them drawn.
+- **What it adds**: the spectator's virtual head over it (`vr_mr_flat_play`), and the devices
+  (`gevr_flat_diorama.h`, `input.c` inputFlatDioRead, `bondview2.c` gevrFlatDioramaFrame).
+
+| | Keyboard and mouse | Pad | Touch |
+|---|---|---|---|
+| Move | walk keys, by the view | left stick | the stick |
+| Aim | the mouse moves the crosshair; Bond faces what it is on, a guard before the floor | right stick | drag |
+| Turn, tilt the table | hold Aim (right button) or Shift, and move | hold Aim: right stick across | hold AIM and drag |
+| Zoom | Ctrl and the mouse or its wheel | hold Aim: right stick up and down | the Zoom row |
+| Crouch | C (Ctrl is the zoom's here) | as bound | CROUCH |
+
+- **The watch, a death, cutscenes and the tank** are the ordinary screen's; the table is as it was
+  left when he is back.
+- **The roofs**: the level's own geometry over 2.5 m from Bond's floor is not drawn, indoors and
+  out, guards and objects whole: the headset's Dollhouse, per draw (`gfx_opengl.cpp`
+  gfx_opengl_diorama_room). Bean's rooms are meshes with programs of their own, which never had
+  the table's box: a flat spectator with Bean on saw them past its edge. They have it now.
+- **Tests**: `test_flat_diorama` (the crosshair, natively), `test_flat_diorama_play` (Dam, played),
+  `test_coop_diorama_play` (a host and a guest), `test_mixed_reality` test_flat_play.
+
+### In every Diorama (2026-12-22)
+
+- **No fog** (owner: "whatever we do has to be consistent and polished across spectator mode too"):
+  a level's fog is measured from Bond's eye, the table seen from far over it, so zoomed out the
+  whole map was the fog's flat blue. Off in every Diorama, played or watched (`bgfog.c`
+  gevrFogDepthColor, `gfx_set_fog_suppressed`); the flat spectator's was already.
+- **What a mission in it counts for** (owner: "we have to disqualify achievements and unlocks when
+  using diorama modes"; asked, his pick: missions still count): over 3 s of play in it and the
+  mission earns no achievement, no cheat, no best time and no place on the ghost boards; it is
+  still completed and opens the next. Said once on the screen. `src/game/gevr_diorama.c`.
+- **What leaves his hand** (grenades, mines, knives, rockets, tracers, shells, the flash's light)
+  leaves the gun he holds on the table: it left the first-person gun, by the camera or in the
+  giant's own hand (`gevrDioHandPlace`).
+- **Point blank**: a guard nearer than the gun's tip, a metre before him, could not be hit, and a
+  gun put through a wall shot its far side: there the shot starts at Bond (`gevrDioPointBlank`).
+- **A ceiling lower than the roofs' cut** (Facility's vents) hid him: the cut goes under it while
+  he is there (`vr_mr_diorama_set_ceiling`).
+
 ### The cartridge (optional, next release)
 
 Mario's cartridge stretched into a window. With the Window gone, a cartridge could hold

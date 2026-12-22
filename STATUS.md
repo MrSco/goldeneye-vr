@@ -39,8 +39,14 @@ fallback draw, wrist twist, table rooms/bounds, Ragdolls-off rebuilds). Then a
 spectator's Diorama hands made the one pluck (vr_mr_pluck_input; gevr_spectator.c
 keeps only trigger-follow, pull-to-face eyes, the board's busy hand). Second
 review (Opus 5.6) fixed: the spectator's hands in house rounds and at the board,
-co-op teammates' shots and aim at the Diorama, split screen's 360 pad. APK on
-the headset; owner headset round owed; release steps (vc 154, protocol 37) not run.
+co-op teammates' shots and aim at the Diorama, split screen's 360 pad. Owner
+round 2026-12-22 OK; his reports fixed since: keyboard and mouse Controls page,
+Bean's intro fog, watch still when shot in co-op, toys' gravity / pluck / going
+with the map / fading after 2.5 s, the laser from the muzzle, the table's turn
+zoomed out, Drop weapon's cut-off key. New the same day: the Diorama played on a
+flat screen (Play > Diorama, all flat builds), no fog in any Diorama, Diorama
+missions earn no achievements, cheats or best times (gevr_diorama.c). Owner
+round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
 (done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
