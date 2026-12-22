@@ -11,6 +11,8 @@ asset, GoldenEyeVR-X.Y.Z-quest1.apk, which no Quest updater may take.
   b. the merged manifests (gradle's own merge): the Quest 1's device list holds only
      names its runtime knows; the Quest's still lists every newer headset; both keep
      one package, so the Quest 1's saves and settings sit where the Quest's do
+     (Android 10 lets the Quest 1's game list Download itself: requestLegacyExternalStorage,
+     read on a 10 emulator, in its APK alone, with the permission it goes with in both)
   c. the class: every flavor in build.gradle updates from its own release name,
      which an older Quest updater never prefers; every flavor on Meta's runtime
      packs Meta's OpenXR loader
@@ -107,7 +109,9 @@ def merged(flavor):
     xml = path.read_text(encoding="utf-8")
     m = re.search(r'android:name="com\.oculus\.supportedDevices"\s+android:value="([^"]*)"', xml)
     pkg = re.search(r'\bpackage="([^"]+)"', xml)
-    return (set(m.group(1).split("|")) if m else None), (pkg.group(1) if pkg else None)
+    legacy = 'android:requestLegacyExternalStorage="true"' in xml
+    assert '"android.permission.READ_EXTERNAL_STORAGE"' in xml, flavor
+    return (set(m.group(1).split("|")) if m else None), (pkg.group(1) if pkg else None), legacy
 
 
 def check_manifests():
@@ -117,8 +121,9 @@ def check_manifests():
                     # the next APK build on this machine failed in mergeQuestReleaseJavaResource
                     "--no-daemon"],
                    cwd=ANDROID, env=gradle_env(), check=True)
-    q1, q1pkg = merged("quest1")
-    q, qpkg = merged("quest")
+    q1, q1pkg, q1files = merged("quest1")
+    q, qpkg, qfiles = merged("quest")
+    assert q1files and not qfiles, f"the game's own file list: Quest 1 {q1files}, Quest {qfiles}"
     print(f"  quest1: {sorted(q1 or [])}  quest: {sorted(q or [])}")
     assert q1 and q1 <= QUEST1_KNOWS, f"the Quest 1's list has names its runtime aborts on: {sorted((q1 or set()) - QUEST1_KNOWS)}"
     assert "quest" in q1, "the Quest 1 itself is missing from its own list"

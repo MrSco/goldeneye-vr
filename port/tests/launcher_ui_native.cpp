@@ -1,8 +1,11 @@
 #include "gevr_launcher_ui.h"
+#include "gevr_file_list_ui.h"
 #include "imgui/imgui_internal.h"
 #include <cstdio>
 #include <vector>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 static int selected = 20, disabledRow = -1;
 static std::vector<std::pair<int, ImVec2>> visible;
 static ImVec2 combo;
@@ -288,6 +291,79 @@ static void testCancelInsideNewFrame() {
     check(before && !after, "B closes a popup inside NewFrame (so a panel must remember the frame before)");
 }
 
+// The Quest 1's own file list (gevr_file_list_ui.h, issue #403) over a real folder, with a pad
+static GevrFileList files;
+static std::string chosenFile;
+static int fileAnswer;
+static void filesFrame(int access) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("Host", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::Button("Under it");
+    const int r = gevrFileListModal(files, access, &chosenFile);
+    if (r != GEVR_FILES_NONE) {
+        check(fileAnswer == GEVR_FILES_NONE, "the file list answers once");
+        fileAnswer = r;
+    }
+    ImGui::End();
+    ImGui::Render();
+}
+static int filesPress(ImGuiKey key, int access = GEVR_STORAGE_READ) {
+    fileAnswer = GEVR_FILES_NONE;
+    filesFrame(access); filesFrame(access);
+    ImGui::GetIO().AddKeyEvent(key, true); filesFrame(access); filesFrame(access);
+    ImGui::GetIO().AddKeyEvent(key, false); filesFrame(access); filesFrame(access);
+    return fileAnswer;
+}
+static void fileListChecks() {
+    namespace fs = std::filesystem;
+    const fs::path top = fs::temp_directory_path() / "gevr-file-list-test";
+    fs::remove_all(top);
+    fs::create_directories(top / "Download" / "roms");
+    auto put = [&](const char *name, size_t n) { std::ofstream(top / name, std::ios::binary) << std::string(n, 'x'); };
+    put("Download/notes.txt", 10);
+    put("Download/Bond #1.z64", 3 << 20);
+    put("Download/.hidden", 1);
+    put("Download/roms/a.zip", 5);
+    const std::string root = top.generic_string();
+    reset();
+    ImGui::GetIO().DisplaySize = ImVec2(1280, 960);
+
+    filesPress(ImGuiKey_GamepadDpadDown);   // the pad already at work, as on Choose ROM file...
+    files.begin("openRomPicker", root, root + "/Download");
+    check(filesPress(ImGuiKey_GamepadFaceDown, GEVR_STORAGE_ASK) == GEVR_FILES_ALLOW, "without access, A asks for it");
+    check(files.shown, "the list stays up while the headset asks");
+    filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 3 && files.entries[0].name == "roms" && files.entries[0].folder
+          && files.entries[1].name == "Bond #1.z64" && files.entries[1].size == 3 << 20
+          && files.entries[2].name == "notes.txt", "allowed: folders, then files by name, none hidden");
+    // up, roms/, the ROM: down twice from the first row
+    filesPress(ImGuiKey_GamepadDpadDown);
+    check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_NONE && files.dir == root + "/Download/roms", "A opens a folder");
+    check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_NONE && files.dir == root + "/Download", "the first row goes up");
+    filesPress(ImGuiKey_GamepadDpadDown);
+    filesPress(ImGuiKey_GamepadDpadDown);
+    check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_PICKED && chosenFile == root + "/Download/Bond #1.z64",
+          "A on a file picks it");
+    check(!files.shown, "a pick closes the list");
+
+    // a file copied in while it is up appears by itself; the top folder has no way up; B cancels
+    files.begin("openModPicker", root, root + "/Download");
+    filesPress(ImGuiKey_GamepadFaceDown);   // up
+    check(files.dir == root && files.entries.size() == 1, "up to the top");
+    put("late.zip", 7);
+    for (int i = 0; i < 90; i++) filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 2, "a file copied in shows up within a second or so");
+    filesPress(ImGuiKey_GamepadFaceDown);   // Download/ again: the first row, for the top has no "up"
+    check(files.dir == root + "/Download", "nothing above the top folder");
+    check(filesPress(ImGuiKey_GamepadFaceRight) == GEVR_FILES_CANCELLED && !files.shown, "B cancels, once");
+    files.begin("openRomPicker", root, root);
+    check(files.dir == root + "/Download", "the next pick opens where the last one was");
+    filesPress(ImGuiKey_GamepadFaceRight);
+    fs::remove_all(top);
+}
+
 int main() {
     ImGui::CreateContext();
     for (int which = 0; which < 3; which++) {
@@ -369,8 +445,9 @@ int main() {
     testBaseRomRow();
     testPageNavDown();
     testCancelInsideNewFrame();
+    fileListChecks();
     ImGui::DestroyContext();
     std::puts("PASS: launcher UI (combo clicks/navigation, pointer routing, footer bounds, settings tabs, "
               "ROM collapse/error recovery, the tab rows and sub-tabs, debug combo and session reset, a pad out of a "
-              "page to Restart now, B closing a popup first)");
+              "page to Restart now, B closing a popup first, the Quest 1's file list)");
 }

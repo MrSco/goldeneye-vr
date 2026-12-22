@@ -31,6 +31,16 @@ assert 'extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }' in 
 mods=launcher[launcher.index('    case GEVR_LTAB_MODS:'):]
 mods=mods[:mods.index('break;')]
 assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);' in mods, mods
+# every picker takes the game's own file list where the shared storage can be read (the Quest 1,
+# #403); both windows that hold pickers draw it; the chosen file goes to that picker's Java
+# code; and PLAY never waits for a picker once a ROM is in
+assert launcher.count('gevrFileListDraw();\n') == 2 and 'gevrFileListDraw();' in function('void gevrOptionsDraw(float footerH)')
+assert launcher.count('gevrOpenSystemPicker(method') == 3, 'a picker past gevrOpenPicker has no file list on a Quest 1'
+assert 'if (pickerPending && !hadRom && activeInfo.good) {' in function('    void scan() {')
+main_activity=(root/'android/app/src/main/java/com/gevr/port/MainActivity.java').read_text(encoding='utf-8')
+for method in ('useFile', 'askSharedStorage', 'sharedStorageAccess'):
+    assert 'public ' in main_activity[:main_activity.index(method+'(')].rsplit('\n',1)[1], method
+    assert f'"{method}"' in launcher, method
 assert 'if (gevrResumeIs(GEVR_RESUME_ROM)) return true;' in function('    bool launcherWanted() {'), 'the ROM screen is skipped'
 # the panel's B (Resume) goes by the frame before too: ImGui's own B has already closed a
 # popup or combo inside NewFrame (launcher_ui_native.cpp testCancelInsideNewFrame), and that

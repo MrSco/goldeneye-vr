@@ -80,6 +80,7 @@ static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Opti
 static int VrUnlockAll = 1;
 static int customPages;
 static bool s_modPicking;
+static void gevrFileListDraw() {}   // the Quest 1's file list, over the page
 static struct { bool busy; } s_modsView;
 static void gevrHackLibrary(const ImVec4 &, const ImVec4 &, const ImVec4 &) {}
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
