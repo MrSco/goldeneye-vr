@@ -126,7 +126,14 @@ void vr_mr_spectator_diorama(int stereo, int flat);
 void vr_mr_spectator_session(int on);
 void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
 float vr_mr_diorama_spectator_fit_scale(void);
-int  vr_mr_flat_diorama_active(void);
+int  vr_mr_flat_diorama_active(void);   /* a flat screen's: a spectator's or a player's */
+/* a player's own on a flat screen (docs/mixed-reality.md, "On a flat screen"): on or off, each frame */
+void vr_mr_flat_play(int on);
+int  vr_mr_diorama_playing(void);       /* played in: a headset's, or a flat screen's player's */
+extern int   VrFlatDiorama;
+extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
+#define FLAT_DIORAMA_TILT_MIN 25.0f
+#define FLAT_DIORAMA_TILT_MAX 85.0f
 int  vr_mr_head_play(float out[3]);
 void vr_mr_flat_view(float pitchRad, float distM);
 /* a headset spectator's names over the figures, each frame (gevr_spectator.c): cleared,

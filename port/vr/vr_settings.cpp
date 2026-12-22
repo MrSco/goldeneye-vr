@@ -650,6 +650,10 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; the eye in world units (about cm): back, up, right shoulder (- = left).\n");
     iniPrintf(f, "ThirdPerson=%d\nThirdPersonDistance=%d\nThirdPersonHeight=%d\nThirdPersonSideways=%d\n",
             VrThirdPerson ? 1 : 0, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide);
+    iniPrintf(f, "; Flat screen: 1 = play in the Diorama (the level as a table seen from above), its\n");
+    iniPrintf(f, "; scale (1 to this) and how far down it looks, degrees.\n");
+    iniPrintf(f, "FlatDiorama=%d\nFlatDioramaZoom=%.1f\nFlatDioramaTilt=%.0f\n",
+            VrFlatDiorama ? 1 : 0, VrFlatDioramaZoom, VrFlatDioramaTilt);
 
     // --- VR hand placement (no menu UI; edit here) --------------------------------------------
     iniPrintf(f, "\n");
@@ -1164,6 +1168,9 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "NoHitstun") == 0) VrNoHitstun = (ival != 0);
             else if (strcmp(key, "DamageFlash") == 0) VrDamageFlash = (ival != 0);
             else if (strcmp(key, "ThirdPerson") == 0) VrThirdPerson = (ival != 0);
+            else if (strcmp(key, "FlatDiorama") == 0) VrFlatDiorama = (ival != 0);
+            else if (strcmp(key, "FlatDioramaZoom") == 0) VrFlatDioramaZoom = fmaxf(VR_MR_DIORAMA_SCALE_MIN, fminf(VR_MR_DIORAMA_SCALE_MAX, fval));
+            else if (strcmp(key, "FlatDioramaTilt") == 0) VrFlatDioramaTilt = fmaxf(FLAT_DIORAMA_TILT_MIN, fminf(FLAT_DIORAMA_TILT_MAX, fval));
             else if (strcmp(key, "ThirdPersonDistance") == 0)
                 VrThirdPersonDist = ival < THIRDPERSON_DIST_MIN ? THIRDPERSON_DIST_MIN : ival > THIRDPERSON_DIST_MAX ? THIRDPERSON_DIST_MAX : ival;
             else if (strcmp(key, "ThirdPersonHeight") == 0)

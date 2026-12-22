@@ -41,6 +41,8 @@ extern int VrPerWeaponRecoil;
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;
 extern int VrHeadBob;   /* vr_settings.cpp: the walk's head bob in a flat game (#269) */
 extern int VrThirdPerson, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide;
+extern int VrFlatDiorama;                               /* vr_mr.cpp */
+extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
 extern int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
 extern int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrMpDropWeapon;
 extern int VrRagdolls, VrDismemberment, VrDismemberChance;
@@ -182,6 +184,12 @@ static int mrAllowedNow(void) {
     return gevrLocalViewCount() <= 1 && (!netIsActive() || gevrNetConfigPve());
 }
 static int playModePositions(void) { return mrAllowedNow() ? 3 : 2; }
+/* the Diorama on a flat screen (docs/mixed-reality.md): solo, online co-op and Horde, as a headset's */
+static int flatDioramaOn(void) { return VrFlatDiorama != 0 && (gevrSettingsContext() & GEVR_CTX_FLAT) != 0; }
+static const char *blockedFlatDiorama(void) {
+    return gevrLocalViewCount() > 1 ? "Not in split screen" : netIsActive() && !gevrNetConfigPve() ? "Solo, co-op and Horde" : NULL;
+}
+static int shownFlatDiorama(void) { return flatDioramaOn(); }
 static int playModeGet(void) {
     if (!VrPlayMode) return 0;
     if (!mrAllowedNow()) return 1;
@@ -232,7 +240,7 @@ static const char *blockedSlots(void) { return VrBodySlots ? NULL : "Needs body 
 static const char *blockedThrow(void) { return VrMotionThrowing ? NULL : "Needs motion throw"; }
 static const char *blockedTurnSpeed(void) { return VrUseSnapTurn > 0.0f ? "Smooth turning only" : NULL; }
 static const char *blockedThirdPerson(void) {
-    return VrPlayMode ? "Flat screen only" : NULL;
+    return VrPlayMode ? "Flat screen only" : flatDioramaOn() ? "The Diorama is on" : NULL;
 }
 /* the speedrun timer (src/game/gevr_speedrun.c): a mission's clock, solo or co-op */
 static const char *blockedSpeedrun(void) { return netIsActive() && !gevrNetConfigCoop() ? "Solo and co-op only" : NULL; }
@@ -257,7 +265,7 @@ static const char *blockedAllyHealth(void)
     return why ? why : VrAllyInvincible ? "Invincible" : NULL;
 }
 
-static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
+static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode && !flatDioramaOn(); }
 static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
 /* Your House: the safety warning shown again (the next time YOUR HOUSE is turned on), and a
  * re-scan (Quest's Space Setup, over the game; the rooms are read again after it) */
@@ -1315,6 +1323,18 @@ static const Row s_rows[] = {
     { .label = "  Shoulder", .tooltip = "Third person: how far to his right, cm.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH, .ivar = &VrThirdPersonSide,
       .lo = THIRDPERSON_SIDE_MIN, .hi = THIRDPERSON_SIDE_MAX, .step = 5, .scale = 1, .fmt = "%.0f", .def = 35, .shown = shownThirdPerson },
+    { .label = "Diorama", .flatgame = 1,
+      .tooltip = "Play with the level as a table seen from above: move with the walk keys, point the crosshair with the mouse. "
+                 "Hold Aim or Shift to turn and tilt it, Ctrl to zoom. Pad: the right stick aims; with Aim held it turns and zooms. "
+                 "No achievements, cheat unlocks or best times.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
+      .ivar = &VrFlatDiorama, .def = NAN, .blocked = blockedFlatDiorama },
+    { .label = "  Zoom", .flatgame = 1, .tooltip = "Diorama: how small the level is, 1 to this. Ctrl and the mouse in play.",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
+      .fvar = &VrFlatDioramaZoom, .lo = 10.0f, .hi = 180.0f, .step = 2.0f, .scale = 1, .fmt = "1:%.0f", .def = 12.0f, .shown = shownFlatDiorama },
+    { .label = "  Tilt", .flatgame = 1, .tooltip = "Diorama: how far down you look at it, degrees. Shift and the mouse in play.",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
+      .fvar = &VrFlatDioramaTilt, .lo = 25.0f, .hi = 85.0f, .step = 5.0f, .scale = 1, .fmt = "%.0f", .def = 58.0f, .shown = shownFlatDiorama },
     { .label = "Show stats", .tooltip = "Frame rate and timing in the corner, and in the log.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH, .ivar = &VrShowStats, .def = NAN },
     { .label = "Speedrun timer", .tooltip = "The mission time in the lower left, to the hundredth: the debrief's clock, stopped in cutscenes and on the watch.", .kind = GEVR_SET_TOGGLE,

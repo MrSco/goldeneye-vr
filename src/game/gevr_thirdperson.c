@@ -48,6 +48,7 @@ extern s32 g_gevrStereo;
 extern int vr_mr_active(void);
 extern int vr_mr_wants_third_person(void);
 extern int vr_mr_diorama_active(void);
+extern int vr_mr_diorama_playing(void);   /* a headset's, or a flat screen's player's */
 extern int gevrSpectating(void);
 extern int VrThirdPerson, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide;
 extern f32 room_data_float1;
@@ -82,7 +83,7 @@ static f32 s_ease;      /* 0..1, the offset's share let out */
 
 static s32 gevrTpSolo(void)
 {
-    const s32 want = g_gevrStereo ? (vr_mr_wants_third_person() != 0) : (VrThirdPerson != 0);
+    const s32 want = g_gevrStereo ? (vr_mr_wants_third_person() != 0) : (VrThirdPerson != 0 || vr_mr_diorama_playing());
     return want && !netIsActive() && getPlayerCount() == 1;
 }
 
@@ -102,7 +103,7 @@ static s32 gevrTpOnEye(void)
 {
     struct player *p = g_CurrentPlayer;
 
-    if (g_gevrStereo && vr_mr_active())
+    if (vr_mr_diorama_playing() || (g_gevrStereo && vr_mr_active()))
     {
         return p->pause_state != 0 || p->bonddead || g_PlayerIsInTank;
     }
@@ -131,7 +132,7 @@ static s32 gevrTpDioramaMpBody(void)
 {
     struct player *p = g_CurrentPlayer;
 
-    if (!g_gevrStereo || !vr_mr_diorama_active() || p == NULL || p->prop == NULL) return FALSE;
+    if (!vr_mr_diorama_playing() || p == NULL || p->prop == NULL) return FALSE;
     /* this headset's own player: the others' passes run here too, and each drew its own player's
      * body again, whose gun then stood for ours (the aim line left Bond's head: owner, 2026-12-21) */
     if (netIsActive() && get_cur_playernum() != netGetLocalSlot()) return FALSE;
@@ -408,7 +409,7 @@ void gevrTpCamera(coord3d *campos, const coord3d *look, const coord3d *up)
 
     /* Diorama mode uses its own tabletop miniature camera (bondview2.c);
      * keep Bond's third-person body drawn and hide first-person arms. */
-    if (g_gevrStereo && vr_mr_diorama_active())
+    if (vr_mr_diorama_playing())
     {
         s_camPos = eye;
         s_camDist = 1000.0f;
@@ -481,7 +482,7 @@ s32 gevrTpCameraPos(coord3d *out)
  * between the camera and Bond. 0 when the camera is the eye. */
 f32 gevrTpShotMinDepth(void)
 {
-    if (g_gevrStereo && vr_mr_diorama_active()) return 0.0f;
+    if (vr_mr_diorama_playing()) return 0.0f;
     if (!s_camValid || !gevrTpWanted() || s_camDist < TP_BODY_HIDE) return 0.0f;
     return s_camDist - 30.0f;
 }

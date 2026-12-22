@@ -7099,9 +7099,11 @@ static void gfx_run_dl(Gfx* cmd) {
                     case VR_ROOM_DL_END: {
                         extern bool gevrRoomDl;   // gfx_opengl.cpp
                         extern bool gfx_opengl_batch_is_decal(void);
+                        extern bool gfx_opengl_rooms_apart(void);
                         /* Rooms are 8% of draw calls; only a decal batch draws
-                         * differently inside a room's display list. */
-                        if (gfx_opengl_batch_is_decal()) GEVR_FLUSH_BECAUSE(GEVR_FLUSH_ROOM);
+                         * differently inside a room's display list, and in a Diorama
+                         * all of a room's: its roofs are cut. */
+                        if (gfx_opengl_batch_is_decal() || gfx_opengl_rooms_apart()) GEVR_FLUSH_BECAUSE(GEVR_FLUSH_ROOM);
                         gevrRoomDl = tag_w1 == VR_ROOM_DL_BEGIN;
                         s_beanRoomFogLinear = false;
                         break;

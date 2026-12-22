@@ -10298,12 +10298,27 @@ void gunDrawSight(Gfx **gdl) {
         halfedxy[1] = halfedxy[1] * g_GunSightAspectRatio;
 #endif
         display_image_at_position(&sp54, xypos, halfedxy, 0x20, 0x20, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0x6E, (crosshairimage->level > 0), 0);
+#ifdef GEVR_FLAT
+    /* the Diorama on a flat screen: where the mouse points, or the aim lands (bondview2.c) */
+    extern s32 gevrFlatDioSight(f32 xy[2]);
+    f32 dioxy[2];
+    const s32 diosight = gevrFlatDioSight(dioxy);
+    if (diosight == 0) return;
+    if (diosight > 0 || ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))) {
+#else
         *gdl = sp54;
+#endif
     }
 }
 
 
 void inc_curplayer_hitcount_with_weapon(ITEM_IDS item, SHOT_REGISTER shot_register) {
+#ifdef GEVR_FLAT
+        if (diosight > 0) {
+            xypos[0] = dioxy[0];
+            xypos[1] = dioxy[1];
+        }
+#endif
 
     if (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_PLAYER_STAT_HIT)) {
         g_playerPerm->shot_count[shot_register] = g_playerPerm->shot_count[shot_register]+1;

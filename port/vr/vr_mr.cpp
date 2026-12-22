@@ -123,6 +123,9 @@ float VrMrDioramaScale      = 30.0f;
 float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
+int   VrFlatDiorama         = 0;       /* play in the Diorama on a flat screen (bondview2.c) */
+float VrFlatDioramaZoom     = 12.0f;   /* its scale, 1 to this */
+float VrFlatDioramaTilt     = 58.0f;   /* how far down it looks, degrees */
 int   VrMrSpectatorCleanHud = 0;
 /* the spectator's board where they put it: its top middle from the table's middle, in the
  * table's own turn (metres); 0 placed = beside the table as the head sees it */
@@ -140,6 +143,7 @@ static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen mult
 static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
 static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
 static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
+static int   s_flatPlay            = 0; /* a player's Diorama on a flat screen (vr_mr_flat_play) */
 static int   s_specEyes            = 0; /* a spectator in a player's eyes: no Diorama at all */
 /* A spectator's roofs (owner, 2026-12-02: the headset's spectator Diorama should look
  * like the browser's, "just cut off ceilings so it's easy to see everything"): every
@@ -279,8 +283,10 @@ static float s_dioFocus[3]    = { 0.0f, 0.0f, 0.0f };
 static float s_dioLastBond[3] = { 0.0f, 0.0f, 0.0f };
 /* where the focus is from Bond, in metres on the table's axes: his place on the table
  * (vr_mr_diorama_set_focus), and the zoom and radius it was last framed at */
-#define VR_MR_DIORAMA_BIAS 0.35f   /* his usual place: this much of the radius behind the middle */
-#define VR_MR_DIORAMA_KEEP 0.72f   /* and by a stage's edge no further than this from it */
+/* his usual place, this much of the radius behind the middle, and by a stage's edge no further
+ * than so much from it; a flat screen's picture is smaller than its table: always near its middle */
+static inline float mr_bias(void) { return s_flatPlay ? 0.06f : 0.35f; }
+static inline float mr_keep(void) { return s_flatPlay ? 0.06f : 0.72f; }
 static float s_dioPlaceR = 0.0f, s_dioPlaceB = 0.0f, s_dioPlaceScale = 1.0f, s_dioPlaceRad = 1.0f;
 static bool  s_dioPlaceSet    = false;
 static float s_dioFloorY      = 0.0f;
@@ -372,7 +378,8 @@ extern "C" int vr_mr_mode(void) {
 }
 
 extern "C" int vr_mr_active(void) {
-    return ((g_gevrStereo != 0 || s_specFlat) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
+    if (s_flatPlay) return GEVR_MR_DIORAMA;
+    return ((g_gevrStereo != 0 || s_specFlat || s_flatPlay) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
 }
 
 /* "Your House" (docs/house-mixed-reality.md): a Horde round in the scanned home is
@@ -394,7 +401,7 @@ extern "C" int vr_mr_wants_passthrough(void) {
     /* Respect the user's Passthrough toggle (VrScreenPassthrough): when on,
      * keep passthrough live in the Diorama and on pause panels; when off,
      * render over a clean black void. */
-    return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
+    return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && !s_flatPlay && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
 }
 
 extern "C" int vr_mr_house_round(void) { return mr_house_round(); }
@@ -431,6 +438,12 @@ extern "C" int vr_mr_wants_third_person(void) {
 
 /* ============================================================================
  * Placement & Two-Grip Grab
+/* the Diorama a player plays in, a headset's or a flat screen's: Bond on the table steered by the
+ * twin stick, his shots from his gun. Not a flat screen's spectator's, who only looks on */
+extern "C" int vr_mr_diorama_playing(void) {
+    return (g_gevrStereo != 0 || s_flatPlay) && vr_mr_diorama_active() ? 1 : 0;
+}
+
  * ============================================================================ */
 static void mr_head_forward_xz(float &fx, float &fz) {
     const float fwdLocal[3] = { 0.0f, 0.0f, -1.0f };
@@ -614,9 +627,27 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
         mr_spectator_replace();
     s_specStereo = st;
     s_specFlat = fl;
+static bool s_flatTable;   /* the table stands as a flat screen's player last had it (vr_mr_flat_play) */
+    if (st || fl) s_flatTable = false, s_flatPlay = 0;
 }
 
-extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat; }
+/* A player's Diorama on a flat screen, on (1; 2 the first of a stage) or off (0) each frame (bondview2.c
+ * gevrFlatDioramaFrame): the spectator's flat view of the table (vr_mr_flat_view), framed on Bond
+ * as the headset's is */
+extern "C" void vr_mr_flat_play(int on) {
+    const bool anew = on > 1;
+    on = on && !s_specFlat && !g_gevrStereo ? 1 : 0;
+    s_flatPlay = on;
+    if (anew || (on && !s_flatTable)) mr_spectator_replace();   /* not back from the watch: as it was left */
+    if (on) s_flatTable = true;
+    if (on) {
+        VrFlatDioramaZoom = mr_clamp(VrFlatDioramaZoom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        VrFlatDioramaTilt = mr_clamp(VrFlatDioramaTilt, FLAT_DIORAMA_TILT_MIN, FLAT_DIORAMA_TILT_MAX);
+        vr_mr_flat_view(VrFlatDioramaTilt * (MR_PI / 180.0f), FLAT_PLAY_DIST_M);
+    }
+}
+
+extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat || s_flatPlay; }
 
 /* a permanent spectator in a player's eyes (gevr_spectator.c, each frame) */
 extern "C" void vr_mr_spectator_eyes(int on) { s_specEyes = on ? 1 : 0; }
@@ -1566,7 +1597,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float bondR = bondPos[0] * wRight[0] + bondPos[2] * wRight[2];
         const float bondB = bondPos[0] * wBack[0]  + bondPos[2] * wBack[2];
         const float padEdge  = halfXZ * 0.88f;
-        const float keepBond = halfXZ * VR_MR_DIORAMA_KEEP;
+        const float keepBond = halfXZ * mr_keep();
 
         /* Center smaller stages completely; on larger stages, bias forward into the
          * level (-wBack) and clamp against stage edges so empty void never wastes half
@@ -1579,7 +1610,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         }
         fR = mr_clamp(fR, bondR - keepBond, bondR + keepBond);
 
-        float fB = bondB - halfXZ * VR_MR_DIORAMA_BIAS;
+        float fB = bondB - halfXZ * mr_bias();
         if (sMaxB - sMinB <= 2.0f * padEdge) {
             fB = 0.5f * (sMinB + sMaxB);
         } else {
@@ -1709,8 +1740,8 @@ extern "C" void vr_mr_diorama_orbit(float deltaRad) {
      * a turntable: the map shown stays on the table, which turned about him swung off it. */
     const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
     const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float off   = std::hypot(s_dioPlaceR, s_dioPlaceB + VR_MR_DIORAMA_BIAS * radM);
-    const float t     = mr_clamp(off / (VR_MR_DIORAMA_BIAS * radM), 0.0f, 1.0f);
+    const float off   = std::hypot(s_dioPlaceR, s_dioPlaceB + mr_bias() * radM);
+    const float t     = mr_clamp(off / (mr_bias() * radM), 0.0f, 1.0f);
     const float c = std::cos(deltaRad), s = std::sin(deltaRad);
     /* the focus about the pivot, t of the way from him to it */
     const float x = (s_dioFocus[0] - s_dioLastBond[0]) * (1.0f - t), z = (s_dioFocus[2] - s_dioLastBond[2]) * (1.0f - t);
@@ -1721,7 +1752,7 @@ extern "C" void vr_mr_diorama_orbit(float deltaRad) {
     const float r = s_dioPlaceR * t, b = s_dioPlaceB * t;
     s_dioPlaceR += r * c + b * s - r;
     s_dioPlaceB += b * c - r * s - b;
-    const float len = std::hypot(s_dioPlaceR, s_dioPlaceB), most = VR_MR_DIORAMA_KEEP * radM;
+    const float len = std::hypot(s_dioPlaceR, s_dioPlaceB), most = mr_keep() * radM;
     if (len > most) {
         const float in = std::max(most, len - 0.5f * radM * std::fabs(deltaRad)) / len;
         const float dr = s_dioPlaceR * (in - 1.0f) * scale, db = s_dioPlaceB * (in - 1.0f) * scale;
@@ -3254,7 +3285,7 @@ extern "C" int vr_mr_room_bond_active(void) {
 }
 
 extern "C" int vr_mr_diorama_chosen(void) {
-    return !s_specStereo && !s_specFlat && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
+    return !s_specStereo && !s_specFlat && !s_flatPlay && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
 }
 
 /* a solo player can switch to the Diorama mid-mission: in a headset (the Play mode row and the

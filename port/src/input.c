@@ -12,6 +12,9 @@
 #include "gevr_companion.h"   /* the Apple Watch's Action Button (inputCompanionStart) */
 #endif
 #include "gevr_spectator.h"
+#ifdef GEVR_FLAT
+#include "gevr_flat_diorama.h"
+#endif
 #include <string.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -2660,6 +2663,31 @@ s32 inputInit(void)
     return connectedMask;
 }
 
+#ifdef GEVR_FLAT
+/*
+ * The Diorama on a flat screen (gevr_flat_diorama.h): this frame's twin stick for this machine's
+ * player, taken out of the game's own pad by inputFlatDioTake: the move stick walks him by the
+ * view (gevrMoveStickX/Y), the look stick aims, and Aim held turns the table with it. Shift does
+ * too, and Ctrl zooms, keys of its own while they are bound to nothing else.
+ */
+static struct { f32 move[2], stick[2]; s32 aim; s32 wheel; } s_flatDio;
+
+static s32 inputFlatDioKey(s32 left, s32 right)
+{
+    const s32 keys[2] = { left, right };
+    for (s32 i = 0; i < 2; i++) {
+        s32 taken = 0;
+        for (u32 ck = 0; ck < CK_TOTAL_COUNT && !taken; ++ck) {
+            if (ck == CK_CROUCH || (ck >= CK_SPEC_SELECT && ck <= CK_SPEC_FLOOR)) continue;   /* its Ctrl gives way (inputCrouchPressed) */
+            for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) taken |= binds[0][ck][b] == (u32)keys[i];
+        }
+        if (!taken && inputKeyPressed(keys[i])) return 1;
+    }
+    return 0;
+}
+static s32 inputFlatDioZoomKey(void) { return inputFlatDioKey(SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL); }
+#endif
+
 static inline s32 inputBindPressed(const s32 idx, const u32 ck)
 {
     for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
@@ -2670,6 +2698,21 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
         }
     }
     return 0;
+}
+
+/* Crouch's keys: not Ctrl in a flat screen's Diorama, which zooms the table there (C crouches) */
+static inline s32 inputCrouchPressed(const s32 idx)
+{
+#ifdef GEVR_FLAT
+    if (g_gevrFlatDiorama) {
+        for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+            const u32 vk = binds[idx][CK_CROUCH][i];
+            if (vk && vk != SDL_SCANCODE_LCTRL && vk != SDL_SCANCODE_RCTRL && inputKeyPressed(vk)) return 1;
+        }
+        return 0;
+    }
+#endif
+    return inputBindPressed(idx, CK_CROUCH);
 }
 
 /*
@@ -2826,7 +2869,51 @@ static void inputFlatPadSticks(SDL_GameController *pad, const struct controllerc
         if (mx >  0.25f) npad->button |= R_CBUTTONS;
         if (my < -0.25f) npad->button |= D_CBUTTONS;
         if (my >  0.25f) npad->button |= U_CBUTTONS;
+        if (mx * mx + my * my > s_flatDio.move[0] * s_flatDio.move[0] + s_flatDio.move[1] * s_flatDio.move[1]) {
+            s_flatDio.move[0] = mx;   /* the whole stick, for the Diorama */
+            s_flatDio.move[1] = my;
+        }
     }
+}
+
+/* the Diorama's twin stick out of the pad read for this machine's player (above) */
+static void inputFlatDioTake(OSContPad *npad, bool menu)
+{
+    extern f32 gevrMoveStickX, gevrMoveStickY;
+    const u16 cbuttons = L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
+    f32 x = s_flatDio.move[0], y = s_flatDio.move[1];
+    s_flatDio.stick[0] = s_flatDio.stick[1] = 0.0f;
+    s_flatDio.aim = 0;
+    gevrMoveStickX = gevrMoveStickY = 0.0f;
+    if (!g_gevrFlatDiorama || menu) return;
+    if (x * x + y * y < 0.14f * 0.14f) {   /* keys */
+        x = (f32)(((npad->button & R_CBUTTONS) != 0) - ((npad->button & L_CBUTTONS) != 0));
+        y = (f32)(((npad->button & U_CBUTTONS) != 0) - ((npad->button & D_CBUTTONS) != 0));
+    }
+    gevrMoveStickX = x;
+    gevrMoveStickY = y;
+    s_flatDio.stick[0] = npad->stick_x / 127.0f;
+    s_flatDio.stick[1] = npad->stick_y / 127.0f;
+    s_flatDio.aim = (npad->button & (R_TRIG | L_TRIG)) != 0;
+    npad->stick_x = npad->stick_y = 0;
+    npad->button &= ~(cbuttons | R_TRIG | L_TRIG);
+}
+
+void inputFlatDioRead(GevrDioInput *in)
+{
+    memset(in, 0, sizeof(*in));
+    if (inputIsBindingCapture() || inputIsTextInputActive()) return;
+    inputMouseGetLookDeg(&in->look[0], &in->look[1]);
+    in->stick[0] = s_flatDio.stick[0];
+    in->stick[1] = s_flatDio.stick[1];
+    in->zoom = inputFlatDioZoomKey();
+    in->turn = s_flatDio.aim || inputFlatDioKey(SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT);
+    in->wheel = s_flatDio.wheel;
+    s_flatDio.wheel = 0;
+    in->pad = inputLastDevice() == INPUT_DEVICE_PAD;
+#ifdef GEVR_PC_FLAT
+    if (!mouseLocked) in->pointer = inputMenuPointer(&in->at[0], &in->at[1]);
+#endif
 }
 #endif
 
@@ -2998,7 +3085,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (inputBindPressed(k, CK_RESTART)) {
                 restartDown = true;
             }
-            if (inputBindPressed(k, CK_CROUCH)) {
+            if (inputCrouchPressed(k)) {
                 crouchKeyDown = true;
             }
             if (!xdiff) xdiff = (inputBindPressed(k, CK_STICK_XPOS) - inputBindPressed(k, CK_STICK_XNEG));
@@ -3120,6 +3207,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                           (netIsActive() && me && me->mpmenuon);
         extern s32 gevrMenuRowsOpen(s32 slot);
         const bool rows = menu && gevrMenuRowsOpen(player);
+        s_flatDio.move[0] = s_flatDio.move[1] = 0.0f;
         SDL_GameController *pad = pads[devSlot];
         if (pad) {
             const struct controllercfg *pcfg = &padsCfg[devSlot];
@@ -3209,7 +3297,12 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (tx >  0.25f) npad->button |= R_CBUTTONS;
                 if (ty < -0.25f) npad->button |= D_CBUTTONS;
                 if (ty >  0.25f) npad->button |= U_CBUTTONS;
+                if (tx * tx + ty * ty > s_flatDio.move[0] * s_flatDio.move[0] + s_flatDio.move[1] * s_flatDio.move[1]) {
+                    s_flatDio.move[0] = tx;
+                    s_flatDio.move[1] = ty;
+                }
             }
+            inputFlatDioTake(npad, menu);
             /* CROUCH toggles, as the Quest's left stick click; a new level stands */
             static s32 crouchstage = -1;
             if (bossGetStageNum() != crouchstage) {
@@ -5128,6 +5221,11 @@ void inputUpdate(void)
         if (frontEnd || panel) {
             s_menuWheel = (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK)) ? (s_wheelNotches != 0 ? s_wheelNotches
                           : (mouseButtons & WHEEL_UP_MASK) ? 1 : -1) : 0;
+            mouseButtons &= ~(WHEEL_UP_MASK | WHEEL_DN_MASK);
+        } else if (g_gevrFlatDiorama && inputFlatDioZoomKey()) {   /* Ctrl and the wheel zoom the table */
+            if (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK)) {
+                s_flatDio.wheel += s_wheelNotches != 0 ? s_wheelNotches : (mouseButtons & WHEEL_UP_MASK) ? 1 : -1;
+            }
             mouseButtons &= ~(WHEEL_UP_MASK | WHEEL_DN_MASK);
         }
         if (mouseButtonsWait) {
