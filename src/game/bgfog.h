@@ -185,6 +185,7 @@ extern s32 g_FogSkyIsEnabled;
 
 struct CurrentEnvironmentRecord *fogGetCurrentEnvironmentp(void);
 #ifdef GEVR
+s32 fogIsCinema(void);   /* an intro's cameras' own fog row is in force */
 void fogGetBeanTransition(float *share, float *fraction, u8 target[3]);
 #endif
 f32 fogGetScaledFarFogIntensitySquared(void);

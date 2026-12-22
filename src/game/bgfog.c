@@ -906,6 +906,12 @@ s32 fogGetPropDistColor(PropRecord *prop, rgba_f32 *color)
 
 #ifdef GEVR
 /* Share the game's gas/sky transition with HD room and object fog. */
+/* the fog now is an intro's cameras' own (fogLoadLevelEnvironment's level + 900) */
+s32 fogIsCinema(void)
+{
+    return g_EnvironmentMainp != NULL && g_EnvironmentMainp->Id >= ENVIRONMENTDATA_CINEMA;
+}
+
 void fogGetBeanTransition(float *share, float *fraction, u8 target[3])
 {
     *share=1; *fraction=0; target[0]=target[1]=target[2]=0;
