@@ -14,6 +14,11 @@ asset, GoldenEyeVR-X.Y.Z-quest1.apk, which no Quest updater may take.
   c. the class: every flavor in build.gradle updates from its own release name,
      which an older Quest updater never prefers; every flavor on Meta's runtime
      packs Meta's OpenXR loader
+  d. the updater asks for a downloaded APK's signer in a way Android 9 and 10 answer (the Quest 1
+     runs 10): there getPackageArchiveInfo reads the certificates only for GET_SIGNATURES, and with
+     GET_SIGNING_CERTIFICATES alone signingInfo is null, so the right update was refused as
+     "signed with a different key" (report 215939e3; seen on an Android 10 emulator, 2026-12-22,
+     with the v0.6.5 file: null with the one flag, its signer with both)
 """
 from pathlib import Path
 import os
@@ -143,7 +148,17 @@ def check_class(java, out, gradle, names):
     print("c. every flavor updates from its own release name, never a Quest's; Meta flavors pack Meta's loader")
 
 
+def check_signer_flags():
+    java = (ANDROID / "app/src/main/java/com/gevr/port/UpdateChecker.java").read_text(encoding="utf-8")
+    flags = re.search(r"int signingFlags\(\) \{\s*return ([^;]*);", java).group(1)
+    always = flags.split("|")[0]
+    assert "PackageManager.GET_SIGNATURES" in always and "?" not in always, f"GET_SIGNATURES is not always asked for: {flags}"
+    assert "SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : 0" in flags, flags
+    print("d. the updater reads a downloaded APK's signer on Android 9 and 10 too")
+
+
 def main():
+    check_signer_flags()
     gradle, names = flavors()
     with tempfile.TemporaryDirectory(prefix="quest1-flavor-") as d:
         out = Path(d)
