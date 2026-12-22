@@ -291,11 +291,13 @@ s32 osContStartReadData(OSMesgQueue *mesgq)
 #include "gevr_frame_timing.h"
 static u16 gevrInjectButtons; static s8 gevrInjectX, gevrInjectY; static s32 gevrInjectFrames;
 static u64 gevrInjectUntilUs;
+static s32 gevrInjectTaken;   /* a window (the panel, the online pause) had this input: none of it is the game's */
 float gevrInjectTurn;
 static void gevrInjectEnd(void)
 {
 	gevrInjectFrames = 0;
 	gevrInjectUntilUs = 0;
+	gevrInjectTaken = 0;
 	gevrInjectTurn = 0.0f;
 	gevrFrameTimingInput(0, 0, 0, 0);
 }
@@ -355,6 +357,7 @@ static void gevrPollInjectedInput(void)
 
 void osContGetReadData(OSContPad *pad)
 {
+	extern int gevrNativePauseOpen(void);
 	gevrPollInjectedInput();
 	// game always passes in an array of 4 OSContPads
 	for (s32 i = 0; i < MAXCONTROLLERS; ++i, ++pad) {
@@ -368,7 +371,10 @@ void osContGetReadData(OSContPad *pad)
 		} else {
 			pad->errnum = 0;
 		}
-		if (i == 0 && (gevrInjectFrames > 0 || gevrInjectUntilUs)) {
+		/* under a window the controllers' presses stop at it, and one still held as it
+		 * closes is not the game's (input.c); the hook's the same */
+		if (i == 0 && (gevrInjectFrames > 0 || gevrInjectUntilUs) && gevrNativePauseOpen()) gevrInjectTaken = 1;
+		if (i == 0 && (gevrInjectFrames > 0 || gevrInjectUntilUs) && !gevrInjectTaken) {
 			pad->button |= gevrInjectButtons;
 			pad->stick_x = gevrInjectX;
 			pad->stick_y = gevrInjectY;

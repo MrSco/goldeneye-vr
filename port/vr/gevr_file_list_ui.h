@@ -27,6 +27,8 @@ struct GevrFileEntry {
 
 struct GevrFileList {
     std::string method;             // the picker it stands in for (MainActivity.openRomPicker...)
+    std::string title = "Choose a file";
+    std::string only;               // the endings listed (".jpg.png."), as the system's window greys the rest; "" all
     std::string root, dir;          // never above root; dir is where the list is, kept for the next pick
     std::vector<GevrFileEntry> entries;
     bool readable = false;
@@ -35,10 +37,21 @@ struct GevrFileList {
 
     void begin(const char *forMethod, const std::string &top, const std::string &start) {
         method = forMethod;
+        title = "Choose a file";
+        only.clear();
         if (root != top || dir.compare(0, top.size(), top) != 0) dir = start;
         root = top;
         wantOpen = true;
         go(dir);
+    }
+    bool up() const { return wantOpen || shown; }
+    bool lists(const std::string &name) const {
+        const size_t dot = name.find_last_of('.');
+        if (only.empty()) return true;
+        if (dot == std::string::npos) return false;
+        std::string end = name.substr(dot) + ".";
+        for (char &c : end) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        return only.find(end) != std::string::npos;
     }
     void go(const std::string &to) {
         dir = to;
@@ -58,6 +71,7 @@ struct GevrFileList {
             f.name = e->d_name;
             f.folder = S_ISDIR(st.st_mode);
             f.size = (long long)st.st_size;
+            if (!f.folder && !lists(f.name)) continue;
             entries.push_back(f);
         }
         closedir(d);
@@ -69,7 +83,8 @@ struct GevrFileList {
 
 // Draws the list while it is open, in the window that is current. PICKED fills *chosen.
 inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
-    const char *id = "Choose a file###gevr-files";
+    const std::string label = s.title + "###gevr-files";
+    const char *id = label.c_str();
     if (s.wantOpen) {
         s.wantOpen = false;
         s.shown = true;

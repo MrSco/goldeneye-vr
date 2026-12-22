@@ -329,17 +329,7 @@ public class MainActivity extends SDLActivity {
     public void openPhotoPicker() {
         File data = new File(getExternalFilesDir(null), "data");
         new File(data, "photo-pick.state").delete();
-        runOnUiThread(() -> {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("image/*");
-            try {
-                startActivityForResult(intent, REQUEST_PICK_PHOTO);
-            } catch (Exception e) {
-                Log.e(TAG, "No picture picker available", e);
-                photoPickState(data, "-1");
-            }
-        });
+        openDocument(REQUEST_PICK_PHOTO);
     }
 
     private void photoPickState(File data, String state) {
@@ -395,13 +385,14 @@ public class MainActivity extends SDLActivity {
             }
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("*/*");
+            intent.setType(request == REQUEST_PICK_PHOTO ? "image/*" : "*/*");
             if (several) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             try {
                 startActivityForResult(intent, request);
             } catch (Exception e) {
                 Log.e(TAG, "No file picker available", e);
-                pickResult = "Could not open the file picker.";
+                if (request == REQUEST_PICK_PHOTO) takePick(request, RESULT_CANCELED, null);
+                else pickResult = "Could not open the file picker.";
             }
         });
     }

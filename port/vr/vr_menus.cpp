@@ -193,7 +193,10 @@ static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices 
 static void gevrHackStoppedAtBoot(void);                 // ... a community hack that stopped: GoldenEye again
 static void gevrHackStopTick(void);                      // ... and a running one's "hack data: " line ends it
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
-static void gevrHouseNoticeTick();                       // ... and Your House's, asked in a session
+static void gevrSessionNoticeTick();                     // ... and those a session asks too
+#ifdef ANDROID
+static void gevrPhotoFilesAsk();                         // ... and the file list over the FACE page
+#endif
 extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
 
 namespace {
@@ -713,7 +716,8 @@ static GevrFileList s_fileList;
 static std::string s_fileListResult;   // gevrTakePickResult's, for a cancel
 static bool s_fileListHook;
 
-static bool gevrOpenPicker(const char *method)
+/* the list set up for that picker; false: the system's window it is */
+static bool gevrFileListBegin(const char *method)
 {
     char hook[512] = "";
     if (FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_filelist.txt", "r")) {
@@ -722,7 +726,7 @@ static bool gevrOpenPicker(const char *method)
         hook[strcspn(hook, "\r\n")] = '\0';
     }
     s_fileListHook = hook[0] != '\0';
-    if (!s_fileListHook && gevrSharedStorage(false) == GEVR_STORAGE_NONE) return gevrOpenSystemPicker(method, nullptr);
+    if (!s_fileListHook && gevrSharedStorage(false) == GEVR_STORAGE_NONE) return false;
     s_fileListResult.clear();
     if (s_fileListHook) s_fileList.begin(method, hook, hook);
     else s_fileList.begin(method, "/sdcard", "/sdcard/Download");
@@ -730,26 +734,39 @@ static bool gevrOpenPicker(const char *method)
     return true;
 }
 
+static bool gevrOpenPicker(const char *method)
+{
+    return gevrFileListBegin(method) || gevrOpenSystemPicker(method, nullptr);
+}
+
+static int s_photoState;   // gevrPhotoPickPoll's, when the list ends it: -1
+
 static void gevrFileListDraw()
 {
     if (!s_fileList.wantOpen && !s_fileList.shown) return;
     std::string file;
     const char *method = s_fileList.method.c_str();
+    const bool photo = !strcmp(method, "openPhotoPicker");
     switch (gevrFileListModal(s_fileList, s_fileListHook ? GEVR_STORAGE_READ : gevrSharedStorage(false), &file)) {
     case GEVR_FILES_PICKED:
         // the archive picker is openModPicker with another system window
         if (!strcmp(method, "openHackArchivePicker")) method = "openModPicker";
-        if (!gevrOpenSystemPicker(method, file.c_str())) s_fileListResult = "Could not read that file.";
+        if (gevrOpenSystemPicker(method, file.c_str())) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "Could not read that file.";
         break;
     case GEVR_FILES_SYSTEM:
-        if (!gevrOpenSystemPicker(method, nullptr)) s_fileListResult = "Could not open the file picker.";
+        if (gevrOpenSystemPicker(method, nullptr)) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "Could not open the file picker.";
         break;
     case GEVR_FILES_ALLOW:
         gevrSharedStorage(true);
         break;
     case GEVR_FILES_CANCELLED:
         // as MainActivity.takePick: the Bean pickers' cancel says nothing
-        if (strcmp(method, "openXblaPicker") && strcmp(method, "openCePicker")) s_fileListResult = "No file chosen.";
+        if (photo) s_photoState = -1;
+        else if (strcmp(method, "openXblaPicker") && strcmp(method, "openCePicker")) s_fileListResult = "No file chosen.";
         break;
     }
 }
@@ -771,7 +788,8 @@ bool gevrOpenRomPicker()
 /*
  * A picture for the FACE page's photos (gevr_photo.h): the platform's picker,
  * polled. Android: MainActivity.openPhotoPicker copies the pick to
- * data/photo-pick and writes data/photo-pick.state ("1" or "-1"); without
+ * data/photo-pick and writes data/photo-pick.state ("1" or "-1"), a Quest 1's
+ * from the game's own list in the panel (gevrPhotoFilesAsk); without
  * MainActivity, Klepton's import does the same copy. Elsewhere the PC's
  * chooser (Windows, Linux, the Apple builds) or the browser's file input
  * (pc_launcher.cpp, web_launcher.cpp pcPhotoPick*).
@@ -798,27 +816,19 @@ extern "C" s32 gevrPhotoPickOpen(void)
         vr_log("face: photo picker not available");
         return 0;
     }
-    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
-    jobject activity = (jobject)SDL_AndroidGetActivity();
-    if (env == nullptr || activity == nullptr) return 0;
-    jclass cls = env->GetObjectClass(activity);
-    jmethodID m = env->GetMethodID(cls, "openPhotoPicker", "()V");
-    bool ok = false;
-    if (m != nullptr) {
-        env->CallVoidMethod(activity, m);
-        ok = !env->ExceptionCheck();
-    }
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    env->DeleteLocalRef(cls);
-    env->DeleteLocalRef(activity);
-    vr_log("face: photo picker %s", ok ? "opened" : "failed");
-    return ok;
+    s_photoState = 0;
+    if (!gevrFileListBegin("openPhotoPicker")) return gevrOpenSystemPicker("openPhotoPicker", nullptr);
+    s_fileList.title = "Choose a picture of your face";
+    s_fileList.only = ".jpg.jpeg.png.bmp.gif.webp.";
+    gevrPhotoFilesAsk();
+    return 1;
 }
 
 extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
 {
     const std::string dir = dataDir();
-    int state = 0;
+    int state = s_photoState;
+    s_photoState = 0;
 #ifdef GEVR_NATIVE_SERVICES
     if (s_photoKlTicket > 0) {
         static int (*st)(int);
@@ -3824,7 +3834,7 @@ extern "C" void gevrLobbyGameTick(void)
         gevrLauncherModsTick();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
     else {
-        gevrHouseNoticeTick();   // Your House's warning, asked in a session's lobby
+        gevrSessionNoticeTick();   // Your House's warning and a photo's file list, asked in a session too
         // a session (hosting, joined) or a mission lets the save check go; a join still
         // connecting keeps it: refused or timed out, it is back at the title to be answered
         if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
@@ -5288,6 +5298,7 @@ enum {
     GEVR_NOTICE_HOUSE = 1 << 4,      // Your House's safety warning, before it is first played
     GEVR_NOTICE_HACK = 1 << 5,       // a community ROM hack stopped: back to GoldenEye (gevrHackStoppedAtBoot)
     GEVR_NOTICE_UPDATE = 1 << 6,     // the update check found a newer release (gevrUpdateOfferTick)
+    GEVR_NOTICE_FILES = 1 << 7,      // the game's own file list for a FACE photo (gevrPhotoPickOpen)
 };
 static unsigned s_notices;
 static bool s_houseButtonsLogged;     // the warning's buttons, said once (test_house_warning.py clicks them)
@@ -5308,6 +5319,7 @@ static void gevrNoticeRaise(unsigned which)
                          : which == GEVR_NOTICE_HOUSE ? "your house's safety warning"
                          : which == GEVR_NOTICE_HACK ? "a community ROM hack stopped"
                          : which == GEVR_NOTICE_UPDATE ? "an update to offer"
+                         : which == GEVR_NOTICE_FILES ? "a picture to choose"
                          : "this run won't count");
 }
 
@@ -5540,6 +5552,7 @@ static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks *
 static int gevrPanelIsOpen(void) { return 1; }
 #endif
 static void gevrHouseDecline(const char *how);
+static void gevrPhotoFilesClosed();
 extern "C" void gevrTitleNoticesTick(void)
 {
     gevrSaveCheckTick();
@@ -5550,6 +5563,7 @@ extern "C" void gevrTitleNoticesTick(void)
         const unsigned first = gevrNoticeFirst();
         if (first == GEVR_NOTICE_SAVES) gevrSyncSaveCheckDone();   // Keep this one
         if (first == GEVR_NOTICE_HOUSE) gevrHouseDecline("closed unanswered");   // Not now
+        if (first == GEVR_NOTICE_FILES) gevrPhotoFilesClosed();   // no picture
         s_notices &= ~first;
         vr_log("notice: closed");
     }
@@ -5590,8 +5604,30 @@ extern "C" int gevrHouseWarnAsk(void)
     gevrNativePauseOpenPanel();
     return 1;
 }
-/* the online pause (vr_pause_menu.cpp): only this notice is asked in a lobby */
-extern "C" int gevrHouseNoticePending(void) { return (s_notices & GEVR_NOTICE_HOUSE) != 0; }
+/* the online pause (vr_pause_menu.cpp): only these notices are asked in a session */
+extern "C" int gevrSessionNoticePending(void) { return (s_notices & (GEVR_NOTICE_HOUSE | GEVR_NOTICE_FILES)) != 0; }
+
+/*
+ * A photo's picture on a Quest 1 (gevrPhotoPickOpen, gevr_file_list_ui.h): the game draws the
+ * FACE page itself, so the list comes up in the panel over it, as a notice does. The panel
+ * closed with the list still up (Menu) is a cancel.
+ */
+#ifdef ANDROID
+static void gevrPhotoFilesAsk()
+{
+    gevrNoticeRaise(GEVR_NOTICE_FILES);
+    s_noticeOpened = true;
+    gevrNativePauseOpenPanel();
+}
+#endif
+static void gevrPhotoFilesClosed()
+{
+#ifdef ANDROID
+    if (!s_fileList.up()) return;
+    s_fileList.wantOpen = s_fileList.shown = false;
+    s_photoState = -1;
+#endif
+}
 
 /* Not now: YOUR HOUSE stays off (it was never turned on before the answer) */
 static void gevrHouseDecline(const char *how)
@@ -5603,13 +5639,16 @@ static void gevrHouseDecline(const char *how)
 }
 
 /* In a session (the Horde lobby, gevrTitleNoticesTick being the title's alone): the panel
- * opened for the warning and closed without an answer (Resume, B, Menu) is its Not now.
+ * opened for the warning and closed without an answer (Resume, B, Menu) is its Not now
+ * (a photo's file list: no picture).
  * Left asked, the online pause showed the warning in place of itself every time it opened
  * (review, 2026-12-10). */
-static void gevrHouseNoticeTick()
+static void gevrSessionNoticeTick()
 {
     if (!s_noticeOpened || gevrPanelIsOpen()) return;
     s_noticeOpened = false;
+    if (s_notices & GEVR_NOTICE_FILES) gevrPhotoFilesClosed();
+    s_notices &= ~GEVR_NOTICE_FILES;
     if (!(s_notices & GEVR_NOTICE_HOUSE)) return;
     s_notices &= ~GEVR_NOTICE_HOUSE;
     gevrHouseDecline("closed unanswered");
@@ -5758,6 +5797,14 @@ extern "C" int gevrTitleNoticeDraw(void)
             s_hackSave = GevrHackSave();
             done = true;
         }
+    } else if (first == GEVR_NOTICE_FILES) {
+        ImGui::TextColored(gold, "YOUR FACE");
+#ifdef ANDROID
+        gevrFileListDraw();
+        done = !s_fileList.up();
+#else
+        done = true;
+#endif
     } else if (first == GEVR_NOTICE_UPDATE) {
         /* the update check's offer (gevrUpdateOfferTick): OK is Options' Update, Cancel waits for the next start */
         ImGui::TextColored(gold, "UPDATE AVAILABLE");
@@ -6029,8 +6076,11 @@ extern "C" void gevrFeedPauseInput(int opening) {
     static bool waitRelease=false,waitBack=false,waitSelect=false;
     const bool trigger=get_button_state(1,"trigger") || get_button_state(0,"trigger");
     const bool grabbing=get_button_state(1,"grip") && get_button_state(0,"grip");
-    const bool backHeld=get_button_state(1,"b") || get_button_state(0,"y");
-    const bool selectHeld=get_button_state(1,"a") || get_button_state(0,"x");
+    unsigned injected=0;int injX=0,injY=0;
+    const bool injecting=gevrInjectedPad(&injected,&injX,&injY)!=0;
+    if(!injecting)injected=0;
+    const bool backHeld=get_button_state(1,"b") || get_button_state(0,"y") || (injected&0x4000);
+    const bool selectHeld=get_button_state(1,"a") || get_button_state(0,"x") || (injected&0x8000);
     /* A or B still held from what was in front (the game's Select Character or
      * Select Stage, mpmenu.c, which hands back here): not this window's press;
      * the B that left the screen closed the window, the A reopened the screen */
@@ -6041,10 +6091,9 @@ extern "C" void gevrFeedPauseInput(int opening) {
     ImGuiIO&io=ImGui::GetIO();XrVector2f l={0,0},r={0,0};
     get_2d_input(0,"thumbstick",&l);get_2d_input(1,"thumbstick",&r);
     XrVector2f stick=l.x*l.x+l.y*l.y>r.x*r.x+r.y*r.y?l:r;
-    unsigned injected=0;int injX=0,injY=0;
-    if(gevrInjectedPad(&injected,&injX,&injY) && (injX || injY))stick={injX/80.f,injY/80.f};
-    const bool back=(backHeld && !waitBack) || (injected&0x4000);
-    const bool select=(selectHeld && !waitSelect) || (injected&0x8000);
+    if(injecting && (injX || injY))stick={injX/80.f,injY/80.f};
+    const bool back=backHeld && !waitBack;
+    const bool select=selectHeld && !waitSelect;
     const bool nav=fabsf(stick.x)>.5f || fabsf(stick.y)>.5f || back || select;
     if(grabbing){stick={0,0};}
     const bool pointing=feedPointer(io,nav,waitRelease || grabbing);
