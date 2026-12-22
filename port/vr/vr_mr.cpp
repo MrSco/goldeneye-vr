@@ -277,6 +277,10 @@ static float s_dioPos[3]      = { 0.0f, 1.05f, -0.75f };
 static float s_dioYaw         = 0.0f; /* tabletop yaw in play space (radians) */
 static float s_dioFocus[3]    = { 0.0f, 0.0f, 0.0f };
 static float s_dioLastBond[3] = { 0.0f, 0.0f, 0.0f };
+/* where the focus is from Bond, in metres on the table's axes: his place on the table
+ * (vr_mr_diorama_set_focus), and the zoom and radius it was last framed at */
+static float s_dioPlaceR = 0.0f, s_dioPlaceB = 0.0f, s_dioPlaceScale = 1.0f, s_dioPlaceRad = 1.0f;
+static bool  s_dioPlaceSet    = false;
 static float s_dioFloorY      = 0.0f;
 static bool  s_dioFocusValid  = false;
 static int   s_dioIndoor      = 0;
@@ -1377,6 +1381,7 @@ extern "C" void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float min
             s_dioSpecPanX = 0.0f;
             s_dioSpecPanZ = 0.0f;
             s_dioSpecAutoFitDone = false;
+            s_dioPlaceSet = false;
         }
     } else {
         s_dioStageBoundsValid = false;
@@ -1487,6 +1492,7 @@ static bool mr_room_bond_live(void);
 extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
                                         int isIndoor, float worldYawDeg) {
     bool snapped = false;
+    float walked = 0.0f;
     /* Bond plays in the room (step 7): the table keeps showing where he was plucked from */
     if (mr_room_bond_live() && s_dioFocusValid) return;
     if (!s_dioFocusValid) {
@@ -1496,6 +1502,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float bdy = floorY     - s_dioLastBond[1];
         const float bdz = bondPos[2] - s_dioLastBond[2];
         snapped = (bdx * bdx + bdy * bdy + bdz * bdz > 600.0f * 600.0f);
+        walked = std::sqrt(bdx * bdx + bdz * bdz);
     }
     s_dioLastBond[0] = bondPos[0];
     s_dioLastBond[1] = floorY;
@@ -1511,6 +1518,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
 
     float targetX = bondPos[0];
     float targetZ = bondPos[2];
+    if (s_dioSpecOverview != 0 || !s_dioStageBoundsValid) s_dioPlaceSet = false;
     if (s_dioSpecOverview != 0 && s_dioStageBoundsValid) {
         const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
         const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
@@ -1576,6 +1584,34 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
             fB = mr_clamp(fB, sMinB + padEdge, sMaxB - padEdge);
         }
         fB = mr_clamp(fB, bondB - keepBond, bondB + keepBond);
+
+        /* That framing changes as the table turns: zoomed far out by a stage's edge, turning it
+         * threw Bond up to 2.4 m across the table at 12 m/s (owner, 2026-12-22: "it would bump
+         * into invisible geometry... jut way out of whack"). So he keeps his place on the table
+         * while it turns about him, and it moves to the framing only as he walks or the table is
+         * resized, no faster than that (a clamp moves no faster than he does: walking without a
+         * turn frames as ever). */
+        const float units = scale * MR_UNITS_PER_METRE;
+        const float wantR = (fR - bondR) / units, wantB = (fB - bondB) / units;
+        if (snapped || !s_dioPlaceSet) {
+            s_dioPlaceR = wantR;
+            s_dioPlaceB = wantB;
+            s_dioPlaceSet = true;
+        } else {
+            const float dr = wantR - s_dioPlaceR, db = wantB - s_dioPlaceB;
+            const float left = std::sqrt(dr * dr + db * db);
+            const float step = 1.5f * walked / units + 2.5f * radM * std::fabs(std::log(scale / s_dioPlaceScale))
+                             + 3.0f * std::fabs(radM - s_dioPlaceRad);
+            const float f = left > step ? step / left : 1.0f;
+            s_dioPlaceR += dr * f;
+            s_dioPlaceB += db * f;
+        }
+        s_dioPlaceR = mr_clamp(s_dioPlaceR, -0.72f * radM, 0.72f * radM);
+        s_dioPlaceB = mr_clamp(s_dioPlaceB, -0.72f * radM, 0.72f * radM);
+        s_dioPlaceScale = scale;
+        s_dioPlaceRad = radM;
+        fR = bondR + s_dioPlaceR * units;
+        fB = bondB + s_dioPlaceB * units;
 
         targetX = fR * wRight[0] + fB * wBack[0];
         targetZ = fR * wRight[2] + fB * wBack[2];
@@ -1665,6 +1701,13 @@ extern "C" void vr_mr_diorama_orbit(float deltaRad) {
     s_dioUserYaw += deltaRad;
     while (s_dioUserYaw >  MR_PI) s_dioUserYaw -= 2.0f * MR_PI;
     while (s_dioUserYaw < -MR_PI) s_dioUserYaw += 2.0f * MR_PI;
+    if (s_dioFocusValid && s_dioSpecOverview == 0) {
+        /* about Bond, not the table's middle: he stays where he is on it */
+        const float c = std::cos(deltaRad), s = std::sin(deltaRad);
+        const float x = s_dioFocus[0] - s_dioLastBond[0], z = s_dioFocus[2] - s_dioLastBond[2];
+        s_dioFocus[0] = s_dioLastBond[0] + x * c - z * s;
+        s_dioFocus[2] = s_dioLastBond[2] + x * s + z * c;
+    }
 }
 
 extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3],
@@ -2605,6 +2648,7 @@ extern "C" unsigned int vr_mr_room_clear_count(void) {
 
 extern "C" void vr_mr_reset_scene(void) {
     vr_mr_room_clear();
+    s_dioPlaceSet = false;
     s_dioUserYaw = 0.0f;
     s_dioStageYawSet = false;
     s_dioSpecPanX = 0.0f;
