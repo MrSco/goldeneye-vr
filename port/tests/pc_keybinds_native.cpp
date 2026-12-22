@@ -276,6 +276,20 @@ static void checkLayout(const char *label, float winW, float winH, float scale, 
                       label, page == 0 ? "KBM" : "Gamepad", separateXY ? ", sep X/Y" : "",
                       box->ContentSize.x + box->WindowPadding.x * 2.0f, box->Size.x);
         check(box->ContentSize.x + box->WindowPadding.x * 2.0f <= box->Size.x + 1.0f, msg);
+        /* a table's cell clips what overruns it, which the pane's content never shows: Drop
+         * weapon ran under Mouse lock, its key with it (owner, 2026-12-22) */
+        ImGuiContext &g = *ImGui::GetCurrentContext();
+        for (int t = 0; t < g.Tables.GetMapSize(); t++) {
+            ImGuiTable *table = g.Tables.TryGetMapData(t);
+            if (!table || table->LastFrameActive != g.FrameCount) continue;
+            for (int c = 0; c < table->ColumnsCount; c++) {
+                const ImGuiTableColumn &col = table->Columns[c];
+                std::snprintf(msg, sizeof(msg), "%s (%s%s): table column %d holds what is in it (to %.0f, its edge %.0f)",
+                              label, page == 0 ? "KBM" : "Gamepad", separateXY ? ", sep X/Y" : "", c,
+                              col.ContentMaxXUnfrozen, col.WorkMaxX);
+                check(col.ContentMaxXUnfrozen <= col.WorkMaxX + 1.0f, msg);
+            }
+        }
     }
 
     ImGui::DestroyContext();
@@ -313,9 +327,11 @@ int main() {
           "Crouch defaults to C and Left Ctrl");
     check(std::strcmp(gevrActionLabel(0, GEVR_CK_CROUCH), "Crouch") == 0, "Crouch label");
     {
-        int n = 0; const unsigned *acts = gevrKbmActions(n); bool found = false;
-        for (int i = 0; i < n; i++) found |= acts[i] == GEVR_CK_CROUCH;
-        check(n == 16 && found, "Crouch is on the 16-row keyboard table");
+        int n = 0; const unsigned *acts = gevrKbmActions(n); bool found = false, talk = false, drop = false;
+        for (int i = 0; i < n; i++) {
+            found |= acts[i] == GEVR_CK_CROUCH; talk |= acts[i] == GEVR_CK_TALK; drop |= acts[i] == GEVR_CK_DROP_WEAPON;
+        }
+        check(n == 18 && found && talk && drop, "Crouch, Talk and Drop weapon are on the 18-action keyboard table");
         acts = gevrGamepadBindActions(n); found = false;
         for (int i = 0; i < n; i++) found |= acts[i] == GEVR_CK_CROUCH;
         check(found, "Crouch is bindable on the gamepad page too");
@@ -362,9 +378,12 @@ int main() {
     // Restart sits outside the table (on the mouse row): its duplicates count across every bind
     int allCount = 0;
     const unsigned *allActs = gevrKbmBindActions(allCount);
-    check(allCount == kbmCount + 3 && allActs[allCount - 3] == GEVR_CK_RESTART && allActs[allCount - 2] == GEVR_CK_TALK &&
-          allActs[allCount - 1] == GEVR_CK_DROP_WEAPON,
-          "every K&M bind: the table, Restart, Talk and Drop weapon");
+    int inAll = 0, restart = 0;
+    for (int i = 0; i < allCount; i++) {
+        restart += allActs[i] == GEVR_CK_RESTART;
+        for (int k = 0; k < kbmCount; k++) inAll += allActs[i] == kbmActs[k];
+    }
+    check(allCount == kbmCount + 1 && inAll == kbmCount && restart == 1, "every K&M bind: the table's and Restart");
     /* Drop weapon: G on KBM, R-Stick on Gamepad, each its only bind, and on both pages */
     check(api.getBind(GEVR_CK_DROP_WEAPON, false, 0) == 10 && api.getBind(GEVR_CK_DROP_WEAPON, true, 0) == GEVR_VK_JOY_BEGIN + 8,
           "Drop weapon defaults to G and R-Stick");
