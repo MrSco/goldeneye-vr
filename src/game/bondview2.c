@@ -8551,6 +8551,8 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
             s32 body = FALSE;
 
             if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN)) continue;
+            /* co-op and Horde: never a teammate, as the game's own auto-aim (chrprop.c) */
+            if (prop->type == PROP_TYPE_VIEWER && gevrCoopActive()) continue;
 
             if (prop->type == PROP_TYPE_CHR ||
                 (prop->type == PROP_TYPE_VIEWER && getPlayerPointerIndex(prop) != get_cur_playernum()))
@@ -8682,10 +8684,18 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     return TRUE;
 }
 
+/* another player's shot, drawn here by its owner's rule (gevrRemoteCopyShot) */
+static s32 gevrShotIsCopy(s32 handnum)
+{
+    return (netIsActive() && get_cur_playernum() != netGetLocalSlot())
+        || (s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]);
+}
+
 s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
 {
     extern int vr_mr_diorama_active(void);
-    if (g_gevrStereo && vr_mr_diorama_active())
+    /* this player's own shot at the Diorama; a teammate's copy keeps its owner's aim */
+    if (g_gevrStereo && vr_mr_diorama_active() && !gevrShotIsCopy(handnum))
     {
         return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
     }
@@ -8694,8 +8704,7 @@ s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, struct coord3d *origi
         return FALSE;
     }
     /* a copy's shot (gevrRemoteCopyShot) already comes from its owner's rule */
-    if (!(netIsActive() && get_cur_playernum() != netGetLocalSlot())
-        && !(s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]))
+    if (!gevrShotIsCopy(handnum))
     {
         gevrShotFromEye(origin, dir);
     }
@@ -8728,8 +8737,7 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
     f32 len;
     s32 ctrl;
 
-    if ((netIsActive() && get_cur_playernum() != netGetLocalSlot())
-        || (s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]))
+    if (gevrShotIsCopy(handnum))
     {
         return gevrRemoteCopyShot(handnum, origin, dir);
     }
