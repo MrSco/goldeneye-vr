@@ -118,7 +118,7 @@ extern u8 g_CheatActivated[];
 
 static struct {
     s32 valid;
-    s32 stereo, third, bean, gex, snap, turn, autoaim, hz, spacewarp;
+    s32 stereo, third, diorama, bean, gex, snap, turn, autoaim, hz, spacewarp;
     s32 forcepull, ally, speed, fastreinf, mines, dk, paintball, linemode;
     s32 stepMax, stepCapped;
 } s_run;
@@ -159,7 +159,9 @@ static void gevrSpeedrunCapture(void)
     s_run.stereo = g_gevrStereo != 0;
     {
         extern int vr_mr_wants_third_person(void);
+        extern s32 gevrDioramaUsed(void);   /* gevr_diorama.c */
         s_run.third |= (VrThirdPerson && !g_gevrStereo) || vr_mr_wants_third_person();
+        s_run.diorama = gevrDioramaUsed();
     }
     s_run.bean |= VrBeanModels && gevrBeanIsAvailable();
     s_run.gex |= VrGexGuns != 0;
@@ -276,7 +278,7 @@ Gfx *gevrSpeedrunStampDraw(Gfx *gdl, s32 rowy, s32 rowh, s32 coop)
         build[strcspn(build, " ")] = '\0';
         gdl = gevrStampText(gdl, version[0] ? version : build, 0x37, rowy + 2 * rowh + 2);
         snprintf(text, sizeof(text), "%s, %s%s", gevrSpeedrunPlatform(), s_run.stereo ? "VR" : "flat",
-                 s_run.third ? ", 3rd" : "");
+                 s_run.diorama ? ", Diorama" : s_run.third ? ", 3rd" : "");
         gdl = gevrStampText(gdl, text, 0x37, rowy + 3 * rowh + 2);
     }
 

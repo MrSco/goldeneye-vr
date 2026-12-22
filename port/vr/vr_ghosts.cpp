@@ -138,7 +138,7 @@ bool startUpload(int mission, int difficulty, std::string *why) {
     GevrGhostInfo info;
     if (!gevrGhostFileInfo(rel.c_str(), &info)) { *why = "No run of yours on " + missionText(mission, difficulty) + "."; return false; }
     if (info.flags & GEVR_GHF_UNRANKED) {
-        *why = missionText(mission, difficulty) + " was set with teleport movement, force pull, the AI ally or a changed movement speed: "
+        *why = missionText(mission, difficulty) + " was set with teleport movement, force pull, the AI ally, a changed movement speed or in the Diorama: "
                "the boards rank the original rules.";
         return false;
     }

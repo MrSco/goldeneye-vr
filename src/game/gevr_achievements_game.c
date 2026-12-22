@@ -11,6 +11,8 @@
  *   match, spoil the whole of it (s_spoiled): switching either off before the
  *   end gives nothing back. A cheat typed with the buttons in a level counts
  *   as one picked in the menu.
+ * - Not in the Diorama (gevr_diorama.c; owner, 2026-12-22): a mission played in
+ *   it spoils the same way.
  * - The achievements are one player's: goldeneye-vr.ini is this device's, so
  *   its owner's, the first seat's (offline) or this machine's own slot
  *   (online). Split-screen guests play along without earning them.
@@ -47,6 +49,7 @@ extern int VrGexGuns;                      /* vr_settings_defaults.c */
 extern int VrSpeedrunTimer, VrGhostRace, VrLiveSplit;   /* the speedrun stamp's switches (gevr_speedrun.c) */
 extern s32 g_gevrStereo;
 extern s32 gevrCheatsBlockProgress(void);   /* front.c */
+extern s32 gevrDioramaUsed(void);           /* gevr_diorama.c */
 extern s32 getPlayerCount(void);
 extern int gevrSlotInWorld(int slot);       /* net_core.c */
 extern int gevrSlotInRound(int slot);       /* net_core.c: in the world and, online, not spectating */
@@ -127,7 +130,7 @@ static s32 achRulesCount(void)
     if (gevrRomCampaign() != GEVR_CAMPAIGN_GE || gevrRomPackLayout()) {
         return FALSE;
     }
-    if (VrGexGuns || achCheatOn()) {
+    if (VrGexGuns || achCheatOn() || gevrDioramaUsed()) {
         s_spoiled = TRUE;
     }
     return !s_spoiled;
@@ -370,6 +373,7 @@ void gevrAchGameVrFeat(s32 feat)
                 : (gevrRomCampaign() != GEVR_CAMPAIGN_GE || gevrRomPackLayout()) ? "not GoldenEye's campaign"
                 : VrGexGuns ? "GoldenEye X guns are on"
                 : achCheatOn() ? "a cheat is on"
+                : gevrDioramaUsed() ? "this mission was played in the Diorama"
                 : "a cheat or GoldenEye X guns were on earlier in this mission");
 }
 

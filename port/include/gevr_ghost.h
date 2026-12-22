@@ -24,9 +24,10 @@ extern "C" {
  * off), both when it changed mid-run, neither in a run from before v0.5.26. */
 #define GEVR_GHF_HANDRELOAD   0x200
 #define GEVR_GHF_BUTTONRELOAD 0x400
+#define GEVR_GHF_DIORAMA  0x800   /* played in the Diorama (src/game/gevr_diorama.c) */
 /* what the boards do not rank (Dab's Ghost Trials: a run outside the trial's rules); teleport
- * movement too (owner, 2026-11-22: "that's not a regular run") */
-#define GEVR_GHF_UNRANKED  (GEVR_GHF_FORCEPULL | GEVR_GHF_ALLY | GEVR_GHF_SPEED | GEVR_GHF_TELEPORT)
+ * movement too (owner, 2026-11-22: "that's not a regular run"), and the Diorama (2026-12-22) */
+#define GEVR_GHF_UNRANKED  (GEVR_GHF_FORCEPULL | GEVR_GHF_ALLY | GEVR_GHF_SPEED | GEVR_GHF_TELEPORT | GEVR_GHF_DIORAMA)
 
 typedef struct {
     int time60;          /* the mission time, sixtieths */

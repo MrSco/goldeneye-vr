@@ -4028,6 +4028,14 @@ extern int vr_mr_room_bond_active(void);
     g_gevrStereo = want;
     g_gevrFlatScreen = !(VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1);
     gevrVrScreenMode = !want;
+#ifdef GEVR_FLAT
+    gevrFlatDioramaFrame(inlevel, pl);
+#endif
+    if (inlevel)
+    {
+        extern void gevrDioramaWatch(void);   /* gevr_diorama.c: what the mission counts for */
+        gevrDioramaWatch();
+    }
 }
 
 /*
@@ -8833,14 +8841,6 @@ static s32 gevrDioLineClear(coord3d *from, s32 fromRoom, coord3d *to, s32 toRoom
     return TRUE;
 }
 
-static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
-{
-    extern PropRecord *g_OnScreenPropList[];
-    extern PropRecord **g_LastOnScreenProp;
-    extern int gevrMrDioramaPitchHold;
-    Mtxf *w2v = camGetWorldToScreenMtxf();
-    struct coord3d vorig, vdir, worig;
-    f32 rad, len, aimFwdX, aimFwdZ, aimPitch;
 /* How high the ceiling just over Bond is over his floor, metres, when it is lower than the
  * Diorama's roofs are cut (a vent, a crawl space): 0 for none so low (vr_mr_diorama_set_ceiling) */
 static f32 gevrDioLowCeiling(f32 floorY)
@@ -8916,6 +8916,14 @@ static void gevrDioPointBlank(coord3d *at)
     }
 }
 
+static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
+{
+    extern PropRecord *g_OnScreenPropList[];
+    extern PropRecord **g_LastOnScreenProp;
+    extern int gevrMrDioramaPitchHold;
+    Mtxf *w2v = camGetWorldToScreenMtxf();
+    struct coord3d vorig, vdir, worig;
+    f32 rad, len, aimFwdX, aimFwdZ, aimPitch;
     f32 bestScore = -1.0f;
     struct coord3d bestWorldDir;
     s32 haveTarget = FALSE;
@@ -8929,6 +8937,7 @@ static void gevrDioPointBlank(coord3d *at)
 
     /* the shot leaves the tip of Bond's gun, where the aim line starts */
     gevrDioMuzzleAt(g_CurrentPlayer, &worig);
+    gevrDioPointBlank(&worig);
     vorig = worig;
     mtx4TransformVecInPlace(w2v, &vorig);
 
@@ -8937,7 +8946,6 @@ static void gevrDioPointBlank(coord3d *at)
     aimFwdZ =  cosf(rad);
     aimPitch = s_gevrMrDioramaPitch;
 
-    gevrDioPointBlank(&worig);
     vdir.x = aimFwdX * cosf(aimPitch);
     vdir.y = sinf(aimPitch);
     vdir.z = aimFwdZ * cosf(aimPitch);
@@ -20389,6 +20397,13 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     /* a flat screen sees the table at the world's own size from far off:
                      * the single-view shaders' cutaway box (gfx_opengl.cpp uDioramaClip)
                      * rebuilds each vertex's view position from this projection */
+                    /* and played in, the level's roofs, cliffs and walls cut at the roof height over
+                     * Bond's floor, outdoors too, guards and objects whole: a headset's Dollhouse
+                     * (vr_mr_diorama_solid's top, in the box's -1..1) */
+                    extern int vr_mr_diorama_solid(float out[10]);
+                    f32 solid[10], roof = -1e6f;
+                    if (vr_mr_diorama_playing() && vr_mr_diorama_solid(solid) && solid[8] > solid[7] + 1.0f)
+                        roof = (solid[9] - 0.5f * (solid[7] + solid[8])) / (0.5f * (solid[8] - solid[7]));
                     if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
                         gfx_opengl_set_diorama_clip(1, clipMat, 1.0f, 1.0f, 1.0f, roof,
                                                     g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1]);
@@ -20397,13 +20412,6 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 }
                 else
                 {
-                    /* and played in, the level's roofs, cliffs and walls cut at the roof height over
-                     * Bond's floor, outdoors too, guards and objects whole: a headset's Dollhouse
-                     * (vr_mr_diorama_solid's top, in the box's -1..1) */
-                    extern int vr_mr_diorama_solid(float out[10]);
-                    f32 solid[10], roof = -1e6f;
-                    if (vr_mr_diorama_playing() && vr_mr_diorama_solid(solid) && solid[8] > solid[7] + 1.0f)
-                        roof = (solid[9] - 0.5f * (solid[7] + solid[8])) / (0.5f * (solid[8] - solid[7]));
                 gevrVrSetWorldScale(dioramaUnitsPerM * D_800364CC);
                 if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
                 {

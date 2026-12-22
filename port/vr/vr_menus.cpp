@@ -124,6 +124,7 @@ void flatLauncherFeedInput(ImGuiIO &io);
 #include "vr_log.h"
 #include "vr_screen.h"
 #include "vr_settings.h"
+#include "vr_mr.h"
 #include "vr_haptics.h"
 #include "vr_friends.h"
 #include "gevr_add_friend_ui.h"                      // the roster's Add friend, as the ghost boards'
@@ -3906,6 +3907,11 @@ static std::string gevrUnrankedOn() {
     add(VrForcePull != 0, out.empty() ? "Force pull" : "force pull");
     add(VrAlly != 0, out.empty() ? "The AI ally" : "the AI ally");
     add(VrMovementSpeed != 0, out.empty() ? "A changed movement speed" : "a changed movement speed");
+#ifdef GEVR_FLAT
+    add(VrFlatDiorama != 0, out.empty() ? "The Diorama" : "the Diorama");
+#else
+    add(VrPlayMode != 0 && VrMixedReality == 2, out.empty() ? "The Diorama" : "the Diorama");
+#endif
     return out;
 }
 
