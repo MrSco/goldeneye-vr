@@ -42,10 +42,12 @@ review (Opus 5.6) fixed: the spectator's hands in house rounds and at the board,
 co-op teammates' shots and aim at the Diorama, split screen's 360 pad. Owner
 round 2026-12-22 OK; his reports fixed since: keyboard and mouse Controls page,
 Bean's intro fog, watch still when shot in co-op, toys' gravity / pluck / going
-with the map / fading after 2.5 s, the laser from the muzzle, the table's turn
+with the map, the laser from the muzzle, the table's turn
 zoomed out, Drop weapon's cut-off key. New the same day: the Diorama played on a
 flat screen (Play > Diorama, all flat builds), no fog in any Diorama, Diorama
-missions earn no achievements, cheats or best times (gevr_diorama.c). Owner
+missions earn no achievements, cheats or best times (gevr_diorama.c), a dropped
+figure gets up (gevr_ragdoll_rise.c), and online a pluck is a copy with its own
+AI fighting in the room, nothing of it in the match (gevr_toys.c). Owner
 round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision

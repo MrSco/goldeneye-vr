@@ -165,17 +165,22 @@ should be able to throw them around... They're a ragdoll toy that I just plucked
 on a first hand-made version: "Why are you duplicating shit? We need to be reusing all these
 systems". So a figure off the table is the game's own ragdoll, no lookalike physics:
 - **One slot system** (`vr_mr.cpp` `s_copyEntity`, `VR_MR_COPY_SLOTS`): slots 0 and 1 are the
-  hands, 2 to 5 the toys. Solo, online (a local live copy; the figure stays in the game) and a
+  hands, 2 to 5 the toys. Solo, online (a copy; the figure stays in the game) and a
   spectator's held player share it, and `chr.c` draws and names every slot
   (`gevrMrFigurePanels`, `gevrMrDrawFigure`). A fifth toy takes the place of the one let go
   longest ago (each let-go stamps a sequence). A held figure no body could be made for is drawn
   hanging from the hand, never an empty hand.
-- **Lying still he goes** (owner: "have them fade out"): 2.5 s of the game's time after a toy
-  comes to rest he fades in half a second, as the game's dead do, and is gone (`vr_mr_toy_rest`):
-  online his copy only, solo he is back in the level where he was. Still means within 5 cm of
-  where he lay, in the room or on the table's map, so a body that wakes and settles again, or
-  rides the map as Bond walks, still counts. Not in an open palm, nor for one set down standing;
-  a hand can catch him as he fades.
+- **Lying still he gets up** (owner, 2026-12-22: "unless they're dead, they will eventually get back
+  up and they should use their regular animation, their getup animation"; before that he faded):
+  1.5 s of the game's time after a toy comes to rest (`vr_mr_toy_rested`) he gets up with the game's
+  own `ANIM_standing_up`, flat on his back, over on to his knees and up (`gevr_ragdoll_rise.c`: the
+  body's own copy of his model plays it, his joints easing from the ragdoll's last pose; from his
+  front it starts with his hands under him). One way for Bond, guards and copies, solo, online and
+  spectating. Then, by where he lay (`vr_mr_fig_rise`): in the room he is on his own AI there, on an
+  open palm he stands on it, on the table's level he goes back (solo into the level where he was).
+  Still means within 5 cm of where he lay, in the room or on the table's map, so a body that wakes
+  and settles again, or rides the map as Bond walks, still counts. A hand can take him any time. The
+  dead stay down and go as the game's dead do.
 - **One pluck** (`vr_mr_pluck_input` from `chr.c` `gevrMrRoomTick`, solo, online and
   spectating; owner, 2026-12-21: "everything's the same, except for slight variations"): the
   pointing hand, the ring, the grip, a figure on a palm, a toy caught by a closing hand, the palms
@@ -195,10 +200,10 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   surface gently, they stand up and play animations like normal. if they get dropped then they
   go ragdoll until they are placed up right nicely"): let go upright (his body's up within 37
   degrees of vertical) and with the hand under 0.6 m/s, he stands: on the other palm he rides it,
-  over the table he goes back, on a surface within 4 cm he stands there (solo: a room actor,
+  over the table he goes back, on a surface within 4 cm he stands there (a room actor,
   walking as the game drives him on the room's floor; on furniture over it, a desk or a shelf, he
-  stands where he was put and waits, as on a palm, until he is put on the floor). Otherwise he drops or flies as a ragdoll toy, and stays one
-  until a hand picks him up and sets him down nicely.
+  stands where he was put and waits, as on a palm, until he is put on the floor). Otherwise he drops or flies as a ragdoll toy, until
+  he gets up or a hand picks him up and sets him down nicely.
 - **What he lands on** (owner: "fallback to table, floor and palms only but either way also the
   map itself should provide a surface", then: "All of its surfaces, all of its geometry should
   interact with the rag dolls, just like their level does in normal non diorama mode with ragdols
@@ -240,8 +245,8 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
 - **The figures' house online** (owner: "turn the house on online since its just for the player
   in diorama's view anyway"): in a headset in every mode (co-op, Horde, a spectator, and a PvP
   player, who can come to watch mid-round, out of the round in Search and destroy or YOLT); never
-  split screen; online it has no pads or furniture (`gevr_house_setup.c`), so it changes no
-  other machine's game. House rounds (netRoundHouse) have no figures' house: no plucks there.
+  split screen; online its paths and furniture are in a setup of its own (`gevr_house_setup.c`
+  `gevrHouseOwnSetup`), so it changes no other machine's game. House rounds (netRoundHouse) have no figures' house: no plucks there.
 - **Ragdolls off** in the options changes nothing here: the figures always use the ragdoll (GE
   has no other physics to fall back to); the option governs dead guards. With it off, the
   physics world waits between plucks while the Diorama is on, rather than being made again each
@@ -254,6 +259,33 @@ systems". So a figure off the table is the game's own ragdoll, no lookalike phys
   every online headset mode; the table stays the level's), `test_diorama_online_body`,
   `test_spectator` (a spectator's hands step, the other grip), and in `test_ragdolls` the wrist's
   turn, Bond walking, a prop going, and Ragdolls off between plucks.
+
+### Copies: toy matches online
+
+Owner, 2026-12-22: online "it should just work just like solo... you could just fuck around with your
+little ragdoll toys and play and shoot and whatever... none of what we're doing in mixed reality has
+any effect on his game... when you copy it, just copy his same AI and everything over too", and of
+the players: "just as if they were a deathmatch opponent". `src/game/gevr_toys.c`:
+- **A pluck online or while spectating makes a character**, as the game clones a guard
+  (`AI_TRYCloningChr`): his body, guns, pair and hat. The hand has him; whoever he was made from
+  plays on. From there on all of solo's flow is his, by his own entity id (`VR_MR_TOY_ENTITY` + n).
+  One of each: plucking the same figure again replaces his copy. Eight out at once, the oldest goes.
+- **In the room they fight**: guards against the players' copies; those against the guards, and each
+  other when no guard is about. All on the game's own guard AI, the list Horde's guards run, round
+  the scanned furniture. A player's copy cannot run the online bots' AI: a bot is a whole player, in
+  a seat of the match. He takes five times a guard's wounds. Launchers become the KF7 (their blasts
+  would be reported to the others); an unarmed figure stands.
+- **They touch nothing of the match**: their slots lie past `g_NumChrSlots`, so the network, Horde,
+  alarms and spawns never meet them; each ticks between `gevrToyEnter` and `gevrToyLeave`, where
+  "Bond" is a stand-in record holding the one he fights, kills and hits are written to it and
+  thrown away, and the setup is the room's own. If a player's copy dies, the player plays on.
+- **Sound**: what happens in the figures' room is heard by the player's own head there, solo too
+  (`gevrHouseFigureListener`, `gevr_sndpath.c`), not by Bond a level away.
+- **Tests**: `test_figure_copies_play` (getting up, a match, solo's rig), `test_figure_copies_online_play`
+  (co-op and a deathmatch on two copies of the game: the same guards, no kill, no wound, nothing on the
+  other machine), `test_mixed_reality`. On the headset `files/gevr_figure.txt` drops figures:
+  `copy 0 -0.9 1.9 1 @;-1 -0.3 2 1 ~0.5 @` (a guard, Bond let go half a metre up; metres right and ahead of
+  the head, floor 1).
 
 ### Standing on your palm
 
