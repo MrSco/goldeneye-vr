@@ -707,8 +707,8 @@ enum {
 };
 #define PADBIT(b) (1u << (b))
 
-static Vtx *s_padVtx;
-static Gfx *s_padDl;
+static Vtx *s_padVtx[MAX_PLAYER_COUNT];
+static Gfx *s_padDl[MAX_PLAYER_COUNT];
 
 /* The pad in place of the Touch controllers: while the player has one connected. */
 static s32 gevrPadShown(GevrPadState *st)
@@ -821,24 +821,27 @@ static Gfx *gevrPadRender(Gfx *gdl, Mtxf *basemtx, s32 alpha, const GevrPadState
 {
     const GevrPadMesh *m = &gevrPad360Mesh;
     GevrTouchPose pose[GEVR_PAD_PARTS];
+    /* each player's own: the lists run after every view is built, so in split screen two
+     * watches on this page would both show the last one's sticks and buttons */
+    const s32 who = g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
 
     if (m->nverts > GEVR_TOUCH_MAXVERTS)
     {
         sysLogPrintf(LOG_ERROR, "touch: the 360 pad has %d vertices, room for %d", m->nverts, GEVR_TOUCH_MAXVERTS);
         return gdl;
     }
-    if (!s_padDl)
+    if (!s_padDl[who])
     {
-        s_padDl = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_padVtx, "360 pad");
-        if (!s_padDl)
+        s_padDl[who] = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_padVtx[who], "360 pad");
+        if (!s_padDl[who])
         {
             return gdl;
         }
     }
     gdl = gevrMeshBegin(gdl, basemtx, alpha);
     gevrPadPoses(m, st, pose);
-    gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_PAD_PARTS, basemtx, s_padVtx, alpha);
-    gSPDisplayList(gdl++, osVirtualToPhysical(s_padDl));
+    gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_PAD_PARTS, basemtx, s_padVtx[who], alpha);
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_padDl[who]));
     gDPPipeSync(gdl++);
     return gdl;
 }
