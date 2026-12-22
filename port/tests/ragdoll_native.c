@@ -23,6 +23,12 @@ void setsuboffset(Model *objinst, coord3d *offset) { (void)objinst; (void)offset
 f32 getsubroty(Model *objinst) { (void)objinst; return 0; }
 void setsubroty(Model *model, f32 angle) { (void)model; (void)angle; }
 
+/* the figures' get-up is the game's own animation (gevr_ragdoll_rise.c): test_figure_copies_play.py plays it */
+int rdRisers(void) { return 0; }
+void rdRisersReset(void) {}
+Gfx *rdRisersDraw(Gfx *gdl, const Mtxf *view, int *drawn) { (void)view; (void)drawn; return gdl; }
+int gevrRagdollRiserFade(unsigned serial, float solid) { (void)serial; (void)solid; return 0; }
+int gevrRagdollRiserRemove(unsigned serial) { (void)serial; return 0; }
 /* no scanned home here (gevr_ragdoll_house.c), no Diorama */
 void rdHouseReset(void) {}
 void rdHouseUpdate(void) {}

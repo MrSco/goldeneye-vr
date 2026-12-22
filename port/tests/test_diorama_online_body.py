@@ -130,7 +130,7 @@ def pluck_gates():
     # (a "Your House" round has none: code review 2026-12-21, the trigger followed no one there)
     good = ("gevrMrCopyTick" not in chr_c and "vr_mr_pluck_input(" in tick and tick.count("vr_mr_pluck_input(") == 1
             and "gevrHouseFigureBodies();" in tick and "gevrMrFigurePanels();" in tick
-            and "(!spectating && (g_CurrentPlayer->bonddead || !gevrHouseLevelFigures()))" in tick)
+            and "(!spectating && ((g_CurrentPlayer->bonddead && !online) || !gevrHouseLevelFigures()))" in tick)
     print(("PASS" if good else "FAIL") + " f. one Diorama tick for solo, online and spectating (chr.c)")
     ok &= good
     lv = (ROOT / "src/game/lv.c").read_text(encoding="utf-8")
@@ -141,7 +141,7 @@ def pluck_gates():
     # Bond character that if I pluck up, it shows the bond character model"): every reason
     # bondview2.c leaves another player's body undrawn also keeps him off the pluck's list
     view = (ROOT / "src/game/bondview2.c").read_text(encoding="utf-8")
-    copyprop = function(chr_c, "static PropRecord *gevrMrCopyProp(")
+    copyprop = function(chr_c, "PropRecord *gevrMrCopyProp(s32 id, s32 *player)\n")
     hides = ["netPlayerIsSpectator(", "gevrSlotOut(", "netSpectatorHides(", "gevrCoopCinemaHides("]
     drawn = [h for h in hides if h + "index)" in view]
     missing = [h for h in hides if h + "p)" not in copyprop]

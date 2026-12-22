@@ -43,6 +43,10 @@ REVIEWED = {
         'folded past pi into -pi..pi on the next line',
     ('port/src/gevr_ragdoll.c', 'const float angle=atan2f(sinang,n1[0]*n2[0]+n1[1]*n2[1]+n1[2]*n2[2]);'):
         'sinang > 0.15 here: 0..pi with either atan2f',
+    ('port/src/gevr_ragdoll_rise.c', 'if(up[0]*up[0]+up[2]*up[2]>0.09f)*yaw=atan2f(-up[0],-up[2]);'):
+        'the heading he gets up with goes through sinf and cosf alone (figureToPlay, riseBase)',
+    ('port/src/gevr_ragdoll_rise.c', 'else *yaw=fwd[0]*fwd[0]+fwd[2]*fwd[2]>1e-6f ? atan2f(fwd[0],fwd[2]) : 0;'):
+        'the heading he gets up with goes through sinf and cosf alone (figureToPlay, riseBase)',
     ('port/src/gevr_ragdoll.c', 'if(yaw)*yaw=f[0]*f[0]+f[2]*f[2]>1e-6f ? atan2f(f[0],f[2]) : 0.0f;'):
         'a held figure\'s turn folds its difference into -pi..pi; the house (figureToPlay) takes its sinf and cosf',
     ('port/src/gevr_speedboat.c', 'ride->yaw = atan2f(dx, dz);'):

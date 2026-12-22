@@ -59,6 +59,8 @@ int gevrLocalWatches(void) { return s_permanent; }
 int netSpectatorHides(int slot) { (void)slot; return 0; }
 const char *gevrSlotOutText(void) { return NULL; }
 int gevrSpectating(void) { return 1; }
+/* gevr_toys.c: a copy in the hand (800 on) here is of player 2 */
+int gevrToySource(int entity) { return entity >= 800 && entity < 900 ? 902 : entity; }
 static s32 s_stageNum = 27;
 s32 bossGetStageNum(void) { return s_stageNum; }
 /* a house round's floors (gevr_house_level.c), world cm */

@@ -7,8 +7,9 @@ a. gevr_house_level.c houseFiguresWanted, compiled here with its inputs stubbed,
    player, who can come to watch mid-round: out of the round in S&D or YOLT); not online on a
    flat screen, never split screen; solo as before (the
    Diorama chosen or reachable, the PC rig's GEVR_HOUSE_FIGURES).
-b. gevr_house_setup.c gevrHouseSetupLevel gives the house no pads or furniture online, before it
-   adds any (the setup's pads and the props stay every other machine's).
+b. gevr_house_setup.c gevrHouseSetupLevel makes the house's pads and furniture online too (owner,
+   2026-12-22), but in a setup of its own: the level's pads and props stay every other machine's
+   (test_figure_copies_online_play.py plays it).
 c. bg.c gevrDioramaRoomShown and bgGetStageBoundsXZ, compiled here: the figures' house in use (a
    figure plucked) leaves the table the level's, its rooms and its bounds; only a Your House
    round's house drawn alone takes them.
@@ -83,10 +84,12 @@ def setup_check():
     """b. no pads or furniture online, before any are added"""
     src = (ROOT / "src/game/gevr_house_setup.c").read_text(encoding="utf-8")
     body = function(src, "void gevrHouseSetupLevel(void)")
-    gate = body.find("if (netIsActive() && gevrHouseLevelFigures())")
-    good = gate >= 0 and gate < body.find("houseAlloc(") and gate < body.find("houseSetupFurniture(") \
-        and "return;" in body[gate:gate + 200]
-    print(("PASS" if good else "FAIL") + " b. online the figures' house has no pads or furniture (gevr_house_setup.c)")
+    own = body.find("s_own = netIsActive() && gevrHouseLevelFigures();")
+    made = body.find("houseSetupFurniture(pl);")
+    back = body.find("g_CurrentSetup = s_levelSetup;")
+    good = 0 <= own < body.find("s_levelSetup = g_CurrentSetup;") < body.find("houseAlloc(") < made < back
+    print(("PASS" if good else "FAIL") + " b. online the figures' house keeps its pads and furniture out of the level's setup"
+          " (gevr_house_setup.c)")
     return good
 
 

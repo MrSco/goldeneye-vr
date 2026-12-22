@@ -57,8 +57,8 @@ def main():
     pull = [l.strip() for l in function(FIGURES, "void gevrHouseFigureBodies(void)").splitlines() if "gevrRagdollFigureHold(" in l]
     held = len(pull) == 1 and pull[0].startswith("if (g_ClockTimer > 0) ")
     print(("PASS" if held else "FAIL") + " c. a held figure is pulled only while the clock runs (gevr_house_figures.c)")
-    fade = "st == VR_MR_FIG_FREE ? vr_mr_toy_rest(slot, g_ClockTimer / 60.0f)" in function(FIGURES, "void gevrHouseFigureBodies(void)")
-    print(("PASS" if fade else "FAIL") + " d. a let-go figure lying still fades on the game's clock (gevr_house_figures.c)")
+    fade = "st == VR_MR_FIG_FREE && vr_mr_toy_rested(slot, g_ClockTimer / 60.0f)" in function(FIGURES, "void gevrHouseFigureBodies(void)")
+    print(("PASS" if fade else "FAIL") + " d. a let-go figure lying still gets up on the game's clock (gevr_house_figures.c)")
     return int(not (ok and good and held and fade))
 
 

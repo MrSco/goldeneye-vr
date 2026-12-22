@@ -795,43 +795,68 @@ static void test_spectator_read_only_and_overview() {
         for (int t = 2; t < VR_MR_COPY_SLOTS; t++) toys += vr_mr_copy_held(t) >= 0;
         check(toys == 4 && toy_slot(0) < 0 && toy_slot(11) < 0 && toy_slot(12) >= 2 && toy_slot(15) >= 2,
               "...four toys at most: the fifth and the sixth each took the oldest's place");
-        /* lying still 2.5 s he fades and is gone (owner, 2026-12-22: "they don't disappear after
-         * a little bit... is it because the ragdoll is kind of still moving slightly?") */
+        /* lying still he gets up (owner, 2026-12-22: "unless they're dead, they will eventually get
+         * back up"; and "is it because the ragdoll is kind of still moving slightly?") */
         const float tick = 1.0f / 60.0f;
         const auto lie = [&](int id, float seconds, const float at[3], float dx, float shake, int wakes) {
-            float solid = 1.0f;
-            for (int f = 0; f < (int)(seconds * 60.0f + 0.5f) && toy_slot(id) >= 0; f++) {
+            int up2 = 0;
+            for (int f = 0; f < (int)(seconds * 60.0f + 0.5f) && toy_slot(id) >= 0 && !up2; f++) {
                 const float feet2[3] = { at[0] + dx * f, at[1] + (f & 1 ? shake : 0.0f), at[2] };
                 body(toy_slot(id), feet2, 0.05f, wakes > 0 && f % wakes != 0);
-                solid = vr_mr_toy_rest(toy_slot(id), tick);
+                up2 = vr_mr_toy_rested(toy_slot(id), tick);
             }
-            return solid;
+            return up2;
         };
-        check(lie(12, 10.0f, lying, 0.01f, 0.0f, 0) == 1.0f && toy_slot(12) >= 2, "a toy flying or rolling on does not fade");
-        check(lie(12, 2.4f, lying, 0.0f, 0.0f, 0) == 1.0f, "...lying still he is whole for 2.5 s");
-        const float half = lie(12, 0.35f, lying, 0.0f, 0.0f, 0);
-        check(half > 0.2f && half < 0.8f && toy_slot(12) >= 2, "...then fades");
-        vr_mr_copy_tags_begin();
-        vr_mr_copy_tag(toy_slot(12), "Guard", "HEALTH 50%", 0.5f, 0.0f);
-        check(vr_mr_spectator_tag_count() == 0, "...his panel gone first");
-        check(lie(12, 0.5f, lying, 0.0f, 0.0f, 0) == 0.0f && toy_slot(12) < 0, "...and is gone");
-        check(lie(13, 3.2f, lying, 0.0f, 0.004f, 0) == 0.0f && toy_slot(13) < 0, "a toy never quite still (4 mm a tick) goes as well");
-        check(lie(14, 3.2f, lying, 0.0f, 0.0f, 20) == 0.0f && toy_slot(14) < 0, "...and one waking and settling three times a second");
-        check(lie(15, 3.2f, lying, 0.002f, 0.0f, 0) == 1.0f, "one sliding across the room (12 cm/s) stays");
+        check(!lie(12, 10.0f, lying, 0.01f, 0.0f, 0) && toy_slot(12) >= 2, "a toy flying or rolling on does not get up");
+        check(!lie(12, 1.4f, lying, 0.0f, 0.0f, 0), "...lying still he lies 1.5 s");
+        check(lie(12, 0.3f, lying, 0.0f, 0.0f, 0), "...then he gets up");
+        check(lie(13, 2.2f, lying, 0.0f, 0.004f, 0), "a toy never quite still (4 mm a tick) as well");
+        check(lie(14, 2.2f, lying, 0.0f, 0.0f, 20), "...and one waking and settling three times a second");
+        check(!lie(15, 2.2f, lying, 0.002f, 0.0f, 0), "one sliding across the room (12 cm/s) not yet");
         {
             /* ...unless it is the table's map that carries him: still on it as the table slides */
-            float spot[3], first[3], walk[3] = { bondW[0], bondW[1], bondW[2] }, solid = 1.0f;
+            float spot[3], first[3], walk[3] = { bondW[0], bondW[1], bondW[2] };
+            int up2 = 0;
             check(vr_mr_world_to_play(bondW, first) == 1, "a spot on the map");
-            for (int f = 0; f < 190 && toy_slot(15) >= 0; f++) {
-                walk[0] += 8.0f;   /* Bond walking on, the map under the toy going the other way */
+            for (int f = 0; f < 190 && !up2; f++) {
+                walk[0] += 14.0f;   /* Bond walking on, the map under the toy going the other way */
                 vr_mr_diorama_set_focus(walk, 0.0f, 0, tick);
                 vr_mr_world_to_play(bondW, spot);
                 body(toy_slot(15), spot, 0.05f, 0);
-                solid = vr_mr_toy_rest(toy_slot(15), tick);
+                up2 = vr_mr_toy_rested(toy_slot(15), tick);
             }
             check(std::fabs(spot[0] - first[0]) + std::fabs(spot[2] - first[2]) > 0.15f, "...the map slid away under him");
-            check(solid == 0.0f && toy_slot(15) < 0, "...but carried by the map as Bond walks, he goes too");
+            check(up2, "...but carried by the map as Bond walks, he gets up too");
             vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+        }
+        /* where: on the room's floor he stands there at the end, his own (a copy, gevr_toys.c) a room
+         * actor on the game's AI; on the table's level he goes back; on an open palm he stands on it */
+        {
+            float st[3], yaw2 = 0.0f, mtx[16];
+            int id2 = -1, s2 = toy_slot(13);
+            const float hips[3] = { 1.6f, 0.05f, 0.9f }, up3[3] = { 1.7f, 0.0f, 0.9f };
+            body(s2, hips, 0.05f, 0);
+            check(vr_mr_fig_rise(s2, hips, 0.4f) == s2 && vr_mr_figure_state(s2, &id2, nullptr, st, &yaw2) == VR_MR_FIG_RISE && id2 == 13
+                  && nearf(st[1], vr_mr_scene_support_y(1.6f, 0.9f, 0.1f, 0.0f), 1e-3f) && nearf(yaw2, 0.4f, 1e-4f),
+                  "he gets up on the floor under his hips");
+            check(vr_mr_copy_held_view_mtx(s2, nullptr, mtx) == 0, "...his body drawing it, not the live figure too");
+            check(vr_mr_fig_risen(s2, up3, 0.5f) == 1 && vr_mr_figure_state(s2, nullptr, nullptr, st, nullptr) == VR_MR_FIG_STAND
+                  && nearf(st[0], 1.7f, 1e-4f) && vr_mr_room_actor_count() == 0, "...and a picture of a live figure stands there");
+            s2 = toy_slot(14);
+            vr_mr_copy_become(s2, VR_MR_TOY_ENTITY + 3);
+            check(vr_mr_room_is_plucked(VR_MR_TOY_ENTITY + 3) == 1 && vr_mr_room_is_plucked(14) == 0, "a copy is out of the table, whom he was made from not");
+            body(s2, hips, 0.05f, 0);
+            vr_mr_fig_rise(s2, hips, 0.4f);
+            check(vr_mr_fig_risen(s2, up3, 0.5f) == 1 && toy_slot(VR_MR_TOY_ENTITY + 3) < 0 && vr_mr_room_actor_count() == 1,
+                  "a copy up on the floor: a room actor, online as solo");
+            vr_mr_room_release(0);
+            s2 = toy_slot(15);
+            vr_mr_world_to_play(bondW, st);
+            st[1] += 0.03f;
+            body(s2, st, 0.05f, 0);
+            vr_mr_fig_rise(s2, st, 0.0f);
+            check(vr_mr_figure_state(s2, nullptr, nullptr, nullptr, nullptr) == VR_MR_FIG_RISE && vr_mr_fig_risen(s2, st, 0.0f) == 0,
+                  "up on the table's level: he goes back into it");
         }
         vr_mr_copy_release(-1);
     }
@@ -1467,6 +1492,28 @@ static void test_palm() {
     check(nearf(vr_mr_scene_support_y(0.42f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "...palm-sized");
     float palmC[3], palmQ[4];
     check(vr_mr_palm_pose(1, palmC, palmQ) == 1 && nearf(palmC[1], palmY, 1e-3f), "...its pose for the game's ragdoll to land on");
+
+    {
+        /* one fallen on the open palm gets up on it, and stands in its middle (gevr_ragdoll_rise.c) */
+        const int t = vr_mr_fig_test_let_go(21, palmC);
+        const float lies[3] = { palmC[0] + 0.03f, palmC[1] + 0.02f, palmC[2] }, side[3] = { 0.0f, 0.0f, 1.0f };
+        float at[3], yaw = 0.0f;
+        int rested = 0, id = -1;
+        for (int f = 0; f < 120 && !rested; f++) {
+            vr_mr_figure_body(t, lies, lies, side, 0.0f, 0);   /* never still: a hand is not */
+            rested = vr_mr_toy_rested(t, 1.0f / 60.0f);
+        }
+        check(rested && vr_mr_fig_rise(t, lies, 0.3f) == 1, "Fallen on an open palm, he gets up on it");
+        check(vr_mr_figure_state(1, &id, nullptr, at, &yaw) == VR_MR_FIG_RISE && id == 21 && nearf(at[0], palmC[0], 1e-3f)
+              && nearf(at[1], palmC[1], 1e-3f), "...in the palm's middle");
+        s_gripPos[1][0] = 0.35f;
+        mr_frame(0, 0);
+        check(vr_mr_figure_state(1, nullptr, nullptr, at, nullptr) == VR_MR_FIG_RISE && nearf(at[0], 0.35f, 0.005f), "...riding it as he does");
+        check(vr_mr_fig_risen(1, at, yaw) == 1 && vr_mr_figure_state(1, nullptr, nullptr, at, nullptr) == VR_MR_FIG_STAND, "...and stands there");
+        s_gripPos[1][0] = 0.30f;
+        mr_frame(0, 0);
+        vr_mr_copy_release(-1);
+    }
 
     /* pluck Bond with the off hand and put him on the palm, upright and gently */
     const float bondW[3] = { 100.0f, 100.0f, 200.0f };
