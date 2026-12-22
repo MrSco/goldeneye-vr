@@ -1,5 +1,6 @@
 #include "gevr_launcher_ui.h"
 #include "gevr_settings_ui.h"
+#include "gevr_file_list_ui.h"
 #include "gevr_romcheck.h"
 #include "gevr_romlayout.h"
 #include "gevr_romimport.h"
@@ -318,6 +319,7 @@ std::string activeRomPath()
 std::vector<RomInfo> findRoms(const std::string &active)
 {
     std::vector<RomInfo> out;
+    // the shared folders where the app may read them (gevr_file_list_ui.h)
     std::string dirs[] = {dataDir(), "/sdcard/GEVR", "/sdcard/Download"};
     for (const std::string &d : dirs) {
         DIR *dir = opendir(d.c_str());
@@ -637,7 +639,8 @@ static void gevrKleptonPickPoll()
 // MainActivity.openRomPicker / openGexPicker / openGoldfingerPicker /
 // openTndPicker: the system file picker, copying the pick to data/picked*.z64
 #ifdef ANDROID
-static bool gevrOpenPicker(const char *method)
+// file: the game's own list chose it, and the picker takes it in place of asking the system
+static bool gevrOpenSystemPicker(const char *method, const char *file)
 {
     if (!gevrAndroidJava) {   // no MainActivity (see gevrAndroidJava)
         bool ok = false;
@@ -653,7 +656,15 @@ static bool gevrOpenPicker(const char *method)
         return false;
     }
     jclass cls = env->GetObjectClass(activity);
-    jmethodID m = env->GetMethodID(cls, method, "()V");
+    if (file != nullptr) {
+        jmethodID use = env->GetMethodID(cls, "useFile", "(Ljava/lang/String;)V");
+        jstring path = use != nullptr ? env->NewStringUTF(file) : nullptr;
+        if (path != nullptr) {
+            env->CallVoidMethod(activity, use, path);
+            env->DeleteLocalRef(path);
+        }
+    }
+    jmethodID m = env->ExceptionCheck() ? nullptr : env->GetMethodID(cls, method, "()V");
     bool ok = false;
     if (m != nullptr) {
         env->CallVoidMethod(activity, m);
@@ -664,8 +675,83 @@ static bool gevrOpenPicker(const char *method)
     }
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
-    vr_log("launcher: file picker (%s) %s", method, ok ? "opened" : "failed");
+    vr_log("launcher: file picker (%s) %s%s", method, ok ? "opened" : "failed", file ? " with the list's file" : "");
     return ok;
+}
+
+// MainActivity's int sharedStorageAccess() / void askSharedStorage()
+static int gevrSharedStorage(bool ask)
+{
+    JNIEnv *env = gevrAndroidJava ? (JNIEnv *)SDL_AndroidGetJNIEnv() : nullptr;
+    jobject activity = env != nullptr ? (jobject)SDL_AndroidGetActivity() : nullptr;
+    if (activity == nullptr) return GEVR_STORAGE_NONE;
+    jclass cls = env->GetObjectClass(activity);
+    int access = GEVR_STORAGE_NONE;
+    if (ask) {
+        jmethodID m = env->GetMethodID(cls, "askSharedStorage", "()V");
+        if (m != nullptr) env->CallVoidMethod(activity, m);
+    } else {
+        jmethodID m = env->GetMethodID(cls, "sharedStorageAccess", "()I");
+        if (m != nullptr) access = env->CallIntMethod(activity, m);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        access = GEVR_STORAGE_NONE;
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return access;
+}
+
+/*
+ * The game's own file list (gevr_file_list_ui.h) where the shared storage can be read by path:
+ * the Quest 1's build (issue #403: its system file window gave nothing back). Every picker goes
+ * through gevrOpenPicker, so every one has it; gevrFileListDraw draws it over the page that asked.
+ * Test hook: files/gevr_filelist.txt holds a folder, listed on any headset.
+ */
+static GevrFileList s_fileList;
+static std::string s_fileListResult;   // gevrTakePickResult's, for a cancel
+static bool s_fileListHook;
+
+static bool gevrOpenPicker(const char *method)
+{
+    char hook[512] = "";
+    if (FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_filelist.txt", "r")) {
+        if (!fgets(hook, sizeof(hook), f)) hook[0] = '\0';
+        fclose(f);
+        hook[strcspn(hook, "\r\n")] = '\0';
+    }
+    s_fileListHook = hook[0] != '\0';
+    if (!s_fileListHook && gevrSharedStorage(false) == GEVR_STORAGE_NONE) return gevrOpenSystemPicker(method, nullptr);
+    s_fileListResult.clear();
+    if (s_fileListHook) s_fileList.begin(method, hook, hook);
+    else s_fileList.begin(method, "/sdcard", "/sdcard/Download");
+    vr_log("launcher: file picker (%s): the game's own list", method);
+    return true;
+}
+
+static void gevrFileListDraw()
+{
+    if (!s_fileList.wantOpen && !s_fileList.shown) return;
+    std::string file;
+    const char *method = s_fileList.method.c_str();
+    switch (gevrFileListModal(s_fileList, s_fileListHook ? GEVR_STORAGE_READ : gevrSharedStorage(false), &file)) {
+    case GEVR_FILES_PICKED:
+        // the archive picker is openModPicker with another system window
+        if (!strcmp(method, "openHackArchivePicker")) method = "openModPicker";
+        if (!gevrOpenSystemPicker(method, file.c_str())) s_fileListResult = "Could not read that file.";
+        break;
+    case GEVR_FILES_SYSTEM:
+        if (!gevrOpenSystemPicker(method, nullptr)) s_fileListResult = "Could not open the file picker.";
+        break;
+    case GEVR_FILES_ALLOW:
+        gevrSharedStorage(true);
+        break;
+    case GEVR_FILES_CANCELLED:
+        // as MainActivity.takePick: the Bean pickers' cancel says nothing
+        if (strcmp(method, "openXblaPicker") && strcmp(method, "openCePicker")) s_fileListResult = "No file chosen.";
+        break;
+    }
 }
 #else
 static bool gevrOpenPicker(const char *method)
@@ -674,6 +760,7 @@ static bool gevrOpenPicker(const char *method)
     vr_log("launcher: file picker (%s) %s", method, ok ? "picked" : "closed");
     return ok;
 }
+static void gevrFileListDraw() {}
 #endif
 
 bool gevrOpenRomPicker()
@@ -809,6 +896,10 @@ std::string gevrTakePickResult()
         std::lock_guard<std::mutex> lock(s_klLock);
         out.swap(s_klResult);
 #endif
+        return out;
+    }
+    if (!s_fileListResult.empty()) {
+        out.swap(s_fileListResult);
         return out;
     }
     JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
@@ -4643,6 +4734,7 @@ struct GevrLauncherRunState {
 
     void scan() {
         importSummaryShown = false;
+        const bool hadRom = activeInfo.good;
         if (importJob.valid()) {
             if (importJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
             const ImportResult r = importJob.get();
@@ -4726,6 +4818,13 @@ struct GevrLauncherRunState {
             }
         }
         activeInfo = active.empty() ? RomInfo() : probeRom(active);
+        if (pickerPending && !hadRom && activeInfo.good) {
+            // copied in by hand while a picker was still to answer (the Quest 1's never did):
+            // PLAY must not wait for it
+            launcherSession.romSelectionFinished();
+            pickerPending = false;
+            message.clear();
+        }
     }
 
     bool init() {
@@ -5110,6 +5209,7 @@ struct GevrLauncherRunState {
             ImGui::PopStyleColor();
             footerNote.clear();
         }
+        gevrFileListDraw();
         ImGui::End();
         ImGui::Render();
         showKeyboard(io);
@@ -5805,6 +5905,7 @@ void gevrOptionsDraw(float footerH)
         ImGui::SetCursorPos(ImVec2(debugX, y));
         if (ImGui::SmallButton("Send debug log")) gevrDebugLogAsk();
     }
+    gevrFileListDraw();
 }
 
 /*

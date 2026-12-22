@@ -7,11 +7,17 @@
     ("Unknown device to support: quest3"). So only the names it knows go here,
     the list a player ran v0.5.34 with on a Quest 1 (launcher and gameplay).
     test_quest1_flavor.py checks the merged manifest.
+
+    requestLegacyExternalStorage: the Quest 1 stays on Android 10, where the app can read
+    Download by path only with it and the player's permission (seen on an Android 10 emulator:
+    the permission alone still refuses). The game then lists the files itself, for its system
+    file window did not work for a player there (port/vr/gevr_file_list_ui.h). Android 11 and
+    later ignore it.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <application>
+    <application android:requestLegacyExternalStorage="true">
         <meta-data
             android:name="com.oculus.supportedDevices"
             android:value="quest|quest2|questpro"

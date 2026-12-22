@@ -235,6 +235,7 @@ public class MainActivity extends SDLActivity {
      */
     public void openRomPicker() {
         if (taking) {   // a second pick would clear the first's files half taken (gevrRomImportTakeBegin)
+            handFile = null;
             pickResult = "Still reading the files you chose: try again in a moment.";
             return;
         }
@@ -358,8 +359,40 @@ public class MainActivity extends SDLActivity {
         openDocument(request, false);
     }
 
+    // --- the game's own file list (port/vr/gevr_file_list_ui.h), where the system's window can't be counted on ---
+    private static final int REQUEST_STORAGE = 0x75;
+    /** The file the game's own list chose, for the picker called next: it takes this instead of asking the system. */
+    private volatile Uri handFile;
+
+    /**
+     * Whether files outside the app's folder (Download) can be read by path: 0 never, 1 once the
+     * player allows it, 2 yes. Only Android 10 with the quest1 flavor's requestLegacyExternalStorage:
+     * Android 11 and later never allow it, and there the system's file window works.
+     */
+    public int sharedStorageAccess() {
+        if (android.os.Build.VERSION.SDK_INT != 29 || !android.os.Environment.isExternalStorageLegacy()) return 0;
+        return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED ? 2 : 1;
+    }
+
+    public void askSharedStorage() {
+        runOnUiThread(() -> requestPermissions(
+                new String[] { android.Manifest.permission.READ_EXTERNAL_STORAGE }, REQUEST_STORAGE));
+    }
+
+    /** Before an open...Picker call: that picker takes this file. */
+    public void useFile(String path) {
+        handFile = Uri.fromFile(new File(path));
+    }
+
     private void openDocument(int request, boolean several) {
+        final Uri file = handFile;
+        handFile = null;
         runOnUiThread(() -> {
+            if (file != null) {
+                takePick(request, RESULT_OK, new Intent().setData(file));
+                return;
+            }
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
@@ -368,6 +401,7 @@ public class MainActivity extends SDLActivity {
                 startActivityForResult(intent, request);
             } catch (Exception e) {
                 Log.e(TAG, "No file picker available", e);
+                pickResult = "Could not open the file picker.";
             }
         });
     }
@@ -388,13 +422,17 @@ public class MainActivity extends SDLActivity {
             if (updater != null) updater.onInstallerClosed(resultCode == RESULT_OK);
             return;
         }
+        if (takePick(requestCode, resultCode, data)) comeBackToVr();
+    }
+
+    /** A picker's answer, the system's or the game's own list's. False: not a picker's. UI thread. */
+    private boolean takePick(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_PICK_XBLA) {
             // the Mods page shows the import's progress; no pick, nothing to do
             if (resultCode == RESULT_OK && data != null && data.getData() != null && mods != null) {
                 mods.importOwn("ge007-bean", data.getData());
             }
-            comeBackToVr();
-            return;
+            return true;
         }
         if (requestCode == REQUEST_PICK_PHOTO) {
             final File dir = new File(getExternalFilesDir(null), "data");
@@ -412,15 +450,13 @@ public class MainActivity extends SDLActivity {
                     }
                 }).start();
             }
-            comeBackToVr();
-            return;
+            return true;
         }
         if (requestCode == REQUEST_PICK_CE) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null && mods != null) {
                 mods.applyCe(data.getData());
             }
-            comeBackToVr();
-            return;
+            return true;
         }
         if (requestCode == REQUEST_PICK_MOD) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -435,11 +471,10 @@ public class MainActivity extends SDLActivity {
             } else {
                 pickResult = "No file chosen.";
             }
-            comeBackToVr();
-            return;
+            return true;
         }
         if (requestCode != REQUEST_PICK_ROM) {
-            return;
+            return false;
         }
         final java.util.List<Uri> uris = new java.util.ArrayList<>();
         if (resultCode == RESULT_OK && data != null) {
@@ -467,7 +502,7 @@ public class MainActivity extends SDLActivity {
         } else {
             pickResult = "No file chosen.";
         }
-        comeBackToVr();
+        return true;
     }
 
     private int returnToVrAttempts;
@@ -625,7 +660,8 @@ public class MainActivity extends SDLActivity {
     /** The picked document's name, for the launcher's "Not recognised: ..." line. */
     private String pickName(Uri uri, int index) {
         String name = null;
-        try (android.database.Cursor c = getContentResolver().query(uri,
+        if ("file".equals(uri.getScheme())) name = uri.getLastPathSegment();
+        else try (android.database.Cursor c = getContentResolver().query(uri,
                 new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
             if (c != null && c.moveToFirst()) name = c.getString(0);
         } catch (Exception e) {
