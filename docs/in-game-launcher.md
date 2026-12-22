@@ -596,7 +596,9 @@ and options live in the game's menus. One release at the end.
    - **6b done (2026-12-04).**
      - FACE has Front photo and Side photo rows (Set/None), and Remove
        photos when one is set. A row opens the platform's picker, polled
-       (`gevrPhotoPickOpen`): Android/Quest `MainActivity.openPhotoPicker`,
+       (`gevrPhotoPickOpen`): Android/Quest `MainActivity.openPhotoPicker`
+       (a Quest 1: the game's own file list, in the panel over the page,
+       `gevr_file_list_ui.h`),
        Klepton's own (native services), the PC's file chooser, the web's
        file input. The picture opens the line-up page: the stick moves it,
        L and R zoom, the front's face in the oval with the eyes on the line,
