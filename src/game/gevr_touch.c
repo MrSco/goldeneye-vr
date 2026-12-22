@@ -24,6 +24,13 @@
  * page for the control style (GoldenEye's game_control_styles); in the
  * headset, where the pad plays as a Touch pair (vr_input.cpp gevrPadAsTouch),
  * the Touch lists' words under the pad's names.
+ *
+ * On a flat screen, a player on the keyboard and mouse sees those (owner,
+ * 2026-12-21: "we should probably show a keyboard and mouse if that's the
+ * control scheme being used"; port/src/gevr_kbm_model_data.c,
+ * tools/gevr_kbm_model_gen.py): each key and mouse button goes down and
+ * lights as it is held, over lists from the player's binds. The device in
+ * hand last (input.c inputLastDevice) decides between them and a pad.
  */
 
 #include <ultra64.h>
@@ -37,6 +44,7 @@
 #include "system.h"
 #include "gevr_touch_model.h"
 #include "gevr_pad360_model.h"
+#include "gevr_kbm_model.h"
 #include "input.h"
 #include "options.h"
 #include "language.h"
@@ -49,7 +57,7 @@
 #define G_TRI4 0xB1   /* Rare's four-triangle command (fast3d gfx_sp_tri4) */
 #endif
 
-#define GEVR_TOUCH_MAXVERTS 8192   /* the 360 pad's 6457 */
+#define GEVR_TOUCH_MAXVERTS 12288   /* the keyboard and mouse's 12098, the 360 pad's 6457 */
 
 /* the label lists under the controllers, in the page's 320 x 240 */
 #define GEVR_TOUCH_ROW_Y      133
@@ -187,9 +195,12 @@ static void gevrTouchReadPads(GevrTouchPad pads[2])
 {
     s32 p;
 
+    /* a build with no Touch pair to read (the flat games) says nothing: at rest, not what the
+     * stack held (owner, 2026-12-21: "they kind of glitch out") */
+    memset(pads, 0, 2 * sizeof(pads[0]));
     for (p = 0; p < 2; p++)
     {
-        int buttons;
+        int buttons = 0;
 
         gevrTouchPadState(p, &pads[p].trigger, &pads[p].grip, &pads[p].stickx, &pads[p].sticky, &buttons);
         pads[p].buttons = buttons;
@@ -485,6 +496,11 @@ static Gfx *gevrMeshBegin(Gfx *gdl, Mtxf *basemtx, s32 alpha)
 
 static Gfx *gevrPadRender(Gfx *gdl, Mtxf *basemtx, s32 alpha, const GevrPadState *st);
 static s32 gevrPadShown(GevrPadState *st);
+#ifdef GEVR_FLAT
+static s32 gevrKbmShown(void);
+static Gfx *gevrKbmRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);
+static Gfx *gevrKbmDrawLabels(Gfx *gdl);
+#endif
 
 Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
 {
@@ -496,6 +512,12 @@ Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
     s32 side;
 
     alpha = alpha < 0 ? 0 : alpha > 0xff ? 0xff : alpha;
+#ifdef GEVR_FLAT
+    if (gevrKbmShown())
+    {
+        return gevrKbmRender(gdl, basemtx, alpha);
+    }
+#endif
     if (gevrPadShown(&pad))
     {
         return gevrPadRender(gdl, basemtx, alpha, &pad);
@@ -678,6 +700,12 @@ Gfx *gevrTouchDrawLabels(Gfx *gdl)
     s32 actionw = 0;
     s32 phys, i;
 
+#ifdef GEVR_FLAT
+    if (gevrKbmShown())
+    {
+        return gevrKbmDrawLabels(gdl);
+    }
+#endif
     if (gevrPadShown(&pad))
     {
         return gevrPadDrawLabels(gdl, &pad);
@@ -1104,28 +1132,13 @@ static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2
     }
 }
 
-static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st)
+/* two lists under the page's drawing, their columns shared */
+static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][6], const s32 n[2])
 {
-    GevrPadRow rows[2][6];
     GevrTouchRow tr[6];
-    s32 n[2];
     s32 actionw = 0;
     s32 phys, i;
-#ifdef GEVR_FLAT
-    const s32 vr = g_gevrStereo != 0;
-#else
-    const s32 vr = 1;
-#endif
 
-    memset(rows, 0, sizeof(rows));
-    if (vr)
-    {
-        gevrPadVrRows(st, rows, n);
-    }
-    else
-    {
-        gevrPadFlatRows(st, rows, n);
-    }
     gdl = microcode_constructor(gdl);
     for (phys = 0; phys < 2; phys++)
     {
@@ -1148,3 +1161,241 @@ static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st)
     }
     return gdl;
 }
+
+static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st)
+{
+    GevrPadRow rows[2][6];
+    s32 n[2];
+#ifdef GEVR_FLAT
+    const s32 vr = g_gevrStereo != 0;
+#else
+    const s32 vr = 1;
+#endif
+
+    memset(rows, 0, sizeof(rows));
+    if (vr)
+    {
+        gevrPadVrRows(st, rows, n);
+    }
+    else
+    {
+        gevrPadFlatRows(st, rows, n);
+    }
+    return gevrPadDrawLists(gdl, rows, n);
+}
+
+#ifdef GEVR_FLAT
+/* ------------------------------------------------------------ the keyboard and mouse */
+
+static Vtx *s_kbmVtx[MAX_PLAYER_COUNT];
+static Gfx *s_kbmDl[MAX_PLAYER_COUNT];
+
+static s32 gevrKbmPlayer(void)
+{
+    return g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
+}
+
+/* The keyboard and mouse: while their player pressed something on them last. */
+static s32 gevrKbmShown(void)
+{
+    static s32 logged = -1;
+    const s32 on = !g_gevrStereo && inputWatchKeyboard(gevrKbmPlayer());
+
+    if (on != logged)
+    {
+        if (on)
+        {
+            sysLogPrintf(LOG_NOTE, "watch controls: the keyboard and mouse");
+        }
+        logged = on;
+    }
+    return on;
+}
+
+static Gfx *gevrKbmRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+{
+    static const f32 none[3] = { 0.0f, 0.0f, 0.0f };
+    const GevrKbmMesh *m = &gevrKbmMesh;
+    GevrTouchPose pose[GEVR_KBM_PARTS];
+    const s32 who = gevrKbmPlayer();   /* each player's own buffer, as the pad's */
+    Mtxf base = *basemtx;
+    s32 i, j;
+
+    if (m->nverts > GEVR_TOUCH_MAXVERTS)
+    {
+        sysLogPrintf(LOG_ERROR, "touch: the keyboard has %d vertices, room for %d", m->nverts, GEVR_TOUCH_MAXVERTS);
+        return gdl;
+    }
+    if (!s_kbmDl[who])
+    {
+        s_kbmDl[who] = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_kbmVtx[who], "keyboard and mouse");
+        if (!s_kbmDl[who])
+        {
+            return gdl;
+        }
+    }
+    for (i = 0; i < GEVR_KBM_PARTS; i++)
+    {
+        GevrTouchPose *pp = &pose[i];
+        const s32 key = i - GEVR_KBM_KEYS;
+        const f32 travel = key >= 0 ? gevrKbmKeyTravel : i == GEVR_KBM_WHEEL ? 0.0f : gevrKbmMouseTravel;
+
+        switch (i)
+        {
+            case GEVR_KBM_BODY: pp->lit = 0; break;
+            case GEVR_KBM_LMB: pp->lit = inputWatchKeyHeld(VK_MOUSE_LEFT); break;
+            case GEVR_KBM_RMB: pp->lit = inputWatchKeyHeld(VK_MOUSE_RIGHT); break;
+            case GEVR_KBM_WHEEL:
+                pp->lit = inputWatchKeyHeld(VK_MOUSE_MIDDLE) || inputWatchKeyHeld(VK_MOUSE_WHEEL_UP)
+                    || inputWatchKeyHeld(VK_MOUSE_WHEEL_DN);
+                break;
+            default:
+                pp->lit = inputWatchKeyHeld(gevrKbmKeyCodes[key][0]) || inputWatchKeyHeld(gevrKbmKeyCodes[key][1]);
+                break;
+        }
+        gevrTouchRot(pp->r, none, 0.0f);
+        for (j = 0; j < 3; j++)
+        {
+            pp->piv[j] = 0.0f;
+            pp->t[j] = pp->lit ? m->down[j] * travel : 0.0f;
+        }
+    }
+    /* the model's units are finer than the page's (its letters are small) */
+    for (i = 0; i < 3; i++)
+    {
+        for (j = 0; j < 3; j++)
+        {
+            base.m[i][j] /= gevrKbmFine;
+        }
+    }
+    gdl = gevrMeshBegin(gdl, &base, alpha);
+    gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_KBM_PARTS, &base, s_kbmVtx[who], alpha);
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_kbmDl[who]));
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
+/* a key or mouse button's short name: the settings' (input.c), less the side of a
+ * modifier the board has two of */
+static const char *gevrKbmKeyName(u32 vk)
+{
+    const char *name = inputGetKeyDisplayName(vk);
+
+    switch (vk)
+    {
+        case VK_LSHIFT: case VK_RSHIFT: return "Shift";
+        case VK_LCTRL: case VK_RCTRL: return "Ctrl";
+        case VK_LALT: return "Alt";
+        case VK_MOUSE_WHEEL_UP: case VK_MOUSE_WHEEL_DN: return "Wheel";
+        default: return name;
+    }
+}
+
+/* the keys (mouse 0) or the mouse's buttons (1) the player's binds give these controls,
+ * "E / R"; four single letters or the arrows by their usual names. lit: one is held */
+static void gevrKbmNames(s32 player, const u32 *cks, s32 ncks, s32 mouse, char *out, s32 size, s32 *lit)
+{
+    s32 c, i, letters = 0, arrows = 0, count = 0;
+    char word[8];
+
+    out[0] = '\0';
+    *lit = 0;
+    for (c = 0; c < ncks; c++)
+    {
+        unsigned int vks[8];
+        const s32 n = inputCkKeys(player, cks[c], vks, 8);
+        s32 first = 1;
+
+        for (i = 0; i < n; i++)
+        {
+            const char *name = gevrKbmKeyName(vks[i]);
+
+            if ((vks[i] >= VK_MOUSE_BEGIN) != mouse)
+            {
+                continue;
+            }
+            *lit |= inputWatchKeyHeld(vks[i]);
+            if (first && ncks == 4)
+            {
+                letters += strlen(name) == 1;
+                arrows += !strcmp(name, "Up") || !strcmp(name, "Down") || !strcmp(name, "Left") || !strcmp(name, "Right");
+                word[c] = name[0];
+            }
+            first = 0;
+            count++;
+            gevrPadAddWord(out, size, name);
+        }
+    }
+    if (ncks == 4 && count >= 4 && letters == 4)
+    {
+        word[4] = '\0';
+        strcpy(out, word);
+    }
+    else if (ncks == 4 && count >= 4 && arrows == 4)
+    {
+        strcpy(out, "Arrows");
+    }
+}
+
+/* the lists, from the player's binds: the keyboard's on the left, the mouse's on the right
+ * and under them what more the keyboard does */
+static Gfx *gevrKbmDrawLabels(Gfx *gdl)
+{
+    /* the usual hand's order: WASD reads forward, left, back, right */
+    static const struct { u32 cks[4]; s32 n; } keys[] = {
+        { { CK_C_U, CK_C_L, CK_C_D, CK_C_R }, 4 },
+        { { CK_STICK_YPOS, CK_STICK_XNEG, CK_STICK_YNEG, CK_STICK_XPOS }, 4 },
+        { { CK_A, CK_PREV_WEAPON }, 2 },
+        { { CK_B }, 1 },
+        { { CK_CROUCH }, 1 },
+        { { CK_START }, 1 },
+        { { CK_TALK }, 1 },
+        { { CK_DROP_WEAPON }, 1 },
+    };
+    static const struct { u32 cks[4]; s32 n; } buttons[] = {
+        { { CK_ZTRIG }, 1 }, { { CK_RTRIG }, 1 }, { { CK_A, CK_PREV_WEAPON }, 2 }, { { CK_B }, 1 },
+        { { CK_LTRIG }, 1 }, { { CK_CROUCH }, 1 },
+    };
+    const s32 player = gevrKbmPlayer();
+    GevrPadRow rows[2][6];
+    s32 n[2] = { 0, 0 };
+    char name[16], act[32];
+    s32 i, lit;
+
+    memset(rows, 0, sizeof(rows));
+    gevrPadRow(rows[1], &n[1], 6, "Mouse", "Look", 0);
+    for (i = 0; i < (s32) ARRAYCOUNT(buttons); i++)
+    {
+        gevrKbmNames(player, buttons[i].cks, buttons[i].n, 1, name, sizeof(name), &lit);
+        if (name[0] && gevrPadCkWord(buttons[i].cks[0], act, sizeof(act)))
+        {
+            gevrPadRow(rows[1], &n[1], 6, name, act, lit);
+        }
+    }
+    for (i = 0; i < (s32) ARRAYCOUNT(keys); i++)
+    {
+        const s32 side = n[0] < 6 ? 0 : 1;   /* past six, under the mouse's */
+
+        gevrKbmNames(player, keys[i].cks, keys[i].n, 0, name, sizeof(name), &lit);
+        if (!name[0])
+        {
+            continue;
+        }
+        act[0] = '\0';
+        if (i == 0)
+        {
+            char c7[24];
+
+            gevrPadStyleWord(act, sizeof(act), 6);
+            gevrPadStyleWord(c7, sizeof(c7), 7);
+            gevrPadAddWord(act, sizeof(act), c7);
+        }
+        else
+        {
+            gevrPadCkWord(keys[i].cks[0], act, sizeof(act));
+        }
+        gevrPadRow(rows[side], &n[side], 6, name, act, lit);
+    }
+    return gevrPadDrawLists(gdl, rows, n);
+}
+#endif

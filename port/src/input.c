@@ -5795,6 +5795,37 @@ int inputPadButtonCks(int player, int button, unsigned int *cks, int max)
     return n;
 }
 
+int inputWatchKeyboard(int player)
+{
+#ifdef GEVR_FLAT
+    /* the keyboard and mouse are slot 0's, whoever sits there */
+    return s_promptDevice == INPUT_DEVICE_KBM && inputPlayerSlot(player) == 0;
+#else
+    (void)player;
+    return 0;
+#endif
+}
+
+int inputWatchKeyHeld(unsigned int vk)
+{
+    return vk != 0 && inputKeyPressed(vk) != 0;
+}
+
+int inputCkKeys(int player, unsigned int ck, unsigned int *vks, int max)
+{
+    s32 n = 0;
+    if (player < 0 || player >= MAXCONTROLLERS || ck >= CK_TOTAL_COUNT) {
+        return 0;
+    }
+    for (s32 i = 0; i < INPUT_MAX_BINDS && n < max; ++i) {
+        const u32 vk = binds[player][ck][i];
+        if (vk > VK_KEYBOARD_BEGIN && vk < VK_JOY_BEGIN) {
+            vks[n++] = vk;
+        }
+    }
+    return n;
+}
+
 /* The settings' Vibration row (gevr_settings.c): one shot's buzz at the new strength */
 void inputRumbleTest(s32 idx)
 {

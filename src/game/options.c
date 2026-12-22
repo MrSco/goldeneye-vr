@@ -3211,6 +3211,10 @@ Gfx *draw_options_labels(Gfx *gdl, s32 x, s32 y, char *text, u32 colour, s32 out
 
     gDPSetRenderMode(gdl++, G_RM_AA_XLU_SURF, G_RM_AA_XLU_SURF2);
 
+#ifdef GEVR
+    textheight++;   /* the letters with a tail (Q, q) reach a row under the line, and were clipped whole */
+#endif
+
     if (!outlined)
     {
         gdl = textRender(gdl, &textx, &y, text, chars, font, colour, textwidth, textheight, 0, 10);
