@@ -118,10 +118,11 @@ def pluck_gates():
     tick = function(chr_c, "void gevrMrRoomTick(void)")
     # one flow solo, online and spectating (owner, 2026-12-21: "no duplication of code for the
     # same shit everywhere"): online is a mode of it, not a second tick; the house (online too,
-    # gevr_house_level.c) gates both; the spectator's figures get their bodies
+    # gevr_house_level.c) gates both, but not a spectator's pointing
+    # (a "Your House" round has none: code review 2026-12-21, the trigger followed no one there)
     good = ("gevrMrCopyTick" not in chr_c and "vr_mr_pluck_input(" in tick and tick.count("vr_mr_pluck_input(") == 1
             and "gevrHouseFigureBodies();" in tick and "gevrMrFigurePanels();" in tick
-            and tick.index("gevrSpectating()") < tick.index("vr_mr_pluck_input("))
+            and "(!spectating && (g_CurrentPlayer->bonddead || !gevrHouseLevelFigures()))" in tick)
     print(("PASS" if good else "FAIL") + " f. one Diorama tick for solo, online and spectating (chr.c)")
     ok &= good
     lv = (ROOT / "src/game/lv.c").read_text(encoding="utf-8")

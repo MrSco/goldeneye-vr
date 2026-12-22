@@ -1498,6 +1498,40 @@ static void test_spectator_any_screen() {
             float sc = 0.0f;
             check(vr_mr_hand_state(1, &sc, &gripping) == 1 && gripping == 0, "...and the pointing hand has its arm");
         }
+        {
+            /* the board on that pointer (vr_mr_pluck_hand_board): before the player it hides
+             * them; past them they are still the ones pointed at, from the board straight onto
+             * them too; and then only a figure the pointer really meets, not the wide cone's */
+            const float gz = s_gripPos[1][2], gx = s_gripPos[1][0], gy = s_gripPos[1][1];
+            const float fwdZ[4] = { 0.70710678f, 0.0f, 0.0f, 0.70710678f };   /* local -Y along -Z */
+            std::memcpy(s_gripQuat[1], fwdZ, sizeof(fwdZ));
+            s_gripPos[1][2] = p2[2] + 0.60f;
+            for (int f = 0; f < 3; f++) specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == player2, "60 cm back, the pointer on the player");
+            vr_mr_pluck_hand_board(1, 0.30f);
+            specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == -1, "the board before the player hides them");
+            vr_mr_pluck_hand_board(1, 0.90f);
+            specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == player2, "the board past the player: the player, straight from the board");
+            s_gripPos[1][0] = gx + 0.055f;
+            specFrame(0, 0);
+            specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == -1, "5.5 cm off the player with the board on the pointer: the board's");
+            vr_mr_pluck_hand_board(1, 0.0f);
+            specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == player2, "...no board there: the pluck's own wide cone");
+            for (int f = 0; f < 15; f++) specFrame(0, 0);   /* the hands still: motion picks no hand */
+            /* a spectator's trigger makes a hand the pointing one */
+            vr_mr_pluck_point(0);
+            check(vr_mr_pluck_active_hand() == 0, "vr_mr_pluck_point: that hand points");
+            specFrame(0, 0);
+            check(vr_mr_pluck_pointed(1, at) == -1, "...and the other no more");
+            vr_mr_pluck_point(1);
+            s_gripPos[1][0] = gx; s_gripPos[1][1] = gy; s_gripPos[1][2] = gz;
+            std::memcpy(s_gripQuat[1], ident, sizeof(ident));
+            for (int f = 0; f < 3; f++) specFrame(0, 0);
+        }
         vr_mr_pluck_hand_busy(1, 1);
         for (int f = 0; f < 8; f++) specFrame(0, 1);
         check(vr_mr_copy_held(1) == -1, "a hand the spectator gave to its board plucks no one");

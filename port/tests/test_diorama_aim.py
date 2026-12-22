@@ -8,10 +8,12 @@ headshots. We should just make it a spread" (many one-shot PP7 kills).
 bondview2.c gevrMrDioramaShot and its line test gevrDioLineClear, compiled natively from the
 source with the game around them stubbed (a wall is a plane the stubbed level trace meets):
   a. a guard in the open in front of Bond: the shot snaps to him;
+     an opponent too, but never a teammate in co-op or Horde;
   b. a wall between them: no snap, the shot goes where Bond faces;
   c. a wall past him: the snap again;
   d. many shots at him: each lands on his torso, spread over it, none at head height;
-  e. the shot leaves the gun's muzzle when it was drawn this frame (propobj.c), else the eye.
+  e. the shot leaves the gun's muzzle when it was drawn this frame (propobj.c), else the eye;
+  h. a teammate's shot seen at the Diorama keeps its owner's aim, never this player's.
 The muzzle point itself: f. propobj.c takes it from gevr_heldgun.c gevrHeldGunMuzzle, the
 gun's first-person muzzle-flash node (switch 3: gunfire.c's first-person flash and shot
 leave from it, the held copy draws its flash there); g. in the cartridge's models every gun
@@ -99,6 +101,8 @@ static void mtx4TransformVecInPlace(Mtxf *m, coord3d *v) { (void)m; (void)v; }
 static void mtx4RotateVecInPlace(Mtxf *m, coord3d *v) { (void)m; (void)v; }
 static s32 getPlayerPointerIndex(PropRecord *p) { (void)p; return 1; }
 static s32 get_cur_playernum(void) { return 0; }
+static s32 s_coop;
+static s32 gevrCoopActive(void) { return s_coop; }
 static f32 get_room_data_float1(void) { return 1.0f; }
 static s32 bgGetConnectedRooms(s32 room, s32 *list, s32 max) { (void)room; (void)list; (void)max; return 0; }
 static f32 s_wallZ;   /* a wall across the level at this z, 0 none */
@@ -148,6 +152,18 @@ int main(void)
     shoot(0, &o, &v);
     snprintf(d, sizeof d, "dir %%.3f %%.3f %%.3f", v.x, v.y, v.z);
     check("a. a guard in the open: the shot snaps to him", v.x > 0.05f && v.y < -0.05f, d);
+
+    /* another player there instead: an opponent is a target, a teammate never */
+    s_guard.type = PROP_TYPE_VIEWER;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "dir %%.3f %%.3f %%.3f", v.x, v.y, v.z);
+    check("a. an opponent in the open: the snap too", v.x > 0.05f, d);
+    s_coop = 1;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "dir %%.3f %%.3f %%.3f", v.x, v.y, v.z);
+    check("a. a teammate in co-op or Horde: no snap", fabsf(v.x) < 1e-4f && fabsf(v.y) < 1e-4f, d);
+    s_coop = 0;
+    s_guard.type = PROP_TYPE_CHR;
 
     s_wallZ = 250.0f;
     shoot(0, &o, &v);
@@ -200,6 +216,52 @@ def function(source, signature):
     return source[start:end]
 
 
+OWNER = r"""
+#include <stdio.h>
+typedef int s32; typedef float f32;
+#define TRUE 1
+#define FALSE 0
+struct coord3d { f32 x, y, z; };
+typedef struct coord2d { f32 x, y; } coord2d;
+static s32 g_gevrStereo = 1, s_net, s_cur, s_dio = 1, s_gevrCopyTrace, s_gevrPassAimValid[2], s_eye;
+static s32 netIsActive(void) { return s_net; }
+static s32 get_cur_playernum(void) { return s_cur; }
+static s32 netGetLocalSlot(void) { return 0; }
+int vr_mr_diorama_active(void) { return s_dio; }
+static s32 gevrMrDioramaShot(s32 h, coord2d *s, struct coord3d *o, struct coord3d *d) { (void)h; (void)s; (void)d; o->x = 1; return TRUE; }
+static s32 gevrStereoShot(s32 h, coord2d *s, struct coord3d *o, struct coord3d *d) { (void)h; (void)s; (void)d; o->x = 2; return TRUE; }
+static void gevrShotFromEye(struct coord3d *o, struct coord3d *d) { (void)o; (void)d; s_eye++; }
+%s
+int main(void)
+{
+    struct coord3d o = { 0 }, d = { 0 };
+    int bad = 0;
+    s_net = 1; s_cur = 1;
+    gevrStereoShotFromEye(0, 0, &o, &d);
+    bad |= (o.x != 2 || s_eye) << 0;
+    s_cur = 0;
+    gevrStereoShotFromEye(0, 0, &o, &d);
+    bad |= (o.x != 1 || s_eye) << 1;
+    s_dio = 0;
+    gevrStereoShotFromEye(0, 0, &o, &d);
+    bad |= (o.x != 2 || s_eye != 1) << 2;
+    printf("%%s h. a teammate's shot at your Diorama is by its owner's aim, yours the Diorama's (%%d)\n", bad ? "FAIL" : "PASS", bad);
+    return bad;
+}
+"""
+
+
+def owners_shot():
+    names = [s for s in ("static s32 gevrShotIsCopy(", "s32 gevrStereoShotFromEye(") if s in VIEW]
+    with tempfile.TemporaryDirectory(prefix="gevr-dio-owner-") as t:
+        src, exe = Path(t) / "owner.c", Path(t) / ("owner.exe" if sys.platform == "win32" else "owner")
+        src.write_text(OWNER % "\n".join(function(VIEW, s) for s in names), encoding="utf-8")
+        subprocess.run([shutil.which("gcc") or "gcc", "-std=gnu11", str(src), "-o", str(exe)], check=True)
+        run = subprocess.run([str(exe)], capture_output=True, text=True)
+        print(run.stdout, end="")
+        return run.returncode == 0
+
+
 def main():
     sigs = ["static s32 gevrDioLineClear(", "static s32 gevrMrDioramaShot("]
     missing = [s for s in sigs if s not in VIEW]
@@ -226,6 +288,8 @@ def main():
         print(("PASS" if not having else "FAIL") + " g. ...only what is no gun has none (%s%s)"
               % (" ".join(NOGUN), "; has one: " + " ".join(having) if having else ""))
         ok &= not lacking and not having
+    # h. whose shot: compiled from the source with the three shots stubbed
+    ok &= owners_shot()
     body = "\n".join(function(VIEW, s) for s in sigs)
     tmp = Path(tempfile.mkdtemp(prefix="gevr-dio-aim-"))
     try:

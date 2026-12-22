@@ -95,13 +95,12 @@ static int s_session = -1, s_sessionStarts;
 void vr_mr_spectator_session(int on) { if (on && s_session != 1) s_sessionStarts++; s_session = on; }
 float *vr_mr_diorama_scale_ref(void) { return &VrMrDioramaScale; }
 float *vr_mr_diorama_radius_ref(void) { return &VrMrDioramaRadius; }
-static int s_mrEyes, s_vrReady, s_ptrHand = 1;
+static int s_mrEyes, s_vrReady;
 /* the names over the figures this frame (vr_mr_spectator_tag_add) */
 static struct { char name[32], stats[32]; int style; float health, armour; } s_tags[8];
 static int s_tagCount;
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
 int gevrVrReady(void) { return s_vrReady; }
-int gevrVrPointerHand(void) { return s_ptrHand; }
 void vr_mr_spectator_tags_clear(void) { s_tagCount = 0; }
 void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
                              float health, float armour) {
@@ -135,26 +134,35 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
 }
 /* The one pluck (vr_mr.cpp vr_mr_pluck_input from chr.c gevrMrRoomTick; mixed_reality_native
  * drives the real one with a spectator's hands). Here what each hand's pluck points at is the
- * test's (s_ptId, its ring at s_ptAt), and pluck() is its grip after the spectator's step: a grip
- * pressed on a figure pointed at, by a hand the spectator has not made busy, takes a copy into
- * that fist; let go, it is put down. The figures' panels are chr.c's (gevrMrFigurePanels). */
+ * test's (s_ptId, its ring at s_ptAt), hidden as the real one's by a busy hand, by the board
+ * nearer than it, by a figure in that hand (its fist, or s_palmed standing on it) and by the
+ * other hand holding one or being the pointing one;
+ * and pluck() is its grip after the spectator's step: a grip pressed on a figure pointed at
+ * takes a copy into that fist; let go, it is put down. The figures' panels are chr.c's (gevrMrFigurePanels). */
 static int s_ptId[2] = { -1, -1 }, s_fist[2] = { -1, -1 }, s_busy[2], s_active = 1, s_releases, s_pluckGripWas[2];
-static float s_ptAt[2][3];
+static float s_ptAt[2][3], s_board[2];
+static int s_palmed[2] = { -1, -1 };
 static int s_panelCalls;
 int vr_mr_pluck_pointed(int hand, float at[3]) {
-    if (s_fist[hand] >= 0 || s_ptId[hand] < 0) return -1;   /* a fist points at nothing */
+    if (s_fist[hand] >= 0 || s_palmed[hand] >= 0 || s_fist[1 - hand] >= 0 || s_ptId[hand] < 0 || s_busy[hand] || hand != s_active) return -1;
+    if (s_board[hand] > 0.0f) {
+        const float d[3] = { s_ptAt[hand][0] - s_hand[hand][0], s_ptAt[hand][1] - s_hand[hand][1], s_ptAt[hand][2] - s_hand[hand][2] };
+        if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) >= s_board[hand]) return -1;
+    }
     memcpy(at, s_ptAt[hand], sizeof(float) * 3);
     return s_ptId[hand];
 }
 int vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw) {
     (void)collar; (void)feet; (void)yaw;
-    if (slot < 0 || slot > 1 || s_fist[slot] < 0) return VR_MR_FIG_NONE;
-    *entityId = s_fist[slot];
-    return VR_MR_FIG_HELD;
+    if (slot < 0 || slot > 1 || (s_fist[slot] < 0 && s_palmed[slot] < 0)) return VR_MR_FIG_NONE;
+    if (entityId) *entityId = s_fist[slot] >= 0 ? s_fist[slot] : s_palmed[slot];
+    return s_fist[slot] >= 0 ? VR_MR_FIG_HELD : VR_MR_FIG_STAND;
 }
 void vr_mr_copy_release(int slot) { s_releases++; if (slot >= 0 && slot < 2) s_fist[slot] = -1; }
 void vr_mr_pluck_hand_busy(int hand, int busy) { s_busy[hand] = busy; }
+void vr_mr_pluck_hand_board(int hand, float metres) { s_board[hand] = metres; }
 int vr_mr_pluck_active_hand(void) { return s_active; }
+void vr_mr_pluck_point(int hand) { s_active = hand; }
 void gevrMrFigurePanels(void) { s_panelCalls++; }
 static void pluck(int gripL, int gripR) {
     const int g[2] = { gripL, gripR };
@@ -559,8 +567,8 @@ int main(void) {
             memcpy(s_quat[1], level, sizeof(level));
             s_boardHit = 1; s_boardAlong = 0.4f;
             hands(0, 0, 0, 0);
-            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f && s_busy[1],
-                  "the board in front of a figure: the pointer ends on the board, the hand the board's");
+            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f && fabsf(s_board[1] - 0.4f) < 0.01f,
+                  "the board in front of a figure: the pointer ends on the board, which hides the figure from the pluck");
             hands(0, 0, 0, 1);
             CHECK(s_boardHand == 1 && s_fist[1] < 0 && gevrSpecView() == GEVR_SPEC_DIORAMA,
                   "a grip on the board takes the board, and plucks no one");
@@ -576,15 +584,33 @@ int main(void) {
             s_boardHit = 0;
             hands(0, 0, 0, 0);
             CHECK(s_boardHand == -1 && s_saves == saves + 1 && !s_busy[1], "let go, it stays where it was put (saved), the hand the pluck's again");
-            /* a figure nearer than the board along the pointer: the figure's */
+            /* a figure nearer than the board along the pointer: the figure's, though the pointer
+             * was on the board alone the frame before (code review 2026-12-21: from the board
+             * a figure before it could not be reached) */
             s_boardHit = 1;
             s_hand[1][0] = 3.0f;
             s_boardAlong = 2.0f;
+            aim(-1);
+            hands(0, 0, 0, 0);
+            CHECK(s_ptrMode[1] == 1 && gevrSpecHandHover(1) == -1, "the pointer on the board alone");
+            aim(1);
             hands(0, 0, 0, 0);
             CHECK(gevrSpecHandHover(1) == 1 && !s_busy[1], "a figure nearer than the board is the one pointed at");
             hands(0, 0, 0, 1);
             CHECK(s_boardHand == -1 && s_fist[1] == VR_MR_COPY_PLAYER + 1, "and the grip plucks it, not the board");
             hands(0, 0, 0, 0);
+            {
+                /* a figure standing on this hand's palm: its grip is the figure's (pinched up),
+                 * never the board's too (code review 2026-12-21: one grip took both) */
+                s_boardAlong = 0.4f;
+                aim(-1);
+                s_palmed[1] = VR_MR_COPY_PLAYER + 1;
+                hands(0, 0, 0, 0);
+                hands(0, 0, 0, 1);
+                CHECK(s_boardHand == -1 && !s_busy[1], "a hand with a figure on its palm takes no board");
+                s_palmed[1] = -1;
+                hands(0, 0, 0, 0);
+            }
             /* a grip already held when the pointer comes onto the board takes nothing */
             s_boardHit = 0;
             aim(-1);
@@ -761,13 +787,39 @@ int main(void) {
         hands(0, 1, 0, 0);
         CHECK(gevrSpecArena(), "the trigger off the players: the whole arena");
         {
-            /* the trigger of the hand that isn't pointing, at no one: nothing (it was the
-             * whole arena from either hand before the pluck's one pointing hand) */
+            /* a guard under the pointer is no player: the arena too, never a dead trigger */
+            hands(0, 0, 0, 0);
             gevrSpecFocus(1);
-            hands(1, 0, 0, 0);
-            CHECK(!gevrSpecArena() && netSpectatorFollowing() == 1, "the other hand's trigger at no one changes nothing");
+            s_ptId[1] = 7;
             hands(0, 0, 0, 0);
             hands(0, 1, 0, 0);
+            CHECK(gevrSpecArena(), "the trigger on a guard: the whole arena");
+            aim(-1);
+            hands(0, 0, 0, 0);
+            /* the other hand's trigger makes it the pointing one and does its work a frame on:
+             * the player it points at followed, not the arena */
+            s_ptId[0] = VR_MR_COPY_PLAYER + 2;
+            hands(1, 0, 0, 0);
+            CHECK(s_active == 0 && gevrSpecArena(), "the other hand's trigger: that hand points now");
+            hands(1, 0, 0, 0);
+            CHECK(!gevrSpecArena() && netSpectatorFollowing() == 2, "...and the player it points at is followed, one pull");
+            hands(1, 0, 0, 0);
+            CHECK(!gevrSpecArena() && netSpectatorFollowing() == 2, "...once");
+            s_ptId[0] = -1;
+            hands(0, 0, 0, 0);
+            hands(1, 0, 0, 0);
+            CHECK(gevrSpecArena(), "and at no one, the whole arena");
+            hands(0, 0, 0, 0);
+            /* the other hand closed on a figure: no pointing, no trigger */
+            s_active = 1;
+            s_fist[1] = VR_MR_COPY_PLAYER + 1;
+            s_pluckGripWas[1] = 1;
+            gevrSpecFocus(1);
+            hands(1, 0, 0, 1);
+            hands(1, 0, 0, 1);
+            CHECK(s_active == 1 && !gevrSpecArena(), "a trigger while the other fist holds a player does nothing");
+            hands(0, 0, 0, 0);
+            gevrSpecFocus(-1);
         }
         hands(0, 0, 0, 0);
         /* grip, then pull a hand's length toward the face: their eyes */
