@@ -47,7 +47,10 @@ zoomed out, Drop weapon's cut-off key. New the same day: the Diorama played on a
 flat screen (Play > Diorama, all flat builds), no fog in any Diorama, Diorama
 missions earn no achievements, cheats or best times (gevr_diorama.c), a dropped
 figure gets up (gevr_ragdoll_rise.c), and online a pluck is a copy with its own
-AI fighting in the room, nothing of it in the match (gevr_toys.c). Owner
+AI fighting in the room, nothing of it in the match (gevr_toys.c). Remote VR arms
+hold through late packets (gevrPoseSample); the updater reads a download's signer on
+Android 9/10 (reports #95: Quest 1 players must install 0.6.6 by hand once, say so in
+the notes; then answer #95 and close #87-#94). Owner
 round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
