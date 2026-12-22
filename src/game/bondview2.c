@@ -20211,7 +20211,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         const s32 gevrFlatDio = !g_gevrStereo && vr_mr_flat_diorama_active();
         {
             extern void gfx_set_fog_suppressed(int on);   /* gfx_pc.cpp: the level's fog from that far greys it all */
-            gfx_set_fog_suppressed(gevrFlatDio && g_CurrentPlayer->cameramode != 1);
+            gfx_set_fog_suppressed(vr_mr_diorama_active() && g_CurrentPlayer->cameramode != 1);   /* every Diorama: bgfog.c */
         }
         if ((g_gevrStereo || gevrFlatDio) && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
         {

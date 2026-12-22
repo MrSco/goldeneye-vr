@@ -857,10 +857,13 @@ static s32 gevrFogDepthColorOn(f32 zDepth, rgba_f32 *color)
 s32 gevrFogDepthColor(f32 zDepth, rgba_f32 *color)
 {
     extern int VrFog;
-    extern int vr_mr_flat_diorama_active(void);
+    extern int vr_mr_diorama_active(void);
     extern int gevrHouseRoundLive(void);   /* gevr_house_level.c */
-    /* a flat screen's spectator Diorama: the whole arena clear from far off (docs/spectator.md) */
-    if (vr_mr_flat_diorama_active()) return 2;
+    /* no fog in any Diorama, a headset's or a flat screen's, playing or watching (gfx_pc.cpp
+     * gfx_set_fog_suppressed has the rooms'): its distances are from Bond's eye, and the table is
+     * seen from far over it, so zoomed out the whole map was the fog's flat colour (owner,
+     * 2026-12-22: "consistent and polished across spectator mode too") */
+    if (vr_mr_diorama_active()) return 2;
     /* Your House: the real room has no fog. The theme level's would tint a guard or a pickup
      * across the room, and hide one past its far edge (owner, 2026-12-07) */
     if (gevrHouseRoundLive()) return 2;
