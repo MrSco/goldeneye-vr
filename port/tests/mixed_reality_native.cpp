@@ -757,8 +757,9 @@ static void test_spectator_read_only_and_overview() {
     check(vr_mr_spectator_tag_count() == 1, "...his panel with him");
     {
         /* the toy is the game's ragdoll (gevr_house_figures.c reports his body): lying where it
-         * fell, his panel over his head, never drawn standing; it stays until a fifth toy takes
-         * its place (owner, 2026-12-21: "up to four ragdoll toys... replace it") */
+         * fell, his panel over his head, never drawn standing; it stays while the game's clock
+         * stands still (no rest given), until a fifth toy takes its place (owner, 2026-12-21:
+         * "up to four ragdoll toys... replace it") */
         const int s = toy_slot(0);
         const float lying[3] = { 0.40f, 0.02f, -0.30f };
         float m[16];
@@ -793,6 +794,44 @@ static void test_spectator_read_only_and_overview() {
         for (int t = 2; t < VR_MR_COPY_SLOTS; t++) toys += vr_mr_copy_held(t) >= 0;
         check(toys == 4 && toy_slot(0) < 0 && toy_slot(11) < 0 && toy_slot(12) >= 2 && toy_slot(15) >= 2,
               "...four toys at most: the fifth and the sixth each took the oldest's place");
+        /* lying still 2.5 s he fades and is gone (owner, 2026-12-22: "they don't disappear after
+         * a little bit... is it because the ragdoll is kind of still moving slightly?") */
+        const float tick = 1.0f / 60.0f;
+        const auto lie = [&](int id, float seconds, const float at[3], float dx, float shake, int wakes) {
+            float solid = 1.0f;
+            for (int f = 0; f < (int)(seconds * 60.0f + 0.5f) && toy_slot(id) >= 0; f++) {
+                const float feet2[3] = { at[0] + dx * f, at[1] + (f & 1 ? shake : 0.0f), at[2] };
+                body(toy_slot(id), feet2, 0.05f, wakes > 0 && f % wakes != 0);
+                solid = vr_mr_toy_rest(toy_slot(id), tick);
+            }
+            return solid;
+        };
+        check(lie(12, 10.0f, lying, 0.01f, 0.0f, 0) == 1.0f && toy_slot(12) >= 2, "a toy flying or rolling on does not fade");
+        check(lie(12, 2.4f, lying, 0.0f, 0.0f, 0) == 1.0f, "...lying still he is whole for 2.5 s");
+        const float half = lie(12, 0.35f, lying, 0.0f, 0.0f, 0);
+        check(half > 0.2f && half < 0.8f && toy_slot(12) >= 2, "...then fades");
+        vr_mr_copy_tags_begin();
+        vr_mr_copy_tag(toy_slot(12), "Guard", "HEALTH 50%", 0.5f, 0.0f);
+        check(vr_mr_spectator_tag_count() == 0, "...his panel gone first");
+        check(lie(12, 0.5f, lying, 0.0f, 0.0f, 0) == 0.0f && toy_slot(12) < 0, "...and is gone");
+        check(lie(13, 3.2f, lying, 0.0f, 0.004f, 0) == 0.0f && toy_slot(13) < 0, "a toy never quite still (4 mm a tick) goes as well");
+        check(lie(14, 3.2f, lying, 0.0f, 0.0f, 20) == 0.0f && toy_slot(14) < 0, "...and one waking and settling three times a second");
+        check(lie(15, 3.2f, lying, 0.002f, 0.0f, 0) == 1.0f, "one sliding across the room (12 cm/s) stays");
+        {
+            /* ...unless it is the table's map that carries him: still on it as the table slides */
+            float spot[3], first[3], walk[3] = { bondW[0], bondW[1], bondW[2] }, solid = 1.0f;
+            check(vr_mr_world_to_play(bondW, first) == 1, "a spot on the map");
+            for (int f = 0; f < 190 && toy_slot(15) >= 0; f++) {
+                walk[0] += 8.0f;   /* Bond walking on, the map under the toy going the other way */
+                vr_mr_diorama_set_focus(walk, 0.0f, 0, tick);
+                vr_mr_world_to_play(bondW, spot);
+                body(toy_slot(15), spot, 0.05f, 0);
+                solid = vr_mr_toy_rest(toy_slot(15), tick);
+            }
+            check(std::fabs(spot[0] - first[0]) + std::fabs(spot[2] - first[2]) > 0.15f, "...the map slid away under him");
+            check(solid == 0.0f && toy_slot(15) < 0, "...but carried by the map as Bond walks, he goes too");
+            vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+        }
         vr_mr_copy_release(-1);
     }
     /* a guard's copy in the off hand; the main hand then plucks nothing (owner, 2026-12-21:

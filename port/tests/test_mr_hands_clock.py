@@ -6,7 +6,8 @@ And a held figure's pull, given each frame with no physics step to spend it, add
 
   a. chr.c gevrMrHandsDt, compiled natively: a frame's real time, clamped;
   b. gevrMrRoomTick gives the hands that time;
-  c. a held figure is pulled only while the clock runs (gevr_house_figures.c).
+  c. a held figure is pulled only while the clock runs (gevr_house_figures.c);
+  d. one let go lies out his time before he fades on the game's clock (gevr_house_figures.c).
 """
 from pathlib import Path
 import shutil
@@ -56,7 +57,9 @@ def main():
     pull = [l.strip() for l in function(FIGURES, "void gevrHouseFigureBodies(void)").splitlines() if "gevrRagdollFigureHold(" in l]
     held = len(pull) == 1 and pull[0].startswith("if (g_ClockTimer > 0) ")
     print(("PASS" if held else "FAIL") + " c. a held figure is pulled only while the clock runs (gevr_house_figures.c)")
-    return int(not (ok and good and held))
+    fade = "st == VR_MR_FIG_FREE ? vr_mr_toy_rest(slot, g_ClockTimer / 60.0f)" in function(FIGURES, "void gevrHouseFigureBodies(void)")
+    print(("PASS" if fade else "FAIL") + " d. a let-go figure lying still fades on the game's clock (gevr_house_figures.c)")
+    return int(not (ok and good and held and fade))
 
 
 if __name__ == "__main__":
