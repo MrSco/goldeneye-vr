@@ -50,7 +50,10 @@ figure gets up (gevr_ragdoll_rise.c), and online a pluck is a copy with its own
 AI fighting in the room, nothing of it in the match (gevr_toys.c). Remote VR arms
 hold through late packets (gevrPoseSample); the updater reads a download's signer on
 Android 9/10 (reports #95: Quest 1 players must install 0.6.6 by hand once, say so in
-the notes; then answer #95 and close #87-#94). Owner
+the notes; then answer #95 and close #87-#94). The Quest 1 build lists files itself
+(gevr_file_list_ui.h, every picker; #403's comment of 2026-12-20: its system file window
+gave no ROM): checked on an Android 10 emulator (the storage rule) and on the owner's
+Quest 3 by files/gevr_filelist.txt (the list, a first run's pick), never on a Quest 1. Owner
 round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
