@@ -49,6 +49,7 @@ static void gevrNativePauseOpenPanel(void) { s_panelOpen = 1; s_panelOpened++; }
 static void gevrSaveCheckTick() {}
 static void gevrSyncSaveCheckDone() {}
 static void gevrHouseDecline(const char *) {}
+static void gevrPhotoFilesClosed() {}
 
 // what the page drew: its words and its buttons; a button named in s_press is pressed
 static std::vector<std::string> s_texts, s_buttons;

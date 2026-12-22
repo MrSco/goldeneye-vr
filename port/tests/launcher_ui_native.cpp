@@ -361,6 +361,18 @@ static void fileListChecks() {
     files.begin("openRomPicker", root, root);
     check(files.dir == root + "/Download", "the next pick opens where the last one was");
     filesPress(ImGuiKey_GamepadFaceRight);
+    // a photo's list: pictures alone (any case), and folders to look in; the next pick lists all again
+    put("Download/Me.JPG", 9);
+    put("Download/me", 9);
+    files.begin("openPhotoPicker", root, root + "/Download");
+    files.only = ".jpg.png.";
+    filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 2 && files.entries[0].folder && files.entries[1].name == "Me.JPG", "a photo's list holds pictures");
+    filesPress(ImGuiKey_GamepadFaceRight);
+    files.begin("openRomPicker", root, root);
+    filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 5, "a ROM's list holds everything");
+    filesPress(ImGuiKey_GamepadFaceRight);
     fs::remove_all(top);
 }
 

@@ -34,9 +34,18 @@ assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);'
 # every picker takes the game's own file list where the shared storage can be read (the Quest 1,
 # #403); both windows that hold pickers draw it; the chosen file goes to that picker's Java
 # code; and PLAY never waits for a picker once a ROM is in
-assert launcher.count('gevrFileListDraw();\n') == 2 and 'gevrFileListDraw();' in function('void gevrOptionsDraw(float footerH)')
-assert launcher.count('gevrOpenSystemPicker(method') == 3, 'a picker past gevrOpenPicker has no file list on a Quest 1'
+assert launcher.count('gevrFileListDraw();\n') == 3 and 'gevrFileListDraw();' in function('void gevrOptionsDraw(float footerH)')
+assert launcher.count('gevrOpenSystemPicker(method, nullptr)') == 2, 'a picker past gevrOpenPicker has no file list on a Quest 1'
 assert 'if (pickerPending && !hadRom && activeInfo.good) {' in function('    void scan() {')
+# the FACE page's photo too (drawn by the game: the list comes up in the panel, a notice), in a
+# session as at the title; closed with Menu it is a cancel
+photo=launcher[launcher.index('extern "C" s32 gevrPhotoPickOpen(void)'):]
+photo=photo[:photo.index('extern "C" s32 gevrPhotoPickPoll(')]
+assert 'if (!gevrFileListBegin("openPhotoPicker")) return gevrOpenSystemPicker("openPhotoPicker", nullptr);' in photo
+assert 'gevrPhotoFilesAsk();' in photo
+assert 'gevrPhotoFilesClosed();' in function('static void gevrSessionNoticeTick()\n')
+assert 'gevrPhotoFilesClosed();' in function('extern "C" void gevrTitleNoticesTick(void)\n')
+assert 'GEVR_NOTICE_HOUSE | GEVR_NOTICE_FILES' in function('extern "C" int gevrSessionNoticePending(void)')
 main_activity=(root/'android/app/src/main/java/com/gevr/port/MainActivity.java').read_text(encoding='utf-8')
 for method in ('useFile', 'askSharedStorage', 'sharedStorageAccess'):
     assert 'public ' in main_activity[:main_activity.index(method+'(')].rsplit('\n',1)[1], method
