@@ -286,6 +286,14 @@ extern void gevrTpCameraModeChanging(s32 mode);
 extern s32 gevrTpDrawsOwnBody(s32 playernum);
 extern s32 gevrTpPlayerHasBody(void);
 extern s32 gevrTpHidesGun(void);
+
+/* Co-op's watch is up and the mission goes on: this player stands, whatever hits him. A hit's push
+ * walked him (his bob, with the watch on it) and a blast shook the view, page and all (owner,
+ * 2026-12-21: "getting shot while watch pause is up in coop shakes the whole watch pause menu") */
+static s32 gevrWatchHoldsStill(void)
+{
+    return gevrCoopActive() && g_CurrentPlayer->watch_animation_state != 0;
+}
 extern s32 g_gevrTpBodyBuild;
 extern void gevrVrHeadPosCm(float out[3]);   /* vr_openxr.cpp */
 extern int gevrVrGripPose(int hand, float pos[3], float quat[4]); /* vr_input.cpp */
@@ -17559,6 +17567,12 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             g_CurrentPlayer->speedsideways *= 0.5f;
         }
 
+#ifdef GEVR
+        if (gevrWatchHoldsStill())
+        {
+            g_CurrentPlayer->bondshotspeed = ZeroCoordShake;   /* a push from just before he looked at it */
+        }
+#endif
         if ((g_CurrentPlayer->bondshotspeed.f[0] != 0.0f) || (g_CurrentPlayer->bondshotspeed.f[2] != 0.0f))
         {
             // boost forwards
@@ -19817,6 +19831,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         } else {
             viShake(0.0f);
         }
+#ifdef GEVR
+        if (gevrWatchHoldsStill())
+        {
+            /* (after the explosions' own count of their shake's frames) */
+            shake = ZeroCoordShake;
+            viShake(0.0f);
+        }
+#endif
 
         cam_pos.x = collision->pos.x;
         cam_pos.y = collision->pos.y;
@@ -27511,6 +27533,7 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                     /* the launcher's "No knockback" (#95): the push is motion
                      * the player didn't make */
                     && !(g_gevrStereo && VrNoKnockback)
+                    && !gevrWatchHoldsStill()
 #endif
                     )
                 {
