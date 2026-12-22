@@ -394,6 +394,20 @@ static void figureChecks(void)
         gevrRagdollFigureRemove(f);
         for(int t=0;t<3;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
         assert(pdphysIsReady() && countBodies()==0);
+        /* a guard's body lying there as Ragdolls go off: his own body is drawn again, so the
+         * ragdoll goes, whether a figure is out or not; the figure's stays */
+        for(int out=0;out<2;out++) {
+            VrRagdolls=1;capture(0);
+            assert(countBodies()==1 && gevrRagdollSuppress(&sourceChr));
+            const unsigned toy=out?gevrRagdollFigureMake(&sourceChr,1):0;
+            assert(countBodies()==1+out);
+            VrRagdolls=0;g_GlobalTimer++;gevrRagdollTick(1);
+            assert(countBodies()==out && pdphysIsReady());
+            VrRagdolls=1;
+            assert(!gevrRagdollSuppress(&sourceChr));   /* on again: nobody hidden with no body */
+            VrRagdolls=0;
+            if(toy)gevrRagdollFigureRemove(toy);
+        }
         figuresLive=0;
         g_GlobalTimer++;gevrRagdollTick(1);
         assert(!pdphysIsReady());

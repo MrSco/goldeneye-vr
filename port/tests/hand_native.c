@@ -41,6 +41,9 @@ s32 bondinvGetTextbyInvIndex(s32 i) { return inventoryItems[i]; }
 u16 *bondinvGetNameByIndex(s32 i) { return (u16 *) (i==3 && missionName ? missionName : "Carried item\n"); }
 u16 *get_ptr_short_watch_text_for_item(ITEM_IDS item) { return (u16 *) "Weapon\n"; }
 bool bondinvItemAvailable(ITEM_IDS item) { return owned[item]; }
+/* no hand's model here, and no XBLA models (bondview2.c gevrPauseWatchIsBean's question) */
+ModelFileHeader *get_ptr_itemheader_in_hand(GUNHAND hand) { (void)hand; return NULL; }
+int gevrBeanDrawsModel(const void *header) { (void)header; return 0; }
 /* INSERT_POSED_ITEMS */
 static void *gevrItemPoseFind(s32 item) {
     for (unsigned i=0;i<sizeof(posedItems)/sizeof(posedItems[0]);i++)
