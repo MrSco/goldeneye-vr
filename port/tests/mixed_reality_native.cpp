@@ -6,6 +6,7 @@
 
 #include "vr_mr.h"
 #include "gevr_settings.h"
+#include <initializer_list>
 
 /* Controllable stubs for vr_mr.cpp's external queries */
 static int s_passthrough = 1;
@@ -1121,6 +1122,73 @@ static void test_spectator_read_only_and_overview() {
     vr_mr_room_clear();
 }
 
+/* Turning the table (right grip and stick) turns it about Bond: zoomed far out by a stage's edge
+ * the framing threw him across it (owner, 2026-12-22, on Dam: "it would bump into invisible
+ * geometry or something, and... jut way out"). Dam's own bounds and the zoom played at. */
+static void test_table_turn() {
+    const float dam[4] = { -29747.0f, 27153.0f, -44680.0f, 36047.0f };
+    const float spots[][2] = { { 14610.0f, 2015.0f }, { 0.0f, 0.0f }, { -20000.0f, 30000.0f }, { 20000.0f, -30000.0f } };
+    const float scaleWas = VrMrDioramaScale, radiusWas = VrMrDioramaRadius;
+    const int modeWas = VrMixedReality;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaRadius = 2.15f;
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    for (float scale : { 23.0f, 92.0f, 150.0f }) for (const auto &spot : spots) {
+        VrMrDioramaScale = scale;
+        vr_mr_recenter();
+        vr_mr_diorama_set_stage_bounds(dam[0], dam[1], dam[2], dam[3]);
+        float bond[3] = { spot[0], 165.0f, spot[1] }, at[3], from[3], drift = 0.0f;
+        vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+        check(vr_mr_world_to_play(bond, from) == 1, "Bond is on the table");
+        for (int f = 0; f < 72 * 3; f++) {
+            vr_mr_diorama_orbit(2.2f / 72.0f);
+            vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+            vr_mr_world_to_play(bond, at);
+            drift = std::fmax(drift, std::hypot(at[0] - from[0], at[2] - from[2]));
+        }
+        check(drift < 0.01f, "the table turned all the way round: Bond keeps his place on it");
+        /* he walks on: the framing comes back, never faster than he moves by much */
+        float fast = 0.0f, was[3];
+        std::memcpy(was, at, sizeof(was));
+        for (int f = 0; f < 72 * 200; f++) {
+            const float step = f < 72 * 100 ? 20.0f : -20.0f;
+            bond[0] += step * 0.1f; bond[2] += step * (bond[2] > 0.0f ? -1.0f : 1.0f) * 0.1f;
+            vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+            vr_mr_world_to_play(bond, at);
+            fast = std::fmax(fast, std::hypot(at[0] - was[0], at[2] - was[2]) * scale * 100.0f / (20.0f * 0.1f * 1.4143f));
+            std::memcpy(was, at, sizeof(was));
+        }
+        check(fast < 2.6f, "...walking on, he moves over the table no faster than he walks by much");
+        /* zoomed out and in where he stands: still well inside the square the table shows */
+        for (float z : { scale * 1.5f, 15.0f, scale }) for (int f = 0; f < 200; f++) {
+            VrMrDioramaScale += (z - VrMrDioramaScale) * 0.05f;
+            vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+        }
+        float focus[3];
+        vr_mr_diorama_focus(focus);
+        check(std::hypot(bond[0] - focus[0], bond[2] - focus[2]) < 0.75f * 1.4143f * VrMrDioramaRadius * VrMrDioramaScale * 100.0f,
+              "...and still on the table after a zoom");
+        /* never turned, a walk to the edge frames as a table placed there anew: no empty void */
+        vr_mr_recenter();
+        for (int f = 0; f < 2000; f++) {
+            if (f < 1500) bond[0] -= 25.0f;
+            vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+        }
+        vr_mr_diorama_focus(focus);
+        vr_mr_recenter();
+        vr_mr_diorama_set_focus(bond, 0.0f, 0, 0.0f);
+        float anew[3];
+        vr_mr_diorama_focus(anew);
+        check(std::hypot(anew[0] - focus[0], anew[2] - focus[2]) < 0.01f * VrMrDioramaScale * 100.0f,
+              "a walk without a turn is framed as ever");
+    }
+    VrMrDioramaScale = scaleWas;
+    VrMrDioramaRadius = radiusWas;
+    VrMixedReality = modeWas;
+    vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);
+    vr_mr_recenter();
+}
+
 /* ---- The room's scanned mesh, the table snap and the palm (docs/mixed-reality.md) ---- */
 #include <vector>
 
@@ -1822,6 +1890,7 @@ int main() {
     test_room_mesh();
     test_table_snap();
     test_palm();
+    test_table_turn();
     test_spectator_read_only_and_overview();
     test_spectator_any_screen();
     test_spectator_board();
