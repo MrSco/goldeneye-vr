@@ -390,7 +390,7 @@ extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
 s32 gevrTexpackToggleMsg;                  /* bondview2.c says it in a level: 2 off, 3 on */
 s32 gevrMicToggleMsg;                      /* bondview2.c says it in a level: 1 muted, 2 on */
-char gevrModeToastText[48];                /* bondview2.c shows temporary HUD toast + chime */
+char gevrModeToastText[64];                /* bondview2.c shows temporary HUD toast + chime */
 s32 gevrModeToastPending;
 void gevrNotifyModeChange(const char *label) {
     if (label && label[0]) {

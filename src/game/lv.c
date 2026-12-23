@@ -1462,6 +1462,13 @@ Gfx* lvlRender(Gfx* DL)
                 /* a house round: the marks on the real walls (gevrHouseOccludeDepth drew
                  * the walls before the level), before the names, the gun and the HUD */
                 DL = gevrHouseOccludeDraw(DL);
+#ifdef GEVR_FLAT
+                {
+                    extern Gfx *gevrFlatDioLineDraw(Gfx *gdl);   /* bondview2.c: the flat Diorama's aim line */
+
+                    DL = gevrFlatDioLineDraw(DL);
+                }
+#endif
                 DL = gevrDrawNameTags(DL);
                 DL = gevrHordeDrawPrompt(DL);   /* Horde: the station's prompt over the station */
                 DL = gevrMrRoomRender(DL);

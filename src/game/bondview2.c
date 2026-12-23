@@ -3447,7 +3447,7 @@ static void gevrWarpProbe(s32 inlevel)
  */
 extern s32 gevrTexpackToggleMsg;
 extern s32 gevrMicToggleMsg;   /* input.c: the Menu + B chord, 1 muted, 2 on */
-extern char gevrModeToastText[48];
+extern char gevrModeToastText[64];
 extern s32 gevrModeToastPending;
 extern void gevrHudmsgBottomLive(char *mess);
 extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
@@ -3499,6 +3499,8 @@ static void gevrTexpackMessage(s32 inlevel)
  */
 static f32 s_gevrDioAimAt;
 static s32 s_gevrDioAimAtValid;
+static coord3d s_gevrDioLine[2];   /* the aim line's ends in the level, for a flat screen's own drawing of it */
+static s32 s_gevrDioLineOn;
 
 static void gevrDioTwinStick(struct player *pl)
 {
@@ -3549,6 +3551,12 @@ static void gevrDioTwinStick(struct player *pl)
         }
         if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
         vr_mr_set_aim_line(line, from, to);
+        s_gevrDioLineOn = line;
+        if (line)
+        {
+            s_gevrDioLine[0] = start;
+            s_gevrDioLine[1] = aimAt;
+        }
     }
     if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)
     {
@@ -3634,6 +3642,8 @@ static void gevrDioTwinStick(struct player *pl)
 
 #ifdef GEVR_FLAT
 #include "gevr_flat_diorama.h"
+#include "input.h"
+extern void gevrNotifyModeChange(const char *label);   /* input.c */
 /*
  * Playing in the Diorama on a flat screen (docs/mixed-reality.md, "On a flat screen"; owner,
  * 2026-12-22: "played as a twin-stick shooter... you'd use the mouse to aim around and point the
@@ -3749,11 +3759,21 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
         s_gevrBaseYaw = s_gevrLastTheta = pl != NULL ? pl->vv_theta : 0.0f;
         s_gevrMrDioramaPitch = 0.0f;
         s_gevrDioCamOk = FALSE;
+        s_gevrDioLineOn = FALSE;
     }
     {
         static s32 s_stage = -1;   /* another level: the table placed anew, behind him */
         const s32 anew = want && s_stage != bossGetStageNum();
-        if (anew) s_stage = bossGetStageNum();
+        if (anew)
+        {
+            /* once a mission, how the table is worked with what is in the hands (owner, 2026-12-23:
+             * "Didn't know how to change the height of the diorama") */
+            const s32 device = inputLastDevice();
+            s_stage = bossGetStageNum();
+            gevrNotifyModeChange(device == INPUT_DEVICE_PAD ? "Hold Aim + right stick:\nturn and zoom the table"
+                                 : device == INPUT_DEVICE_TOUCH ? "Hold AIM and drag:\nturn, raise or lower the view"
+                                 : "Shift + mouse: turn, raise, lower\nCtrl + mouse wheel: zoom");
+        }
         vr_mr_flat_play(anew ? 2 : want);
     }
     s_gevrDioAimAtValid = FALSE;
@@ -3858,6 +3878,40 @@ s32 gevrFlatDioSight(f32 xy[2])
     xy[0] = getPlayer_c_screenleft() + getPlayer_c_screenwidth() * (at[0] * 0.5f + 0.5f);
     xy[1] = getPlayer_c_screentop() + getPlayer_c_screenheight() * (0.5f - at[1] * 0.5f);
     return 1;
+}
+
+/*
+ * The aim line, from Bond's gun to where the shot lands (lv.c, after the level and its
+ * characters). The headset's is drawn over its eyes in the room (vr_mr.cpp vr_mr_end_eye_pass),
+ * which a flat screen has none of, so it had no line (owner, 2026-12-23: "missing the red laser
+ * sight from the gun barrel"). Its colour, on the table; firmer and half as wide again, as one picture
+ * has no depth to lift a faint line off the ground.
+ */
+Gfx *gevrFlatDioLineDraw(Gfx *gdl)
+{
+    extern int VrMrDioramaAimLine;
+    extern float VrFlatDioramaZoom;
+    extern Gfx *gevrDrawViewLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb, f32 halfA, f32 halfB, u32 alphaA, u32 alphaB);
+    coord3d at[2];
+    s32 i;
+
+    if (!g_gevrFlatDiorama || !s_gevrDioLineOn || !VrMrDioramaAimLine
+        || get_cur_playernum() != (netIsActive() ? netGetLocalSlot() : 0))
+    {
+        return gdl;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        at[i] = s_gevrDioLine[i];
+        mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &at[i]);
+        at[i].x *= D_800364CC;
+        at[i].y *= D_800364CC;
+        at[i].z *= D_800364CC;
+    }
+    gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN: past the table's edge too, as the sight */
+    gdl = gevrDrawViewLine(gdl, at[0].f, at[1].f, 0xFF4D3800, 2.0f * VrFlatDioramaZoom, 2.0f * VrFlatDioramaZoom, 0x80, 0x80);
+    gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
+    return gdl;
 }
 #endif
 
