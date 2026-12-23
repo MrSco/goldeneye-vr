@@ -124,8 +124,8 @@ float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int   VrFlatDiorama         = 0;       /* play in the Diorama on a flat screen (bondview2.c) */
-float VrFlatDioramaZoom     = 12.0f;   /* its scale, 1 to this */
-float VrFlatDioramaTilt     = 58.0f;   /* how far down it looks, degrees */
+float VrFlatDioramaZoom     = FLAT_DIORAMA_ZOOM_DEFAULT;   /* its scale, 1 to this */
+float VrFlatDioramaTilt     = FLAT_DIORAMA_TILT_DEFAULT;   /* how far down it looks, degrees */
 int   VrMrSpectatorCleanHud = 0;
 /* the spectator's board where they put it: its top middle from the table's middle, in the
  * table's own turn (metres); 0 placed = beside the table as the head sees it */
@@ -660,6 +660,17 @@ extern "C" void vr_mr_flat_play(int on) {
         VrFlatDioramaTilt = mr_clamp(VrFlatDioramaTilt, FLAT_DIORAMA_TILT_MIN, FLAT_DIORAMA_TILT_MAX);
         vr_mr_flat_view(VrFlatDioramaTilt * (MR_PI / 180.0f), FLAT_PLAY_DIST_M);
     }
+}
+
+/* its table as it first is (a pad's two grips and B, as the headset's) */
+extern "C" void vr_mr_flat_reset(void) {
+    if (!s_flatPlay) return;
+    vr_mr_reset_scene();
+    VrFlatDioramaZoom = FLAT_DIORAMA_ZOOM_DEFAULT;
+    VrFlatDioramaTilt = FLAT_DIORAMA_TILT_DEFAULT;
+    s_flatRoofCut = 1;
+    s_flatRoofHeight = 2.5f;
+    mr_spectator_replace();
 }
 
 extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat || s_flatPlay; }
@@ -1407,8 +1418,9 @@ extern "C" float vr_mr_diorama_view_scale(void) {
 extern "C" int vr_mr_diorama_roof_cut(void) { return mr_roof_cut(); }
 
 extern "C" int vr_mr_cycle_roof_cut(void) {
-    /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1) */
-    if (mr_roof_cut() == 1) mr_roof_cut() = 2;
+    /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1); a flat screen's has no View, which
+     * cuts along a head's own line of sight */
+    if (mr_roof_cut() == 1) mr_roof_cut() = s_flatPlay ? 0 : 2;
     else if (mr_roof_cut() == 2) mr_roof_cut() = 0;
     else mr_roof_cut() = 1;
     mr_queue_haptic(0, 0.30f, 0.03f);
@@ -1416,7 +1428,7 @@ extern "C" int vr_mr_cycle_roof_cut(void) {
 }
 
 extern "C" void vr_mr_grab_roof_height(float stickY, float dt) {
-    if (!s_grabbing || !vr_mr_diorama_active() || dt <= 0.0f) return;
+    if ((!s_grabbing && !s_flatPlay) || !vr_mr_diorama_active() || dt <= 0.0f) return;
     if (std::fabs(stickY) <= 0.22f) return;
     if (mr_roof_cut() == 1) {
         /* Dollhouse mode: adjust global ceiling slice height (metres above Bond) */

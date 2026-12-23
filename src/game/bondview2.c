@@ -3447,13 +3447,13 @@ static void gevrWarpProbe(s32 inlevel)
  */
 extern s32 gevrTexpackToggleMsg;
 extern s32 gevrMicToggleMsg;   /* input.c: the Menu + B chord, 1 muted, 2 on */
-extern char gevrModeToastText[64];
+extern char gevrModeToastText[128];
 extern s32 gevrModeToastPending;
 extern void gevrHudmsgBottomLive(char *mess);
 extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
 static void gevrTexpackMessage(s32 inlevel)
 {
-    static char msg[64];
+    static char msg[128];
     s32 m = gevrTexpackToggleMsg;
     s32 mic = gevrMicToggleMsg;
     s32 toast = gevrModeToastPending;
@@ -3729,6 +3729,9 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
     extern int VrFlatDiorama;
     extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
     extern void vr_mr_flat_play(int on);
+    extern void vr_mr_flat_reset(void);
+    extern int vr_mr_cycle_roof_cut(void);
+    extern void vr_mr_grab_roof_height(float stickY, float dt);
     extern int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut);
     extern void vr_mr_diorama_orbit(float deltaRad);
     extern void vrSettingsSave(void);
@@ -3766,13 +3769,8 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
         const s32 anew = want && s_stage != bossGetStageNum();
         if (anew)
         {
-            /* once a mission, how the table is worked with what is in the hands (owner, 2026-12-23:
-             * "Didn't know how to change the height of the diorama") */
-            const s32 device = inputLastDevice();
             s_stage = bossGetStageNum();
-            gevrNotifyModeChange(device == INPUT_DEVICE_PAD ? "Hold Aim + right stick:\nturn and zoom the table"
-                                 : device == INPUT_DEVICE_TOUCH ? "Hold AIM and drag:\nturn, raise or lower the view"
-                                 : "Shift + mouse: turn, raise, lower\nCtrl + mouse wheel: zoom");
+            gevrNotifyModeChange(inputFlatDioHint());   /* once a mission */
         }
         vr_mr_flat_play(anew ? 2 : want);
     }
@@ -3793,13 +3791,29 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
     gevrMrAimStickX = gevrMrAimStickY = 0.0f;
     if (in.turn || in.zoom)
     {
-        /* the table: across turns it, as the headset's grip and stick; up and down tilts it with
-         * a mouse or a finger, zooms it with a stick or Ctrl */
+        /* the table: across turns it, as the headset's grip and stick; up and down raises or lowers the
+         * view over it, or zooms it with Ctrl or a pad's two grips (as the headset's two) */
         f32 zoom = in.wheel * -0.14f + (in.zoom ? in.look[1] * 0.05f : 0.0f);
         if (!in.zoom && in.look[0] != 0.0f) vr_mr_diorama_orbit(in.look[0] * 0.065f);
         if (!in.zoom && in.look[1] != 0.0f) { VrFlatDioramaTilt += in.look[1] * 2.6f; s_moved = TRUE; }
         if (fabsf(in.stick[0]) > 0.16f) vr_mr_diorama_orbit(in.stick[0] * 2.2f * dt);
-        if (fabsf(in.stick[1]) > 0.30f) zoom -= in.stick[1] * 1.2f * dt;
+        if (fabsf(in.stick[1]) > 0.30f)
+        {
+            if (in.zoom) zoom -= in.stick[1] * 1.2f * dt;
+            else { VrFlatDioramaTilt -= in.stick[1] * 45.0f * dt; s_moved = TRUE; }
+        }
+        vr_mr_grab_roof_height(in.roof, dt);
+        if (in.roofs)
+        {
+            const s32 roofs = vr_mr_cycle_roof_cut();
+            gevrNotifyModeChange(roofs == 1 ? "Diorama roofs: Dollhouse" : roofs == 2 ? "Diorama roofs: View" : "Diorama roofs: Off");
+        }
+        if (in.reset)
+        {
+            vr_mr_flat_reset();
+            s_moved = TRUE;
+            gevrNotifyModeChange("Diorama reset");
+        }
         if (zoom != 0.0f)
         {
             VrFlatDioramaZoom *= expf(zoom);   /* clamped by vr_mr_flat_play */
@@ -3813,6 +3827,7 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
         {
             s_moved = FALSE;
             vrSettingsSave();
+            sysLogPrintf(LOG_NOTE, "diorama: the table at 1:%.1f, seen %.0f degrees down", VrFlatDioramaZoom, VrFlatDioramaTilt);
         }
         if (in.look[0] != 0.0f || in.look[1] != 0.0f)
         {

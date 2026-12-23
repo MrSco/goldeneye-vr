@@ -133,6 +133,8 @@ void vr_mr_flat_play(int on);
 int  vr_mr_diorama_playing(void);       /* played in: a headset's, or a flat screen's player's */
 extern int   VrFlatDiorama;
 extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
+#define FLAT_DIORAMA_ZOOM_DEFAULT 12.0f
+#define FLAT_DIORAMA_TILT_DEFAULT 58.0f
 #define FLAT_DIORAMA_TILT_MIN 25.0f
 #define FLAT_DIORAMA_TILT_MAX 85.0f
 int  vr_mr_head_play(float out[3]);

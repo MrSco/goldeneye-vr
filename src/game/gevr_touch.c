@@ -938,6 +938,7 @@ static s32 gevrPadCkWord(u32 ck, char *out, s32 size)
         case CK_CROUCH: gevrPadCopyWord(out, size, "Crouch"); return 1;
         case CK_TALK: gevrPadCopyWord(out, size, "Talk"); return 1;
         case CK_DROP_WEAPON: gevrPadCopyWord(out, size, "Drop"); return 1;
+        case CK_VIEW: gevrPadCopyWord(out, size, "View"); return 1;
         case CK_RESTART: gevrPadCopyWord(out, size, "Restart"); return 1;
         default: return 0;
     }
@@ -1351,6 +1352,7 @@ static Gfx *gevrKbmDrawLabels(Gfx *gdl)
         { { CK_START }, 1 },
         { { CK_TALK }, 1 },
         { { CK_DROP_WEAPON }, 1 },
+        { { CK_VIEW }, 1 },
     };
     static const struct { u32 cks[4]; s32 n; } buttons[] = {
         { { CK_ZTRIG }, 1 }, { { CK_RTRIG }, 1 }, { { CK_A, CK_PREV_WEAPON }, 2 }, { { CK_B }, 1 },

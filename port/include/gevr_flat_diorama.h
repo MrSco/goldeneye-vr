@@ -11,8 +11,11 @@
 typedef struct {
     float look[2];     /* the mouse or a finger this frame, degrees of look: right, down */
     float stick[2];    /* the look stick (or keys), -1..1: right, up */
-    int   turn;        /* Aim held, or Shift: look and the stick turn, tilt and zoom the table */
-    int   zoom;        /* Ctrl: the mouse and its wheel zoom it */
+    int   turn;        /* Aim held, or Shift: look and the stick turn and tilt the table */
+    int   zoom;        /* Ctrl, or Aim and Alt aim held (a headset's two grips): they zoom it */
+    float roof;        /* with those two held: the move stick up (+) or down, for the ceilings' cut */
+    int   roofs;       /* ...A pressed: the next kind of roofs */
+    int   reset;       /* ...B pressed: the table as it first was */
     int   wheel;       /* wheel notches while that is held, up positive */
     int   pointer;     /* a free mouse over the picture: 1 there, 2 moved */
     float at[2];       /* ...where, 0..1 across and down */
@@ -97,6 +100,7 @@ static inline float gevrDioPick(const GevrDioCam *c, const float cur[2], const f
 extern "C" {
 #endif
 void inputFlatDioRead(GevrDioInput *in);   /* port/src/input.c: this frame's, for this machine's player */
+const char *inputFlatDioHint(void);        /* ...how the table is worked with what is in the hands */
 extern int g_gevrFlatDiorama;              /* bondview2.c: this machine's player plays in it now */
 #ifdef __cplusplus
 }

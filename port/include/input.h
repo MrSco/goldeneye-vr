@@ -154,6 +154,8 @@ enum contkey {
 	CK_TALK,        // push to talk / toggle (default: T)
 	/* Co-op & Horde drop weapon (#409): default G on keyboard, R3 on gamepad */
 	CK_DROP_WEAPON,
+	/* the Diorama and back; a headset's keyboard: the next view (default: V; a pad holds the right stick's click a second) */
+	CK_VIEW,
 	CK_TOTAL_COUNT
 };
 

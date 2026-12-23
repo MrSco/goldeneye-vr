@@ -189,6 +189,7 @@ static int flatDioramaOn(void) { return VrFlatDiorama != 0 && (gevrSettingsConte
 static const char *blockedFlatDiorama(void) {
     return gevrLocalViewCount() > 1 ? "Not in split screen" : netIsActive() && !gevrNetConfigPve() ? "Solo, co-op and Horde" : NULL;
 }
+const char *gevrFlatDioramaBlocked(void) { return blockedFlatDiorama(); }   /* input.c inputViewNext */
 static int shownFlatDiorama(void) { return flatDioramaOn(); }
 static int playModeGet(void) {
     if (!VrPlayMode) return 0;
@@ -1325,14 +1326,15 @@ static const Row s_rows[] = {
       .lo = THIRDPERSON_SIDE_MIN, .hi = THIRDPERSON_SIDE_MAX, .step = 5, .scale = 1, .fmt = "%.0f", .def = 35, .shown = shownThirdPerson },
     { .label = "Diorama", .flatgame = 1,
       .tooltip = "Play with the level as a table seen from above: move with the walk keys, point the crosshair with the mouse. "
-                 "Hold Aim or Shift to turn and tilt it, Ctrl to zoom. Pad: the right stick aims; with Aim held it turns and zooms. "
+                 "Hold Aim or Shift to turn and tilt it, Ctrl to zoom. Pad: the right stick aims; with LT held it turns and tilts, "
+                 "with LB and LT it zooms. V, or R3 held for a second, switches to it and back in play. "
                  "No achievements, cheat unlocks or best times.",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .ivar = &VrFlatDiorama, .def = NAN, .blocked = blockedFlatDiorama },
-    { .label = "  Zoom", .flatgame = 1, .tooltip = "Diorama: how small the level is, 1 to this. Ctrl and the mouse in play.",
+    { .label = "  Zoom", .flatgame = 1, .tooltip = "Diorama: how small the level is, 1 to this. In play: Ctrl and the mouse, or LB, LT and the right stick.",
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .fvar = &VrFlatDioramaZoom, .lo = 10.0f, .hi = 180.0f, .step = 2.0f, .scale = 1, .fmt = "1:%.0f", .def = 12.0f, .shown = shownFlatDiorama },
-    { .label = "  Tilt", .flatgame = 1, .tooltip = "Diorama: how far down you look at it, degrees. Shift and the mouse in play.",
+    { .label = "  Tilt", .flatgame = 1, .tooltip = "Diorama: how far down you look at it, degrees. In play: Shift and the mouse, or LT and the right stick.",
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .fvar = &VrFlatDioramaTilt, .lo = 25.0f, .hi = 85.0f, .step = 5.0f, .scale = 1, .fmt = "%.0f", .def = 58.0f, .shown = shownFlatDiorama },
     { .label = "  Aim line", .flatgame = 1, .tooltip = "Diorama: a red line from Bond's gun to where his shot lands.",

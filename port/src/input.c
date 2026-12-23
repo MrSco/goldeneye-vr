@@ -390,12 +390,17 @@ extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
 s32 gevrTexpackToggleMsg;                  /* bondview2.c says it in a level: 2 off, 3 on */
 s32 gevrMicToggleMsg;                      /* bondview2.c says it in a level: 1 muted, 2 on */
-char gevrModeToastText[64];                /* bondview2.c shows temporary HUD toast + chime */
+char gevrModeToastText[128];               /* bondview2.c shows temporary HUD toast + chime */
 s32 gevrModeToastPending;
 void gevrNotifyModeChange(const char *label) {
     if (label && label[0]) {
         snprintf(gevrModeToastText, sizeof(gevrModeToastText), "%s", label);
         gevrModeToastPending = 1;
+        {
+            char said[sizeof(gevrModeToastText)];
+            for (s32 i = 0; i < (s32)sizeof(said); i++) said[i] = gevrModeToastText[i] == '\n' ? '/' : gevrModeToastText[i];
+            sysLogPrintf(LOG_NOTE, "view: told \"%s\"", said);
+        }
     }
     trigger_haptic_vibration_c(0, 0.35f, 0.035f);
     trigger_haptic_vibration_c(1, 0.35f, 0.035f);
@@ -649,7 +654,8 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "SPEC_HUD",
         "SPEC_FLOOR",
         "TALK",
-        "DROP_WEAPON"
+        "DROP_WEAPON",
+        "SWITCH_VIEW"
 };
 
 static const char *vkPunctNames[] = {
@@ -769,6 +775,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_TALK,          SDL_SCANCODE_T,      0                   },
             /* Co-op & Horde drop weapon (#409): G on keyboard */
             { CK_DROP_WEAPON,   SDL_SCANCODE_G,      0                   },
+            /* the Diorama and back (inputViewNext); a pad holds the right stick's click */
+            { CK_VIEW,          SDL_SCANCODE_V,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -823,7 +831,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_2000,          SDL_SCANCODE_LCTRL,  0                   },
             { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
             { CK_TALK,          SDL_SCANCODE_T,      0                   },
-            { CK_DROP_WEAPON,   SDL_SCANCODE_G,      0                   }
+            { CK_DROP_WEAPON,   SDL_SCANCODE_G,      0                   },
+            { CK_VIEW,          SDL_SCANCODE_V,      0                   }
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -2481,6 +2490,7 @@ static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)
         s32 taken = 0;
         for (u32 ck = 0; vk && ck < CK_TOTAL_COUNT && !taken; ++ck) {
             if (ck == newck || !bindStrs[ctrl][ck][0]) continue;
+            if (newck == CK_VIEW && ck >= CK_SPEC_SELECT && ck <= CK_SPEC_FLOOR) continue;   /* never read together */
             for (s32 o = 0; o < INPUT_MAX_BINDS; ++o) {
                 taken = taken || binds[ctrl][ck][o] == vk;
             }
@@ -2499,6 +2509,7 @@ static inline void inputLoadBinds(void)
             inputParseBindString(i, ck, bindStrs[i][ck]);
         }
         inputDefaultBindsYield(i, CK_DROP_WEAPON);
+        inputDefaultBindsYield(i, CK_VIEW);
     }
 }
 
@@ -2667,10 +2678,12 @@ s32 inputInit(void)
 /*
  * The Diorama on a flat screen (gevr_flat_diorama.h): this frame's twin stick for this machine's
  * player, taken out of the game's own pad by inputFlatDioTake: the move stick walks him by the
- * view (gevrMoveStickX/Y), the look stick aims, and Aim held turns the table with it. Shift does
- * too, and Ctrl zooms, keys of its own while they are bound to nothing else.
+ * view (gevrMoveStickX/Y), the look stick aims, and Aim held turns and tilts the table with it. Shift
+ * does too, and Ctrl zooms, keys of its own while they are bound to nothing else. Aim and Alt aim
+ * together are a headset's two grips (inputStickHolds): the look stick zooms, the move stick lifts the
+ * ceilings' cut, A steps the roofs and B sets it all back.
  */
-static struct { f32 move[2], stick[2]; s32 aim; s32 wheel; } s_flatDio;
+static struct { f32 move[2], stick[2], roof; s32 aim, both, roofs, reset; s32 wheel; } s_flatDio;
 
 static s32 inputFlatDioKey(s32 left, s32 right)
 {
@@ -2684,6 +2697,23 @@ static s32 inputFlatDioKey(s32 left, s32 right)
         if (!taken && inputKeyPressed(keys[i])) return 1;
     }
     return 0;
+}
+/* a pad's stick click, whatever it is bound to */
+static bool inputPadClick(s32 slot, SDL_GameControllerButton button)
+{
+    return inputKeyPressed(VK_JOY_BEGIN + slot * INPUT_MAX_CONTROLLER_BUTTONS + button) != 0;
+}
+/* ...and for the holds (inputStickHolds): not one the player gave an action a hold would do too */
+static bool inputPadClickHold(s32 slot, SDL_GameControllerButton button)
+{
+    const u32 vk = VK_JOY_BEGIN + slot * INPUT_MAX_CONTROLLER_BUTTONS + button;
+    for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
+        if (ck == CK_DROP_WEAPON || ck == CK_TALK || (ck >= CK_SPEC_SELECT && ck <= CK_SPEC_FLOOR)) continue;
+        for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) {
+            if (binds[slot][ck][b] == vk) return false;
+        }
+    }
+    return inputPadClick(slot, button);
 }
 static s32 inputFlatDioZoomKey(void) { return inputFlatDioKey(SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL); }
 #endif
@@ -2793,6 +2823,119 @@ static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
     }
 }
 
+/* in play, with nothing over it that takes the keys: the view may be switched (not while watching,
+ * where the view keys are the spectator's) */
+static bool inputViewMayChange(void)
+{
+    return bossGetStageNum() != LEVELID_TITLE && !gevrNativePauseOpen() && !inputIsBindingCapture() && !textInput
+        && !gevrSpectating();
+}
+
+/* The in-game panel opened in a game, or over the menus. A solo mission pauses under it by the watch,
+ * never in a cutscene, where START would skip it. */
+static void inputPanelOpen(bool paused, u32 now)
+{
+    s_gevrPanel = 1;
+    if (!netIsActive() && !paused && bossGetStageNum() != LEVELID_TITLE && !lvlGetControlsLockedFlag()) {
+        s_gevrPanelPaused = 1;
+        s_gevrStartUntil = now + 100;
+    }
+    LOGI("input: panel opened%s\n", s_gevrPanelPaused ? " (mission paused)" : "");
+}
+
+/*
+ * The next view, from play: the right stick's click held a second on a headset's controllers
+ * and on a pad, or the Switch view key (V). A headset goes round Stereo VR, the Diorama and the
+ * flat screen; a flat game goes into its Diorama and back to its own view (first or third person).
+ */
+static void inputViewNext(void)
+{
+    const char *toast;
+#ifdef GEVR_FLAT
+    extern int VrFlatDiorama, VrThirdPerson;
+    extern const char *gevrFlatDioramaBlocked(void);   /* gevr_settings.c: where players fight, or a split screen */
+    const char *why = gevrFlatDioramaBlocked();
+    if (why) {
+        static char no[64];
+        snprintf(no, sizeof(no), "Diorama: %s", why);
+        gevrNotifyModeChange(no);
+        return;
+    }
+    VrFlatDiorama = !VrFlatDiorama;
+    toast = VrFlatDiorama ? "View: Diorama" : VrThirdPerson ? "View: Third person" : "View: First person";
+#else
+    extern int VrMixedReality;
+    extern void vr_mr_recenter(void);
+    /* The Diorama solo and in online co-op and Horde (owner, 2026-12-21: co-op had only
+     * Stereo and Flat). Not where players fight each other: its X-ray of the
+     * walls is an edge there. Nor in a split screen: one table cannot stand for
+     * several views. A permanent spectator keeps it anywhere. */
+    extern int gevrLocalViewCount(void);
+    extern int gevrNetConfigPve(void);
+    const bool mpBlocked = !netLocalIsPermanentSpectator()
+        && (gevrLocalViewCount() > 1 || (netIsActive() && !gevrNetConfigPve()));
+    if (VrPlayMode && VrMixedReality == 0 && !mpBlocked) {
+        VrMixedReality = 2;
+        vr_mr_recenter();
+        toast = "View: Diorama";
+    } else {
+        /* PvP or a split screen: only between Stereo VR and the flat screen, the Diorama kept for later */
+        VrPlayMode = VrPlayMode ? 0 : 1;
+        if (!mpBlocked) VrMixedReality = 0;
+        toast = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
+    }
+#endif
+    vrSettingsSave();
+    gevrNotifyModeChange(toast);
+    LOGI("input: play mode -> %s\n", toast);
+    sysLogPrintf(LOG_NOTE, "view -> %s", toast);   /* the flat game's log too */
+}
+
+/* held a second acts once, until let go */
+typedef struct { u32 at; bool fired; } GevrStickHold;
+static bool inputHeldASecond(GevrStickHold *h, bool down, u32 now)
+{
+    if (!down) {
+        h->at = 0;
+        h->fired = false;
+        return false;
+    }
+    if (!h->at) h->at = now ? now : 1;
+    if (h->fired || now - h->at < 1000) return false;
+    h->fired = true;
+    return true;
+}
+
+/*
+ * The stick clicks held a second, one family on a headset's controllers and a flat game's pad
+ * (owner, 2026-12-23: "the same grip and stick click combos should work right?"). A pad's grips are its
+ * Aim (LT or RB) and Alt aim (LB): RT is the trigger. The right click alone: the next view; with one
+ * grip: Bean's models or the N64's; with both: the in-game panel, on every runtime (the Menu hold was
+ * taken by Virtual Desktop and SteamVR for their own menus; user, 2026-11-09). The left click with
+ * both grips: the mission again (#280, the PC's Backspace; user, 2026-11-22), solo and offline only
+ * (gevr_speedrun.c decides); a headset's crouch acts only on a release inside 700 ms, and the long
+ * hold's screen recentre (gevr_engine_shim.c) skips both grips.
+ */
+static void inputStickHolds(bool lclick, bool rclick, bool grip0, bool grip1, bool paused, u32 now)
+{
+    static GevrStickHold view, bean, panel, restart;
+    static bool spoilt;   /* this click had a grip or the left click with it: no view switch */
+    if (!rclick) spoilt = false;
+    else if (lclick || grip0 || grip1) spoilt = true;
+    if (inputHeldASecond(&view, rclick && !spoilt, now)) inputViewNext();
+    if (inputHeldASecond(&bean, rclick && grip0 != grip1 && gevrBeanIsAvailable(), now)) {
+        gevrBeanToggle();
+        vrSettingsSave();
+        gevrNotifyModeChange(gevrBeanIsEnabled() ? "Bean models on" : "Bean models off");
+        LOGI("input: bean models -> %s\n", gevrBeanIsEnabled() ? "on" : "off");
+    }
+    if (inputHeldASecond(&panel, rclick && grip0 && grip1, now) && !s_gevrPanel) inputPanelOpen(paused, now);
+    if (inputHeldASecond(&restart, lclick && grip0 && grip1, now) && !s_gevrPanel) {
+        if (gevrSpeedrunRestartRequest()) memset(gevrCrouchToggle, 0, sizeof(gevrCrouchToggle));
+        LOGI("input: grips + left stick hold -> restart mission\n");
+    }
+}
+
 #ifdef GEVR_FLAT
 /* The player a read is for: in a split screen's level its own, else the current one */
 static struct player *inputReadPlayer(s32 player)
@@ -2883,12 +3026,28 @@ static void inputFlatDioTake(OSContPad *npad, bool menu)
     const u16 cbuttons = L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
     f32 x = s_flatDio.move[0], y = s_flatDio.move[1];
     s_flatDio.stick[0] = s_flatDio.stick[1] = 0.0f;
-    s_flatDio.aim = 0;
+    static u16 was;
+    u16 pressed;
+    s_flatDio.aim = s_flatDio.both = 0;
+    s_flatDio.roof = 0.0f;
     gevrMoveStickX = gevrMoveStickY = 0.0f;
-    if (!g_gevrFlatDiorama || menu) return;
+    if (!g_gevrFlatDiorama || menu) {
+        was = npad->button;
+        return;
+    }
+    pressed = npad->button & ~was;
+    was = npad->button;
     if (x * x + y * y < 0.14f * 0.14f) {   /* keys */
         x = (f32)(((npad->button & R_CBUTTONS) != 0) - ((npad->button & L_CBUTTONS) != 0));
         y = (f32)(((npad->button & U_CBUTTONS) != 0) - ((npad->button & D_CBUTTONS) != 0));
+    }
+    s_flatDio.both = (npad->button & R_TRIG) && (npad->button & L_TRIG);
+    if (s_flatDio.both) {
+        s_flatDio.roof = y;
+        if (pressed & A_BUTTON) s_flatDio.roofs = 1;
+        if (pressed & B_BUTTON) s_flatDio.reset = 1;
+        npad->button &= ~(A_BUTTON | B_BUTTON);
+        x = y = 0.0f;
     }
     gevrMoveStickX = x;
     gevrMoveStickY = y;
@@ -2906,7 +3065,11 @@ void inputFlatDioRead(GevrDioInput *in)
     inputMouseGetLookDeg(&in->look[0], &in->look[1]);
     in->stick[0] = s_flatDio.stick[0];
     in->stick[1] = s_flatDio.stick[1];
-    in->zoom = inputFlatDioZoomKey();
+    in->zoom = s_flatDio.both || inputFlatDioZoomKey();
+    in->roof = s_flatDio.roof;
+    in->roofs = s_flatDio.roofs;
+    in->reset = s_flatDio.reset;
+    s_flatDio.roofs = s_flatDio.reset = 0;
     in->turn = s_flatDio.aim || inputFlatDioKey(SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT);
     in->wheel = s_flatDio.wheel;
     s_flatDio.wheel = 0;
@@ -3067,6 +3230,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         u8 dropWeapDown = 0;
         bool restartDown = false;
         bool crouchKeyDown = false;
+        bool viewKeyDown = false;
+#ifdef GEVR_FLAT
+        bool dropStickDown = false;
+#endif
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
             if (!(slots & (1 << k))) {
                 continue;
@@ -3080,10 +3247,17 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 prevWeapDown = 1;
             }
             if (inputBindPressedOffHeadsetPad(k, CK_DROP_WEAPON)) {   /* R3 is the Touch stick click there */
+#ifdef GEVR_FLAT
+                if (inputPadClick(k, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) dropStickDown = true;
+                else
+#endif
                 dropWeapDown = 1;
             }
             if (inputBindPressed(k, CK_RESTART)) {
                 restartDown = true;
+            }
+            if (inputBindPressed(k, CK_VIEW)) {
+                viewKeyDown = true;
             }
             if (inputCrouchPressed(k)) {
                 crouchKeyDown = true;
@@ -3103,6 +3277,17 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     s_dropWeaponPending[pslot] = 1;
                 }
                 s_dropWeaponHeld[pslot] = dropWeapDown;
+                {
+                    /* the right stick's click: a tap drops as it is let go; held, it is the view's
+                     * (inputStickHolds) */
+                    static u32 clickAt[INPUT_MAX_SLOT_PADS];
+                    const u32 t = SDL_GetTicks();
+                    if (dropStickDown && !clickAt[pslot]) clickAt[pslot] = t ? t : 1;
+                    if (!dropStickDown && clickAt[pslot]) {
+                        if (t - clickAt[pslot] < 500) s_dropWeaponPending[pslot] = 1;
+                        clickAt[pslot] = 0;
+                    }
+                }
             }
         } else {
             memset(s_prevWeaponHeld, 0, sizeof(s_prevWeaponHeld));
@@ -3132,7 +3317,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
          * under the panel, or while a bind is being captured.
          */
         {
-            static bool restartHeld = false;
+            static bool restartHeld = false, viewHeld = false;
 #ifdef GEVR_FLAT
             const bool firstPlayer = isLocalOnline ? (localSeat == 0) : (player == 0);
 #else
@@ -3144,6 +3329,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     memset(gevrCrouchToggle, 0, sizeof(gevrCrouchToggle));
                 }
                 restartHeld = restartDown;
+                /* Switch view (V): in play only; watching, V is the spectator's (CK_SPEC_VIEW) */
+                if (viewKeyDown && !viewHeld && inputViewMayChange()) inputViewNext();
+                viewHeld = viewKeyDown;
             }
         }
         /*
@@ -3302,6 +3490,18 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     s_flatDio.move[1] = ty;
                 }
             }
+            /* a pad's stick clicks held a second, as the headset's (inputStickHolds) */
+            {
+                bool l = false, r = false;
+                for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
+                    if (k == 0 ? pad == NULL : !(inputSoloSlots(idx) & (1 << k))) continue;
+                    l = l || inputPadClickHold(k == 0 ? devSlot : k, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+                    r = r || inputPadClickHold(k == 0 ? devSlot : k, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+                }
+                const bool may = !menu && inputViewMayChange();
+                inputStickHolds(may && l, may && r, (npad->button & R_TRIG) != 0, (npad->button & L_TRIG) != 0,
+                                paused, SDL_GetTicks());
+            }
             inputFlatDioTake(npad, menu);
             /* CROUCH toggles, as the Quest's left stick click; a new level stands */
             static s32 crouchstage = -1;
@@ -3372,12 +3572,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (toggle && s_gevrPanel) {
                 s_gevrPanel = 0;
             } else if (toggle) {
-                s_gevrPanel = 1;
-                if (!netIsActive() && !paused && bossGetStageNum() != LEVELID_TITLE && !lvlGetControlsLockedFlag()) {
-                    s_gevrPanelPaused = 1;
-                    s_gevrStartUntil = t + 100;
-                }
-                LOGI("input: panel opened%s\n", s_gevrPanelPaused ? " (mission paused)" : "");
+                inputPanelOpen(paused, t);
             }
 #if defined(GEVR_PC_FLAT) && defined(GEVR_PC)
             /* Escape in play is START too, beside Enter and Tab: it opens the pause and
@@ -4422,136 +4617,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
             if (gesture.pressUntil && (s32)(gesture.pressUntil - now) > 0) npad->button |= START_BUTTON;
         }
-        // Hold the right stick click for a second: switch stereo gameplay and the
-        // virtual screen, and remember the choice in goldeneye-vr.ini.
-        {
-            static u32 downat = 0;
-            static bool fired = false, spoilt = false;
-            if (rclick) {
-                if (!downat) {
-                    downat = now ? now : 1;
-                    fired = spoilt = false;
-                }
-                if (lclick) spoilt = true;
-                /* One grip plus this click is the Bean mesh switch, below. */
-                if (get_button_state(0, "grip") || get_button_state(1, "grip")) spoilt = true;
-                if (!fired && !spoilt && now - downat >= 1000) {
-                    extern int VrMixedReality;
-                    extern void vr_mr_recenter(void);
-                    /* The Diorama solo and in online co-op and Horde (owner, 2026-12-21: co-op had only
-                     * Stereo and Flat). Not where players fight each other: its X-ray of the
-                     * walls is an edge there. Nor in a split screen: one table cannot stand for
-                     * several views. A permanent spectator keeps it anywhere. */
-                    extern int gevrLocalViewCount(void);
-                    extern int gevrNetConfigPve(void);
-                    const bool mpBlocked = !netLocalIsPermanentSpectator()
-                        && (gevrLocalViewCount() > 1 || (netIsActive() && !gevrNetConfigPve()));
-                    const char *modeName;
-                    const char *toastLabel;
-                    if (mpBlocked) {
-                        /* PvP or a split screen: toggle only between Stereo VR and Flat screen */
-                        VrPlayMode = VrPlayMode ? 0 : 1;
-                        modeName = VrPlayMode ? "stereo" : "screen";
-                        toastLabel = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
-                    } else if (!VrPlayMode) {
-                        VrPlayMode = 1;
-                        VrMixedReality = 0;
-                        modeName = "stereo";
-                        toastLabel = "View: Stereo VR";
-                    } else if (VrMixedReality == 0) {
-                        VrPlayMode = 1;
-                        VrMixedReality = 2;
-                        vr_mr_recenter();
-                        modeName = "diorama";
-                        toastLabel = "View: Diorama";
-                    } else {
-                        VrPlayMode = 0;
-                        VrMixedReality = 0;
-                        modeName = "screen";
-                        toastLabel = "View: Flat screen";
-                    }
-                    vrSettingsSave();
-                    gevrNotifyModeChange(toastLabel);
-                    fired = true;
-                    LOGI("input: play mode -> %s\n", modeName);
-                }
-            } else {
-                downat = 0;
-            }
-        }
-        /* One grip (not both: both grips grab the screen) plus a held right-stick
-         * click swaps Project Bean meshes and the N64 models. */
-        {
-            static u32 downat = 0;
-            static bool fired = false;
-            const bool grip0 = get_button_state(0, "grip");
-            const bool grip1 = get_button_state(1, "grip");
-            if (rclick && (grip0 != grip1)) {
-                if (!downat) {
-                    downat = now ? now : 1;
-                    fired = false;
-                }
-                if (!fired && now - downat >= 1000) {
-                    gevrBeanToggle();
-                    vrSettingsSave();
-                    gevrNotifyModeChange(gevrBeanIsEnabled() ? "Bean models on" : "Bean models off");
-                    fired = true;
-                    LOGI("input: bean models -> %s\n", gevrBeanIsEnabled() ? "on" : "off");
-                }
-            } else {
-                downat = 0;
-            }
-        }
-        /* Both grips plus a held right-stick click: the in-game panel, on every
-         * runtime (the Menu hold was taken by Virtual Desktop and SteamVR for
-         * their own menus). The stick-click family: alone, play mode; one grip,
-         * Bean; both grips, the panel (user, 2026-11-09). */
-        {
-            static u32 downat = 0;
-            static bool fired = false;
-            if (rclick && get_button_state(0, "grip") && get_button_state(1, "grip")) {
-                if (!downat) {
-                    downat = now ? now : 1;
-                    fired = false;
-                }
-                if (!fired && !s_gevrPanel && now - downat >= 1000) {
-                    fired = true;
-                    s_gevrPanel = 1;
-                    /* not in a cutscene, where START would skip it */
-                    if (!netIsActive() && !paused && bossGetStageNum() != LEVELID_TITLE && !lvlGetControlsLockedFlag()) {
-                        s_gevrPanelPaused = 1;
-                        s_gevrStartUntil = now + 100;
-                    }
-                    LOGI("input: grips + right stick hold -> panel%s\n", s_gevrPanelPaused ? " (mission paused)" : "");
-                }
-            } else {
-                downat = 0;
-            }
-        }
-        /* Both grips plus a held left-stick click: restart the mission (#280,
-         * the PC's Backspace; user, 2026-11-22), solo and offline only
-         * (gevr_speedrun.c decides). Held a second, as the right stick's
-         * family; the click's crouch acts only on a release inside 700 ms, and
-         * the long hold's screen recentre (gevr_engine_shim.c) skips both grips. */
-        {
-            static u32 downat = 0;
-            static bool fired = false;
-            if (lclick && get_button_state(0, "grip") && get_button_state(1, "grip")) {
-                if (!downat) {
-                    downat = now ? now : 1;
-                    fired = false;
-                }
-                if (!fired && !s_gevrPanel && now - downat >= 1000) {
-                    fired = true;
-                    if (gevrSpeedrunRestartRequest()) {
-                        memset(gevrCrouchToggle, 0, sizeof(gevrCrouchToggle));
-                    }
-                    LOGI("input: grips + left stick hold -> restart mission\n");
-                }
-            } else {
-                downat = 0;
-            }
-        }
+        /* The stick clicks held a second (inputStickHolds): the right one alone the view, with one
+         * grip Bean's models, with both the in-game panel; the left one with both grips a restart. */
+        inputStickHolds(lclick, rclick, get_button_state(0, "grip"), get_button_state(1, "grip"), paused, now);
         // While the virtual screen is up (menus, cutscenes, the watch, screen play), both
         // grips take hold of it: it follows your hands (vr_screen_grab), and the right
         // stick moves it away/nearer at the same physical size and makes it bigger/smaller
@@ -7145,6 +7213,32 @@ const char *gevrHint(const char *fmt)
 {
     return gevrHintKeys(-1, fmt);
 }
+
+#ifdef GEVR_FLAT
+/* How the flat Diorama's table is worked, for what is in the hands: said as a mission starts in it, or
+ * it comes on (owner, 2026-12-23: "Didn't know how to change the height of the diorama"; "what about
+ * diorama controls when using gamepad?") */
+const char *inputFlatDioHint(void)
+{
+    static char out[128];
+    const s32 device = inputLastDevice();
+    if (device == INPUT_DEVICE_TOUCH) return "Hold AIM and drag:\nturn, raise or lower the view";
+    if (device == INPUT_DEVICE_PAD) {
+        char aim[16], alt[16];
+        snprintf(aim, sizeof(aim), "%s", inputPromptName(CK_RTRIG));
+        snprintf(alt, sizeof(alt), "%s", inputPromptName(CK_LTRIG));
+        if (!aim[0]) snprintf(aim, sizeof(aim), "Aim");
+        if (!alt[0]) snprintf(alt, sizeof(alt), "Alt aim");
+        snprintf(out, sizeof(out), "%s + right stick: turn, raise, lower\n%s + %s + right stick: zoom\nHold R3: switch view",
+                 aim, alt, aim);   /* a HUD message holds 100 letters */
+    } else {
+        const char *view = inputPromptName(CK_VIEW);
+        snprintf(out, sizeof(out), "Shift + mouse: turn, raise, lower\nCtrl + mouse wheel: zoom%s%s%s",
+                 view[0] ? "\n" : "", view, view[0] ? ": switch view" : "");
+    }
+    return out;
+}
+#endif
 
 /* a spectator's input this frame (gevr_spectator.c): player 1's devices */
 void inputSpecRead(GevrSpecInput *in)
