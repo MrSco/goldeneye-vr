@@ -2311,10 +2311,13 @@ void gevrHouseTestTick(s32 ticks)
     }
 }
 
-s32 gevrHouseSetupFirstPad(void) { return s_firstPad; }
+/* What a Your House round asks (gevr_horde.c, gevr_house_station.c). The figures' room online (s_own)
+ * is no house of the round: its pads are in its own setup, past the end of the level's, and Horde
+ * in a headset took them for its start and its stations and crashed (review, 2026-12-23). */
+s32 gevrHouseSetupFirstPad(void) { return s_own ? -1 : s_firstPad; }
 s32 gevrHouseSetupStationPad(s32 k)
 {
-    return s_firstPad >= 0 && k >= 0 && k < GEVR_HOUSE_STATION_PADS ? s_firstPad + s_count + k : -1;
+    return !s_own && s_firstPad >= 0 && k >= 0 && k < GEVR_HOUSE_STATION_PADS ? s_firstPad + s_count + k : -1;
 }
-s32 gevrHouseSetupPadCount(void) { return s_count; }
-s32 gevrHouseSetupFirstWaypoint(void) { return s_firstWay; }
+s32 gevrHouseSetupPadCount(void) { return s_own ? 0 : s_count; }
+s32 gevrHouseSetupFirstWaypoint(void) { return s_own ? -1 : s_firstWay; }
