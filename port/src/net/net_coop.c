@@ -60,6 +60,11 @@ extern void chrUpdateAnim(ChrRecord *chr, s32 tickamount);
 extern void chrStopFiring(ChrRecord *self);
 extern void chrSetFiring(ChrRecord *self, s32 hand, s32 firing);
 extern void sub_GAME_7F02BFE4(ChrRecord *self, s32 hand, s32 firing);   /* a guard's gun sound */
+extern u8 bondwalkItemGetSoundTriggerRate(ITEM_IDS item);               /* gun.c: ticks between them, 0 a shot at a time */
+/* chraction.c: a guard's cry, and his body's thuds as it falls, where his own code does not run */
+extern void gevrPuppetCry(ChrRecord *self, s32 part);
+extern void gevrPuppetDied(ChrRecord *self);
+extern void gevrBodyThuds(ChrRecord *self);
 extern void CapBeamLengthAndDecideIfRendered(BeamRecord *beam, ITEM_IDS item, coord3d *from, coord3d *to);   /* gunfire.c */
 extern f32 chrlvGetSubrotySideback(ChrRecord *self);
 extern void chrpropActivateThisFrame(PropRecord *prop);
@@ -930,7 +935,6 @@ typedef struct {
     u32 seq;
     bool valid;
     bool fresh;          /* not applied yet */
-    bool firing[2];
 } CoopPuppet;
 static CoopPuppet s_puppet[COOP_MAX_SLOTS];   /* by the host's slot */
 static s16 s_local_of[COOP_MAX_SLOTS];        /* host slot -> this headset's slot, -1 none */
@@ -1035,8 +1039,10 @@ static void coopReceiveWound(struct netbuf *b)
     unsigned seed = netbufReadU32(b);
     if (b->error || netbufReadLeft(b) || fatal > 1) return;
     ChrRecord *chr = netCoopGuardOfHostSlot(slot);
-    if (chr && generation == gevrHordeGuardToken(chr))
+    if (chr && generation == gevrHordeGuardToken(chr)) {
+        gevrPuppetCry(chr, part);   /* whoever shot him: this player's own shot has cried already */
         gevrBloodWound(chr, part, fatal, &dir, &offset, seed);
+    }
 }
 
 static void coopReceiveStates(struct netbuf *b)
@@ -2277,6 +2283,8 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
 
     NetChrState *st = &p->st;
     bool dying = st->actiontype == ACT_DIE || st->actiontype == ACT_DEAD;
+    const bool arrived = p->fresh;
+    bool fell = false;
     if (p->fresh) {
         ModelAnimation *anim = coopAnimById(st->anim);
         s32 flip = (st->flags & NET_CHR_FLIP) != 0;
@@ -2293,6 +2301,7 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
             /* down on the host: the puppet's own action holds nothing that would move it */
             memset(&chr->act_die, 0, sizeof(chr->act_die));
             chr->actiontype = st->actiontype;
+            fell = st->actiontype == ACT_DIE;
             chrStopFiring(chr);
         } else if (!dying && (chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD)) {
             chr->actiontype = ACT_STAND;   /* up on the host (a late dying state for a slot used again) */
@@ -2310,6 +2319,7 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
             if (fabsf(diff) > 6.0f) modelSetAnimation(model, anim, flip, st->frame, st->speed, 0.0f);
             else if (model->speed != st->speed) modelSetAnimSpeed(model, st->speed, 4.0f);
         }
+        if (fell) gevrPuppetDied(chr);   /* by the fall he is playing now */
         {
             f32 yaw = st->yaw * (M_TAU_F / 65536.0f);
             setsubroty(model, yaw);
@@ -2326,17 +2336,23 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
                 coopPuppetBeam(chr, hand, st->weapon[hand], &st->beam[hand]);
     }
 
-    /* the host's fire: the flash and the gun's sound while it lasts (its tracers above) */
+    if (chr->actiontype == ACT_DIE) gevrBodyThuds(chr);
+
+    /*
+     * The host's fire: the flash and the gun's sound while it lasts (its tracers above). The
+     * sound as the host's own guard makes it (chraction.c chrlvTriggerFireWeapon and
+     * chrlvFireWeaponRelated): asked for on every tick of an automatic's fire, which sounds at
+     * its own rate, and once for each state that says he fired with a gun that has none. The
+     * flag that he has sounded this tick is let go first, as there: kept, it let a guard be
+     * heard once in his life (owner, 2026-12-23: a Quest guest "could not hear any of the gun
+     * fire from the enemies"; measured on two PCs: 605 shots on the host, 2 on the guest).
+     */
+    chr->hidden &= ~CHRHIDDEN_FIRE_TRACER;
     for (s32 hand = 0; hand < 2; hand++) {
         bool firing = !dying && (st->flags & (hand == GUNRIGHT ? NET_CHR_FIRE_RIGHT : NET_CHR_FIRE_LEFT)) != 0;
-        if (!chrGetEquippedWeaponProp(chr, hand)) {
-            p->firing[hand] = false;
-            continue;
-        }
-        if (firing != p->firing[hand]) {
-            sub_GAME_7F02BFE4(chr, hand, firing);   /* it reads the hand's gun: none, no call */
-            p->firing[hand] = firing;
-        }
+        if (!chrGetEquippedWeaponProp(chr, hand)) continue;   /* the sound reads the hand's gun: none, no call */
+        if (firing && (arrived || bondwalkItemGetSoundTriggerRate(coopWeaponOf(chr, hand)) > 0))
+            sub_GAME_7F02BFE4(chr, hand, TRUE);
         chrSetFiring(chr, hand, firing && (g_GlobalTimer & 2) != 0);
     }
 
@@ -3776,6 +3792,7 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
 #define COOP_DOWNED_HEALTH 0.001f           /* alive: nothing that reads health or bonddead takes it for dead */
 #define COOP_REVIVED_HEALTH 0.5f
 
+static u32 s_down_told[4];                  /* per local player down: times told again so */
 static u64 s_revive_since_us[4];            /* per local player down: a teammate beside it since */
 static bool s_left_down[4];                 /* went to watch in a wave, down or up: back only at its end */
 static bool s_fighting[4];                  /* last tick: a player in the run, not watching */
@@ -3855,6 +3872,7 @@ static void coopSetLocalDownedFor(int me, bool down)
 {
     if (me < 0 || me >= 4 || s_downed[me] == down) return;
     s_downed[me] = down;
+    s_down_told[me] = 0;
     s_revive_since_us[me] = 0;
     if (netIsHost()) s_mission_check_us = 0;
     else {
@@ -3876,6 +3894,21 @@ void netCoopSlotLeft(int slot)
     s_mission_check_us = 0;
 }
 
+#define COOP_DOWN_TEXT "YOU ARE DOWN\nA TEAMMATE BESIDE YOU REVIVES YOU"
+
+static bool coopTeammateUp(int i)
+{
+    struct player *pl = i >= 0 && i < 4 ? g_playerPointers[i] : NULL;
+    return pl && pl->prop && !pl->bonddead && netSlotOccupied(i) && !netSlotIsSpectator(i) && !s_downed[i];
+}
+
+static bool coopAnyTeammateUp(int me)
+{
+    for (int i = 0; i < 4; i++)
+        if (i != me && coopTeammateUp(i)) return true;
+    return false;
+}
+
 /* bondview2.c record_damage_kills: a local player's health ran out */
 int gevrCoopGoDown(void)
 {
@@ -3884,15 +3917,12 @@ int gevrCoopGoDown(void)
     if (!netCoopActive() || !netSlotIsLocalHuman(me) || !pl) return FALSE;
     pl->bondhealth = COOP_DOWNED_HEALTH;
     if (!gevrCoopDowned(me)) {
-        int others = 0;   /* teammates still up who could come to revive */
-        for (int i = 0; i < 4; i++)
-            if (i != me && netSlotOccupied(i) && !netSlotIsSpectator(i) && g_playerPointers[i]
-                && g_playerPointers[i]->prop && !s_downed[i]) others++;
+        const bool others = coopAnyTeammateUp(me);   /* who could come to revive */
         coopSetLocalDownedFor(me, true);
         coopShowSlot(me, 1, "YOU ARE DOWN");
         /* alone (solo Horde, or the last one up): no one comes; the run ends and its pause
          * window opens (mpmenu.c gevrMpOptionsHordeAutoTick) */
-        if (others > 0) coopShowSlot(me, 0, "A TEAMMATE BESIDE YOU REVIVES YOU");
+        if (others) coopShowSlot(me, 0, COOP_DOWN_TEXT);
     }
     return TRUE;
 }
@@ -3911,12 +3941,6 @@ static bool coopBeside(struct player *a, struct player *b)
             CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER|CDTYPE_AIOPAQUE,80,80,0,1) || tile!=b->prop->stan) return false;
     }
     return dx * dx + dz * dz < COOP_REVIVE_RANGE * COOP_REVIVE_RANGE && dy * dy < 150.0f * 150.0f;
-}
-
-static bool coopTeammateUp(int i)
-{
-    struct player *pl = i >= 0 && i < 4 ? g_playerPointers[i] : NULL;
-    return pl && pl->prop && !pl->bonddead && netSlotOccupied(i) && !netSlotIsSpectator(i) && !s_downed[i];
 }
 
 /*
@@ -3983,6 +4007,12 @@ void netCoopReviveTick(void)
                 if (i != me && coopTeammateUp(i) && !netSlotChoosingSeen(i) && coopBeside(pl, g_playerPointers[i])) by = i;
             if (by < 0) {
                 s_revive_since_us[me] = 0;
+                /* no gun answers him until then: said for as long as it lasts, under whatever else
+                 * is said (owner, 2026-12-23: told once, he took the trigger and its sound for broken) */
+                if (pl->bondmesscnt < 0 && coopAnyTeammateUp(me)) {
+                    coopShowSlot(me, 0, COOP_DOWN_TEXT);
+                    if (s_down_told[me]++ == 0) COOP_LOG("local slot %d is told again it is down", me);
+                }
             } else if (!s_revive_since_us[me]) {
                 char msg[64];
                 const char *name = netGetSlotName(by);

@@ -2493,6 +2493,8 @@ s32 chrlvAttackAnimationRelated7F026F30(ChrRecord *self, f32 *result)
 /**
  * Address 0x7F027060.
  */
+static s32 s_gevrCried[64];   /* when each guard last cried out here, by his chrnum */
+
 void play_sound_for_shot_actor(ChrRecord *self)
 {
     PropRecord *prop;
@@ -2575,6 +2577,19 @@ void play_sound_for_shot_actor(ChrRecord *self)
 
     if (netIsActive() && !gevrToyIs(self)) chrobjSndCreatePostEventDamage(sndstate, &self->prop->pos);
     else chrobjSndCreatePostEventDefault(sndstate, &self->prop->pos);
+    s_gevrCried[self->chrnum & 63] = g_GlobalTimer;
+}
+
+/* net_coop.c, on a co-op guest: the host says he was hit. This player's own shot at him was heard as it landed. */
+void gevrPuppetCry(ChrRecord *self, s32 part)
+{
+    const s32 at = s_gevrCried[self->chrnum & 63];
+
+    if (part != HIT_HAT && (at == 0 || g_GlobalTimer < at || g_GlobalTimer - at > 45))
+    {
+        play_sound_for_shot_actor(self);
+        sysLogPrintf(LOG_NOTE, "guard %d cries out, hit on the host", self->chrnum);
+    }
 }
 
 
@@ -5825,11 +5840,8 @@ void chrlvIterateGuardSeeShotDie(ChrRecord *self, s32 flag)
 
 
 
-/**
- * Address 0x7F02B9A4.
- * PD: void chrTickDie(struct chrdata *chr).
-*/
-void chrlvTickDie(ChrRecord *self)
+/* the body hits the floor: chrlvTickDie's, and a co-op guest's puppet's (net_coop.c) */
+void gevrBodyThuds(ChrRecord *self)
 {
     Model *model = self->model;
 
@@ -5868,6 +5880,67 @@ void chrlvTickDie(ChrRecord *self)
 
         self->act_die.thudframe2 = -1.0f;
     }
+}
+
+/*
+ * A co-op guest's guard goes down (net_coop.c netCoopPuppetTick): when his body lands, from the
+ * tables the host's death chose this animation by. What is past already (a player who joined
+ * late) stays quiet.
+ */
+void gevrPuppetDied(ChrRecord *self)
+{
+    Model *model = self->model;
+    const ModelAnimation *anim = objecthandlerGetModelAnim(model);
+    const f32 now = modelGetAnimFrame(model);
+    f32 thud1 = -1.0f, thud2 = -1.0f;
+    s32 found = FALSE, i, k;
+
+    for (i = 0; g_HitReactionTable[i].hitpart != -1 && !found; i++)
+    {
+        for (k = 0; g_HitReactionTable[i].deathAnims != NULL && k < g_HitReactionTable[i].deathAnimCount && !found; k++)
+        {
+            const struct StruckAnim *a = &g_HitReactionTable[i].deathAnims[k];
+            if (a->struck_anim == anim)
+            {
+                thud1 = a->thudframe1;
+                thud2 = a->thudframe2;
+                found = TRUE;
+            }
+        }
+    }
+    if (!found && death_stagger[0].struck_anim == anim)
+    {
+        thud1 = death_stagger[0].thudframe1;
+        thud2 = death_stagger[0].thudframe2;
+        found = TRUE;
+    }
+    for (i = 0; i < EXPLOSION_ANIMATION_TABLE_LEN && !found; i++)
+    {
+        for (k = 0; k < explosion_animation_table[i].count && !found; k++)
+        {
+            const struct explosion_death_animation *a = &D_8002E648[explosion_animation_table[i].table[k]];
+            if ((uintptr_t)a->anonymous_0 + (uintptr_t)&ptr_animation_table->data == (uintptr_t)anim)
+            {
+                thud1 = a->anonymous_5;
+                found = TRUE;
+            }
+        }
+    }
+    self->act_die.thudframe1 = thud1 > now ? thud1 : -1.0f;
+    self->act_die.thudframe2 = thud2 > now ? thud2 : -1.0f;
+    sysLogPrintf(LOG_NOTE, "guard %d falls as on the host: his body lands at frames %.0f and %.0f of his fall, now %.0f",
+                 self->chrnum, self->act_die.thudframe1, self->act_die.thudframe2, now);
+}
+
+/**
+ * Address 0x7F02B9A4.
+ * PD: void chrTickDie(struct chrdata *chr).
+*/
+void chrlvTickDie(ChrRecord *self)
+{
+    Model *model = self->model;
+
+    gevrBodyThuds(self);
 
     if (modelGetAnimFrame(model) >= modelGetAnimEndFrame(model))
     {
@@ -6053,6 +6126,23 @@ void chrlvTickSurprised(ChrRecord *self)
 
 
 
+#ifdef GEVR
+/* a guard's gunshots played on this machine, his 1st and every 5th logged for the play tests
+ * (test_coop_guard_tracers_play.py: a co-op guest heard each guard's first shot alone) */
+static void gevrNoteGuardShotHeard(ChrRecord *self, s32 hand, ALSoundState *state)
+{
+    extern s32 sub_GAME_7F0539E4(coord3d *pos);
+    static u32 s_heard[64][2];
+    const u32 n = state != NULL ? ++s_heard[self->chrnum & 63][hand & 1] : 0;
+
+    if (n == 1 || (n != 0 && n % 5 == 0))
+    {
+        sysLogPrintf(LOG_NOTE, "gunshot: guard %d hand %d's shot %u is heard here, volume %d", self->chrnum, hand, n,
+                     sub_GAME_7F0539E4(&self->prop->pos));
+    }
+}
+#endif
+
 void sub_GAME_7F02BFE4(ChrRecord *self, s32 arg1, s32 arg2)
 {
     PropRecord *prop;
@@ -6119,6 +6209,9 @@ void sub_GAME_7F02BFE4(ChrRecord *self, s32 arg1, s32 arg2)
             {
                 sndPlaySfx(g_musicSfxBufferPtr, sp30, (ALSoundState *) phi_a2);
                 chrobjSndCreatePostEventDefault(*phi_a2, &self->prop->pos);
+#ifdef GEVR
+                gevrNoteGuardShotHeard(self, arg1, *phi_a2);
+#endif
                 self->field_178[arg1] = ((0, g_GlobalTimer)) + ((s32) sp33);
                 self->hidden |= 0x80;
             }
