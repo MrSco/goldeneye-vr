@@ -399,13 +399,14 @@ static void pcTakeMainPick(const std::vector<std::string> &files, const std::str
 static void pcMainPick(const std::vector<std::string> &files)
 {
     const std::string data = fsFullPath("$B");
-    if (s_handFile.empty()) {
-        pcTakeMainPick(files, data);
-        return;
-    }
     if (s_taking.exchange(true)) {   // a second pick would clear the first's files half taken
         std::lock_guard<std::mutex> lock(s_pickNoteLock);
         s_pickNote = "Still reading the files you chose: try again in a moment.";
+        return;
+    }
+    if (s_handFile.empty()) {
+        pcTakeMainPick(files, data);
+        s_taking = false;
         return;
     }
     std::thread([files, data] {

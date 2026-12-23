@@ -45,8 +45,12 @@ inline std::filesystem::path gevrFilePath(const std::string &s) {
 }
 inline std::string gevrFileName(const std::filesystem::path &p) {
 #ifdef _WIN32
-    const auto u = p.filename().u8string();
-    return std::string(u.begin(), u.end());
+    try {
+        const auto u = p.filename().u8string();
+        return std::string(u.begin(), u.end());
+    } catch (...) {   // half a surrogate pair, which NTFS allows: no name to show, so not listed
+        return std::string();
+    }
 #else
     return p.filename().string();
 #endif
@@ -84,7 +88,7 @@ struct GevrFileList {
         title = method == "openPhotoPicker" ? "Choose a picture of your face" : "Choose a file";
         only = gevrFileListOnly(forMethod);
         all = false;
-        if (!begun || root != top) dir = start;
+        if (!begun || root != top || !readable) dir = start;   // not back to a drive that is gone
         begun = true;
         root = top;
         wantOpen = true;
@@ -115,6 +119,14 @@ struct GevrFileList {
         listedAt = -1;
     }
     void list() {
+        // a slow folder (thousands of files, a network drive's, one whose server is gone) is not read
+        // every second: the frame waits for it
+        const auto from = std::chrono::steady_clock::now();
+        read();
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - from;
+        listEvery = std::max(1.0, took.count() * 200.0);
+    }
+    void read() {
         entries.clear();
         readable = true;
         if (dir.empty()) {
@@ -126,7 +138,6 @@ struct GevrFileList {
             }
             return;
         }
-        const auto from = std::chrono::steady_clock::now();
         std::error_code ec;
         std::filesystem::directory_iterator it(gevrFilePath(dir), ec);
         readable = !ec;
@@ -149,9 +160,6 @@ struct GevrFileList {
             }
             entries.push_back(f);
         }
-        // a slow folder (a network drive's, thousands of files) is not read every second
-        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - from;
-        listEvery = std::max(1.0, took.count() * 200.0);
         std::sort(entries.begin(), entries.end(), [](const GevrFileEntry &a, const GevrFileEntry &b) {
             return a.folder != b.folder ? a.folder : strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
         });

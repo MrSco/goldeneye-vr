@@ -4436,6 +4436,7 @@ static void gevrCampaignsTick(Uint32 nowMs)
 // mod ("" none), or a hack ROM to add.
 static void gevrCampaignAction(int action, int campaign, const char *mod)
 {
+    bool opened = false;
     GevrCampaigns &c = s_campaigns;
     switch (action) {
     case GEVR_START_ROW_CAMPAIGN:
@@ -4446,24 +4447,24 @@ static void gevrCampaignAction(int action, int campaign, const char *mod)
         c.marioNote.clear();
         break;
     case GEVR_START_ROW_PICK_GF:
-        c.gfNote = gevrOpenPicker("openGoldfingerPicker") ? "Pick the Goldfinger 64 ROM in the window that opened."
+        c.gfNote = (opened = gevrOpenPicker("openGoldfingerPicker")) ? "Pick the Goldfinger 64 ROM in the window that opened."
                                                           : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_TND:
-        c.tndNote = gevrOpenPicker("openTndPicker") ? "Pick the Tomorrow Never Dies ROM in the window that opened."
+        c.tndNote = (opened = gevrOpenPicker("openTndPicker")) ? "Pick the Tomorrow Never Dies ROM in the window that opened."
                                                     : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_MIRROR:
-        c.mirrorNote = gevrOpenPicker("openMirrorPicker") ? "Pick Wreck's Mirror Mode ROM in the window that opened."
+        c.mirrorNote = (opened = gevrOpenPicker("openMirrorPicker")) ? "Pick Wreck's Mirror Mode ROM in the window that opened."
                                                           : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_MARIO:
-        c.marioNote = gevrOpenPicker("openMarioPicker") ? "Pick the Mario Characters ROM in the window that opened."
+        c.marioNote = (opened = gevrOpenPicker("openMarioPicker")) ? "Pick the Mario Characters ROM in the window that opened."
                                                         : "Could not open the file picker.";
         break;
     }
     if (action == GEVR_START_ROW_CAMPAIGN) return;
-    c.picking = action == GEVR_START_ROW_PICK_GF ? &c.gfNote : action == GEVR_START_ROW_PICK_TND ? &c.tndNote
+    c.picking = !opened ? nullptr : action == GEVR_START_ROW_PICK_GF ? &c.gfNote : action == GEVR_START_ROW_PICK_TND ? &c.tndNote
               : action == GEVR_START_ROW_PICK_MIRROR ? &c.mirrorNote : action == GEVR_START_ROW_PICK_MARIO ? &c.marioNote : nullptr;
     if (c.picking) c.pickSaid = *c.picking;
 }
