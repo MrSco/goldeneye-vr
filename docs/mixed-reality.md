@@ -278,7 +278,11 @@ the players: "just as if they were a deathmatch opponent". `src/game/gevr_toys.c
 - **They touch nothing of the match**: their slots lie past `g_NumChrSlots`, so the network, Horde,
   alarms and spawns never meet them; each ticks between `gevrToyEnter` and `gevrToyLeave`, where
   "Bond" is a stand-in record holding the one he fights, kills and hits are written to it and
-  thrown away, and the setup is the room's own. If a player's copy dies, the player plays on.
+  thrown away, and the setup is the room's own. If a player's copy dies, the player plays on. Their
+  guns and hats are records of their own (`gevrToyObject`), never the game's 30 and 10: those are a
+  wave's guards' and the party's. The room is no house of the round either: Horde, which asks a house
+  for its start and stations, is told there is none (`gevrHouseSetupPadCount`; it crashed there until
+  the final review of 0.6.6, `test_horde_figures_house_play`).
 - **Sound**: what happens in the figures' room is heard by the player's own head there, solo too
   (`gevrHouseFigureListener`, `gevr_sndpath.c`), not by Bond a level away.
 - **Tests**: `test_figure_copies_play` (getting up, a match, solo's rig), `test_figure_copies_online_play`

@@ -60,7 +60,11 @@ test_file_list_play): run on Monado's simulated headset, not yet in a real one. 
 neither cries nor falls (docs/issue-94-coop.md); a downed player is told so until revived; the flat
 Diorama has the aim line and says its controls. Then: a pad's Diorama controls and view switch
 (right stick click held, V), a dropped gun came back empty with hand reload, others missed the last
-round of a magazine, the Diorama's zoom/tilt and ScreenCurve were not read back at launch. Owner round on those owed; full suite and release steps (vc 154, protocol 37) not run.
+round of a magazine, the Diorama's zoom/tilt and ScreenCurve were not read back at launch. Owner OK on the
+Quest 2026-12-23 (PC build not tried by them). Final review (three reviewers over 78afb7a8..126d46a1) fixed: Horde
+hosted or joined from a headset crashed at the load (the figures' room taken for the round's house), copies' guns from
+the match's 30 slots, a spectator's table turning when the followed player died, a flat Diorama's shots drawn level by
+the others, a PC guest's Controls page, V for a headset build's guest, PC VR's file list on a drive that is gone.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
 (done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
