@@ -1554,6 +1554,13 @@ def main():
             scheck(f'{shooter.name} hit seen once on both screens',
                    len(hits[0]) == 1 and hits[0] == hits[1] and events == [[('8', '1')]] * 2,
                    f'{hits}, bursts {events}')
+            # what the client hears of it (owner 2026-12-23: a guest heard its own shots alone): his
+            # cry when the host's shot hit him (its own shot's cry is its own), and his fall
+            cries = client.findall(r'guard \d+ cries out, hit on the host', marks[1])
+            falls = client.findall(r'guard \d+ falls as on the host: his body lands at frames (-?\d+) and', marks[1])
+            scheck(f"{shooter.name}'s hit: the client hears the guard cry out and fall",
+                   len(cries) == (shooter is host) and len(falls) == 1 and int(falls[0].group(1)) > 0,
+                   f'{[m.group(0) for m in cries + falls]}')
 
     def tracers():
         """a teammate's shots draw their tracer on the other screen, both ways (owner 2026-12-20:
@@ -1617,11 +1624,25 @@ def main():
         """both play in the Diorama on their flat screens (--ini FlatDiorama=1; docs/mixed-reality.md):
         each has its own table and its own Bond on it, a rocket leaves his own gun and not the
         camera, and the watch is the ordinary screen's"""
-        invincible()
+        cheat(host, 'invincible', r'cheathook: invincible \(\d+\) on')
         for c in copies:
             wait(f'{c.name}: the Diorama', lambda: c.find(r'diorama: played on the flat screen'), 20)
             scheck(f'{c.name} plays in the Diorama', c.find(r'diorama: played on the flat screen'))
             scheck(f'{c.name}: no first-person gun or built body', not c.find(r'thirdperson: body built'))
+        # down, a player is told so for as long as it lasts (owner 2026-12-23: told once, a Quest
+        # player took the dead trigger and its silence for broken), until the other comes back
+        sx, sy, sz, sang = where(host)
+        warp(host, sx - math.sin(math.radians(sang)) * 1000, sy, sz + math.cos(math.radians(sang)) * 1000, sang)
+        since = len(client.lines)
+        cheat(client, 'hurt400', r'cheathook: hurt 400')
+        wait('client: down', lambda: client.find(r'coop: local slot 1 is down', since), 10)
+        wait('client: told again', lambda: client.find(r'coop: local slot 1 is told again it is down', since), 15)
+        pause(4.0)
+        shot(client, 'diorama_down')
+        warp(host, sx, sy, sz, sang)
+        wait('client: back up', lambda: client.find(r'coop: local slot 1 is up', since), 15)
+        scheck('the client is told it is down until the host revives it', True)
+        invincible()
         for c, other in ((host, client), (client, host)):
             since = len(c.lines)
             cheat(c, 'hold25 ammo6_9', r'cheathook: ammo type 6 -> \d+')
@@ -1742,6 +1763,17 @@ def main():
                 + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
             scheck(f'{label}: a tracer\'s streak along a shot on the {watcher.name}\'s screen', bool(seen),
                    f'{len(seen)} of {len(frames)} frames: {", ".join(seen[:6]) or "none"}')
+            # their gunfire is heard on both (owner 2026-12-23: the guest heard none of it): the last
+            # count each machine logged of each guard's shots
+            heard = {}
+            for c in copies:
+                per = {}
+                for m in c.findall(r"gunshot: guard (\d+) hand (\d)'s shot (\d+) is heard here, volume (\d+)", since[c.name]):
+                    per[m.group(1), m.group(2)] = int(m.group(3))
+                heard[c.name] = per
+            most = {k: max(v.values(), default=0) for k, v in heard.items()}
+            scheck(f'{label}: the {watcher.name} hears the guards\' gunfire go on, not its first shot alone',
+                   most[watcher.name] >= 5 and most[watcher.name] * 2 >= most[target.name], f'shots heard a guard {heard}')
             if os.environ.get('GEVR_KEEP_SHOTS'):   # a passing run's folder is deleted
                 out = Path(os.environ['GEVR_KEEP_SHOTS'])
                 out.mkdir(parents=True, exist_ok=True)

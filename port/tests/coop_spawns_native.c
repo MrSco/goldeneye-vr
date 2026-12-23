@@ -158,7 +158,17 @@ f32 getsubroty(Model *model) { return world->yaw[model_slot(model)]; }
 void setsubroty(Model *model,f32 angle) { world->yaw[model_slot(model)]=angle; }
 void subcalcpos(Model *model) {}
 s32 walkTilesBetweenPoints_NoCallback(StandTile **stan,f32 x,f32 z,f32 nx,f32 nz) { return TRUE; }
-void sub_GAME_7F02BFE4(ChrRecord *chr,s32 hand,s32 firing) {}
+/* the guards' sounds on a guest (chraction.c): gunshots asked for, and falls */
+static int shots_asked, falls_heard;
+static u8 sound_rate;   /* the held gun's: 0 a shot at a time, else an automatic's */
+void sub_GAME_7F02BFE4(ChrRecord *chr,s32 hand,s32 firing) {
+    if (!firing || (sound_rate && (chr->hidden & CHRHIDDEN_FIRE_TRACER))) return;   /* as the game's: once a flag */
+    chr->hidden |= CHRHIDDEN_FIRE_TRACER;
+    shots_asked++;
+}
+u8 bondwalkItemGetSoundTriggerRate(ITEM_IDS item) { return sound_rate; }
+void gevrPuppetDied(ChrRecord *chr) { falls_heard++; }
+void gevrBodyThuds(ChrRecord *chr) {}
 void chrSetFiring(ChrRecord *chr,s32 hand,s32 firing) {}
 static u16 coopAnimId(const ModelAnimation *anim) { return anim ? 1 : NET_CHR_NO_ANIM; }
 static ModelAnimation *coopAnimById(u16 id) { return id==1 ? &animation : NULL; }
@@ -372,6 +382,37 @@ static void guard_beams(void)
     guns_held=false;
     puts("PASS: guards' tracers: the host's hits go out once with their states, each client's puppet makes them from its gun; each once, cut packets and 48 at once");
 }
+/* what a guest hears of the host's guards (owner, 2026-12-23: only each one's first shot) */
+static void guard_sounds(void)
+{
+    reset_world(0,0);reset_world(1,0);
+    select_world(0);packet_count=0;
+    ChrRecord *chr=make_chr(1,7001);chr->prop->pos=(coord3d){100,0,500};world->guns[1][0]=ITEM_AK47;
+    gevrCoopChrSpawned(chr,NULL,0);
+    now+=2000000;netCoopHostTick();receive_all(1);
+    select_world(1);guns_held=true;shots_asked=falls_heard=0;
+    netCoopPuppetTick(coopLocalChr(1),1);
+    assert(shots_asked==0);
+    for(int rate=0;rate<=4;rate+=4)for(int burst=1;burst<=3;burst++) {
+        select_world(0);packet_count=0;chr->firecount[GUNRIGHT]++;
+        now+=2000000;netCoopHostTick();receive_all(1);
+        select_world(1);sound_rate=rate;shots_asked=0;
+        for(int t=0;t<10;t++)netCoopPuppetTick(coopLocalChr(1),1);
+        /* an automatic is asked for all through its fire, burst after burst; another gun once a shot */
+        assert(shots_asked==(rate?10:1));
+    }
+    /* he stops, then falls: heard to fall once, not again as he goes from dying to dead */
+    static const s32 ends[]={ACT_STAND,ACT_DIE,ACT_DIE,ACT_DEAD};
+    for(int i=0;i<4;i++) {
+        select_world(0);packet_count=0;chr->actiontype=ends[i];
+        now+=2000000;netCoopHostTick();receive_all(1);
+        select_world(1);shots_asked=0;
+        netCoopPuppetTick(coopLocalChr(1),1);
+        assert(shots_asked==0 && falls_heard==(i>0));
+    }
+    guns_held=false;
+    puts("PASS: guards' sounds: an automatic is heard as long as it fires, burst after burst, another gun once a shot, and a fall once");
+}
 int main(void)
 {
     reset_world(0,0);reset_world(1,0);reset_world(2,7);reset_world(3,3);
@@ -401,5 +442,6 @@ int main(void)
     horde_generations();
     companion_packets();
     guard_beams();
+    guard_sounds();
     return 0;
 }

@@ -3,7 +3,8 @@
   a. it comes on with play, Bond's body on the table; the watch is the ordinary screen's, and the
      Diorama is back after it;
   b. the mouse points the crosshair: he turns to it (the log's shots), and the red sight is drawn
-     where the mouse put it;
+     where the mouse put it, with the aim line from his gun to it (owner, 2026-12-23: "missing the
+     red laser sight from the gun barrel");
   c. a rocket leaves the gun he holds (under 2 m from him), not the camera over the table;
   d. with the crosshair kept on a guard who comes at him, he turns with it and shoots him dead;
   e. Ctrl and the wheel zoom the table: the picture changes and the zoom is saved;
@@ -58,6 +59,16 @@ def red(path):
     return (float(xs.mean()), float(ys.mean()), len(xs)) if len(xs) else (0.0, 0.0, 0)
 
 
+def line(path, sight):
+    """the aim line's: of the 80 rows under the sight, how many have a pixel tinted red"""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(path).convert('RGB')).astype(int)
+    y, x = int(sight[1]) + 25, int(sight[0])
+    part = a[y:y + 80, max(x - 220, 0):x + 60]   # his gun is under it, or to its left
+    return int(((part[..., 0] - part[..., 1] > 60) & (part[..., 0] - part[..., 2] > 60)).any(axis=1).sum())
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -108,6 +119,8 @@ def main():
         ("a. Bond's body stands on the table", 'thirdperson: body built' in log, ''),
         ('b. the sight is where the mouse put it (300 counts right, of a 1080-line picture)', ahead[2] > 20 and right[2] > 20 and 150 < right[0] - ahead[0] < 215
          and abs(right[1] - ahead[1]) < 12, f'{ahead} {right}'),
+        ("b. the aim line runs from his gun to it", all(line(folder / f'shots/{n}.bmp', s) >= 70 for n, s in (('ahead', ahead), ('right', right))),
+         [line(folder / f'shots/{n}.bmp', s) for n, s in (('ahead', ahead), ('right', right))]),
         ("c. the rocket leaves Bond's gun", bool(rocket) and int(rocket.group(1)) < 200 and int(rocket.group(2)) < 200, rocket and rocket.group(0)),
         ('d. the guard under the crosshair is shot dead', bool(re.search(r'ragdoll: .*body \d+ died|ragdoll: body \d+,', after)), ''),
         ('e. Ctrl and the wheel zoom out, saved', zoom > 20.0, zoom),
