@@ -435,6 +435,7 @@ void netPlayerSyncBeforeTick(s32 playernum) {
     s_remote_render_valid[playernum] = false;
     s_remote_ground_valid[playernum] = false;
     s_remote_paused[playernum] = false;
+    netRemoteMovePlayed(playernum);
     
     if (netIsRemotePlayerActive(playernum) && g_playerPointers[playernum]) {
         const struct netplayermove *m = netGetRemotePlayerMove(playernum);

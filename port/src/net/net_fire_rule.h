@@ -27,4 +27,16 @@ static inline int netFireSent(int trigger, int unarmed, int magazine, int takesA
     return 1;
 }
 
+/*
+ * What a copy's newest move says of the trigger (net_core.c NET_MSG_PLAYER_STATE), when the move
+ * before it was never played here: that one's shot too. A shot is one move's fire bit, and only the
+ * newest move is kept, so a machine drawing slower than the shooter lost most of the single shots
+ * (a 120 fps PC host seen at 30 fps: one shot in five, 2026-12-23). played: the copy has ticked since
+ * the last move; same: both moves are of one life and one gun, so the shot is that gun's.
+ */
+static inline unsigned netFireKept(unsigned last, unsigned now, unsigned fireBits, int played, int same)
+{
+    return played || !same ? now : now | (last & fireBits);
+}
+
 #endif

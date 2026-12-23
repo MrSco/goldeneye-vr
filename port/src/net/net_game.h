@@ -157,6 +157,7 @@ int netLocalReady(void);
 void gevrNetSetReady(int ready);
 int netRemoteWeapon(int slot, int hand);
 int netRemoteTrigger(int slot, int hand);
+void netRemoteMovePlayed(int slot);   /* the copy ticks on its newest move: its shot has been fired here */
 int netActiveLoadoutItem(int slot, int k);
 /* Gun Game (net_match.c's ladder): the round plays it; a player's rung (their points) */
 int netGunGameActive(void);
