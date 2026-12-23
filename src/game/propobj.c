@@ -74,6 +74,9 @@ extern int netGetLocalSlot(void);
 #include "tex.h"
 #include "textrelated.h"
 #include "vtxstore.h"
+#ifdef GEVR
+#include "gevr_toys.h"   /* the Diorama's copies have guns and hats of their own */
+#endif
 
 
 #if defined(VERSION_JP) || defined(VERSION_EU)
@@ -12756,6 +12759,10 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
     extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
     s32 gevrSharedOff = -1;
     s32 gevrSharedAny = -1;
+    if (gevrToyDressing())
+    {
+        return (WeaponObjRecord *)gevrToyObject(FALSE);
+    }
 #endif
 
     for (i = g_NextWeaponSlot; TRUE; )
@@ -12912,6 +12919,12 @@ HatRecord *hatCreate(bool musthaveprop, bool musthavemodel, ModelFileHeader *mod
 	s32 var_s1 = -1;
 	s32 var_s3 = -1;
 
+#ifdef GEVR
+	if (gevrToyDressing())
+	{
+		return (HatRecord *)gevrToyObject(TRUE);
+	}
+#endif
 	for (i = g_NextHatSlot; TRUE; )
 	{
 		if (g_HatSlots[i].prop == NULL)

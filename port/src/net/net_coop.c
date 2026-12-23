@@ -3068,6 +3068,8 @@ int gevrCoopPartyTestBegin(const ChrRecord *self, int all)
      * whole party is asked, as for a background list. Enemy guards keep their
      * selected target. */
     extern s32 gevrStoryCharacter(const ChrRecord *chr);
+    extern s32 gevrToyThinks(void);
+    if (gevrToyThinks()) return 1;   /* a Diorama's copy (gevr_toys.c): his "Bond" is the one he fights */
     if (s_party_pinned || !self || !gevrCoopHostGuards()) return 1;
     if (!coopBackgroundList(self) && !gevrStoryCharacter(self)) return 1;
     s_party_prev = get_cur_playernum();

@@ -23,6 +23,10 @@ extern s32 g_gevrToySlot;        /* chr.c: the slot gevrToyMake is filling, -1 n
 /* a copy of the live figure source (his prop src, a player's number or -1): his entity id, or -1
  * with no room for one. A copy of him already out goes first */
 s32 gevrToyMake(s32 source, PropRecord *src, s32 player);
+/* propobj.c weaponCreate, hatCreate: while a copy is dressed, his gun or hat is one of the copies'
+ * own records, NULL with none left; never one of the game's 30 (a wave's guards' and the party's) */
+s32 gevrToyDressing(void);
+ObjectRecord *gevrToyObject(s32 hat);
 /* each tick after the hands: the ones no hand, table or room holds any more go */
 void gevrToysTick(void);
 void gevrToysReset(void);

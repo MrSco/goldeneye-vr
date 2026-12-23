@@ -69,14 +69,22 @@ typedef struct Toy {
     s32 live;          /* on his feet in the room, his own AI */
     s32 foe;           /* the slot of the one he fights, -1 none */
     s32 think;
+    s32 shotby;        /* the slot whose shot he took last */
+    s32 dead;          /* said so */
     unsigned seq;
     PropRecord *gun[2];   /* his guns while he lives: on the floor after, cleared away in a while */
 } Toy;
 
-/* the guns of the dead: gone after a while, the slots they lie in being the game's too */
+/* the guns of the dead: gone after a while */
 #define TOY_LITTER       8
 #define TOY_LITTER_TICKS (12 * 60)
 static struct { PropRecord *prop; ObjectRecord *obj; s32 ticks; } s_litter[TOY_LITTER];
+
+/* their guns and hats: from the game's pools (30 and 10) they took a wave's guards' and, those
+ * full, had a gun the party shares taken from every screen (review, 2026-12-23) */
+static WeaponObjRecord s_guns[GEVR_TOY_SLOTS * 2 + TOY_LITTER];
+static HatRecord s_hats[GEVR_TOY_SLOTS * 2];
+static s32 s_dressing;
 
 static Toy s_toy[GEVR_TOY_SLOTS];
 static unsigned s_seq;
@@ -130,6 +138,9 @@ void gevrToysReset(void)
 {
     memset(s_toy, 0, sizeof(s_toy));
     memset(s_litter, 0, sizeof(s_litter));
+    memset(s_guns, 0, sizeof(s_guns));   /* their props went with the stage */
+    memset(s_hats, 0, sizeof(s_hats));
+    s_dressing = FALSE;
     g_gevrToySlot = -1;
     s_depth = 0;
 }
@@ -147,6 +158,26 @@ void gevrToyRemove(s32 entity)
         if (vr_mr_room_get_actor(s, &a) && a.entityId == entity) vr_mr_room_release(s);
     }
     if (toyChr(i)->model != NULL) toyChr(i)->hidden |= CHRHIDDEN_REMOVE;
+}
+
+s32 gevrToyDressing(void) { return s_dressing; }
+
+/* a free one, else one lying about */
+ObjectRecord *gevrToyObject(s32 hat)
+{
+    const s32 count = hat ? (s32)ARRAYCOUNT(s_hats) : (s32)ARRAYCOUNT(s_guns);
+    s32 i;
+    for (i = 0; i < count; i++) {
+        ObjectRecord *obj = hat ? (ObjectRecord *)&s_hats[i] : (ObjectRecord *)&s_guns[i];
+        if (obj->prop == NULL) return obj;
+    }
+    for (i = 0; i < count; i++) {
+        ObjectRecord *obj = hat ? (ObjectRecord *)&s_hats[i] : (ObjectRecord *)&s_guns[i];
+        if (obj->prop->parent != NULL || (obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE)) continue;
+        objFreePermanently(obj, TRUE);
+        return obj;
+    }
+    return NULL;
 }
 
 static s32 toyDead(const ChrRecord *chr) { return chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD; }
@@ -172,6 +203,7 @@ static void toyDress(Toy *t, ChrRecord *chr, ChrRecord *from)
 {
     WeaponObjRecord *had[2] = { NULL, NULL }, *has[2] = { NULL, NULL };
     s32 h;
+    s_dressing = TRUE;
     for (h = 0; h < 2; h++) {
         PropRecord *prop = chrGetEquippedWeaponProp(from, h);
         PropRecord *made;
@@ -189,6 +221,7 @@ static void toyDress(Toy *t, ChrRecord *chr, ChrRecord *from)
     t->armed = has[0] != NULL || has[1] != NULL;
     if (from->handle_positiondata_hat != NULL && from->handle_positiondata_hat->obj != NULL)
         hatCreateForChr(chr, from->handle_positiondata_hat->obj->obj, 0);
+    s_dressing = FALSE;
 }
 
 /* somewhere on the room's floor to be while a hand has him */
@@ -273,6 +306,7 @@ s32 gevrToyMake(s32 source, PropRecord *src, s32 player)
     s_toy[slot].player = player;
     s_toy[slot].bondside = player >= 0 || gevrStoryCharacter(from);
     s_toy[slot].foe = -1;
+    s_toy[slot].shotby = -1;
     s_toy[slot].seq = ++s_seq;
     chrlvMergeKneelToStand(chr, 0.0f);
     toyDress(&s_toy[slot], chr, from);
@@ -355,6 +389,10 @@ void gevrToysTick(void)
         for (s = 0; s < 2; s++) {
             if (!toyDead(chr)) t->gun[s] = chr->weapons_held[s];
             else if (t->gun[s] != NULL) { toyLitterAdd(t->gun[s]); t->gun[s] = NULL; }
+        }
+        if (toyDead(chr) && !t->dead) {   /* here, not at the shot: some fall a moment after it */
+            t->dead = TRUE;
+            if (t->shotby >= 0) sysLogPrintf(LOG_NOTE, "toys: copy %d is killed by %d", entity, VR_MR_TOY_ENTITY + t->shotby);
         }
         live = vr_mr_room_actor_live(entity) && !toyDead(chr);
         if (live != t->live) {
@@ -452,7 +490,7 @@ s32 gevrToyShot(ChrRecord *chr, ITEM_IDS item)
     dir.z = foe->prop->pos.z - chr->prop->pos.z;
     l = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
     if (l > 0.0f) { dir.x /= l; dir.y /= l; dir.z /= l; }
+    s_toy[s_toy[i].foe].shotby = i;
     handles_shot_actors(foe, HIT_CHEST, &dir, item, FALSE);
-    if (toyDead(foe)) sysLogPrintf(LOG_NOTE, "toys: copy %d is killed by %d", VR_MR_TOY_ENTITY + s_toy[i].foe, VR_MR_TOY_ENTITY + i);
     return TRUE;
 }

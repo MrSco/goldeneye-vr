@@ -2577,7 +2577,7 @@ void play_sound_for_shot_actor(ChrRecord *self)
 
     if (netIsActive() && !gevrToyIs(self)) chrobjSndCreatePostEventDamage(sndstate, &self->prop->pos);
     else chrobjSndCreatePostEventDefault(sndstate, &self->prop->pos);
-    s_gevrCried[self->chrnum & 63] = g_GlobalTimer;
+    if (!gevrToyIs(self)) s_gevrCried[self->chrnum & 63] = g_GlobalTimer;   /* a copy's number is a guard's here */
 }
 
 /* net_coop.c, on a co-op guest: the host says he was hit. This player's own shot at him was heard as it landed. */
