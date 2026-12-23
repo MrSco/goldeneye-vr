@@ -53,7 +53,9 @@ Android 9/10 (reports #95: Quest 1 players must install 0.6.6 by hand once, say 
 the notes; then answer #95 and close #87-#94). The Quest 1 build lists files itself
 (gevr_file_list_ui.h, every picker, a FACE photo's in the panel; #403's comment of 2026-12-20: its system file window
 gave no ROM): checked on an Android 10 emulator (the storage rule) and on the owner's
-Quest 3 by files/gevr_filelist.txt (the list, a first run's pick, a photo to the line-up), never on a Quest 1. Owner
+Quest 3 by files/gevr_filelist.txt (the list, a first run's pick, a photo to the line-up), never on a Quest 1. PC VR has the
+same list in place of Windows' dialog (docs/pc-platforms.md "File pickers in PC VR";
+test_file_list_play): run on Monado's simulated headset, not yet in a real one. Owner
 round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision

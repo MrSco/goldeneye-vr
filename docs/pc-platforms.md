@@ -137,7 +137,8 @@ found with the user in the headset, and what the game does about it
 window (`port/pc/pc_launcher.cpp`: its texture letterboxed into the window,
 mouse mapped onto its canvas, arrows/Return/Escape/Tab and a pad for ImGui
 navigation). The seven calls it makes into Java have PC bodies beside the
-Android ones: the ROM pickers are Windows' Open dialog (copied in as
+Android ones: the ROM pickers are Windows' Open dialog (PC VR has its own
+list in the headset, "File pickers in PC VR" below; copied in as
 data/picked*.z64, which the launcher adopts as on the Quest), restart runs
 the exe again, the version comes from android/app/build.gradle. The
 one-line messages to Java (lobby, mods, reports, friends, voice permission)
@@ -446,7 +447,30 @@ from the same pinned zip as Windows. What differs from Windows:
 
 Checked under WSLg: the flat game renders the intro and menus and plays
 sound through PulseAudio. PC VR on Linux is built, not yet run on a
-headset.
+headset, but runs on Monado's simulated one (below).
+
+**File pickers in PC VR** (0.6.6, `port/vr/gevr_file_list_ui.h`, the Quest 1's
+too): the desktop's dialog opens outside the headset with the game stopped
+under it, so the VR exe draws its own list: Downloads first, up to the
+player's folders and the drives (`pc_launcher.cpp` pcFilePlaces), what the
+picker reads or All files, and "Choose on the desktop" for the dialog. Every
+picker has it (`vr_menus.cpp` gevrOpenPicker; the FACE page's photo in the
+panel), and the file goes to the same code as the dialog's (`pcUseFile`).
+The flat game keeps the desktop's dialog; `gevr_filelist.txt` beside the
+settings (a folder, or `places`) turns the list on there, which is how
+`test_file_list_play.py` plays it.
+
+**PC VR without a headset** (2026-12-22, WSL Ubuntu 24.04): `apt-get download`
+monado-service, libopenxr1-monado and what they need, unpacked with `dpkg -x`
+into one folder. Run `monado-service` there (its stdin held open, as in `sleep
+70 | monado-service`) with `XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` and an
+`XDG_RUNTIME_DIR` that exists, then the Linux `GoldenEyeVR-VR --portable` with
+that `XDG_RUNTIME_DIR`, `XR_RUNTIME_JSON` at the folder's openxr_monado.json,
+`LIBGL_ALWAYS_SOFTWARE=1` and `DISPLAY` an Xvfb, whose picture is the mirror
+window. `/sdcard/Android/data/com.gevr.port/files/gevr_input.txt` drives it as
+on the Quest, one frame a press (`0 0 -80 1`): it draws slowly enough for a
+longer one to repeat.
 
 **Release package (2026-11-09):** `tools/package_linux.sh [VERSION]`, on
 Linux or in WSL, builds and packs `GoldenEyeVR-VERSION-linux-x64.zip`
