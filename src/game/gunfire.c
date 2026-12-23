@@ -7559,6 +7559,57 @@ s32 gunCanUseWeapon(enum GUNHAND hand)
  * Calls updates to first person gun animations, gun model loading, noise to AI, and updating color from collision tiles.
  * Also handles the Watch Magnet Attract hum noise.
 */
+#ifdef GEVR
+/*
+ * Each pull of this machine's own player's trigger, for the log: what it fired, or, nothing half a
+ * second on, what the gun was doing. "I couldn't shoot" (owner, 2026-12-23) could not be read from a log.
+ */
+static void gevrTriggerNote(s32 hand, s32 on)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    extern s32 gevrManualReloadOn(s32 hand);
+    extern void gevrReloadState(s32 hand, s32 *mag, s32 *pending);
+    static struct { s32 was, at, open, fired, dry, click; } s_pull[2];
+    const struct hand *h = &g_CurrentPlayer->hands[hand];
+    const s32 item = getCurrentPlayerWeaponId(hand);
+    s32 mag, pending;
+
+    if (getPlayerCount() != 1 && !(netIsActive() && get_cur_playernum() == netGetLocalSlot())) return;
+    if (netIsActive() && !gevrNetSlotIsLocalHuman(get_cur_playernum())) return;
+    if (on && !s_pull[hand].was && item > ITEM_FIST)
+    {
+        s_pull[hand].open = TRUE;
+        s_pull[hand].at = g_GlobalTimer;
+        s_pull[hand].click = FALSE;
+    }
+    s_pull[hand].was = on;
+    if (!s_pull[hand].open) return;
+    if (h->weapon_action_state == GUN_ANIM_STATE_DRY_FIRE) s_pull[hand].click = TRUE;
+    if (h->field_87D || h->weapon_firing_status)
+    {
+        s_pull[hand].open = FALSE;
+        s_pull[hand].dry = 0;
+        if (s_pull[hand].fired++ < 20 || s_pull[hand].fired % 10 == 0)
+            sysLogPrintf(LOG_NOTE, "trigger: hand %d fires item %d (shot %d; %d in the magazine, %d spare)", hand, item,
+                         s_pull[hand].fired, h->weapon_ammo_in_magazine, get_ammo_in_hands_weapon(hand));
+    }
+    else if (g_GlobalTimer - s_pull[hand].at > 30)
+    {
+        s_pull[hand].open = FALSE;
+        if (s_pull[hand].dry++ < 5)   /* a player pulling on an empty gun: once more is enough */
+        {
+            gevrReloadState(hand, &mag, &pending);
+            sysLogPrintf(LOG_NOTE, "trigger: hand %d %s: item %d, %d in the magazine, %d spare, state %d next %d, "
+                         "hand reload %d (magazine %d, %d unracked), stereo %d, locked %d, menu %d", hand,
+                         s_pull[hand].click ? "clicks empty" : "does nothing", item,
+                         h->weapon_ammo_in_magazine, get_ammo_in_hands_weapon(hand), h->weapon_action_state,
+                         h->weapon_current_animation, gevrManualReloadOn(hand), mag, pending, g_gevrStereo,
+                         lvlGetControlsLockedFlag(), g_CurrentPlayer->mpmenuon);
+        }
+    }
+}
+#endif
+
 void gunTickGameplay(s32 triggerOn)
 {
     struct gun_trigger_state trigger_state;
@@ -7808,6 +7859,8 @@ void gunTickGameplay(s32 triggerOn)
     gunTickHandState(1, trigger_state.triggerOn[1]); // Left hand
 #endif
 #ifdef GEVR
+    gevrTriggerNote(GUNRIGHT, trigger_state.triggerOn[GUNRIGHT]);
+    gevrTriggerNote(GUNLEFT, trigger_state.triggerOn[GUNLEFT]);
     /*
      * #423 Floating arms: another player's hands are drawn by this machine's
      * first-person draw (gevrRemoteHandsRender), with the model this copy loads

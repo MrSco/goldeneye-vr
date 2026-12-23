@@ -24367,6 +24367,10 @@ static void gevrGexHeldDropped(void)
  * each hand's copy separately, including an empty or missing magazine. */
 typedef struct { s32 valid, rounds, missing, ammoType, dry, unracked; } GevrStoredMagazine;
 static GevrStoredMagazine s_gevrStoredMag[2][ITEM_ROCKETLAUNCH + 1];
+/* the gun each hand has just dropped (gevr_weapondrop.c), until it draws another: the switch away from
+ * it stows nothing. It filed an empty magazine for a gun no longer owned, so the gun picked up again
+ * came back empty and its trigger did nothing (owner, 2026-12-23) */
+static s32 s_gevrDroppedGun[2] = { -1, -1 };
 
 s32 gevrReloadStoredRounds(s32 hand, s32 item)
 {
@@ -24403,6 +24407,7 @@ s32 gevrReloadReservedRounds(s32 ammoType)
 void gevrReloadInventoryReset(void)
 {
     memset(s_gevrStoredMag, 0, sizeof(s_gevrStoredMag));
+    s_gevrDroppedGun[0] = s_gevrDroppedGun[1] = -1;
     s_gevrGexMag[0] = s_gevrGexMag[1] = GEVR_GEXMAG_IN;
     s_gevrGexMagItem[0] = s_gevrGexMagItem[1] = -1;
     s_gevrGexHeldRounds = -1;
@@ -24435,6 +24440,7 @@ s32 gevrReloadStow(s32 hand, s32 item)
 {
     GevrStoredMagazine *saved;
     if (!gevrHandReloadBase() || hand < 0 || hand > 1 || !gevrReloadItemByHand(item)) return FALSE;
+    if (s_gevrDroppedGun[hand] == item) return TRUE;   /* gone, its rounds with it */
     saved = &s_gevrStoredMag[hand][item];
     if (saved->valid) return TRUE;   /* SWITCH_LOWER already stored it */
     if (hand == s_gevrGexHeldGun && s_gevrGexMag[hand] == GEVR_GEXMAG_INHAND)
@@ -24486,6 +24492,7 @@ void gevrReloadClearDropped(s32 hand, s32 item)
     {
         s_gevrStoredMag[hand][item].valid = FALSE;
         s_gevrStoredMag[hand][item].rounds = 0;
+        s_gevrDroppedGun[hand] = item;
     }
     memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
     if (s_gevrGexMagItem[hand] == item)
@@ -24495,10 +24502,18 @@ void gevrReloadClearDropped(s32 hand, s32 item)
     }
 }
 
+/* for the log: where the hand's magazine is, and what waits for the rack (gunfire.c gevrTriggerNote) */
+void gevrReloadState(s32 hand, s32 *mag, s32 *pending)
+{
+    *mag = s_gevrGexMag[hand];
+    *pending = s_gevrRack[hand].pending;
+}
+
 s32 gevrReloadDraw(s32 hand)
 {
     s32 item;
     GevrStoredMagazine *saved;
+    if (hand >= 0 && hand <= 1) s_gevrDroppedGun[hand] = -1;
     if (!gevrHandReloadBase() || hand < 0 || hand > 1) return FALSE;
     item = getCurrentPlayerWeaponId(hand);
     if (!gevrReloadItemByHand(item)) return FALSE;

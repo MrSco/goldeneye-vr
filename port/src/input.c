@@ -4289,11 +4289,16 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             static u32 s_dropChordAt[2];
             static bool s_dropChordWait[2], s_dropChordFired[2], s_dropBtnWas[2];
             static u32 s_dropTapUntil[2];
+            extern int vr_mr_diorama_active(void);
+            extern int vr_mr_hand_holding(int hand);
             const u32 dtNow = SDL_GetTicks();
             const bool btns[2] = { get_button_state(0, "y"), get_button_state(1, "b") };   /* logical: 0 off hand, 1 gun hand */
             const bool grips[2] = { leftGrip, rightGrip };
             struct player *mePl = (localSlot >= 0 && localSlot < MAX_PLAYER_COUNT) ? g_playerPointers[localSlot] : NULL;
-            const bool dropOk = stereoplay && !fitting && !gevrSpectating() && !s_menuHeld && gevrDropWeaponEnabled();
+            /* in the Diorama too (owner, 2026-12-21: "online must match"): there the off hand's grip and Y
+             * reset the table, both grips move it, and a grip on a figure holds him */
+            const bool dioramaPlay = g_gevrStereo && !menu && vr_mr_diorama_active();
+            const bool dropOk = (stereoplay || dioramaPlay) && !fitting && !gevrSpectating() && !s_menuHeld && gevrDropWeaponEnabled();
             bool waiting = false, tapping = false;
 
             if (gevrWeaponPanelOpen && dropOk) {
@@ -4314,7 +4319,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 const s32 hand = c ? GUNRIGHT : GUNLEFT;
                 const unsigned rbit = c ? 1u : 2u;   /* gevrReloadInputUpdate's bits: 1 the gun hand, 2 the off hand */
                 if (btns[c] && !s_dropBtnWas[c] && !s_dropChordWait[c] && dropOk && !gevrWeaponPanelOpen
-                    && grips[c] && gevrCanDropWeapon(mePl, hand)) {
+                    && grips[c] && !(dioramaPlay && (c == 0 || grips[0] || vr_mr_hand_holding(1))) && gevrCanDropWeapon(mePl, hand)) {
                     s_dropChordWait[c] = true;
                     s_dropChordFired[c] = false;
                     s_dropChordAt[c] = dtNow ? dtNow : 1;

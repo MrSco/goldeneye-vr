@@ -11,11 +11,18 @@
  * keeps the old rule: CLICKY ones (the game's default stats) fire at an empty count.
  *
  * trigger: the hand's trigger as the copy reads it; unarmed: an item that never fires (no item,
- * the trigger item); magazine: its rounds loaded. port/tests/net_fire_rule_native.c.
+ * the trigger item); magazine: its rounds loaded; shot: the hand fired within the last
+ * NET_LAST_SHOT_TICKS. The shot that empties the magazine has emptied it by the time the move goes
+ * out, so without that the last round of every magazine was a dry pull to everyone else (2026-12-23);
+ * a few ticks of it, as a move may be lost, fewer than any gun's next round takes.
+ * port/tests/net_fire_rule_native.c.
  */
-static inline int netFireSent(int trigger, int unarmed, int magazine, int takesAmmo, int clicky)
+#define NET_LAST_SHOT_TICKS 3
+static inline int netFireSent(int trigger, int unarmed, int magazine, int takesAmmo, int clicky, int shot)
 {
-    if (!trigger || unarmed) return 0;
+    if (unarmed) return 0;
+    if (magazine <= 0 && takesAmmo && shot) return 1;
+    if (!trigger) return 0;
     if (magazine <= 0 && (takesAmmo || !clicky)) return 0;
     return 1;
 }
