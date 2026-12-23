@@ -50,7 +50,7 @@ EXPORT int test_protocol(void) {
     original.bot_mode=NET_BOT_FIXED;original.bot_count=5;original.bot_difficulty=NET_BOT_DARK;original.horde_start_wave=12;
     original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;original.music=NET_MUSIC_CHOICES-1;original.faces_off=1;original.drop_weapon=1;
     netbufStartWrite(&b); netbufWriteMatchConfig(&b,&original);
-    if (b.error || b.wp != 31 || GEVR_NET_VERSION != 36 || GEVR_MAX_PLAYERS != 8) return 1;
+    if (b.error || b.wp != 31 || GEVR_NET_VERSION != 37 || GEVR_MAX_PLAYERS != 8) return 1;
     netbufStartReadData(&b,raw,b.wp); netbufReadMatchConfig(&b,&received);
     if (b.error || netbufReadLeft(&b) || memcmp(&original,&received,sizeof(original))) return 2;
     for(int size=0;size<31;size++) {
