@@ -1,19 +1,26 @@
-// A file list the game draws itself, for a headset whose system file window can't be
-// counted on: the Quest 1's (issue #403), where a player's pick never reached the game.
-// vr_menus.cpp gevrOpenPicker opens it in place of the system's window where the app may
-// read the shared storage (MainActivity.sharedStorageAccess), for every picker alike, and
-// hands the chosen file to the same Java code as the system's pick.
+// A file list the game draws itself, where the system's file window is no use in a headset:
+// the Quest 1's (issue #403), where a player's pick never reached the game, and PC VR's,
+// where Windows' dialog opens on the desktop, out of the player's sight, with the game
+// stopped under it. vr_menus.cpp gevrOpenPicker opens it in place of the system's window,
+// for every picker alike, and hands the chosen file to the same code as the system's pick
+// (MainActivity.takePick, pc_launcher.cpp). Every other platform keeps its own window.
 // No engine, XR or GL state: launcher_ui_native.cpp draws it over a folder of its own.
 #ifndef GEVR_FILE_LIST_UI_H
 #define GEVR_FILE_LIST_UI_H
 #include "imgui/imgui.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
-#include <dirent.h>
 #include <strings.h>
-#include <sys/stat.h>
+#ifdef _WIN32
+// windows.h's own, without its macros in every includer
+extern "C" __declspec(dllimport) unsigned long __stdcall GetFileAttributesW(const wchar_t *);
+#endif
 
 // MainActivity.sharedStorageAccess's answers
 enum { GEVR_STORAGE_NONE, GEVR_STORAGE_ASK, GEVR_STORAGE_READ };
@@ -25,33 +32,75 @@ struct GevrFileEntry {
     long long size = 0;
 };
 
+// UTF-8 both ways, on Windows too (a narrow path there is the old code page's)
+inline std::filesystem::path gevrFilePath(const std::string &s) {
+#ifdef __cpp_lib_char8_t
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+#else
+    return std::filesystem::u8path(s);
+#endif
+}
+inline std::string gevrFileName(const std::filesystem::path &p) {
+    const auto u = p.filename().u8string();
+    return std::string(u.begin(), u.end());
+}
+
+// What each picker reads, as the PC's dialogs filter ("." a name with no ending, as the
+// Xbox 360 package has); "All files" lists the rest.
+inline const char *gevrFileListOnly(const char *method) {
+    if (!strcmp(method, "openPhotoPicker")) return ".jpg.jpeg.png.bmp.gif.tga.webp.";
+    if (!strcmp(method, "openRomPicker")) return "..z64.v64.n64.zip.7z.";
+    if (!strcmp(method, "openXblaPicker")) return "..7z.zip.";
+    if (!strcmp(method, "openCePicker")) return ".zip.";
+    if (!strcmp(method, "openModPicker") || !strcmp(method, "openHackArchivePicker"))
+        return ".ips.bps.xdelta.vcdiff.z64.v64.n64.zip.rar.7z.";
+    return ".z64.v64.n64.";
+}
+
 struct GevrFileList {
     std::string method;             // the picker it stands in for (MainActivity.openRomPicker...)
     std::string title = "Choose a file";
-    std::string only;               // the endings listed (".jpg.png."), as the system's window greys the rest; "" all
-    std::string root, dir;          // never above root; dir is where the list is, kept for the next pick
+    std::string systemLabel = "Use the headset's file window";
+    std::string only;               // the endings listed (gevrFileListOnly)
+    bool all = false;               // "All files"
+    // never above root; dir is where the list is, kept for the next pick. root "" (a PC) is no
+    // folder: it lists places, the player's own folders and the drives
+    std::string root, dir;
+    std::vector<std::pair<std::string, std::string>> places;   // name, path
     std::vector<GevrFileEntry> entries;
-    bool readable = false;
+    bool begun = false, readable = false;
     bool wantOpen = false, shown = false, focus = false;
-    double listedAt = -1;
+    double listedAt = -1, listEvery = 1;
 
     void begin(const char *forMethod, const std::string &top, const std::string &start) {
         method = forMethod;
-        title = "Choose a file";
-        only.clear();
-        if (root != top || dir.compare(0, top.size(), top) != 0) dir = start;
+        title = method == "openPhotoPicker" ? "Choose a picture of your face" : "Choose a file";
+        only = gevrFileListOnly(forMethod);
+        all = false;
+        if (!begun || root != top) dir = start;
+        begun = true;
         root = top;
         wantOpen = true;
         go(dir);
     }
     bool up() const { return wantOpen || shown; }
     bool lists(const std::string &name) const {
+        if (all || only.empty()) return true;
         const size_t dot = name.find_last_of('.');
-        if (only.empty()) return true;
-        if (dot == std::string::npos) return false;
+        if (dot == std::string::npos) return only.compare(0, 2, "..") == 0;
         std::string end = name.substr(dot) + ".";
         for (char &c : end) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
         return only.find(end) != std::string::npos;
+    }
+    static std::string join(const std::string &folder, const std::string &name) {
+        return !folder.empty() && folder.back() == '/' ? folder + name : folder + "/" + name;
+    }
+    // the folder above; a drive's (C:/, Linux's /) is the places
+    std::string above() const {
+        if (dir.empty() || dir == "/" || (dir.size() == 3 && dir[1] == ':')) return root;
+        std::string up = dir.substr(0, dir.find_last_of('/'));
+        if (up.empty() || up.back() == ':') up += '/';
+        return up;
     }
     void go(const std::string &to) {
         dir = to;
@@ -60,21 +109,42 @@ struct GevrFileList {
     }
     void list() {
         entries.clear();
-        DIR *d = opendir(dir.c_str());
-        readable = d != nullptr;
-        if (!d) return;
-        while (struct dirent *e = readdir(d)) {
-            if (e->d_name[0] == '.') continue;
-            struct stat st;
-            if (stat((dir + "/" + e->d_name).c_str(), &st) != 0) continue;
+        readable = true;
+        if (dir.empty()) {
+            for (const auto &p : places) {
+                GevrFileEntry f;
+                f.name = p.first;
+                f.folder = true;
+                entries.push_back(f);
+            }
+            return;
+        }
+        const auto from = std::chrono::steady_clock::now();
+        std::error_code ec;
+        std::filesystem::directory_iterator it(gevrFilePath(dir), ec);
+        readable = !ec;
+        if (ec) return;
+        for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
+            if (ec) break;
             GevrFileEntry f;
-            f.name = e->d_name;
-            f.folder = S_ISDIR(st.st_mode);
-            f.size = (long long)st.st_size;
-            if (!f.folder && !lists(f.name)) continue;
+            f.name = gevrFileName(it->path());
+            if (f.name.empty() || f.name[0] == '.' || f.name[0] == '$') continue;
+            std::error_code e;
+            f.folder = it->is_directory(e);
+            if (e || (!f.folder && !lists(f.name))) continue;
+#ifdef _WIN32
+            const unsigned long attributes = GetFileAttributesW(it->path().c_str());
+            if (attributes != 0xFFFFFFFFul && (attributes & 6)) continue;   // hidden or the system's
+#endif
+            if (!f.folder) {
+                f.size = (long long)it->file_size(e);
+                if (e) continue;
+            }
             entries.push_back(f);
         }
-        closedir(d);
+        // a slow folder (a network drive's, thousands of files) is not read every second
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - from;
+        listEvery = std::max(1.0, took.count() * 200.0);
         std::sort(entries.begin(), entries.end(), [](const GevrFileEntry &a, const GevrFileEntry &b) {
             return a.folder != b.folder ? a.folder : strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
         });
@@ -115,15 +185,19 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
         ImGui::EndChild();
     } else {
         // again each second: a file copied in over USB shows up by itself
-        if (s.listedAt < 0 || ImGui::GetTime() - s.listedAt > 1.0) {
+        if (s.listedAt < 0 || ImGui::GetTime() - s.listedAt > s.listEvery) {
             s.listedAt = ImGui::GetTime();
             s.list();
         }
-        const std::string base = s.root.substr(s.root.find_last_of('/') + 1);
-        ImGui::TextDisabled("%s%s", base == "sdcard" ? "Headset" : base.c_str(), s.dir.substr(s.root.size()).c_str());
+        if (s.root.empty()) {
+            ImGui::TextDisabled("%s", s.dir.empty() ? "This computer" : s.dir.c_str());
+        } else {
+            const std::string base = s.root.substr(s.root.find_last_of('/') + 1);
+            ImGui::TextDisabled("%s%s", base == "sdcard" ? "Headset" : base.c_str(), s.dir.substr(s.root.size()).c_str());
+        }
         ImGui::BeginChild("files", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
         std::string to;
-        bool first = true;
+        bool go = false, first = true;
         auto row = [&](const char *label, const char *size) {
             const bool hit = ImGui::Selectable(label, false, ImGuiSelectableFlags_NoAutoClosePopups);
             if (first && s.focus) {
@@ -143,7 +217,10 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
             }
             return hit;
         };
-        if (s.dir != s.root && row("..  (up)###up", "")) to = s.dir.substr(0, s.dir.find_last_of('/'));
+        if (s.dir != s.root && row("..  (up)###up", "")) {
+            to = s.above();
+            go = true;
+        }
         for (size_t i = 0; i < s.entries.size(); i++) {
             const GevrFileEntry &f = s.entries[i];
             char size[32] = "";
@@ -151,26 +228,34 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
                                     f.size < 1024 * 1024 ? f.size / 1024.0 + 0.5 : f.size / 1048576.0);
             ImGui::PushID((int)i);
             // ### keeps a name's own # signs out of the id
-            const bool hit = row((f.name + (f.folder ? "/" : "") + "###f").c_str(), size);
+            const bool hit = row((f.name + (f.folder && !s.dir.empty() ? "/" : "") + "###f").c_str(), size);
             ImGui::PopID();
             if (!hit) continue;
             if (f.folder) {
-                to = s.dir + "/" + f.name;
+                to = s.dir.empty() ? s.places[i].second : GevrFileList::join(s.dir, f.name);
+                go = true;
             } else {
-                *chosen = s.dir + "/" + f.name;
+                *chosen = GevrFileList::join(s.dir, f.name);
                 result = GEVR_FILES_PICKED;
             }
         }
         if (!s.readable) ImGui::TextWrapped("This folder can't be read.");
-        else if (s.entries.empty()) ImGui::TextWrapped("Nothing here yet. Files you download or copy over USB show up here.");
+        else if (s.entries.empty())
+            ImGui::TextWrapped("%s", !s.all && !s.only.empty() ? "Nothing to choose here. All files lists the rest."
+                               : s.root.empty() ? "This folder is empty."
+                               : "Nothing here yet. Files you download or copy over USB show up here.");
         ImGui::EndChild();
-        if (!to.empty()) s.go(to);
+        if (go) s.go(to);
     }
     // a modal's B is its own to read, as gevrConfirmModal does
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
         || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) result = GEVR_FILES_CANCELLED;
     ImGui::SameLine();
-    if (ImGui::Button("Use the headset's file window")) result = GEVR_FILES_SYSTEM;
+    if (ImGui::Button(s.systemLabel.c_str())) result = GEVR_FILES_SYSTEM;
+    if (access == GEVR_STORAGE_READ && !s.only.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Checkbox("All files", &s.all)) s.listedAt = -1;
+    }
     if (result != GEVR_FILES_NONE && result != GEVR_FILES_ALLOW) {
         s.shown = false;
         ImGui::CloseCurrentPopup();

@@ -21,11 +21,16 @@
 #include "pc_testinput.h"
 #include "gevr_romimport.h"
 
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <commdlg.h>
+#include <shlobj.h>   // SHGetKnownFolderPath
 #else
 #include <filesystem>
 #include <string>
@@ -45,6 +50,64 @@ int gevrIosChooseFile(const char *title, char *out, int outLen);   // port/ios/i
 #endif
 }
 
+/*
+ * The game's own file list (vr_menus.cpp, port/vr/gevr_file_list_ui.h; PC VR): the file it
+ * chose, UTF-8, which the next picker takes in place of asking the desktop; "" none.
+ */
+static std::string s_handFile;
+void pcUseFile(const char *utf8) { s_handFile = utf8 ? utf8 : ""; }
+
+/* What that list opens on: the player's own folders, then the drives. Returns Downloads. */
+std::string pcFilePlaces(std::vector<std::pair<std::string, std::string>> *places)
+{
+    std::string downloads;
+#ifdef _WIN32
+    static const GUID folders[] = {   // FOLDERID_Downloads, _Desktop, _Documents, _Pictures
+        { 0x374DE290, 0x123F, 0x4565, { 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B } },
+        { 0xB4BFCC3A, 0xDB2C, 0x424C, { 0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41 } },
+        { 0xFDD39AD0, 0x238F, 0x46AF, { 0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7 } },
+        { 0x33E28130, 0x4E1E, 0x4676, { 0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB } } };
+    static const char *const names[] = { "Downloads", "Desktop", "Documents", "Pictures" };
+    for (int i = 0; i < 4; i++) {
+        PWSTR w = nullptr;
+        if (SHGetKnownFolderPath(folders[i], 0, nullptr, &w) == S_OK && w) {
+            char path[MAX_PATH * 4] = "";
+            WideCharToMultiByte(CP_UTF8, 0, w, -1, path, (int)sizeof(path), nullptr, nullptr);
+            for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+            if (path[0]) places->push_back({ names[i], path });
+            if (i == 0) downloads = path;
+        }
+        CoTaskMemFree(w);
+    }
+    const DWORD drives = GetLogicalDrives();
+    for (int i = 0; i < 26; i++) {
+        if (!(drives >> i & 1)) continue;
+        const std::string drive = std::string(1, (char)('A' + i)) + ":";
+        places->push_back({ drive, drive + "/" });
+    }
+#else
+    const char *home = getenv("HOME");
+    const char *user = getenv("USER");
+    std::error_code ec;
+    auto add = [&](const char *name, const std::string &path) {
+        if (std::filesystem::is_directory(path, ec)) places->push_back({ name, path });
+    };
+    if (home && home[0]) {
+        downloads = std::string(home) + "/Downloads";
+        if (!std::filesystem::is_directory(downloads, ec)) downloads = home;
+        add("Downloads", std::string(home) + "/Downloads");
+        add("Desktop", std::string(home) + "/Desktop");
+        add("Documents", std::string(home) + "/Documents");
+        add("Pictures", std::string(home) + "/Pictures");
+        add("Home", home);
+    }
+    if (user && user[0]) add("Drives", std::string("/run/media/") + user);
+    add("Media", "/media");
+    places->push_back({ "All folders", "/" });
+#endif
+    return downloads;
+}
+
 #ifdef _WIN32
 enum PickResult { PICK_CHOSEN, PICK_CANCELLED, PICK_FAILED };
 
@@ -55,6 +118,12 @@ enum PickResult { PICK_CHOSEN, PICK_CANCELLED, PICK_FAILED };
  */
 static PickResult pcChooseFile(const wchar_t *filter, const wchar_t *title, std::wstring *file)
 {
+    if (!s_handFile.empty()) {
+        wchar_t w[MAX_PATH * 4];
+        if (!MultiByteToWideChar(CP_UTF8, 0, s_handFile.c_str(), -1, w, MAX_PATH * 4)) return PICK_FAILED;
+        *file = w;
+        return PICK_CHOSEN;
+    }
     if (pcTestInputActive()) {
         char scripted[400];
         if (!pcTestInputTakePick(scripted, (s32)sizeof(scripted)) || !strcmp(scripted, "-")) {
@@ -99,6 +168,10 @@ static std::string pcNarrow(const std::wstring &w)
  */
 static PickResult pcChooseFiles(const wchar_t *filter, const wchar_t *title, std::vector<std::wstring> *files)
 {
+    if (!s_handFile.empty()) {
+        files->emplace_back();
+        return pcChooseFile(filter, title, &files->back());
+    }
     if (pcTestInputActive()) {
         std::wstring one;
         const PickResult r = pcChooseFile(filter, title, &one);
@@ -148,6 +221,10 @@ static std::string pcShellQuote(const std::string &s)
  */
 static PickResult pcChooseFile(const char *title, const char *patterns, std::string *file)
 {
+    if (!s_handFile.empty()) {
+        *file = s_handFile;
+        return PICK_CHOSEN;
+    }
     if (pcTestInputActive()) {
         char scripted[400];
         if (!pcTestInputTakePick(scripted, (s32)sizeof(scripted)) || !strcmp(scripted, "-")) {
@@ -199,6 +276,10 @@ static PickResult pcChooseFiles(const char *title, const char *patterns, std::ve
 {
     std::string joined;
     PickResult r;
+    if (!s_handFile.empty()) {   // its name may hold a '|'
+        files->push_back(s_handFile);
+        return PICK_CHOSEN;
+    }
 #ifndef GEVR_IOS
     if (!pcTestInputActive()) {
         const std::string zenity = "zenity --file-selection --multiple --separator='|' --title=" + pcShellQuote(title)
@@ -242,10 +323,13 @@ int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 
 
 // What the launcher says when a pick left nothing for its ROM check (MainActivity.pickResult).
 static std::string s_pickNote;
+static std::mutex s_pickNoteLock;
+static std::atomic<bool> s_taking{false};   // a pick from the game's own list is being read
 
 std::string pcTakePickResult(void)
 {
     std::string out;
+    std::lock_guard<std::mutex> lock(s_pickNoteLock);
     out.swap(s_pickNote);
     return out;
 }
@@ -268,9 +352,8 @@ static FILE *pcOpenRead(const std::string &utf8)
  * the GoldenEye XBLA copy to the Mods page's Bean import, and the Community
  * Edition updater to its apply, after that import when both were chosen.
  */
-static void pcTakeMainPick(const std::vector<std::string> &files)
+static void pcTakeMainPick(const std::vector<std::string> &files, const std::string &data)
 {
-    const std::string data = fsFullPath("$B");
     std::string xbla, ce, ceLabel;
     gevrRomImportTakeBegin(data.c_str());
     for (const std::string &file : files) {
@@ -299,12 +382,36 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
     }
     const int staged = gevrRomImportTakeEnd(data.c_str());
     if (staged == 0) {   // nothing for the ROM check: the message ends the pick
+        std::lock_guard<std::mutex> lock(s_pickNoteLock);
         s_pickNote = bean ? "Importing Bean from your GoldenEye XBLA copy."
             : ceResult == 0 ? "Applying the Community Edition."
             : "Nothing this knows in that: choose ROMs, a .zip of them or your GoldenEye XBLA copy.";
     }
     sysLogPrintf(0, "launcher: main pick: %d file(s), %d for the sort%s%s", (int)files.size(), staged,
                  bean ? ", the XBLA copy" : "", ceResult == 0 ? ", the Community Edition" : "");
+}
+
+/*
+ * The main pick, read at once after the desktop's dialog (the game stood still under it).
+ * From the game's own list it is read off the frame, as MainActivity's rom-copy thread and
+ * Klepton's pick are: a zip of everything takes seconds, and a headset must not freeze.
+ */
+static void pcMainPick(const std::vector<std::string> &files)
+{
+    const std::string data = fsFullPath("$B");
+    if (s_handFile.empty()) {
+        pcTakeMainPick(files, data);
+        return;
+    }
+    if (s_taking.exchange(true)) {   // a second pick would clear the first's files half taken
+        std::lock_guard<std::mutex> lock(s_pickNoteLock);
+        s_pickNote = "Still reading the files you chose: try again in a moment.";
+        return;
+    }
+    std::thread([files, data] {
+        pcTakeMainPick(files, data);
+        s_taking = false;
+    }).detach();
 }
 
 /*
@@ -422,7 +529,7 @@ bool pcOpenPicker(const char *method)
         }
         std::vector<std::string> narrow;
         for (const std::wstring &f : files) narrow.push_back(pcNarrow(f));
-        pcTakeMainPick(narrow);
+        pcMainPick(narrow);
         return true;
     } else if (pcChooseFile(L"N64 ROMs (*.z64;*.v64;*.n64)\0*.z64;*.v64;*.n64\0All files\0*.*\0", L"Choose the ROM", &file) != PICK_CHOSEN) {
         return false;
@@ -442,7 +549,7 @@ bool pcOpenPicker(const char *method)
         if (pcChooseFiles("Choose ROMs, a .zip of them, your GoldenEye XBLA copy or the CE updater", "", &files) != PICK_CHOSEN) {
             return false;
         }
-        pcTakeMainPick(files);
+        pcMainPick(files);
         return true;
     } else if (pcChooseFile("Choose the ROM", "*.z64 *.v64 *.n64", &file) != PICK_CHOSEN) {
         return false;

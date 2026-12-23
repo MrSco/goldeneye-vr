@@ -1,6 +1,9 @@
 #include "gevr_launcher_ui.h"
 #include "gevr_settings_ui.h"
 #include "gevr_file_list_ui.h"
+#if defined(ANDROID) || (defined(GEVR_PC) && !defined(GEVR_WEB) && !defined(GEVR_IOS))
+#define GEVR_FILE_LIST 1   // the game's own file list can stand in for the system's window here
+#endif
 #include "gevr_romcheck.h"
 #include "gevr_romlayout.h"
 #include "gevr_romimport.h"
@@ -94,6 +97,10 @@ int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 
 std::string pcServiceString(const char *method);
 void pcServiceCommand(const char *method, const char *arg);
 bool pcOpenPicker(const char *method);
+void pcUseFile(const char *utf8);
+std::string pcFilePlaces(std::vector<std::pair<std::string, std::string>> *places);
+extern "C" s32 pcPhotoPickOpen(void);
+extern "C" s32 pcPhotoPickPoll(char *path, s32 size);
 std::string pcTakePickResult(void);   // pc_launcher.cpp: what the last pick started
 void pcRestartSelf(void);
 void pcQuitApp(void);
@@ -194,7 +201,7 @@ static void gevrHackStoppedAtBoot(void);                 // ... a community hack
 static void gevrHackStopTick(void);                      // ... and a running one's "hack data: " line ends it
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
 static void gevrSessionNoticeTick();                     // ... and those a session asks too
-#ifdef ANDROID
+#ifdef GEVR_FILE_LIST
 static void gevrPhotoFilesAsk();                         // ... and the file list over the FACE page
 #endif
 extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
@@ -706,30 +713,73 @@ static int gevrSharedStorage(bool ask)
     return access;
 }
 
+#else
+// the PC's own dialog, the browser's, the Apple builds' picker: answered at once
+static bool gevrOpenSystemPicker(const char *method, const char *file)
+{
+#ifdef GEVR_FILE_LIST
+    if (file != nullptr) pcUseFile(file);
+#endif
+    const bool ok = !strcmp(method, "openPhotoPicker") ? pcPhotoPickOpen() != 0 : pcOpenPicker(method);
+#ifdef GEVR_FILE_LIST
+    pcUseFile(nullptr);
+#endif
+    vr_log("launcher: file picker (%s) %s", method, ok ? "picked" : "closed");
+    return ok;
+}
+#endif
+
+#ifdef GEVR_FILE_LIST
 /*
- * The game's own file list (gevr_file_list_ui.h) where the shared storage can be read by path:
- * the Quest 1's build (issue #403: its system file window gave nothing back). Every picker goes
- * through gevrOpenPicker, so every one has it; gevrFileListDraw draws it over the page that asked.
- * Test hook: files/gevr_filelist.txt holds a folder, listed on any headset.
+ * The game's own file list (gevr_file_list_ui.h): the Quest 1's build, where the shared storage
+ * can be read by path (issue #403: its system file window gave nothing back), and PC VR, where
+ * the system's dialog opens on the desktop. Every picker goes through gevrOpenPicker, so every
+ * one has it; gevrFileListDraw draws it over the page that asked. Test hook: gevr_filelist.txt
+ * beside the settings holds a folder, listed on any headset or PC ("places": the PC's own).
  */
 static GevrFileList s_fileList;
 static std::string s_fileListResult;   // gevrTakePickResult's, for a cancel
 static bool s_fileListHook;
 
+static int gevrFileListAccess()
+{
+    if (s_fileListHook) return GEVR_STORAGE_READ;
+#ifdef ANDROID
+    return gevrSharedStorage(false);
+#elif defined(GEVR_PCVR)
+    return GEVR_STORAGE_READ;
+#else
+    return GEVR_STORAGE_NONE;   // a window's own dialog is where the player looks
+#endif
+}
+
 /* the list set up for that picker; false: the system's window it is */
 static bool gevrFileListBegin(const char *method)
 {
     char hook[512] = "";
-    if (FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_filelist.txt", "r")) {
+#ifdef ANDROID
+    const char *hookPath = "/sdcard/Android/data/com.gevr.port/files/gevr_filelist.txt";
+#else
+    const std::string hookPath = fsFullPath("$S/gevr_filelist.txt");
+#endif
+    if (FILE *f = fopen(std::string(hookPath).c_str(), "r")) {
         if (!fgets(hook, sizeof(hook), f)) hook[0] = '\0';
         fclose(f);
         hook[strcspn(hook, "\r\n")] = '\0';
     }
     s_fileListHook = hook[0] != '\0';
-    if (!s_fileListHook && gevrSharedStorage(false) == GEVR_STORAGE_NONE) return false;
+    if (gevrFileListAccess() == GEVR_STORAGE_NONE) return false;
     s_fileListResult.clear();
+#ifdef ANDROID
     if (s_fileListHook) s_fileList.begin(method, hook, hook);
     else s_fileList.begin(method, "/sdcard", "/sdcard/Download");
+#else
+    s_fileList.systemLabel = "Choose on the desktop";
+    s_fileList.places.clear();
+    const std::string downloads = pcFilePlaces(&s_fileList.places);
+    if (s_fileListHook && strcmp(hook, "places")) s_fileList.begin(method, hook, hook);
+    else s_fileList.begin(method, "", downloads);
+#endif
     vr_log("launcher: file picker (%s): the game's own list", method);
     return true;
 }
@@ -740,14 +790,15 @@ static bool gevrOpenPicker(const char *method)
 }
 
 static int s_photoState;   // gevrPhotoPickPoll's, when the list ends it: -1
+static bool gevrFileListUp() { return s_fileList.up(); }
 
 static void gevrFileListDraw()
 {
-    if (!s_fileList.wantOpen && !s_fileList.shown) return;
+    if (!s_fileList.up()) return;
     std::string file;
     const char *method = s_fileList.method.c_str();
     const bool photo = !strcmp(method, "openPhotoPicker");
-    switch (gevrFileListModal(s_fileList, s_fileListHook ? GEVR_STORAGE_READ : gevrSharedStorage(false), &file)) {
+    switch (gevrFileListModal(s_fileList, gevrFileListAccess(), &file)) {
     case GEVR_FILES_PICKED:
         // the archive picker is openModPicker with another system window
         if (!strcmp(method, "openHackArchivePicker")) method = "openModPicker";
@@ -756,12 +807,20 @@ static void gevrFileListDraw()
         else s_fileListResult = "Could not read that file.";
         break;
     case GEVR_FILES_SYSTEM:
+#ifdef ANDROID
         if (gevrOpenSystemPicker(method, nullptr)) break;
         if (photo) s_photoState = -1;
         else s_fileListResult = "Could not open the file picker.";
+#else
+        if (gevrOpenSystemPicker(photo || strcmp(method, "openHackArchivePicker") ? method : "openModPicker", nullptr)) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "No file chosen.";
+#endif
         break;
     case GEVR_FILES_ALLOW:
+#ifdef ANDROID
         gevrSharedStorage(true);
+#endif
         break;
     case GEVR_FILES_CANCELLED:
         // as MainActivity.takePick: the Bean pickers' cancel says nothing
@@ -771,12 +830,9 @@ static void gevrFileListDraw()
     }
 }
 #else
-static bool gevrOpenPicker(const char *method)
-{
-    const bool ok = pcOpenPicker(method);   // Windows' Open dialog, copied in at once
-    vr_log("launcher: file picker (%s) %s", method, ok ? "picked" : "closed");
-    return ok;
-}
+static bool gevrOpenPicker(const char *method) { return gevrOpenSystemPicker(method, nullptr); }
+static int gevrFileListAccess() { return GEVR_STORAGE_NONE; }
+static bool gevrFileListUp() { return false; }
 static void gevrFileListDraw() {}
 #endif
 
@@ -818,8 +874,6 @@ extern "C" s32 gevrPhotoPickOpen(void)
     }
     s_photoState = 0;
     if (!gevrFileListBegin("openPhotoPicker")) return gevrOpenSystemPicker("openPhotoPicker", nullptr);
-    s_fileList.title = "Choose a picture of your face";
-    s_fileList.only = ".jpg.jpeg.png.bmp.gif.webp.";
     gevrPhotoFilesAsk();
     return 1;
 }
@@ -854,10 +908,27 @@ extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
     return state;
 }
 #else
-extern "C" s32 pcPhotoPickOpen(void);
-extern "C" s32 pcPhotoPickPoll(char *path, s32 size);
-extern "C" s32 gevrPhotoPickOpen(void) { return pcPhotoPickOpen(); }
-extern "C" s32 gevrPhotoPickPoll(char *path, s32 size) { return pcPhotoPickPoll(path, size); }
+extern "C" s32 gevrPhotoPickOpen(void)
+{
+#ifdef GEVR_FILE_LIST
+    s_photoState = 0;
+    if (gevrFileListBegin("openPhotoPicker")) {
+        gevrPhotoFilesAsk();
+        return 1;
+    }
+#endif
+    return pcPhotoPickOpen();
+}
+extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
+{
+#ifdef GEVR_FILE_LIST
+    if (s_photoState) {
+        s_photoState = 0;
+        return -1;
+    }
+#endif
+    return pcPhotoPickPoll(path, size);
+}
 #endif
 
 static bool hackHeaderOk(const std::string &path, const char *tag)
@@ -941,6 +1012,13 @@ std::string gevrTakePickResult()
 #else
 std::string gevrTakePickResult()
 {
+#ifdef GEVR_FILE_LIST
+    if (!s_fileListResult.empty()) {
+        std::string out;
+        out.swap(s_fileListResult);
+        return out;
+    }
+#endif
     return pcTakePickResult();   // the PC's picker copied the file already; scan() adopts it
 }
 #endif
@@ -2528,14 +2606,6 @@ static void gevrLauncherModsTick()
         s_modsView.alternatePicker = false;
         s_modsView.message = s_modPicking ? "Choose a patch, hacked ROM, ZIP, RAR or 7z." : "Could not open the file picker.";
         s_modsView.bad = !s_modPicking;
-#ifndef ANDROID
-        // PC and Apple: the picker has returned already; nothing handed over is a cancel
-        std::lock_guard<std::mutex> lock(s_modPickLock);
-        if (s_modPicking && !s_modPicked) {
-            s_modPicking = false;
-            s_modsView.message.clear();
-        }
-#endif
     }
     if (s_modPicking && !s_modInstall.running) {
         const std::string r = gevrTakePickResult();   // the Quest's or Klepton's cancel or failure
@@ -2544,6 +2614,15 @@ static void gevrLauncherModsTick()
             s_modsView.message = r;
             s_modsView.bad = r.find("ancel") == std::string::npos;
         }
+#ifndef ANDROID
+        // PC and Apple: the picker has returned already (the game's own list once it is down);
+        // nothing handed over is a cancel
+        std::lock_guard<std::mutex> lock(s_modPickLock);
+        if (s_modPicking && !gevrFileListUp() && !s_modPicked) {
+            s_modPicking = false;
+            s_modsView.message.clear();
+        }
+#endif
     }
     if (s_modsView.cancelChoice) {
         gevrHackClear(&s_modsView.archive);
@@ -4257,6 +4336,7 @@ static std::string gevrBeanImportLine(Uint32 now)
 struct GevrCampaigns {
     bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;
     std::string gfNote, tndNote, mirrorNote, marioNote;
+    std::string *picking = nullptr, pickSaid;   // the note of the pick under way, as it was opened with
     Uint32 checkMs = 0;
 };
 static GevrCampaigns s_campaigns;
@@ -4296,6 +4376,11 @@ static void gevrCampaignChoose(int campaign, const char *mod)
 static void gevrCampaignsTick(Uint32 nowMs)
 {
     GevrCampaigns &c = s_campaigns;
+    if (c.picking) {   // a pick cancelled or failed says so in place of "Pick the ... ROM"
+        const std::string r = gevrTakePickResult();
+        if (!r.empty()) *c.picking = r;
+        if (*c.picking != c.pickSaid) c.picking = nullptr;   // or its ROM came, or another campaign was chosen
+    }
     if (c.checkMs == 0 || nowMs - c.checkMs > 1000) {
         c.checkMs = nowMs ? nowMs : 1;
         if (adoptHackFile("picked-goldfinger.z64", GEVR_ROM_GF_FILE, "gf64",
@@ -4377,6 +4462,10 @@ static void gevrCampaignAction(int action, int campaign, const char *mod)
                                                         : "Could not open the file picker.";
         break;
     }
+    if (action == GEVR_START_ROW_CAMPAIGN) return;
+    c.picking = action == GEVR_START_ROW_PICK_GF ? &c.gfNote : action == GEVR_START_ROW_PICK_TND ? &c.tndNote
+              : action == GEVR_START_ROW_PICK_MIRROR ? &c.mirrorNote : action == GEVR_START_ROW_PICK_MARIO ? &c.marioNote : nullptr;
+    if (c.picking) c.pickSaid = *c.picking;
 }
 
 // Options > Mods: the campaign and its hack ROMs, as the launcher's START row has them
@@ -4699,7 +4788,7 @@ struct GevrLauncherRunState {
     bool footerBad = false;
     RomInfo activeInfo;
     std::vector<RomInfo> others;
-    bool pickerPending = false;
+    bool pickerPending = false, wasPlayable = false;
     bool romError = false;
     GevrLauncherSession launcherSession;
     std::future<ImportResult> importJob;
@@ -5082,14 +5171,18 @@ struct GevrLauncherRunState {
                     ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
                                        "Android/data/com.gevr.port/files/data (any name).");
                 }
+#elif defined(GEVR_WEB)
+                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM.");
 #else
-                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
-                                   "Android/data/com.gevr.port/files/data (any name).");
+                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or put it in %s (any name).", dataDir().c_str());
 #endif
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::TextWrapped("Several files at once, or one .zip of everything, works too: the other "
+                ImGui::TextWrapped("%s: the other "
                                    "campaigns' ROMs, GoldenEye X, your GoldenEye XBLA copy (Bean) and the "
-                                   "Community Edition updater each go where they belong.");
+                                   "Community Edition updater each go where they belong.",
+                                   gevrFileListAccess() != GEVR_STORAGE_NONE   // the game's own list takes one
+                                       ? "One .zip of everything works too"
+                                       : "Several files at once, or one .zip of everything, works too");
                 ImGui::PopStyleColor();
                 if (ImGui::Button("Choose ROM file...")) {
                     pickOutcome.clear();
@@ -5175,6 +5268,13 @@ struct GevrLauncherRunState {
             const ImVec2 size(-1, ImGui::GetFrameHeight() * 1.8f);
             ImGui::BeginDisabled(!romReady || pickerPending);
             if (ImGui::Button("PLAY", size) || (s_injectStart && romReady && !pickerPending)) start = true;
+            // a ROM just in: A plays (the button that brought it is gone, and the focus fell on Quit)
+            const bool playable = romReady && !pickerPending;
+            if (playable && !wasPlayable) {
+                ImGui::SetItemDefaultFocus();
+                ImGui::SetKeyboardFocusHere(-1);
+            }
+            wasPlayable = playable;
             ImGui::EndDisabled();
             s_injectStart = false;
         }
@@ -5608,11 +5708,11 @@ extern "C" int gevrHouseWarnAsk(void)
 extern "C" int gevrSessionNoticePending(void) { return (s_notices & (GEVR_NOTICE_HOUSE | GEVR_NOTICE_FILES)) != 0; }
 
 /*
- * A photo's picture on a Quest 1 (gevrPhotoPickOpen, gevr_file_list_ui.h): the game draws the
+ * A photo's picture on a Quest 1 or in PC VR (gevrPhotoPickOpen, gevr_file_list_ui.h): the game draws the
  * FACE page itself, so the list comes up in the panel over it, as a notice does. The panel
  * closed with the list still up (Menu) is a cancel.
  */
-#ifdef ANDROID
+#ifdef GEVR_FILE_LIST
 static void gevrPhotoFilesAsk()
 {
     gevrNoticeRaise(GEVR_NOTICE_FILES);
@@ -5622,7 +5722,7 @@ static void gevrPhotoFilesAsk()
 #endif
 static void gevrPhotoFilesClosed()
 {
-#ifdef ANDROID
+#ifdef GEVR_FILE_LIST
     if (!s_fileList.up()) return;
     s_fileList.wantOpen = s_fileList.shown = false;
     s_photoState = -1;
@@ -5799,12 +5899,8 @@ extern "C" int gevrTitleNoticeDraw(void)
         }
     } else if (first == GEVR_NOTICE_FILES) {
         ImGui::TextColored(gold, "YOUR FACE");
-#ifdef ANDROID
         gevrFileListDraw();
-        done = !s_fileList.up();
-#else
-        done = true;
-#endif
+        done = !gevrFileListUp();
     } else if (first == GEVR_NOTICE_UPDATE) {
         /* the update check's offer (gevrUpdateOfferTick): OK is Options' Update, Cancel waits for the next start */
         ImGui::TextColored(gold, "UPDATE AVAILABLE");
