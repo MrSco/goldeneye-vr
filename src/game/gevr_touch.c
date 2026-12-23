@@ -504,12 +504,7 @@ static Gfx *gevrKbmDrawLabels(Gfx *gdl);
 
 Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
 {
-    s32 kind;
-    const GevrTouchModel *model;
-    GevrTouchPad pads[2];
-    GevrTouchPose pose[GEVR_TOUCH_PARTS];
     GevrPadState pad;
-    s32 side;
 
     alpha = alpha < 0 ? 0 : alpha > 0xff ? 0xff : alpha;
 #ifdef GEVR_FLAT
@@ -522,6 +517,19 @@ Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
     {
         return gevrPadRender(gdl, basemtx, alpha, &pad);
     }
+    return gevrTouchPairRender(gdl, basemtx, alpha);
+}
+
+/* The Touch pair itself, whatever the player holds: the Apple Watch's Controls page asks for it by
+ * name (GEVR_COMP_MODEL_TOUCH), and the pad's mesh is past what the watch takes. */
+Gfx *gevrTouchPairRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+{
+    s32 kind;
+    const GevrTouchModel *model;
+    GevrTouchPad pads[2];
+    GevrTouchPose pose[GEVR_TOUCH_PARTS];
+    s32 side;
+
     kind = gevrTouchKind();
     model = &gevrTouchModels[kind];
     gevrTouchReadPads(pads);

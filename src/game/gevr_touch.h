@@ -12,6 +12,7 @@ s32 gevrTouchKind(void);
  * pitch); alpha below 0xff fades them in with the page.
  */
 Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);
+Gfx *gevrTouchPairRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);   /* the Touch pair even with a pad connected */
 
 /* Under each controller, its controls and what they do, lit while held. */
 Gfx *gevrTouchDrawLabels(Gfx *gdl);
