@@ -32,17 +32,24 @@ struct GevrFileEntry {
     long long size = 0;
 };
 
-// UTF-8 both ways, on Windows too (a narrow path there is the old code page's)
+// UTF-8 both ways: a narrow path is that already, but for Windows, whose is the old code page's
+// (and the NDK's libc++ has no char8_t paths)
 inline std::filesystem::path gevrFilePath(const std::string &s) {
-#ifdef __cpp_lib_char8_t
+#if defined(_WIN32) && defined(__cpp_lib_char8_t)
     return std::filesystem::path(std::u8string(s.begin(), s.end()));
-#else
+#elif defined(_WIN32)
     return std::filesystem::u8path(s);
+#else
+    return std::filesystem::path(s);
 #endif
 }
 inline std::string gevrFileName(const std::filesystem::path &p) {
+#ifdef _WIN32
     const auto u = p.filename().u8string();
     return std::string(u.begin(), u.end());
+#else
+    return p.filename().string();
+#endif
 }
 
 // What each picker reads, as the PC's dialogs filter ("." a name with no ending, as the
