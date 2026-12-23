@@ -2691,7 +2691,8 @@ static s32 inputFlatDioKey(s32 left, s32 right)
     for (s32 i = 0; i < 2; i++) {
         s32 taken = 0;
         for (u32 ck = 0; ck < CK_TOTAL_COUNT && !taken; ++ck) {
-            if (ck == CK_CROUCH || (ck >= CK_SPEC_SELECT && ck <= CK_SPEC_FLOOR)) continue;   /* its Ctrl gives way (inputCrouchPressed) */
+            if (ck >= CK_SPEC_SELECT && ck <= CK_SPEC_FLOOR) continue;
+            if (ck == CK_CROUCH && (keys[i] == SDL_SCANCODE_LCTRL || keys[i] == SDL_SCANCODE_RCTRL)) continue;   /* its Ctrl gives way (inputCrouchPressed) */
             for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) taken |= binds[0][ck][b] == (u32)keys[i];
         }
         if (!taken && inputKeyPressed(keys[i])) return 1;
@@ -3229,7 +3230,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         u8 prevWeapDown = 0;
         u8 dropWeapDown = 0;
         bool restartDown = false;
-        bool crouchKeyDown = false;
+        bool crouchKeyDown = false, crouchKeyRaw = false;
         bool viewKeyDown = false;
 #ifdef GEVR_FLAT
         bool dropStickDown = false;
@@ -3261,6 +3262,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
             if (inputCrouchPressed(k)) {
                 crouchKeyDown = true;
+            }
+            if (inputBindPressed(k, CK_CROUCH)) {
+                crouchKeyRaw = true;
             }
             if (!xdiff) xdiff = (inputBindPressed(k, CK_STICK_XPOS) - inputBindPressed(k, CK_STICK_XNEG));
             if (!ydiff) ydiff = (inputBindPressed(k, CK_STICK_YPOS) - inputBindPressed(k, CK_STICK_YNEG));
@@ -3321,7 +3325,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #ifdef GEVR_FLAT
             const bool firstPlayer = isLocalOnline ? (localSeat == 0) : (player == 0);
 #else
-            const bool firstPlayer = idx == 0;
+            const bool firstPlayer = isLocalOnline || idx == 0;   /* a guest's idx is their slot in the match */
 #endif
             if (firstPlayer) {
                 if (restartDown && !restartHeld && !gevrNativePauseOpen() && !inputIsBindingCapture()
@@ -3330,7 +3334,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
                 restartHeld = restartDown;
                 /* Switch view (V): in play only; watching, V is the spectator's (CK_SPEC_VIEW) */
-                if (viewKeyDown && !viewHeld && inputViewMayChange()) inputViewNext();
+                const struct player *seen = g_playerPointers[gevrPlayerIdx];
+                const bool watchUp = seen && (seen->pause_state != 0 || (netIsActive() && seen->mpmenuon));
+                if (viewKeyDown && !viewHeld && !watchUp && inputViewMayChange()) inputViewNext();
                 viewHeld = viewKeyDown;
             }
         }
@@ -3356,7 +3362,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         && !gevrNativePauseOpen() && !inputIsBindingCapture()) {
                     gevrCrouchToggle[cslot] = !gevrCrouchToggle[cslot];
                 }
-                crouchKeyHeld[cslot] = crouchKeyDown;
+                /* Ctrl held as the flat Diorama is left (it zooms there) is no new press */
+                crouchKeyHeld[cslot] = crouchKeyRaw;
             }
         }
         npad->stick_x = xdiff < 0 ? -0x80 : (xdiff > 0 ? 0x7F : 0);
@@ -5914,12 +5921,29 @@ int inputPadVrState(float sticks[4], float triggers[2], unsigned int *buttons)
     return 1;
 }
 
+/* The device slot a watch's Controls page shows: its player's own. Online the player is a slot of the
+ * match, and a guest's (1 on) is no device's here (review, 2026-12-23: a PC guest on the keyboard saw
+ * the Touch controllers); -1 for another machine's player. */
+static s32 inputWatchSlot(s32 player)
+{
+    if (netIsActive()) {
+        extern int netLocalSeatOfSlot(int slot);
+        const s32 seat = netLocalSeatOfSlot(player);
+#ifdef GEVR_FLAT
+        return inputOnlineDevForSeat(seat);
+#else
+        return seat == 0 ? 0 : -1;
+#endif
+    }
+    return inputPlayerSlot(player);
+}
+
 int inputWatchPadState(int player, float sticks[4], float triggers[2], unsigned int *buttons)
 {
     static const SDL_GameControllerAxis axes[4] = {
         SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY,
     };
-    const s32 slot = inputPlayerSlot(player);
+    const s32 slot = inputWatchSlot(player);
     SDL_GameController *pad = slot >= 0 && slot < INPUT_MAX_CONTROLLERS ? pads[slot] : NULL;
     s32 i;
     if (!pad || !SDL_GameControllerGetAttached(pad)) {
@@ -5950,13 +5974,14 @@ int inputWatchPadState(int player, float sticks[4], float triggers[2], unsigned 
 
 int inputPadButtonCks(int player, int button, unsigned int *cks, int max)
 {
+    const s32 slot = inputWatchSlot(player);
     s32 n = 0;
-    if (player < 0 || player >= MAXCONTROLLERS || button < 0 || button >= INPUT_MAX_CONTROLLER_BUTTONS) {
+    if (slot < 0 || slot >= MAXCONTROLLERS || button < 0 || button >= INPUT_MAX_CONTROLLER_BUTTONS) {
         return 0;
     }
     for (u32 ck = 0; ck < CK_TOTAL_COUNT && n < max; ++ck) {
         for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
-            const u32 vk = binds[player][ck][i];
+            const u32 vk = binds[slot][ck][i];
             if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN && (s32)((vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS) == button) {
                 cks[n++] = ck;
                 break;
@@ -5970,7 +5995,7 @@ int inputWatchKeyboard(int player)
 {
 #ifdef GEVR_FLAT
     /* the keyboard and mouse are slot 0's, whoever sits there */
-    return s_promptDevice == INPUT_DEVICE_KBM && inputPlayerSlot(player) == 0;
+    return s_promptDevice == INPUT_DEVICE_KBM && inputWatchSlot(player) == 0;
 #else
     (void)player;
     return 0;
@@ -5984,12 +6009,13 @@ int inputWatchKeyHeld(unsigned int vk)
 
 int inputCkKeys(int player, unsigned int ck, unsigned int *vks, int max)
 {
+    const s32 slot = inputWatchSlot(player);
     s32 n = 0;
-    if (player < 0 || player >= MAXCONTROLLERS || ck >= CK_TOTAL_COUNT) {
+    if (slot < 0 || slot >= MAXCONTROLLERS || ck >= CK_TOTAL_COUNT) {
         return 0;
     }
     for (s32 i = 0; i < INPUT_MAX_BINDS && n < max; ++i) {
-        const u32 vk = binds[player][ck][i];
+        const u32 vk = binds[slot][ck][i];
         if (vk > VK_KEYBOARD_BEGIN && vk < VK_JOY_BEGIN) {
             vks[n++] = vk;
         }
