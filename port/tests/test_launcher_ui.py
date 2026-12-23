@@ -31,11 +31,14 @@ assert 'extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }' in 
 mods=launcher[launcher.index('    case GEVR_LTAB_MODS:'):]
 mods=mods[:mods.index('break;')]
 assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);' in mods, mods
-# every picker takes the game's own file list where the shared storage can be read (the Quest 1,
-# #403); both windows that hold pickers draw it; the chosen file goes to that picker's Java
-# code; and PLAY never waits for a picker once a ROM is in
+# every picker takes the game's own file list on the Quest 1 (#403) and in PC VR, whose system
+# windows are no use in the headset; both windows that hold pickers draw it; the chosen file goes
+# to that picker's own code; and PLAY never waits for a picker once a ROM is in
 assert launcher.count('gevrFileListDraw();\n') == 3 and 'gevrFileListDraw();' in function('void gevrOptionsDraw(float footerH)')
-assert launcher.count('gevrOpenSystemPicker(method, nullptr)') == 2, 'a picker past gevrOpenPicker has no file list on a Quest 1'
+assert 'return gevrFileListBegin(method) || gevrOpenSystemPicker(method, nullptr);' in launcher
+assert launcher.count('pcOpenPicker(method)') == 1 and launcher.count('pcPhotoPickOpen() != 0') == 1, 'a picker past gevrOpenPicker has no file list'
+access=function('static int gevrFileListAccess()\n')
+assert '#elif defined(GEVR_PCVR)\n    return GEVR_STORAGE_READ;' in access and access.rstrip('}\n ').splitlines()[-2].strip().startswith('return GEVR_STORAGE_NONE;')
 assert 'if (pickerPending && !hadRom && activeInfo.good) {' in function('    void scan() {')
 # the FACE page's photo too (drawn by the game: the list comes up in the panel, a notice), in a
 # session as at the title; closed with Menu it is a cancel

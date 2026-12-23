@@ -291,7 +291,7 @@ static void testCancelInsideNewFrame() {
     check(before && !after, "B closes a popup inside NewFrame (so a panel must remember the frame before)");
 }
 
-// The Quest 1's own file list (gevr_file_list_ui.h, issue #403) over a real folder, with a pad
+// The game's own file list (gevr_file_list_ui.h: the Quest 1, issue #403, and PC VR) over a real folder, with a pad
 static GevrFileList files;
 static std::string chosenFile;
 static int fileAnswer;
@@ -325,10 +325,19 @@ static void fileListChecks() {
     put("Download/notes.txt", 10);
     put("Download/Bond #1.z64", 3 << 20);
     put("Download/.hidden", 1);
+    put("Download/photo.png", 2);
+    put("Download/A5C3", 2);       // the Xbox 360 package has no ending
     put("Download/roms/a.zip", 5);
     const std::string root = top.generic_string();
     reset();
     ImGui::GetIO().DisplaySize = ImVec2(1280, 960);
+
+    // opened with the laser, then the stick: it starts at the files, never on Cancel
+    files.begin("openRomPicker", root, root + "/Download");
+    filesPress(ImGuiKey_GamepadDpadDown);
+    check(filesPress(ImGuiKey_GamepadFaceDown) != GEVR_FILES_CANCELLED, "the stick starts at the files");
+    if (files.shown) filesPress(ImGuiKey_GamepadFaceRight);
+    files.begun = false;
 
     filesPress(ImGuiKey_GamepadDpadDown);   // the pad already at work, as on Choose ROM file...
     files.begin("openRomPicker", root, root + "/Download");
@@ -336,12 +345,13 @@ static void fileListChecks() {
     check(files.shown, "the list stays up while the headset asks");
     filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
     check(files.entries.size() == 3 && files.entries[0].name == "roms" && files.entries[0].folder
-          && files.entries[1].name == "Bond #1.z64" && files.entries[1].size == 3 << 20
-          && files.entries[2].name == "notes.txt", "allowed: folders, then files by name, none hidden");
-    // up, roms/, the ROM: down twice from the first row
+          && files.entries[1].name == "A5C3" && files.entries[2].name == "Bond #1.z64" && files.entries[2].size == 3 << 20,
+          "allowed: folders, then what a ROM pick reads, by name");
+    // up, roms/, the package, the ROM: down three times from the first row
     filesPress(ImGuiKey_GamepadDpadDown);
     check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_NONE && files.dir == root + "/Download/roms", "A opens a folder");
     check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_NONE && files.dir == root + "/Download", "the first row goes up");
+    filesPress(ImGuiKey_GamepadDpadDown);
     filesPress(ImGuiKey_GamepadDpadDown);
     filesPress(ImGuiKey_GamepadDpadDown);
     check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_PICKED && chosenFile == root + "/Download/Bond #1.z64",
@@ -365,13 +375,39 @@ static void fileListChecks() {
     put("Download/Me.JPG", 9);
     put("Download/me", 9);
     files.begin("openPhotoPicker", root, root + "/Download");
-    files.only = ".jpg.png.";
     filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
-    check(files.entries.size() == 2 && files.entries[0].folder && files.entries[1].name == "Me.JPG", "a photo's list holds pictures");
+    check(files.entries.size() == 3 && files.entries[0].folder && files.entries[1].name == "Me.JPG"
+          && files.entries[2].name == "photo.png" && files.title == "Choose a picture of your face", "a photo's list holds pictures");
+    files.all = true;
+    files.listedAt = -1;
+    filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 7, "All files lists the rest, none hidden");
     filesPress(ImGuiKey_GamepadFaceRight);
-    files.begin("openRomPicker", root, root);
+    files.begin("openGexPicker", root, root);
     filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
-    check(files.entries.size() == 5, "a ROM's list holds everything");
+    check(!files.all && files.entries.size() == 2 && files.entries[1].name == "Bond #1.z64" && files.title == "Choose a file",
+          "the next pick has its own filter");
+    filesPress(ImGuiKey_GamepadFaceRight);
+
+    // a PC: no top folder, its places instead; up from a drive or a place's folder ends there
+    GevrFileList pc;
+    pc.places = { { "Downloads", root + "/Download" }, { "C:", "C:/" } };
+    pc.begin("openRomPicker", "", root + "/Download");
+    check(pc.dir == root + "/Download" && pc.wantOpen, "a PC's list opens on Downloads");
+    const char *const ups[][2] = { { "C:/Users/A", "C:/Users" }, { "C:/Users", "C:/" }, { "C:/", "" }, { "/home/a", "/home" },
+                                   { "/home", "/" }, { "/", "" }, { "", "" } };
+    for (const auto &u : ups) {
+        pc.dir = u[0];
+        check(pc.above() == u[1], "up, folder by folder, to the places");
+    }
+    check(GevrFileList::join("C:/", "a") == "C:/a" && GevrFileList::join("/", "a") == "/a" && GevrFileList::join("/b", "a") == "/b/a",
+          "a path under a drive has one slash");
+    files = pc;
+    files.go("");
+    filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
+    check(files.entries.size() == 2 && files.entries[0].name == "Downloads", "the places, in their order");
+    filesPress(ImGuiKey_GamepadFaceDown);
+    check(files.dir == root + "/Download" && files.entries.size() == 4, "a place opens its folder");
     filesPress(ImGuiKey_GamepadFaceRight);
     fs::remove_all(top);
 }
@@ -461,5 +497,5 @@ int main() {
     ImGui::DestroyContext();
     std::puts("PASS: launcher UI (combo clicks/navigation, pointer routing, footer bounds, settings tabs, "
               "ROM collapse/error recovery, the tab rows and sub-tabs, debug combo and session reset, a pad out of a "
-              "page to Restart now, B closing a popup first, the Quest 1's file list)");
+              "page to Restart now, B closing a popup first, the game's own file list)");
 }
