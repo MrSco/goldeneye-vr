@@ -1189,6 +1189,24 @@ static void magazinePersistence(void)
     online = playerSlot = 0;
     gevrReloadInventoryReset();
     assert(!gevrReloadDraw(GUNLEFT));   /* a new stage has no saved magazines */
+    /* a gun dropped (gevr_weapondrop.c: its rounds taken, its record cleared, then the switch away,
+     * which stows it twice) and picked up again: drawn as a new gun, loaded from the reserve. The
+     * switch filed it as holstered empty, and its trigger did nothing (owner, 2026-12-23) */
+    player.hands[GUNRIGHT].weapon = ITEM_AK47;
+    assert(!gevrReloadDraw(GUNRIGHT));
+    player.hands[GUNRIGHT].weapon_ammo_in_magazine = 7;
+    assert(gevrReloadTakeDroppedRounds(GUNRIGHT, ITEM_AK47) == 7);
+    player.hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
+    gevrReloadClearDropped(GUNRIGHT, ITEM_AK47);
+    assert(gevrReloadStow(GUNRIGHT, ITEM_AK47) && gevrReloadStow(GUNRIGHT, ITEM_AK47));
+    player.hands[GUNRIGHT].weapon = ITEM_WPPK;
+    gevrGexReloadReset(GUNRIGHT); assert(!gevrReloadDraw(GUNRIGHT));
+    player.hands[GUNRIGHT].weapon = ITEM_AK47;
+    gevrGexReloadReset(GUNRIGHT); assert(!gevrReloadDraw(GUNRIGHT));   /* the normal initial load */
+    /* ...and from then on it keeps its magazine as any gun does */
+    player.hands[GUNRIGHT].weapon_ammo_in_magazine = 4;
+    assert(gevrReloadStow(GUNRIGHT, ITEM_AK47) && gevrReloadStoredRounds(GUNRIGHT, ITEM_AK47) == 4);
+    gevrReloadInventoryReset();
 }
 
 static void reloadIndicators(void)

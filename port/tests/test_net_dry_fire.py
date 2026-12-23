@@ -43,6 +43,7 @@ INI = '[VR]\nFrameRate=60\nMpMode=2\nHordeStage=34\nHordeHouse=0\nHordeStartWave
 DRY = r'cheathook: drymag: item 4, magazine 0, pool (\d+)'
 SLOT = r'Connected! Assigned local slot: (\d+)'
 FIRES = 'net: copy 0 right hand fires'
+LAST = ''.join(f'{t} click 80\n' for t in range(0, 4900, 700))   # a whole magazine and more
 PULLS = ''.join(f'{t} click 80\n' for t in (0, 600, 1200, 1800, 2400))
 
 
@@ -115,6 +116,16 @@ def main():
             time.sleep(6)
             shots = player.log()[mark:].count(FIRES)
             check("a. the host's shots show on the joiner", shots >= 2, f'{shots} pulls fired there')
+            # a2. and the last round of a magazine: it has emptied it by the time the move goes out
+            # (2026-12-23: every seventh shot of a PP7 was heard and seen by nobody else)
+            mark, mine = len(player.log()), len(host.log())
+            (host.folder / 'gevr_script.txt').write_text(LAST)
+            time.sleep(8)
+            fired = len(re.findall(r'trigger: hand 0 fires item 4 \(shot \d+; (\d+) in', host.log()[mine:]))
+            last = re.search(r'trigger: hand 0 fires item 4 \(shot \d+; 0 in', host.log()[mine:]) is not None
+            shots = player.log()[mark:].count(FIRES)
+            check('a2. every shot shows, the last of the magazine too', last and shots == fired,
+                  f'{fired} fired, the last round among them: {last}; {shots} seen')
             # b. the magazine emptied and held empty (no reload by itself): the trigger only clicks
             (host.folder / 'gevr_cheat.txt').write_bytes(b'drymag\n')
             dry = wait(lambda: re.findall(DRY, host.log()), 10, both)

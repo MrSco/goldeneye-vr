@@ -26,7 +26,7 @@ static void check(bool ok, const char *what) {
 namespace {
 
 struct FakeBackend {
-    unsigned binds[43][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH, the spectator's 7, CK_TALK and CK_DROP_WEAPON */
+    unsigned binds[44][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH, the spectator's 7, CK_TALK, CK_DROP_WEAPON and CK_VIEW */
     int lastKey = 0;
     bool capture = false;
     int saveCount = 0;
@@ -71,11 +71,12 @@ struct FakeBackend {
         binds[GEVR_CK_RESTART][0] = GEVR_VK_BACKSPACE;
         binds[GEVR_CK_CROUCH][0] = 6; /* C */ binds[GEVR_CK_CROUCH][1] = 224; /* Left Ctrl */
         binds[GEVR_CK_TALK][0] = 23; /* T */ binds[GEVR_CK_TALK][2] = GEVR_VK_JOY_BEGIN + 7; /* L-Stick */
+        binds[GEVR_CK_VIEW][0] = 25; /* V */
         binds[GEVR_CK_DROP_WEAPON][0] = 10; /* G */ binds[GEVR_CK_DROP_WEAPON][2] = GEVR_VK_JOY_BEGIN + 8; /* R-Stick */
     }
 
     unsigned getClassBind(unsigned ck, bool pad, int slot) const {
-        if (ck >= 43 || slot < 0 || slot >= 2) return 0;
+        if (ck >= 44 || slot < 0 || slot >= 2) return 0;
         int seen = 0;
         for (int i = 0; i < 4; i++) {
             const unsigned vk = binds[ck][i];
@@ -88,7 +89,7 @@ struct FakeBackend {
     }
 
     void setClassBind(unsigned ck, bool pad, int slot, unsigned vk) {
-        if (ck >= 43 || slot < 0 || slot >= 2) return;
+        if (ck >= 44 || slot < 0 || slot >= 2) return;
         unsigned mine[2] = {0, 0}; int nm = 0;
         unsigned other[4] = {0}; int no = 0;
         for (int i = 0; i < 4; i++) {
@@ -124,7 +125,7 @@ struct FakeBackend {
     // Serialize/deserialize like inputSaveBinds/inputLoadBinds
     std::map<unsigned, std::string> saveStrings() const {
         std::map<unsigned, std::string> out;
-        for (unsigned ck = 0; ck < 42; ck++) {
+        for (unsigned ck = 0; ck < 44; ck++) {
             std::string s;
             for (int b = 0; b < 4; b++) {
                 if (binds[ck][b]) {
@@ -192,7 +193,7 @@ static GevrKeybindApi makeApi() {
     a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) { g_b.setClassBind(ck, pad, slot, vk); };
     a.resetBinds = [](bool pad) {
         FakeBackend def; def.setDefaults();
-        for (unsigned ck = 0; ck < 42; ck++) {
+        for (unsigned ck = 0; ck < 44; ck++) {
             g_b.setClassBind(ck, pad, 0, 0); g_b.setClassBind(ck, pad, 0, 0);
             if (unsigned v0 = def.getClassBind(ck, pad, 0)) g_b.setClassBind(ck, pad, 0, v0);
             if (unsigned v1 = def.getClassBind(ck, pad, 1)) g_b.setClassBind(ck, pad, 1, v1);
@@ -378,12 +379,15 @@ int main() {
     // Restart sits outside the table (on the mouse row): its duplicates count across every bind
     int allCount = 0;
     const unsigned *allActs = gevrKbmBindActions(allCount);
-    int inAll = 0, restart = 0;
+    int inAll = 0, restart = 0, view = 0;
     for (int i = 0; i < allCount; i++) {
         restart += allActs[i] == GEVR_CK_RESTART;
+        view += allActs[i] == GEVR_CK_VIEW;
         for (int k = 0; k < kbmCount; k++) inAll += allActs[i] == kbmActs[k];
     }
-    check(allCount == kbmCount + 1 && inAll == kbmCount && restart == 1, "every K&M bind: the table's and Restart");
+    check(allCount == kbmCount + 2 && inAll == kbmCount && restart == 1 && view == 1, "every K&M bind: the table's, Restart and View");
+    check(api.getBind(GEVR_CK_VIEW, false, 0) == 25 && api.countBinds(25, false, allActs, allCount) == 1, "View defaults to V, its alone");
+    check(std::strcmp(gevrActionLabel(0, GEVR_CK_VIEW), "View") == 0, "View label");
     /* Drop weapon: G on KBM, R-Stick on Gamepad, each its only bind, and on both pages */
     check(api.getBind(GEVR_CK_DROP_WEAPON, false, 0) == 10 && api.getBind(GEVR_CK_DROP_WEAPON, true, 0) == GEVR_VK_JOY_BEGIN + 8,
           "Drop weapon defaults to G and R-Stick");

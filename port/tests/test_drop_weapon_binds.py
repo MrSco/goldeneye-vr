@@ -66,8 +66,8 @@ typedef int s32; typedef unsigned int u32;
 #define INPUT_MAX_CONTROLLERS 4
 #define INPUT_MAX_BINDS 4
 #define MAX_BIND_STR 256
-enum { CK_A, CK_B, CK_ZTRIG, CK_SPEC_HUD, CK_TALK, CK_DROP_WEAPON, CK_TOTAL_COUNT };
-enum { KEY_E = 8, KEY_G = 10, KEY_H = 11, KEY_T = 23, VK_JOY_BEGIN = 300, VK_VR_BEGIN = VK_JOY_BEGIN + 4 * 32 };
+enum { CK_A, CK_B, CK_ZTRIG, CK_SPEC_SELECT, CK_SPEC_HUD, CK_SPEC_FLOOR, CK_TALK, CK_DROP_WEAPON, CK_VIEW, CK_TOTAL_COUNT };
+enum { KEY_E = 8, KEY_G = 10, KEY_H = 11, KEY_T = 23, KEY_V = 25, VK_JOY_BEGIN = 300, VK_VR_BEGIN = VK_JOY_BEGIN + 4 * 32 };
 #define PAD_R3 (VK_JOY_BEGIN + 8)
 #define PAD_L3 (VK_JOY_BEGIN + 7)
 static u32 binds[MAXCONTROLLERS][CK_TOTAL_COUNT][INPUT_MAX_BINDS];
@@ -78,6 +78,7 @@ static s32 inputGetKeyByName(const char *n)
 {
     if (!strcmp(n, "E")) return KEY_E;
     if (!strcmp(n, "G")) return KEY_G;
+    if (!strcmp(n, "V")) return KEY_V;
     if (!strcmp(n, "H")) return KEY_H;
     if (!strcmp(n, "T")) return KEY_T;
     if (!strcmp(n, "R-Stick")) return PAD_R3;
@@ -96,6 +97,8 @@ static void defaults(void)
     binds[0][CK_B][0] = KEY_E;
     binds[0][CK_TALK][0] = KEY_T; binds[0][CK_TALK][1] = PAD_L3;
     binds[0][CK_DROP_WEAPON][0] = KEY_G; binds[0][CK_DROP_WEAPON][1] = PAD_R3;
+    binds[0][CK_SPEC_HUD][0] = KEY_H;
+    binds[0][CK_VIEW][0] = KEY_V;
 }
 static int dropHas(u32 a, u32 b) { const u32 *d = binds[0][CK_DROP_WEAPON]; return d[0] == a && d[1] == b && !d[2] && !d[3]; }
 int main(void)
@@ -126,6 +129,10 @@ int main(void)
     check(dropHas(KEY_G, PAD_R3), CONFIG ": the ini's own Drop weapon line stands");
     defaults(); strcpy(bindStrs[0][CK_DROP_WEAPON], "NONE"); inputLoadBinds();
     check(dropHas(0, 0), CONFIG ": the ini's Drop weapon NONE stands");
+    defaults(); strcpy(bindStrs[0][CK_SPEC_HUD], "V"); inputLoadBinds();
+    check(binds[0][CK_VIEW][0] == KEY_V, CONFIG ": the spectator's V and play's Switch view are never read together: both keep it");
+    defaults(); strcpy(bindStrs[0][CK_B], "V"); inputLoadBinds();
+    check(!binds[0][CK_VIEW][0] && binds[0][CK_B][0] == KEY_V, CONFIG ": ini binds V to B: V is B's alone");
     return failures != 0;
 }
 '''

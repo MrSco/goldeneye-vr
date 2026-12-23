@@ -1048,6 +1048,19 @@ def main():
         warp(host, hx, hy, hz, hang)
         again_and_again(host, client, 0, 'the host')
         again_and_again(client, host, 1, 'the client')
+        # 7. a pad's right stick click: held a second it is the view's and drops nothing, a tap drops
+        warp(host, hx, hy, hz, hang)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        ready_to_drop(host, 0, 8)
+        mark = len(host.lines)
+        for view in ('Diorama', 'First person'):
+            host.script('0 pad rightstick 1300')
+            wait(f'the click held: {view}', lambda: host.find(rf'view -> View: {view}', mark), 20)
+            pause(1.0)
+        scheck('7. the right stick click held switches the view and drops nothing', not host.find(DROP_RX.format(p=0), mark))
+        host.script('0 pad rightstick 150')
+        pause(2.5)
+        scheck('7. a tap of it drops the gun', host.find(DROP_RX.format(p=0), mark) is not None)
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""

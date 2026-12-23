@@ -49,6 +49,7 @@ for name in ("s_gevrGexMagItem", "s_gevrPistolGripOwner"):
     definitions.append(re.search(r"static s32 " + name + r"[^;]+;", view).group())
 definitions.append(re.search(r"typedef struct \{[^\n]+\} GevrStoredMagazine;", view).group())
 definitions.append(re.search(r"static GevrStoredMagazine s_gevrStoredMag[^;]+;", view).group())
+definitions.append(re.search(r"static s32 s_gevrDroppedGun[^;]+;", view).group())
 # #423 Floating arms: another player's hands drawn by this draw (older refs have none)
 match = re.search(r"^s32 g_gevrRemoteHands;", view, re.M)
 if match:
@@ -96,7 +97,7 @@ production.extend(function(view, signature) for signature in (
     "s32 gevrGexHeldRoundCount(void)\n{",
     "static void gevrGexHeldDropped(", "static void gevrGexMagOut(",
     "void gevrReloadInventoryReset(", "static void gevrReloadInventoryRelease(",
-    "s32 gevrReloadStow(", "s32 gevrReloadDraw(",
+    "s32 gevrReloadStow(", "s32 gevrReloadTakeDroppedRounds(", "void gevrReloadClearDropped(", "s32 gevrReloadDraw(",
     "s32 gevrReloadStoredRounds(", "s32 gevrReloadCarriesRounds(", "s32 gevrReloadReservedRounds(",
     "static void gevrGexMagIn(",
     "static s32 gevrReloadBeltLocal(", "static f32 gevrBeltDist2(", "static s32 gevrGexAtBelt(",
