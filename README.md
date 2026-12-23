@@ -420,7 +420,8 @@ GE-X and the ROM section's **Choose ROM file...** for your GoldenEye ROM.
 | **Raise left wrist to your face** | Open Bond's watch when **Watch gesture** is on |
 | **Both grips + hold left-stick click** (1 s) | Restart the mission from its intro (solo, offline, with the Speedrun timer, Ghost race or LiveSplit on): a speedrunner's reset |
 | **Both stick clicks** | Recenter the view |
-| **Hold right stick click** (1 s) | Switch to the virtual screen |
+| **Hold right stick click** (1 s) | The next view: Stereo VR, the Diorama (solo, co-op and Horde), the virtual screen. On a flat screen with a pad: the Diorama and back (on a keyboard, **V**) |
+| **Right grip + hold B** (0.45 s) | Drop your gun for a teammate (co-op and Horde, the host's **Drop weapon** rule); **left grip + hold Y** the left hand's, but not in the Diorama. On a flat screen: a tap of the right stick click, or **G** |
 
 Real-world movement works too: lean around corners, duck, and step. Ducking behind cover hides you from guards.
 Aiming with the grip stops you walking, unless **Aim: no lean** is on.

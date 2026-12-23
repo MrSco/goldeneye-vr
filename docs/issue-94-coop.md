@@ -650,6 +650,30 @@ Tests: `test_coop_guard_tracers_play` (each machine's count of the guards' shots
 `test_coop_blood` (cry and fall), `test_coop_diorama_play` (down, told again, revived),
 `test_coop_spawns` (the rule, natively).
 
+## A gun dropped and picked up, and the last round (2026-12-23)
+
+Owner, the same round: "not sure if it was after i dropped and picked up my gun that caused the issue".
+Played by script on his Quest as the guest of a PC (`gevr_vrpress.txt` below), and it was a fault, with
+two more beside it:
+- **A gun dropped with hand reload on came back empty.** The drop clears the gun's magazine record, but
+  the hand's switch away from it then filed the same gun as holstered with 0 rounds, and picking it up
+  drew that: the trigger only clicked. The switch now files nothing for a gun just dropped
+  (`bondview2.c` s_gevrDroppedGun), and the pickup loads as a new gun does.
+- **The last round of a magazine was fired by its owner alone.** A move said "no shot" at an empty
+  magazine (net_fire_rule.h, so dry pulls show none), and the last shot has emptied it by the time the
+  move goes out: every seventh shot of a PP7 was neither seen nor heard by the others, on every
+  platform. A shot fired within the last three ticks is now sent.
+- **A pull during a reload** showed as a shot to the others from a headset. It is none now.
+- In the VR Diorama a gun could not be dropped: the gun hand's Grip and B do it there now.
+
+`trigger:` lines in the log say what each pull fired, or why it fired nothing (magazine, spare rounds,
+gun state, hand reload).
+
+A headset on the desk is played with `files/gevr_vrpress.txt`, a line a press: `hand button from held`
+(hand 0 off, 1 gun; get_button_state's names; ms), e.g. `1 grip 100 1200` and `1 b 300 900` to drop.
+
+Tests: `test_hand_reload`, `test_drop_weapon_vr`, `test_net_dry_fire` (a2), `test_drop_weapon_sync` (7).
+
 ## Known limits (best effort)
 
 - Guard shots make no wall sparks on clients.

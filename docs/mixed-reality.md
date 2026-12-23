@@ -324,15 +324,28 @@ nor in a split screen. It is the headset's Diorama, not a second one:
 |---|---|---|---|
 | Move | walk keys, by the view | left stick | the stick |
 | Aim | the mouse moves the crosshair; Bond faces what it is on, a guard before the floor | right stick | drag |
-| Turn, tilt the table | hold Aim (right button) or Shift, and move | hold Aim: right stick across | hold AIM and drag |
-| Zoom | Ctrl and the mouse or its wheel | hold Aim: right stick up and down | the Zoom row |
+| Turn, tilt the table | hold Aim (right button) or Shift, and move | hold LT: right stick | hold AIM and drag |
+| Zoom | Ctrl and the mouse or its wheel | hold LB and LT: right stick up and down | the Zoom row |
+| Ceilings' height, roofs on or off, all set back | | hold LB and LT: left stick up and down, A, B | |
+| Into the Diorama and back | V | hold the right stick's click 1 s | the Diorama row |
 | Crouch | C (Ctrl is the zoom's here) | as bound | CROUCH |
 
 - **The aim line** is the headset's (Play > Aim line), drawn into the picture by the game itself
   (`bondview2.c` gevrFlatDioLineDraw, the force pull's line: `gevrDrawViewLine`): the headset draws
   its own over its eyes, which a flat screen has none of, so until 2026-12-23 it had no line.
-- **The controls** are said once a mission as it starts, for what is in the hands (keyboard, pad or
-  touch): the owner did not know how to raise or lower the view.
+- **A pad's grips** (owner, 2026-12-23: "left and right triggers translate to how vr grips work so the
+  same grip and stick click combos should work right?") are Aim (LT, RB) and Alt aim (LB). RT stays the
+  trigger: a hand that aims with LT and fires with RT would lose its shots to a two-trigger hold. So
+  one grip and the right stick turn and tilt the table, both zoom it, and the headset's stick click
+  holds work on a pad in every view (`input.c` inputStickHolds, one function for both): the right
+  click alone the next view, with one grip Bean's models, with both the in-game panel, the left click
+  with both a restart (solo). A tap of the right click still drops the gun, as it is let go.
+- **The controls** are said once a mission as it starts in the Diorama or first goes into it, for what
+  is in the hands (`input.c` inputFlatDioHint: a pad's own button names): the owner did not know how to
+  raise or lower the view.
+- **Its zoom and tilt** came up wrong at each launch until 2026-12-23: the ini's decimals were read
+  among its whole numbers, so the view started at 25 degrees, as low as it goes, whatever was saved
+  (`test_settings_reload.py` checks every saved setting; ScreenCurve had it too, since 0.6.3).
 - **The watch, a death, cutscenes and the tank** are the ordinary screen's; the table is as it was
   left when he is back.
 - **The roofs**: the level's own geometry over 2.5 m from Bond's floor is not drawn, indoors and
@@ -340,7 +353,8 @@ nor in a split screen. It is the headset's Diorama, not a second one:
   gfx_opengl_diorama_room). Bean's rooms are meshes with programs of their own, which never had
   the table's box: a flat spectator with Bean on saw them past its edge. They have it now.
 - **Tests**: `test_flat_diorama` (the crosshair, natively), `test_flat_diorama_play` (Dam, played),
-  `test_coop_diorama_play` (a host and a guest), `test_mixed_reality` test_flat_play.
+  `test_flat_diorama_pad` (a pad and V), `test_coop_diorama_play` (a host and a guest),
+  `test_mixed_reality` test_flat_play.
 
 ### In every Diorama (2026-12-22)
 

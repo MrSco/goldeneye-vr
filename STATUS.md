@@ -58,7 +58,9 @@ same list in place of Windows' dialog (docs/pc-platforms.md "File pickers in PC 
 test_file_list_play): run on Monado's simulated headset, not yet in a real one. Owner round
 2026-12-23 (PC host, Quest guest), fixed: a co-op guest heard only each guard's first shot, and
 neither cries nor falls (docs/issue-94-coop.md); a downed player is told so until revived; the flat
-Diorama has the aim line and says its controls. Owner round on those owed; full suite and release steps (vc 154, protocol 37) not run.
+Diorama has the aim line and says its controls. Then: a pad's Diorama controls and view switch
+(right stick click held, V), a dropped gun came back empty with hand reload, others missed the last
+round of a magazine, the Diorama's zoom/tilt and ScreenCurve were not read back at launch. Owner round on those owed; full suite and release steps (vc 154, protocol 37) not run.
 
 **Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
 (done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
