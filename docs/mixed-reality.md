@@ -328,6 +328,11 @@ nor in a split screen. It is the headset's Diorama, not a second one:
 | Zoom | Ctrl and the mouse or its wheel | hold Aim: right stick up and down | the Zoom row |
 | Crouch | C (Ctrl is the zoom's here) | as bound | CROUCH |
 
+- **The aim line** is the headset's (Play > Aim line), drawn into the picture by the game itself
+  (`bondview2.c` gevrFlatDioLineDraw, the force pull's line: `gevrDrawViewLine`): the headset draws
+  its own over its eyes, which a flat screen has none of, so until 2026-12-23 it had no line.
+- **The controls** are said once a mission as it starts, for what is in the hands (keyboard, pad or
+  touch): the owner did not know how to raise or lower the view.
 - **The watch, a death, cutscenes and the tank** are the ordinary screen's; the table is as it was
   left when he is back.
 - **The roofs**: the level's own geometry over 2.5 m from Bond's floor is not drawn, indoors and

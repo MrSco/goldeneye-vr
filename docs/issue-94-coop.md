@@ -629,10 +629,30 @@ host (one reliable channel, the host's order), so a pickup, received or the
 local player's own, voids it (`gevrCoopObjectCollected`); an equip never takes
 an object a player there holds.
 
+## What a guest hears of the guards (2026-12-23)
+
+Owner, a PC host and a Quest guest on Dam: the guest "could not hear any of the gun fire from the
+enemies". Measured on two PCs before the fix: 605 of the guards' shots heard on the host, 2 on the
+guest, each guard's first. A guard's gun sounds once, sets `CHRHIDDEN_FIRE_TRACER`, and his own fire
+code lets that go every tick; a guest runs none of it (`netCoopPuppetTick`), so it stayed set for
+life. The puppet now lets it go each tick and asks for the sound as the host does: all through an
+automatic's fire, at the gun's own rate, and once a shot for the rest.
+
+Two more of his sounds came from code only the host runs, and are heard on a guest now:
+- **his cry** when somebody else shoots him, from the wound the host sends (`gevrPuppetCry`; the
+  shooter hears it as the shot lands, not twice);
+- **his body landing**, from the tables his death's animation is in (`gevrPuppetDied`).
+
+The same round, the guest went down and took the dead trigger for a fault: told once, for two
+seconds. `YOU ARE DOWN / A TEAMMATE BESIDE YOU REVIVES YOU` now stays up until he is revived.
+
+Tests: `test_coop_guard_tracers_play` (each machine's count of the guards' shots),
+`test_coop_blood` (cry and fall), `test_coop_diorama_play` (down, told again, revived),
+`test_coop_spawns` (the rule, natively).
+
 ## Known limits (best effort)
 
-- Guard shots show muzzle flash and sound on clients, but no tracers or
-  wall sparks; a guard's thrown grenade is not seen flying there.
+- Guard shots make no wall sparks on clients.
 - Scripts that test "Bond" (rooms, items, cutscene control) test the
   player the guard is targeting; a background list asks the whole party
   (#356). When a client sets a list off, the list's commands on "Bond"
