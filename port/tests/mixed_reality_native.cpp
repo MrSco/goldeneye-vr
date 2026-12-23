@@ -688,6 +688,15 @@ static void test_spectator_read_only_and_overview() {
     check(nearf(centerX, 0.0f, 5.0f) && nearf(centerZ, 0.0f, 5.0f),
           "Full-Arena Overview centers on stage bounds midpoint instead of corner player");
 
+    /* the followed player dies and another, turned another way, is followed: the arena stays put */
+    float specYaw0 = -1.0f, specYaw1 = -2.0f;
+    vr_mr_diorama_viewer_yaw(&specYaw0);
+    const float otherCorner[3] = { 7500.0f, 165.0f, 5000.0f };
+    vr_mr_diorama_set_focus(otherCorner, 0.0f, 1, 137.0f);
+    vr_mr_diorama_viewer_yaw(&specYaw1);
+    check(nearf(specYaw0, specYaw1, 0.01f), "Full-Arena Overview does not turn when the followed player changes");
+    vr_mr_diorama_set_focus(cornerBond, 0.0f, 1, 0.0f);
+
     /* Left Stick pans tabletop focus; Right Stick X orbits; Right Stick Y scales */
     const float scaleBefore = VrMrDioramaScale;
     float camBefore[3], lookBefore[3], upBefore[3];

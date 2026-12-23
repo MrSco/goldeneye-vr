@@ -1667,6 +1667,18 @@ def main():
                    m.group(0) if m else 'no rocket')
             shot(c, f'diorama_{c.name}')
             scheck(f'{other.name} is still in its own', not other.find(r'diorama: left on the flat screen'))
+        # his shots go up and down from his gun, his head level: the other is sent their line (it drew them level)
+        for k, c in enumerate(copies):
+            m = c.findall(r'net: pose local (barrel|head) .* aimdir (\S+?),(\S+?),(\S+)')
+            last = [float(v) for v in m[-1].groups()[1:]] if m else [0, 0, 0]
+            scheck(f"{c.name} sends its shots' own line", m and m[-1].group(1) == 'barrel' and abs(math.hypot(*last) - 1) < 0.02, str(last))
+            scheck(f'the other has it', copies[1 - k].find(rf'net: pose {k} barrel '))
+        # a guest on the keyboard: his watch's Controls page shows it (it showed the Touch controllers)
+        client.script('0 key Tab 120\n2500 key Right 120\n4000 key Right 120\n6500 key Tab 120')
+        wait("client: the watch's Controls page", lambda: client.find(r'watch controls: '), 12)
+        scheck("the guest's Controls page shows the keyboard and mouse", client.find(r'watch controls: the keyboard and mouse'),
+               '; '.join(m.group(0) for m in client.findall(r'watch controls: .*')))
+        pause(4.0)
 
     def toys():
         """the Diorama's copies online (gevr_toys.c; owner 2026-12-22: "little toy matches in the
@@ -1702,7 +1714,9 @@ def main():
                    and c.find(r"house: online, the figures' room keeps its pads and furniture to itself"))
             wait(f'{c.name}: he gets up', lambda: c.find(r'ragdoll: figure \d+ gets up from his (back|front)', since[c.name]), 20)
             wait(f'{c.name}: a fight to the death', lambda: c.find(r'toys: copy \d+ is killed by \d+', since[c.name]), 90)
-            wait(f'{c.name}: one side left', lambda: len(c.findall(r'toys: copy \d+ is killed by \d+', since[c.name])) >= 2, 90)
+            # two dead, or the players' copies on each other, which they are only with no guard left
+            wait(f'{c.name}: one side left', lambda: len(c.findall(r'toys: copy \d+ is killed by \d+', since[c.name])) >= 2
+                 or c.find(r'toys: copy 80[23] fights 80[23]', since[c.name]), 90)
             up = c.find(r'toys: copy 801 plays in the room', since[c.name])
             scheck(f'{who}: the one let go in the air got up and played', up is not None)
             pause(3.0)

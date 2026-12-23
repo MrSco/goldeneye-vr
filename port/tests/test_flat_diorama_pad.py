@@ -11,6 +11,7 @@ muted PC copy with a virtual pad.
   d. RT fires while LT is held: the trigger is never taken by the table;
   e. LB, LT and A step the roofs, LB, LT and B put the table back as it first was;
   f. the right stick's click held again is the first-person view; V goes to the Diorama and back;
+  i. V with the watch up switches nothing (its Controls page lights the key);
   g. the click held with LT is not the view's (Bean's models, as on a headset).
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's) and the ROM (GEVR_GE_ROM);
@@ -53,7 +54,10 @@ SCRIPT = '''11999 wait intro-mode: 0 -> 3
 33000 pad rightstick 1300
 35500 key V 120
 37500 key V 120
-39500 quit
+39500 key Tab 120
+41500 key V 120
+43000 key Tab 120
+44500 quit
 '''
 
 
@@ -87,7 +91,7 @@ def main():
         ('d. RT fires with LT held', re.search(r'trigger: hand 0 fires item', log) is not None, ''),
         ('e. LB, LT and A step the roofs, and B resets the table', 'Diorama roofs: Off' in told and 'Diorama reset' in told
          and table[-1:] == [(12.0, 58.0)], f'{told} {table[-1:]}'),
-        ('g. the click held with LT switches no view', len(views) == 4, views))
+        ('g. the click held with LT, i. V with the watch up: neither switches the view', len(views) == 4 and 'watch: open' in log, views))
     ok = True
     for name, good, detail in checks:
         ok = ok and bool(good)

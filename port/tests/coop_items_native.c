@@ -141,6 +141,8 @@ s32 gevrPresetRoom(ChrRecord *self, s32 padnum) { (void)self; return padnum; }
 static s32 room_passed = -1;
 void gevrCoopBondRoomPassed(AIRecord *list, int room) { (void)list; room_passed = room; }
 
+static s32 toy_thinks;
+s32 gevrToyThinks(void) { return toy_thinks; }
 /* INSERT_PARTY */
 
 /* INSERT_PRESS */
@@ -313,6 +315,12 @@ static void test_party_and_presses(void)
         run_case(sight[0]);
         assert(Offset == 50 && cur_player == 2);
     }
+    /* a Diorama's copy of him (gevr_toys.c): his "Bond" is the one he fights in the room, never one
+     * of the party in the match (review, 2026-12-23: a test failed put the real player back) */
+    toy_thinks = 1; cur_player = 0; Offset = 0;
+    run_case(sight[0]);
+    assert(Offset == sizeof(AiIFICouldSeeBondRecord) && cur_player == 0 && s_party_prev < 0);
+    toy_thinks = 0;
     a_guard.bodynum = 0; cur_player = 0;
 
     /* the room: only player 2 is in it; a background list passes as player 2 */

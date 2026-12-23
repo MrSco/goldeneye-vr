@@ -109,6 +109,7 @@ static s32 get_cur_playernum(void) { return 0; }
 static s32 s_coop;
 static s32 gevrCoopActive(void) { return s_coop; }
 static f32 get_room_data_float1(void) { return 1.0f; }
+int rdHouseFigureRoom(int room) { return room == 90; }   /* the figures' house, beside the level */
 static s32 bgGetConnectedRooms(s32 room, s32 *list, s32 max) { (void)room; (void)list; (void)max; return 0; }
 static f32 s_wallZ;   /* a wall across the level at this z, 0 none */
 static int bgTestBulletHitBackground(coord3d *from, coord3d *to, s32 room, HitThing *hit)
@@ -171,6 +172,14 @@ int main(void)
     check("a. a teammate in co-op or Horde: no snap", fabsf(v.x) < 1e-4f && fabsf(v.y) < 1e-4f, d);
     s_coop = 0;
     s_guard.type = PROP_TYPE_CHR;
+    s_guard.rooms[0] = 90;
+    shoot(0, &o, &v);
+    snprintf(d, sizeof d, "dir %%.3f %%.3f %%.3f", v.x, v.y, v.z);
+    check("a. a figure plucked into the player's room: no snap from the table", fabsf(v.x) < 1e-4f && fabsf(v.y) < 1e-4f, d);
+    bondProp.rooms[0] = 90;
+    shoot(0, &o, &v);
+    check("a. ...Bond plucked there too: he aims at him", v.x > 0.05f, "");
+    s_guard.rooms[0] = bondProp.rooms[0] = 1;
 
     s_wallZ = 250.0f;
     shoot(0, &o, &v);

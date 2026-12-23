@@ -389,6 +389,24 @@ static void fileListChecks() {
           "the next pick has its own filter");
     filesPress(ImGuiKey_GamepadFaceRight);
 
+    // a folder gone (a stick pulled out): said, and the next pick opens where a first one does
+    fs::create_directories(top / "stick");
+    put("stick/a.z64", 1);
+    files.begin("openRomPicker", root, root);
+    files.go(root + "/stick");
+    filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
+    check(files.readable && files.entries.size() == 1, "a stick's folder");
+    fs::remove_all(root + "/stick");
+    files.listedAt = -1;
+    files.listEvery = 0;
+    filesFrame(GEVR_STORAGE_READ);
+    check(!files.readable && files.entries.empty() && files.listEvery >= 1.0, "gone: can't be read, and is not tried each frame");
+    filesPress(ImGuiKey_GamepadFaceRight);
+    files.begin("openRomPicker", root, root + "/Download");
+    check(files.dir == root + "/Download", "the next pick is not sent back there");
+    filesFrame(GEVR_STORAGE_READ);
+    filesPress(ImGuiKey_GamepadFaceRight);
+
     // a PC: no top folder, its places instead; up from a drive or a place's folder ends there
     GevrFileList pc;
     pc.places = { { "Downloads", root + "/Download" }, { "C:", "C:/" } };
