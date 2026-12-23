@@ -919,7 +919,11 @@ void netPlayerSyncAfterTick(s32 playernum) {
         extern s32 gevrStereoShotWorld(s32 handnum, coord3d *origin, coord3d *dir);
         extern s32 lvlGetControlsLockedFlag(void);   /* lv.c */
         extern s32 g_GlobalTimer;
+        extern int vr_mr_diorama_playing(void);
         bool vr_self = (g_gevrStereo != 0) && (playernum == local_slot);
+        /* the Diorama on a flat screen too: Bond shoots up and down from his gun, his head level
+         * (gevrMrDioramaShot), and the others drew his shots level */
+        bool own_line = playernum == local_slot && (vr_self || vr_mr_diorama_playing());
         static s32 shot_at[GEVR_MAX_PLAYERS][2], shot_item[GEVR_MAX_PLAYERS][2];
         for (int hand = GUNRIGHT; hand <= GUNLEFT; hand++) {
             int item = getCurrentPlayerWeaponId(hand);
@@ -941,7 +945,7 @@ void netPlayerSyncAfterTick(s32 playernum) {
             else fire = netFireSent(fire, item == ITEM_UNARMED || item == ITEM_TRIGGER, pl->hands[hand].weapon_ammo_in_magazine,
                                     netSyncItemTakesAmmo(item), bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_CLICKY) != 0, shot);
             if (fire) move.ucmd |= hand == GUNLEFT ? UCMD_FIRE_LEFT : UCMD_FIRE;
-            if (vr_self && enabled && gevrStereoShotWorld(hand, hand == GUNLEFT ? &move.aimorigin_l : &move.aimorigin,
+            if (own_line && enabled && gevrStereoShotWorld(hand, hand == GUNLEFT ? &move.aimorigin_l : &move.aimorigin,
                                                           hand == GUNLEFT ? &move.aimdir_l : &move.aimdir))
                 move.ucmd |= hand == GUNLEFT ? UCMD_AIMVALID_LEFT : UCMD_AIMVALID;
         }

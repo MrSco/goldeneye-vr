@@ -48,6 +48,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
 #include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
 #include "gevr_house_eye.h"   /* Your House: the eye is the real head while paused */
+#include "gevr_toys.h"   /* the Diorama's copies count for nothing */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -2061,6 +2062,17 @@ static void gevrCheatProbe(s32 inlevel)
                 sysLogPrintf(LOG_NOTE, "cheathook: tally: player %d kills %d, this life %d, health %.3f", i,
                              g_playerPlayerData[i].kill_count, g_playerPointers[i] != NULL ? g_playerPointers[i]->kills_this_life : -1,
                              g_playerPointers[i] != NULL ? (double) g_playerPointers[i]->bondhealth : -1.0);
+            }
+            {
+                s32 theirs = 0;
+
+                for (i = 0; i < MAX_WEAPON_SLOTS + MAX_HAT_SLOTS; i++)
+                {
+                    PropRecord *prop = i < MAX_WEAPON_SLOTS ? g_WeaponSlots[i].prop : g_HatSlots[i - MAX_WEAPON_SLOTS].prop;
+
+                    theirs += prop != NULL && prop->parent != NULL && prop->parent->type == PROP_TYPE_CHR && gevrToyIs(prop->parent->chr);
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: tally: %d of the game's own guns and hats are a copy's", theirs);
             }
             sysLogPrintf(LOG_NOTE, "cheathook: tally: done");
             continue;
@@ -9041,6 +9053,7 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
      * explicit vertical pitch tilt uses the pitched 3D cone (still generous ~17 deg). */
     if (g_LastOnScreenProp != NULL)
     {
+        extern int rdHouseFigureRoom(int room);   /* gevr_ragdoll_house.c */
         const s32 manualPitch = (fabsf(aimPitch) > 0.08f);
         const s32 fromRoom = g_CurrentPlayer->prop != NULL ? g_CurrentPlayer->prop->rooms[0] : 0;
         /* a shot's spread over the body, never its head (owner, 2026-12-21: "we don't snap
@@ -9063,6 +9076,9 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
             if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN)) continue;
             /* co-op and Horde: never a teammate, as the game's own auto-aim (chrprop.c) */
             if (prop->type == PROP_TYPE_VIEWER && gevrCoopActive()) continue;
+            /* never between the table and the player's room: the figures' house stands beside the
+             * level, and a plucked guard there drew the shot of a Bond facing it */
+            if (rdHouseFigureRoom(prop->rooms[0]) != rdHouseFigureRoom(fromRoom)) continue;
 
             if (prop->type == PROP_TYPE_CHR ||
                 (prop->type == PROP_TYPE_VIEWER && getPlayerPointerIndex(prop) != get_cur_playernum()))
@@ -20466,9 +20482,12 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 vr_mr_diorama_set_ceiling(vr_mr_diorama_playing() && !gevrSpectating() ? gevrDioLowCeiling(floorY) : 0.0f);
             }
             /* the way he faces now: a teleport's new facing reaches s_gevrBaseYaw only at his next
-             * tick (gevrStereoApplyHead), and the table placed anew by it lay along the old one */
+             * tick (gevrStereoApplyHead), and the table placed anew by it lay along the old one. Not
+             * a spectator's: his vv_theta is the player he follows */
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor,
-                                    gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta)));
+                                    vr_mr_diorama_playing() && !gevrSpectating()
+                                        ? gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta))
+                                        : s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
                 extern void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
@@ -28557,6 +28576,10 @@ void hudmsgBottomShow(char *mess)
     {
         return;
     }
+    if (gevrToyThinks())   /* a Diorama copy's kill (gevr_toys.c): "kill count" is not the player's */
+    {
+        return;
+    }
     /* Online only local human players' rows are drawn (hudmsgBottomRender from
      * maybe_mp_interface); a host's bot or another player's copy posts nothing
      * (user: the bots' pickups showed on the host's screen) */
@@ -28989,6 +29012,7 @@ void hudmsgTopShow(char* mess)
     #endif
 #ifdef GEVR
     if (langIsNone((const u8 *) mess)) { return; }   /* langGet(): bank or slot not loaded */
+    if (gevrToyThinks()) { return; }                 /* a Diorama copy's doing, as below */
 #endif
     if (display_upper_text_window >= 2) { return; }
 

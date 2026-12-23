@@ -1603,7 +1603,8 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
     /* Keep the Diorama stage FIXED in space while playing twin-stick! Only capture
      * Bond's facing on initial entry, recenter, or stage spawn/teleport so pushing
      * the stick up starts pointing straight ahead down the level. */
-    if (!s_dioStageYawSet || snapped) {
+    /* (watching, the one followed is another player at any death or step: the arena stays put) */
+    if (!s_dioStageYawSet || !s_dioFocusValid || (snapped && s_dioSpecOverview == 0)) {
         s_dioWorldYaw = worldYawDeg * (MR_PI / 180.0f);
         s_dioStageYawSet = true;
     }
