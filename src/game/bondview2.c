@@ -18047,10 +18047,18 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     if (gevrDamBoatAboard())
     {
         /* the move stick drives: the N64 stick is zeroed in stereo and is the
-         * look stick on the 2D screen (input.c) */
+         * look stick on the 2D screen (input.c). Only a headset's controllers set it:
+         * keys, a gamepad or a finger drive by the way they walk Bond, whatever the
+         * control style (#442: on a PC the boat could not be driven at all) */
         extern f32 gevrMoveStickX, gevrMoveStickY;
+        f32 sx = gevrMoveStickX, sy = gevrMoveStickY;
 
-        gevrDamBoatDrive(gevrMoveStickX * 80.0f, gevrMoveStickY * 80.0f);
+        if (sx * sx + sy * sy < 0.14f * 0.14f)
+        {
+            sx = g_CurrentPlayer->speedsideways;
+            sy = g_CurrentPlayer->speedforwards;
+        }
+        gevrDamBoatDrive(sx * 80.0f, sy * 80.0f);
         /* the boat carries him; he still turns (the 2D screen's right stick) */
         g_CurrentPlayer->speedforwards = 0.0f;
         g_CurrentPlayer->speedsideways = 0.0f;
