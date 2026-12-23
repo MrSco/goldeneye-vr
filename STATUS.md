@@ -36,8 +36,7 @@ c351da79 ([notes](docs/releases/v0.6.6.md)). Update all players and servers.
 
 **Next numbers:** versionCode 155, TestFlight iOS 165 / visionOS 40 / tvOS 27.
 
-**Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
-(done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
+**Next batch:** the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
 (left-hand gun first-person, GE-X side view, static hand pose); guards'
 bullet sparks and ricochets on co-op clients (host only); a bot's shot passed
