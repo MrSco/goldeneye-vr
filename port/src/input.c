@@ -2502,6 +2502,51 @@ static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)
     memcpy(binds[ctrl][newck], kept, sizeof(kept));
 }
 
+static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][2])
+{
+    for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
+        for (s32 s = 0; s < 2; ++s) {
+            const u32 vk = inputGetClassBind(c, ck, 1, s);
+            out[ck][s] = vk ? (vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS + 1 : 0;
+        }
+    }
+}
+
+/*
+ * An ini from before the Gamepad tab was every pad's has player 1's layout changed and the
+ * others' as they came: they take player 1's (#443), its left stick's settings too. A layout of
+ * a player's own, written in the ini by hand, stays.
+ */
+static void inputPadBindsShare(void)
+{
+    static const struct controllercfg stockCfg = CONTROLLERCFG_DEFAULT;
+    static u32 first[CK_TOTAL_COUNT][2], mine[CK_TOTAL_COUNT][2], stock[CK_TOTAL_COUNT][2];
+    inputPadBindsGet(0, first);
+    for (s32 c = 1; c < INPUT_MAX_CONTROLLERS; ++c) {
+        struct controllercfg *cfg = &padsCfg[c];
+        if (cfg->swapSticks == stockCfg.swapSticks
+                && memcmp(cfg->sens, stockCfg.sens, 2 * sizeof(cfg->sens[0])) == 0
+                && memcmp(cfg->deadzone, stockCfg.deadzone, 2 * sizeof(cfg->deadzone[0])) == 0) {
+            cfg->swapSticks = padsCfg[0].swapSticks;
+            memcpy(cfg->sens, padsCfg[0].sens, 2 * sizeof(cfg->sens[0]));
+            memcpy(cfg->deadzone, padsCfg[0].deadzone, 2 * sizeof(cfg->deadzone[0]));
+        }
+        u32 keep[CK_TOTAL_COUNT][INPUT_MAX_BINDS];
+        inputPadBindsGet(c, mine);
+        memcpy(keep, binds[c], sizeof(keep));
+        inputSetDefaultKeyBinds(c, 0);
+        inputPadBindsGet(c, stock);
+        memcpy(binds[c], keep, sizeof(keep));
+        if (memcmp(mine, stock, sizeof(mine)) != 0 || memcmp(mine, first, sizeof(mine)) == 0) continue;
+        for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
+            inputSetClassBind(c, ck, 1, 1, 0);
+            inputSetClassBind(c, ck, 1, 0, first[ck][0] ? VK_JOY_BEGIN + first[ck][0] - 1 : 0);
+            if (first[ck][1]) inputSetClassBind(c, ck, 1, 1, VK_JOY_BEGIN + first[ck][1] - 1);
+        }
+        sysLogPrintf(LOG_NOTE, "input: player %d's pad takes player 1's buttons", c + 1);
+    }
+}
+
 static inline void inputLoadBinds(void)
 {
     for (s32 i = 0; i < MAXCONTROLLERS; ++i) {
@@ -2511,6 +2556,7 @@ static inline void inputLoadBinds(void)
         inputDefaultBindsYield(i, CK_DROP_WEAPON);
         inputDefaultBindsYield(i, CK_VIEW);
     }
+    inputPadBindsShare();
 }
 
 void inputLoadBindsNow(void)
@@ -2826,10 +2872,17 @@ static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
 
 /* in play, with nothing over it that takes the keys: the view may be switched (not while watching,
  * where the view keys are the spectator's) */
+/* The first player here watches. The pads are read outside the players' turns: the current player
+ * then is whoever went last, a split screen's guest or another machine's (#443). */
+static bool inputFirstSpectates(void)
+{
+    return netIsActive() && gevrSlotSpectating(netGetLocalSlot());
+}
+
 static bool inputViewMayChange(void)
 {
     return bossGetStageNum() != LEVELID_TITLE && !gevrNativePauseOpen() && !inputIsBindingCapture() && !textInput
-        && !gevrSpectating();
+        && !inputFirstSpectates();
 }
 
 /* The in-game panel opened in a game, or over the menus. A solo mission pauses under it by the watch,
@@ -3645,9 +3698,17 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         /* Horde online: a split screen's guest's START is their own folder, as the first player's */
         if (isLocalOnline && me != NULL) inputHordeStart(player, npad);
-        if (gevrNativePauseOpen()) {
-            npad->button = 0;
-            npad->stick_x = npad->stick_y = 0;
+        {
+            /* what is held as the panel closes was the panel's: their gun doesn't take it (as player 1's above) */
+            static u16 s_panelHeld[MAX_PLAYER_COUNT];
+            u16 *const held = &s_panelHeld[player >= 0 && player < MAX_PLAYER_COUNT ? player : 0];
+            if (gevrNativePauseOpen()) {
+                *held = npad->button;
+                npad->button = 0;
+                npad->stick_x = npad->stick_y = 0;
+            }
+            *held &= npad->button | (gevrNativePauseOpen() ? *held : 0);
+            npad->button &= ~*held;
         }
     } else   /* never true below: the headset's mapping is for the local slot */
 #endif
@@ -4389,7 +4450,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             static bool aback = false, xback = false;
             const u32 t = SDL_GetTicks();
             if (gevrSwallowA && !get_button_state(1, "a")) gevrSwallowA = false;
-            if (stereoplay && !fitting && !gevrSpectating()) {
+            if (stereoplay && !fitting && !inputFirstSpectates()) {
                 const bool a = !gevrSwallowA && get_button_state(1, "a");
                 const bool x = !gevrSwallowX && get_button_state(0, "x");
                 if (x && !xdown) {
@@ -4500,7 +4561,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             /* in the Diorama too (owner, 2026-12-21: "online must match"): there the off hand's grip and Y
              * reset the table, both grips move it, and a grip on a figure holds him */
             const bool dioramaPlay = g_gevrStereo && !menu && vr_mr_diorama_active();
-            const bool dropOk = (stereoplay || dioramaPlay) && !fitting && !gevrSpectating() && !s_menuHeld && gevrDropWeaponEnabled();
+            const bool dropOk = (stereoplay || dioramaPlay) && !fitting && !inputFirstSpectates() && !s_menuHeld && gevrDropWeaponEnabled();
             bool waiting = false, tapping = false;
 
             if (gevrWeaponPanelOpen && dropOk) {
@@ -4932,7 +4993,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
     {
         static int startHeld;
         static GevrPauseInputState pauseInput;
-        const int coopWatch = netCoopActive() && !netHordeActive() && !gevrSpectating();
+        const int coopWatch = netCoopActive() && !netHordeActive() && !inputFirstSpectates();
         const int panelOrMpMenu = gevrMenuPanelIsOpen(localSlot) || (g_playerPointers[localSlot] && g_playerPointers[localSlot]->mpmenuon);
         if(netIsActive() && !inMenus && idx==localSlot && (!coopWatch || startHeld || panelOrMpMenu)) {
             const int start=(npad->button & START_BUTTON)!=0;
@@ -4979,19 +5040,22 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
         }
     }
-    /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
-    {
-        struct player *downedPl = (netIsActive() && !inMenus && idx >= 0 && idx < INPUT_MAX_SLOT_PADS && g_playerPointers[idx])
-            ? g_playerPointers[idx] : g_CurrentPlayer;
-        if ((gevrSpectating() || gevrCoopLocalDowned()) && downedPl && !downedPl->mpmenuon && downedPl->watch_animation_state == 0) {
+    /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more.
+     * This pad's player: by the current one, whoever played last, a downed player 1 shot on
+     * and a downed player 2 held player 1 still (#443) */
+    if (netIsActive() && !inMenus) {
+        const bool watches = gevrSlotSpectating(gevrPlayerIdx) != 0;
+        const bool down = netSlotIsLocalHuman(gevrPlayerIdx) && gevrCoopDowned(gevrPlayerIdx);
+        struct player *downedPl = g_playerPointers[gevrPlayerIdx];
+        if ((watches || down) && downedPl && !downedPl->mpmenuon && downedPl->watch_animation_state == 0) {
             npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
             npad->button &= ~(Z_TRIG | A_BUTTON | B_BUTTON | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
             /* a spectator sees what the player watched sees (docs/spectator.md): no aim
              * of its own, so no crosshair on a right click (owner, 2026-12-01); the
              * watching keys are gevr_spectator.c's. START still opens the pause. */
-            if (gevrSpectating()) npad->button &= START_BUTTON;
+            if (watches) npad->button &= START_BUTTON;
             gevrTurnAxis = 0;
-            if (gevrCoopLocalDowned()) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+            if (down) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
         }
     }
     if (npad->button != 0 || npad->stick_x != 0 || npad->stick_y != 0 || npad->rstick_x != 0 || npad->rstick_y != 0) {
@@ -5005,7 +5069,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         s_vrDropTapReplay = 0;
         unsigned allowed = reloadGameplay
             && g_playerPointers[localSlot] && !g_playerPointers[localSlot]->bonddead
-            && !gevrSpectating() && !gevrCoopLocalDowned() ? 3u : 0u;
+            && !inputFirstSpectates() && !(netIsActive() && gevrCoopDowned(localSlot)) ? 3u : 0u;
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: the Quest, PC VR */
         if (gevrNativePauseOpen()) allowed = 0;
 #endif
@@ -6531,11 +6595,29 @@ s32 inputAssignController(s32 cidx, s32 id)
     return 1;
 }
 
+/*
+ * A player's binds name that player's own pad, whatever the pad's number was when the
+ * button was pressed. The Controls page keeps player 1's binds and a pad's button comes
+ * with its own number, so in couch co-op the second player's pad, rebound, was bound to
+ * player 1: it fired player 1's gun and its own kept the old buttons (#443).
+ */
+static inline s32 inputVkIsGamepad(u32 vk)
+{
+    return vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;
+}
+
+static u32 inputVkForPad(s32 idx, u32 vk)
+{
+    return inputVkIsGamepad(vk)
+        ? VK_JOY_BEGIN + idx * INPUT_MAX_CONTROLLER_BUTTONS + (vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS : vk;
+}
+
 void inputKeyBind(s32 idx, u32 ck, s32 bind, u32 vk)
 {
     if (idx < 0 || idx >= INPUT_MAX_CONTROLLERS || bind >= INPUT_MAX_BINDS || ck >= CK_TOTAL_COUNT) {
         return;
     }
+    vk = inputVkForPad(idx, vk);
 
     if (bind < 0) {
         for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
@@ -6858,11 +6940,6 @@ void inputSaveConfigNow(void)
     configSave(CONFIG_PATH);
 }
 
-static inline s32 inputVkIsGamepad(u32 vk)
-{
-    return vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;
-}
-
 static inline s32 inputVkIsKbm(u32 vk)
 {
     return vk > 0 && vk < VK_JOY_BEGIN;
@@ -6892,6 +6969,7 @@ void inputSetClassBind(s32 cidx, u32 ck, s32 isGamepad, s32 slot, u32 vk)
     if (vk != 0 && (isGamepad ? !inputVkIsGamepad(vk) : !inputVkIsKbm(vk))) {
         return;
     }
+    vk = inputVkForPad(cidx, vk);
     u32 mine[2] = { 0, 0 };
     s32 nm = 0;
     u32 other[INPUT_MAX_BINDS] = { 0 };
@@ -6963,11 +7041,47 @@ void inputResetClassBinds(s32 cidx, s32 isGamepad)
     }
 }
 
+/*
+ * The Controls page's Gamepad tab is every pad's, as its look and vibration rows are
+ * (inputPadLookSet): a split screen's guests play by the same layout, each on their own pad.
+ */
+void inputPadSetBindAll(u32 ck, s32 slot, u32 vk)
+{
+    for (s32 c = 0; c < INPUT_MAX_CONTROLLERS; ++c) {
+        inputSetClassBind(c, ck, 1, slot, vk);
+    }
+}
+
+void inputPadResetBindsAll(void)
+{
+    for (s32 c = 0; c < INPUT_MAX_CONTROLLERS; ++c) {
+        inputResetClassBinds(c, 1);
+    }
+}
+
+void inputPadSetSticksSwappedAll(s32 swapped)
+{
+    for (s32 c = 0; c < INPUT_MAX_CONTROLLERS; ++c) {
+        inputControllerSetSticksSwapped(c, swapped);
+    }
+}
+
+void inputPadSetMoveAll(f32 deadzone, f32 scale)
+{
+    for (s32 c = 0; c < INPUT_MAX_CONTROLLERS; ++c) {
+        for (s32 axis = 0; axis < 2; ++axis) {
+            inputControllerSetAxisDeadzone(c, 0, axis, deadzone);
+            inputControllerSetAxisScale(c, 0, axis, scale);
+        }
+    }
+}
+
 s32 inputCountKeyBinds(s32 cidx, u32 vk, s32 isGamepad, const u32 *actions, s32 actionCount)
 {
     if (cidx < 0 || cidx >= INPUT_MAX_CONTROLLERS || vk == 0 || !actions || actionCount <= 0) {
         return 0;
     }
+    vk = inputVkForPad(cidx, vk);
     s32 count = 0;
     for (s32 a = 0; a < actionCount; ++a) {
         const u32 ck = actions[a];

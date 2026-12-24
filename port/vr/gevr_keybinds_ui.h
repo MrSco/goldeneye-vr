@@ -754,6 +754,10 @@ extern "C" {
 unsigned inputGetClassBind(int cidx, unsigned ck, int isGamepad, int slot);
 void inputSetClassBind(int cidx, unsigned ck, int isGamepad, int slot, unsigned vk);
 void inputResetClassBinds(int cidx, int isGamepad);
+void inputPadSetBindAll(unsigned ck, int slot, unsigned vk);
+void inputPadResetBindsAll(void);
+void inputPadSetSticksSwappedAll(int swapped);
+void inputPadSetMoveAll(float deadzone, float scale);
 int inputCountKeyBinds(int cidx, unsigned vk, int isGamepad, const unsigned *actions, int actionCount);
 const char *inputGetKeyDisplayName(int vk);
 int inputGetLastKey(void);
@@ -766,11 +770,8 @@ void inputSetRawInput(int enable);
 int inputGetMouseLockMode(void);
 void inputSetMouseLockMode(int lockmode);
 int inputControllerGetSticksSwapped(int cidx);
-void inputControllerSetSticksSwapped(int cidx, int swapped);
 float inputControllerGetAxisDeadzone(int cidx, int stick, int axis);
-void inputControllerSetAxisDeadzone(int cidx, int stick, int axis, float value);
 float inputControllerGetAxisScale(int cidx, int stick, int axis);
-void inputControllerSetAxisScale(int cidx, int stick, int axis, float value);
 float inputPadLookSpeed(void);
 float inputPadLookDeadzone(void);
 int inputPadLookInverted(void);
@@ -787,8 +788,11 @@ extern int VrAdaptiveTriggers;
 inline GevrKeybindApi gevrKeybindLive() {
     GevrKeybindApi a;
     a.getBind = [](unsigned ck, bool pad, int slot) { return inputGetClassBind(0, ck, pad ? 1 : 0, slot); };
-    a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) { inputSetClassBind(0, ck, pad ? 1 : 0, slot, vk); };
-    a.resetBinds = [](bool pad) { inputResetClassBinds(0, pad ? 1 : 0); };
+    a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) {
+        if (pad) inputPadSetBindAll(ck, slot, vk);   // every pad's: a split screen's guests play by it too
+        else inputSetClassBind(0, ck, 0, slot, vk);
+    };
+    a.resetBinds = [](bool pad) { if (pad) inputPadResetBindsAll(); else inputResetClassBinds(0, 0); };
     a.countBinds = [](unsigned vk, bool pad, const unsigned *acts, int n) { return inputCountKeyBinds(0, vk, pad ? 1 : 0, acts, n); };
     a.keyDisplayName = [](int vk) { return inputGetKeyDisplayName(vk); };
     a.getLastKey = []() { return inputGetLastKey(); };
@@ -801,17 +805,11 @@ inline GevrKeybindApi gevrKeybindLive() {
     a.getMouseLockMode = []() { return inputGetMouseLockMode(); };
     a.setMouseLockMode = [](int m) { inputSetMouseLockMode(m); };
     a.getSwapSticks = []() { return inputControllerGetSticksSwapped(0); };
-    a.setSwapSticks = [](int v) { inputControllerSetSticksSwapped(0, v); };
+    a.setSwapSticks = [](int v) { inputPadSetSticksSwappedAll(v); };
     a.getMoveDeadzone = []() { return inputControllerGetAxisDeadzone(0, 0, 0); };
-    a.setMoveDeadzone = [](float dz) {
-        inputControllerSetAxisDeadzone(0, 0, 0, dz);
-        inputControllerSetAxisDeadzone(0, 0, 1, dz);
-    };
+    a.setMoveDeadzone = [](float dz) { inputPadSetMoveAll(dz, inputControllerGetAxisScale(0, 0, 0)); };
     a.getMoveScale = []() { return inputControllerGetAxisScale(0, 0, 0); };
-    a.setMoveScale = [](float s) {
-        inputControllerSetAxisScale(0, 0, 0, s);
-        inputControllerSetAxisScale(0, 0, 1, s);
-    };
+    a.setMoveScale = [](float s) { inputPadSetMoveAll(inputControllerGetAxisDeadzone(0, 0, 0), s); };
     a.getLookSpeed = []() { return inputPadLookSpeed(); };
     a.getLookDeadzone = []() { return inputPadLookDeadzone(); };
     a.getLookInverted = []() { return inputPadLookInverted(); };

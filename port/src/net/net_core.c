@@ -5124,10 +5124,12 @@ bool netLocalIsLeadSpectator(void) {
     return netIsActive() && s_local_slot >= 0 && netGetLeadSpectatorSlot() == s_local_slot;
 }
 extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
-int gevrSpectating(void) {
-    int cur = get_cur_playernum();
-    return netSlotIsLocalHuman(cur) && (netSlotIsSpectator(cur) || gevrSlotOut(cur));
+/* the player in this slot, one of this machine's, watches: for code that runs outside
+ * the players' turns (input.c), where the current player is whoever went last (#443) */
+int gevrSlotSpectating(int slot) {
+    return netSlotIsLocalHuman(slot) && (netSlotIsSpectator(slot) || gevrSlotOut(slot));
 }
+int gevrSpectating(void) { return gevrSlotSpectating(get_cur_playernum()); }
 /* this machine's player watches: a spectator (late or for good), or out of the round
  * (docs/spectator.md): the Diorama, the players, their eyes */
 int gevrLocalWatches(void) {

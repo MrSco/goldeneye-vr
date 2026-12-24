@@ -238,6 +238,29 @@ static int tvSwipeStep(void)
 }
 #endif
 
+/* Anything the panel answers to, held: a mouse button, one of its keys, a button of any pad */
+static bool captureHeld(bool scripted, Uint32 mouse)
+{
+    static const SDL_Scancode kKeys[] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+        SDL_SCANCODE_TAB, SDL_SCANCODE_SPACE, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_RETURN };
+    static const SDL_GameControllerButton kButtons[] = { SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B,
+        SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_DPAD_UP,
+        SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT };
+    if (scripted ? pcTestInputLeftDown() != 0 : (mouse & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)) != 0) return true;
+    const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+    for (SDL_Scancode sc : kKeys) {
+        if (scripted ? pcTestInputKey(sc) != 0 : (keys && keys[sc])) return true;
+    }
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        if (!SDL_IsGameController(i) || !pcTestInputPadAllowed(i)) continue;
+        SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));   // input.c's
+        for (SDL_GameControllerButton b : kButtons) {
+            if (pad && SDL_GameControllerGetButton(pad, b)) return true;
+        }
+    }
+    return false;
+}
+
 /* This frame's mouse, keys and pad for ImGui. */
 void flatLauncherFeedInput(ImGuiIO &io)
 {
@@ -326,15 +349,15 @@ void flatLauncherFeedInput(ImGuiIO &io)
     // During keybind capture (gevr_keybinds_ui.h), suppress ImGui mouse clicks,
     // keyboard navigation and gamepad navigation so the launcher never consumes
     // the key, mouse button, wheel or pad button being bound. Keep a short
-    // cooldown after capture ends so releasing/finishing the bound key does not
-    // immediately activate a button or close the pause menu.
+    // cooldown after capture ends, and wait for what was pressed to be let go: B, held
+    // a moment longer than the cooldown, closed the panel it was being bound in (#443).
     static int s_captureCooldown = 0;
     const bool capturing = inputIsBindingCapture() != 0;
     if (capturing) {
         s_captureCooldown = 2;
     }
     if (capturing || s_captureCooldown > 0) {
-        if (!capturing) s_captureCooldown--;
+        if (!capturing && !captureHeld(scripted, buttons)) s_captureCooldown--;
         io.AddMouseButtonEvent(0, false);
         io.AddMouseButtonEvent(1, false);
         io.AddKeyEvent(ImGuiKey_UpArrow, false);

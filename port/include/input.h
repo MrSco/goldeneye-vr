@@ -323,6 +323,11 @@ void inputResetClassBinds(s32 cidx, s32 isGamepad);
 u32 inputGetClassBind(s32 cidx, u32 ck, s32 isGamepad, s32 slot);
 void inputSetClassBind(s32 cidx, u32 ck, s32 isGamepad, s32 slot, u32 vk);
 const char *inputGetKeyDisplayName(s32 vk);
+/* the Gamepad tab's writes: every pad alike */
+void inputPadSetBindAll(u32 ck, s32 slot, u32 vk);
+void inputPadResetBindsAll(void);
+void inputPadSetSticksSwappedAll(s32 swapped);
+void inputPadSetMoveAll(f32 deadzone, f32 scale);
 s32 inputCountKeyBinds(s32 cidx, u32 vk, s32 isGamepad, const u32 *actions, s32 actionCount);
 
 /*

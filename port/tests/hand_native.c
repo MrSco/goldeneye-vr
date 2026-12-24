@@ -32,6 +32,8 @@ bool netIsActive(void) { return online; }
 int netActiveDualWield(void) { return mode; }
 int netActiveCopiesPair(void) { return mode && !pve; }   /* deathmatch only (net_core.c) */
 int netGetLocalSlot(void) { return 0; }
+int gevrNetSlotIsLocalHuman(int slot) { return slot == 0; }
+s32 inputFirstSpectates(void) { return 0; }
 s32 get_cur_playernum(void) { return remote; }
 s32 getPlayerCount(void) { return online ? 3 : 1; }
 s32 gevrSpectating(void) { return spectator; }

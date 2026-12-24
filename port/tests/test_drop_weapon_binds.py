@@ -51,6 +51,8 @@ check('2. inputLoadBinds yields Drop weapon\'s defaults',
 code = '\n'.join(func(inputc, s) for s in (
     'static inline s32 inputBindIsHeadsetPad(const u32 vk)',
     'static inline s32 inputBindPressedOffHeadsetPad(const s32 idx, const u32 ck)',
+    'static inline s32 inputVkIsGamepad(u32 vk)',
+    'static u32 inputVkForPad(s32 idx, u32 vk)',
     'void inputKeyBind(s32 idx, u32 ck, s32 bind, u32 vk)',
     'static inline void inputParseBindString(const s32 ctrl, const u32 ck, char *bindstr)',
     'static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)',
@@ -66,6 +68,7 @@ typedef int s32; typedef unsigned int u32;
 #define INPUT_MAX_CONTROLLERS 4
 #define INPUT_MAX_BINDS 4
 #define MAX_BIND_STR 256
+#define INPUT_MAX_CONTROLLER_BUTTONS 32
 enum { CK_A, CK_B, CK_ZTRIG, CK_SPEC_SELECT, CK_SPEC_HUD, CK_SPEC_FLOOR, CK_TALK, CK_DROP_WEAPON, CK_VIEW, CK_TOTAL_COUNT };
 enum { KEY_E = 8, KEY_G = 10, KEY_H = 11, KEY_T = 23, KEY_V = 25, VK_JOY_BEGIN = 300, VK_VR_BEGIN = VK_JOY_BEGIN + 4 * 32 };
 #define PAD_R3 (VK_JOY_BEGIN + 8)
@@ -86,6 +89,7 @@ static s32 inputGetKeyByName(const char *n)
     return 0;
 }
 void inputKeyBind(s32 idx, u32 ck, s32 bind, u32 vk);
+static void inputPadBindsShare(void) {}   /* the other players' pads: test_couch_pad_binds.py */
 @CODE@
 static int failures;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }

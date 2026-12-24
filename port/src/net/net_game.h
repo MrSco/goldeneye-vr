@@ -221,6 +221,7 @@ int netHostKickPlayer(int slot);
 int netHostCanKickPlayer(int slot);
 int netLobbySlotConnected(int slot);
 int gevrSpectating(void);
+int gevrSlotSpectating(int slot);
 int netPlayerIsSpectator(int slot);
 int netPlayerIsPermanentSpectator(int slot);
 int gevrLocalIsPermanentSpectator(void);
