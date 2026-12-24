@@ -85,6 +85,7 @@ extern GunModelFileRecord gitem_structs[];
 extern s32 g_gevrHandPatchSkip;   /* gevr_handpatch.c: the VR hands' patches leave this load alone */
 extern s32 g_gevrExtraPass;       /* lv.c: an extra view pass (the copies' own views) */
 extern s32 g_gevrStereo;
+extern u32 gevrPlayerFloorShade(const void *header);   /* propobj.c */
 extern void matrix_4x4_7F058C64(void);
 extern void matrix_4x4_7F058C88(void);
 extern s32 gevrModAttachHandFrame(s32 hand, Mtxf *root);   /* bondview2.c */
@@ -1174,8 +1175,6 @@ Gfx *gevrModAttachDrawBody(Gfx *gdl)
     rd.zbufferenabled = TRUE;
     rd.flags = 3;
     rd.PropType = 4;
-    rd.envcolour.word = g_CurrentPlayer->tileColor.a | ((u32) g_CurrentPlayer->tileColor.r << 24)
-                      | ((u32) g_CurrentPlayer->tileColor.g << 16) | ((u32) g_CurrentPlayer->tileColor.b << 8);
     for (i = 0; i < GEVR_MODAPI_ATTACH_MAX; i++)
     {
         Attachment *a = &s_attach[i];
@@ -1199,6 +1198,7 @@ Gfx *gevrModAttachDrawBody(Gfx *gdl)
         /* VR_HAND_DRAW: a hand's follows its controller between game frames (1 the
          * off hand, 2 the gun hand, as gunfire.c gevrHandTag), the body's the body (3) */
         gDPNoOpTag(gdl++, 0x565F0000 | (u32) (a->on == GEVR_MODATTACH_HAND ? (a->where == GUNRIGHT ? 2 : 1) : 3));
+        rd.envcolour.word = gevrPlayerFloorShade(&a->file->header);   /* #441: no floor shade on a model Bean draws */
         matrix_4x4_7F058C64();
         gdl = attachDraw(gdl, &rd, a, &frame, &a->offset, NULL, FALSE);
         matrix_4x4_7F058C88();

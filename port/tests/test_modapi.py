@@ -1015,6 +1015,66 @@ def guards_told(temp):
     check(out.returncode == 0 and out.stdout.strip() == "ok", "guards told once, on the host: " + out.stdout + out.stderr)
 
 
+TOY_FIXTURE = r"""
+/* gevr_modgame.c: what befalls a Diorama copy (gevr_toys.c) reaches no script; a guard's does */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int s32;
+enum { PROP_TYPE_CHR = 3, PROPDEF_COLLECTABLE = 8, ITEM_IDS_MAX = 100 };
+enum { GEVR_MODTARGET_GUARD = 1, GEVR_MODHOW_SHOT = 1 };
+typedef struct ChrRecord { short chrnum; float damage, maxdamage; } ChrRecord;
+typedef struct { int type; } ObjectRecord;
+typedef struct { int type, weaponnum; } WeaponObjRecord;
+typedef struct PropRecord { int type; struct PropRecord *parent; ChrRecord *chr; ObjectRecord *obj; } PropRecord;
+typedef struct { int target, id, how, part, item, by, cancelled; float amount, health; } GevrModDamage;
+static ChrRecord guard = { 10, 0, 4 }, toy = { 0x7001, 0, 4 };
+static s32 s_modDropping;
+static int before, applied, dropped;
+static int gevrModScriptRunning(void) { return 1; }
+static int runsGuards(void) { return 1; }
+static int partOf(int hitpart) { return hitpart; }
+static int gevrToyIs(const ChrRecord *chr) { return chr == &toy; }
+static int pickupId(ObjectRecord *obj) { (void)obj; return 7; }
+static int fromChr(ChrRecord *chr) { return chr->chrnum; }
+static void gevrModApiBeforeDamage(GevrModDamage *d) { before++; d->cancelled = 1; }
+static void gevrModApiDamageApplied(const GevrModDamage *d) { (void)d; applied++; }
+static void gevrModApiWeaponDropped(int id, int item, int from) { (void)id; (void)item; (void)from; dropped++; }
+/* PRODUCTION */
+int main(void)
+{
+    ChrRecord *who[2] = { &toy, &guard };
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        WeaponObjRecord gun = { PROPDEF_COLLECTABLE, 8 };
+        PropRecord body = { PROP_TYPE_CHR, NULL, who[i], NULL }, held = { 4, &body, NULL, (ObjectRecord *)&gun };
+        float amount = 2.0f;
+
+        assert(gevrModGuardBeforeDamage(who[i], &amount, GEVR_MODHOW_SHOT, 1, 8, 0) == i && amount == 2.0f);
+        gevrModGuardDamaged(who[i], amount, GEVR_MODHOW_SHOT, 1, 8, 0);
+        gevrModWeaponDropped(&held);
+        assert(before == i && applied == i && dropped == i);
+    }
+    puts("ok");
+    return 0;
+}
+"""
+
+
+def toys_untold(temp):
+    """a Diorama copy's wounds and dropped gun are no guard's: before_damage, damage_applied and weapon_dropped"""
+    game = (ROOT / "src/game/gevr_modgame.c").read_bytes().decode()
+    production = "\n".join(function(game, name) for name in (
+        "static void guardDamage(", "int gevrModGuardBeforeDamage(", "void gevrModGuardDamaged(", "void gevrModWeaponDropped("))
+    source = temp / "toys.c"
+    source.write_bytes(TOY_FIXTURE.replace("/* PRODUCTION */", production).encode())
+    exe = temp / ("toys.exe" if os.name == "nt" else "toys")
+    subprocess.run([shutil.which("gcc") or "cc", "-std=gnu11", "-O1", "-Wall", "-Werror", str(source), "-o", str(exe)], check=True)
+    out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    check(out.returncode == 0 and out.stdout.strip() == "ok", "a Diorama copy tells scripts nothing: " + out.stdout + out.stderr)
+
+
 def guards_placement():
     """guard_spawning before the model; the gun at weaponAssignToHome; alerts once from each way in; deaths; corpses"""
     act = (ROOT / "src/game/chraction.c").read_bytes().decode().replace("\r\n", "\n")
@@ -2749,6 +2809,7 @@ mod.on("weapon_fire_attempt", function() error("jam") end)
         attach_network_optics_bodies(exe, temp)
         attach_network_actions(exe, temp)
         guards_told(temp)
+        toys_untold(temp)
 
     if FAILS:
         print(f"{len(FAILS)} check(s) failed")

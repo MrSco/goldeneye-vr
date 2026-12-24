@@ -18,6 +18,7 @@
 #include "gevr_bodyslots.h"
 #include "lv.h"
 #include "chr.h"
+#include "gevr_toys.h"        /* the Diorama's copies: no guards of the game's */
 #include "chrobjdata.h"
 #include <bondaicommands.h>
 #include "music.h"       /* g_musicSfxBufferPtr: the sound effects bank */
@@ -1137,7 +1138,8 @@ void gevrModWeaponDropped(PropRecord *prop)
     ObjectRecord *obj;
 
     if (s_modDropping || !gevrModScriptRunning() || prop == NULL || prop->parent == NULL
-        || prop->parent->type != PROP_TYPE_CHR || (obj = prop->obj) == NULL || obj->type != PROPDEF_COLLECTABLE)
+        || prop->parent->type != PROP_TYPE_CHR || (obj = prop->obj) == NULL || obj->type != PROPDEF_COLLECTABLE
+        || gevrToyIs(prop->parent->chr))   /* a Diorama copy's gun is no pickup of the game's */
     {
         return;
     }
@@ -1439,12 +1441,13 @@ static void guardDamage(GevrModDamage *d, const ChrRecord *chr, float amount, in
     d->by = player >= 0 && player < 4 ? player : -1;
 }
 
-/* Where the guards run (solo, the co-op host): a client's guards are the host's copies */
+/* Where the guards run (solo, the co-op host): a client's guards are the host's copies.
+ * Never a Diorama copy (gevr_toys.c): what he does and takes counts for nobody. */
 int gevrModGuardBeforeDamage(ChrRecord *chr, float *amount, int how, int hitpart, int item, int player)
 {
     GevrModDamage d;
 
-    if (!gevrModScriptRunning() || !runsGuards() || chr == NULL || chr->chrnum < 0) return 0;
+    if (!gevrModScriptRunning() || !runsGuards() || chr == NULL || chr->chrnum < 0 || gevrToyIs(chr)) return 0;
     guardDamage(&d, chr, *amount, how, hitpart, item, player);
     gevrModApiBeforeDamage(&d);
     if (d.cancelled) return 1;
@@ -1456,7 +1459,7 @@ void gevrModGuardDamaged(ChrRecord *chr, float amount, int how, int hitpart, int
 {
     GevrModDamage d;
 
-    if (!gevrModScriptRunning() || !runsGuards() || chr == NULL || chr->chrnum < 0) return;
+    if (!gevrModScriptRunning() || !runsGuards() || chr == NULL || chr->chrnum < 0 || gevrToyIs(chr)) return;
     guardDamage(&d, chr, amount, how, hitpart, item, player);
     d.health = chr->maxdamage - chr->damage > 0.0f ? chr->maxdamage - chr->damage : 0.0f;
     gevrModApiDamageApplied(&d);
