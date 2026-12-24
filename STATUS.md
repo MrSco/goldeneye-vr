@@ -45,7 +45,7 @@ protocol unchanged; close #442 and #443 then):
   looking down (the level's own keep the original rule); the save's options and
   missions are read at every start; leaving a party comes back to Coop Campaign,
   with Choose Players as a row; player 2 drives the tank, buys in Horde and skips
-  the intro. Not covered by a play test: YOU ARE DOWN in one view alone.
+  the intro. YOU ARE DOWN in the downed player's view alone: checked by eye.
 - A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
   test_couch_second_player_play (17 of their checks fail on v0.6.6).
 
