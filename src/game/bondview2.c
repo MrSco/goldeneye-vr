@@ -29012,6 +29012,11 @@ void bondviewSetUpperTextDisplayFlag(PLAYERFLAG flag)
 }
 
 
+#ifdef GEVR
+/* whose view each queued top message is for: 0 everyone's, else a bit per player */
+static u8 s_gevrTopFor[2];
+#endif
+
 void hudmsgTopShow(char* mess)
 {
     s32 index;
@@ -29026,6 +29031,9 @@ void hudmsgTopShow(char* mess)
 
     index = (upper_text_buffer_index + display_upper_text_window) % 2;
 #if defined(LEFTOVERDEBUG) || defined(VERSION_US)
+#ifdef GEVR
+    s_gevrTopFor[index] = 0;
+#endif
     strncpy(stringbuffer_top[index], mess, (BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH-1));
     display_upper_text_window += 1;
     stringbuffer_top[index][(BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH-1)] = 0;
@@ -29038,6 +29046,27 @@ void hudmsgTopShow(char* mess)
 
 
 #ifdef GEVR
+/*
+ * A top message for one player's view. The window is one for the whole screen, so in a split
+ * screen a downed player's YOU ARE DOWN stood over their teammate's view as well (#443).
+ */
+void gevrHudTopShowFor(const char *mess, s32 player)
+{
+    const s32 was = display_upper_text_window;
+    const s32 index = (upper_text_buffer_index + was) % 2;
+
+    hudmsgTopShow((char *)mess);
+    if (display_upper_text_window > was && player >= 0 && player < MAX_PLAYER_COUNT) s_gevrTopFor[index] = 1 << player;
+}
+
+/* the message up now is the current player's to see */
+static s32 gevrHudTopIsMine(void)
+{
+    const u8 who = s_gevrTopFor[upper_text_buffer_index];
+
+    return who == 0 || (who >> get_cur_playernum() & 1);
+}
+
 /*
  * A message that replaces the one it follows: the top window queues two
  * messages, each up for about a second, so a countdown posting a new number
@@ -29112,6 +29141,13 @@ void gevrHudMessagesClear(void)
  */
 void bondviewUpperTextWindowTimerTick(void)
 {
+#ifdef GEVR
+    /* once a tick, not once a view: a split screen's messages were up for half as long, or a quarter */
+    static s32 s_tickedAt = -1;
+
+    if (s_tickedAt == g_GlobalTimer) { return; }
+    if (g_CurrentPlayer->mpmenuon == FALSE) { s_tickedAt = g_GlobalTimer; }
+#endif
     if ((g_UpperTextDisplayFlag == FALSE) && (g_CurrentPlayer->mpmenuon == FALSE))
     {
         if (upper_text_window_timer >= 0)
@@ -29266,7 +29302,11 @@ Gfx *sub_GAME_7F08AAE8(Gfx *gdl)
 
     if (g_UpperTextDisplayFlag == 0)
     {
+#ifdef GEVR
+        if (upper_text_window_timer >= 0 && gevrHudTopIsMine())
+#else
         if (upper_text_window_timer >= 0)
+#endif
         {
 #if defined(LEFTOVERDEBUG) || defined(VERSION_US)
             if (stringbuffer_top[upper_text_buffer_index][0] != '\0')

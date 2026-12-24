@@ -2393,6 +2393,7 @@ void netCoopPuppetTick(ChrRecord *chr, s32 tickamount)
 extern s32 objectiveregisters1;   /* chr.c: the stage flags */
 extern void hudmsgBottomShow(char *mess);
 extern void hudmsgTopShow(char *mess);
+extern void gevrHudTopShowFor(const char *mess, s32 player);   /* bondview2.c: in that player's view alone */
 extern u8 *langGet(s32 slotID);
 extern void objectivestatusCheckRoomEntered(s32 roomid);
 extern void objectivestatusCheckDeposit(s32 weaponnum, s32 roomid);
@@ -3839,7 +3840,7 @@ static void coopShowSlot(int me, int top, const char *text)
     s32 prev = get_cur_playernum();
     if (me < 0 || me >= 4 || !g_playerPointers[me]) return;
     set_cur_player(me);
-    if (top) hudmsgTopShow((char *)text);
+    if (top) gevrHudTopShowFor(text, me);
     else hudmsgBottomShow((char *)text);
     set_cur_player(prev);
 }
@@ -3848,8 +3849,8 @@ static void coopShowLocal(int top, const char *text)
 {
     for (int i = 0; i < 4; i++) {
         if (!netSlotIsLocalHuman(i) || !g_playerPointers[i]) continue;
-        coopShowSlot(i, top, text);
-        if (top) break;
+        if (top) { hudmsgTopShow((char *)text); break; }   /* once, over every view */
+        coopShowSlot(i, 0, text);
     }
 }
 
