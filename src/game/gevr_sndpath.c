@@ -332,6 +332,7 @@ void gevrSndPlaceFromProp(ALSoundState *state, PropRecord *source, coord3d *pos,
  */
 static s32 spListeners(PropRecord *out[MAX_PLAYER_COUNT])
 {
+    extern int gevrSlotInWorld(int slot);   /* net_core.c: seated, in a couch match (its empty seats have players too) */
     const s32 net = netIsActive();
     const s32 count = getPlayerCount();
     s32 n = 0;
@@ -339,7 +340,7 @@ static s32 spListeners(PropRecord *out[MAX_PLAYER_COUNT])
 
     for (i = 0; i < MAX_PLAYER_COUNT; i++)
     {
-        if ((net ? gevrNetSlotIsLocalHuman(i) : i < count) && g_playerPointers[i] != NULL
+        if ((net ? gevrNetSlotIsLocalHuman(i) : i < count && gevrSlotInWorld(i)) && g_playerPointers[i] != NULL
             && g_playerPointers[i]->prop != NULL)
         {
             out[n++] = g_playerPointers[i]->prop;

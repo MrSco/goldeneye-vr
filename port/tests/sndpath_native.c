@@ -9,8 +9,11 @@ struct player *g_playerPointers[MAX_PLAYER_COUNT];
 /* the distance itself, or (s_curve) a volume: the nearer the louder, as the game's */
 static int s_curve;
 s32 sub_GAME_7F0537B8(f32 distance, f32 min, f32 max) { (void)min; return s_curve ? (distance >= max ? 0 : (s32)(max - distance)) : (s32)distance; }
-bool netIsActive(void) { return TRUE; }
-s32 getPlayerCount(void) { return 1; }
+static int s_online = 1, s_players = 1, s_seated = 1;
+bool netIsActive(void) { return s_online; }
+s32 getPlayerCount(void) { return s_players; }
+/* net_core.c's: online occupied, a couch match's seats taken, a bit each */
+int gevrSlotInWorld(int slot) { return (s_seated >> slot) & 1; }
 enum CAMERAMODE g_CameraMode = CAMERAMODE_FP;
 /* the players at this machine, a bit each */
 static int s_localHumans = 1;
@@ -171,6 +174,15 @@ EXPORT int test_sndpath(void)
             gevrSndSpatialVoice(&shot.voice);
             CHECK(g_gevrSndSpatialSlot == -1);
             s_localHumans = 1;
+            /* offline split screen: four players in the level for its drop-ins, two seated (0 and 2).
+             * An empty seat's body, by the sound, hears nothing; one player alone has directions */
+            s_online = 0; s_players = 4; s_seated = 5;
+            CHECK(gevrSndPathVolume(&nextdoor, 2, 400.0f, 1000.0f) == 0);
+            CHECK(gevrSndPathVolume(&there, 3, 400.0f, 1000.0f) == 1000);
+            s_seated = 1;
+            CHECK(gevrSndPathVolume(&there, 3, 400.0f, 1000.0f) == 0);
+            CHECK(spListener() == &body);
+            s_online = 1; s_players = 1;
             s_curve = 0;
             g_playerPointers[1] = g_playerPointers[2] = NULL;
         }
