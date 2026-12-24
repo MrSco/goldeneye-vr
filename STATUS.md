@@ -43,9 +43,15 @@ protocol unchanged; close #442 and #443 then):
   player who is down cannot act and does not hold the other; slaps land in front;
   every player at the screen is measured for sounds; a dropped gun is taken while
   looking down (the level's own keep the original rule); the save's options and
-  missions are read at every start; leaving a party comes back to Coop Campaign,
-  with Choose Players as a row; player 2 drives the tank, buys in Horde and skips
-  the intro. YOU ARE DOWN in the downed player's view alone: checked by eye.
+  missions are read at every start; leaving a party comes back to Coop Campaign;
+  player 2 drives the tank, buys in Horde and skips the intro. YOU ARE DOWN in the downed player's view alone: checked by eye.
+- Coop Campaign is a plain list (On This Screen, Host Online, Open Games, Join with
+  a Code, Your Name): no Play: switch, one Host Options page. A page that comes up
+  under a still pointer keeps the band on its own row.
+- From the review of the batch: a spectator drops no gun; down or watching, no walk
+  in the Diorama and no weapon change queued; an old ini's third and fourth pad
+  buttons kept; offline split screen's empty seats hear nothing; who takes a leaver's
+  slot is not in their tank; an unreadable save is never written over.
 - A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
   test_couch_second_player_play (17 of their checks fail on v0.6.6).
 
