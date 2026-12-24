@@ -194,6 +194,7 @@ static void pc_burst_frame(int w, int h)
             s_burst.px = NULL;
             s_burst.lines = NULL;
             sysLogPrintf(LOG_ERROR, "input script: no memory for a burst of %d", (int)count);
+            pcTestInputBurstDone();
             return;
         }
         snprintf(s_burst.name, sizeof(s_burst.name), "%s", name);
@@ -238,6 +239,7 @@ static void pc_burst_frame(int w, int h)
     free(s_burst.px);
     free(s_burst.lines);
     memset(&s_burst, 0, sizeof(s_burst));
+    pcTestInputBurstDone();   // a quit waiting for it goes now
 }
 #endif   /* GEVR_PC */
 

@@ -30,18 +30,15 @@ from pathlib import Path
 
 from companion_rig import (CMD_ABORT, CMD_MODEL, CMD_PAGE, CMD_WATCH, MODE_COOP, MODE_IDLE, PAGE_DOWN, PAUSED,
                            RADAR, Rig)
-from test_boot_straight import logs
+from test_boot_straight import TITLE, logs
 from test_split_playtest import find_build, find_rom
 
-# tools/gevr_split_playtest.py TO_DAM: five STARTs past the intros, Multiplayer, Co-op
-# (this screen), START, pad 2 joins, START, Dam, Agent, the objectives, the briefing
+# tools/gevr_split_playtest.py TO_DAM: five STARTs past the intros (each waiting for its screen:
+# TITLE), Multiplayer, Co-op (this screen), START, pad 2 joins, START, Dam, Agent, the objectives,
+# the briefing
 TO_DAM = """0 axis leftx 0 1
 0 axis2 leftx 0 1
-6000 pad start 100
-8000 pad start 100
-10000 pad start 100
-12000 pad start 100
-14000 pad start 100
+""" + '\n'.join(TITLE) + """
 16000 pad dpdown 60
 17000 pad a 100
 20000 pad a 100

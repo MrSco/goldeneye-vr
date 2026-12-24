@@ -6,6 +6,9 @@
 #include "gevr_rom_segments.h"
 #include "gevr_romswap.h"
 #include "system.h"
+#ifdef GEVR
+#include "gevr_romlayout.h"
+#endif
 
 //bss
 
@@ -213,8 +216,13 @@ uintptr_t animation_table_ptrs1[] = {
     PTR_ANIM_credits_natalya_kissing,
     0
 #ifdef GEVR
-    /* room for a hack campaign's own animations after GoldenEye's 183 (Mario Characters adds 3) */
-    , 0, 0, 0, 0, 0, 0, 0, 0
+    /*
+     * Room for every record the binder reads from a hack's table
+     * (GEVR_ANIM_TABLE1_CAP), and the end marker after them. Eight spare
+     * slots held Mario Characters' 3 but not a hack with 210 (reports
+     * 3abf6bed/46430b0d): its AI asked for 191 and up, past the end marker.
+     */
+    , [GEVR_ANIM_TABLE1_CAP] = 0
 #endif
 };
 
@@ -223,6 +231,10 @@ struct ModelAnimation *animation_table_ptrs2[] = {
     PTR_ANIM_plane_runway,
     PTR_ANIM_helicopter_takeoff,
     0
+#ifdef GEVR
+    /* the same for the aircraft's: chrai.c's AI_PlayAnimation reads it by the script's id too */
+    , [GEVR_ANIM_TABLE2_CAP] = 0
+#endif
 };
 
 
@@ -295,7 +307,7 @@ static s32 gevrAnimLoadHackSegment(s32 hackSize)
     static u32 hackOfs[ARRAYCOUNT(animation_table_ptrs1) + ARRAYCOUNT(animation_table_ptrs2)];
     const uint32_t *hack1, *hack2;
     int n1, n2, i, ge1 = 0, ge2 = 0;
-    u32 count = 0, size = 0, appendAt, appended = 0;
+    u32 count = 0, size = 0, appendAt, appended = 0, appendAt2, appended2 = 0;
     s32 moved = FALSE;
     u8 *bytes, *rebuilt;
 
@@ -335,14 +347,35 @@ static s32 gevrAnimLoadHackSegment(s32 hackSize)
         moved |= geOfs[count] != hackOfs[count];
         count++;
     }
+    /* and the aircraft's: chrai.c's AI_PlayAnimation indexes ptrs2 by the hack's id the same way */
+    appendAt2 = count;
+    for (i = ge2; i < n2 && i < (int)ARRAYCOUNT(animation_table_ptrs2) - 1; i++)
+    {
+        geOfs[count] = GEVR_ANIM_APPEND;
+        hackOfs[count] = hack2[i];
+        moved = TRUE;
+        count++;
+        appended2++;
+    }
     if (!moved)
     {
         return FALSE;
     }
     if (n1 != ge1 || n2 != ge2)
     {
-        sysLogPrintf(LOG_WARNING, "anim: the hack's tables hold %d and %d records, GoldenEye's %d and %d; %u added",
-                     n1, n2, ge1, ge2, appended);
+        s32 short1 = n1 > ge1 + (int)appended, short2 = n2 > ge2 + (int)appended2;
+
+        if (short1 || short2)
+        {
+            sysLogHackData("the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added, "
+                           "the rest have no slot", n1, n2, ge1, ge2, appended, appended2);
+        }
+        else
+        {
+            /* every record has a slot: the tables hold the whole hack, a note (system.h) */
+            sysLogHackNote("the hack's animation tables hold %d and %d records, GoldenEye's %d and %d; %u and %u added",
+                           n1, n2, ge1, ge2, appended, appended2);
+        }
     }
     bytes = malloc((size_t)hackSize);
     if (bytes == NULL)
@@ -361,8 +394,61 @@ static s32 gevrAnimLoadHackSegment(s32 hackSize)
         /* 1 is the null placeholder: 0 would end the table */
         animation_table_ptrs1[ge1 + i] = geOfs[appendAt + i] ? geOfs[appendAt + i] : 1;
     }
+    for (i = 0; i < (int)appended2; i++)
+    {
+        animation_table_ptrs2[ge2 + i] = (struct ModelAnimation *)(uintptr_t)(geOfs[appendAt2 + i] ? geOfs[appendAt2 + i] : 1);
+    }
     ptr_animation_table = (struct animation_table_data *)rebuilt;
     return TRUE;
+}
+#endif
+
+#ifdef GEVR
+/*
+ * A script names an animation by its 16-bit id, and chraction.c and chrai.c
+ * read the table at it. An id past the table, at the end marker (0) or at a
+ * null row (1) holds no animation: reading one crashed a hack's cutscene
+ * (reports 3abf6bed/46430b0d). Every slot past the end marker is 0 too, so
+ * the slot alone says it.
+ */
+static s32 gevrAnimTableHas(const uintptr_t *table, s32 slots, s32 id)
+{
+    return id >= 0 && id < slots - 1 && table[id] > 1;
+}
+
+s32 gevrAnimTable1Has(s32 id)
+{
+    return gevrAnimTableHas(animation_table_ptrs1, ARRAYCOUNT(animation_table_ptrs1), id);
+}
+
+s32 gevrAnimTable2Has(s32 id)
+{
+    return gevrAnimTableHas((const uintptr_t *)animation_table_ptrs2, ARRAYCOUNT(animation_table_ptrs2), id);
+}
+
+void gevrAnimSkipped(const char *who, s32 num, s32 id)
+{
+    /* each id once, the first 16: a list that asks every frame would fill the log */
+    static s32 logged[16];
+    static s32 count;
+    s32 i;
+
+    /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+    sysFatalUnlessHack("%s %d asked for animation %d, which the table does not hold", who, num, id);
+
+    for (i = 0; i < count; i++)
+    {
+        if (logged[i] == id)
+        {
+            return;
+        }
+    }
+    if (count < (s32)ARRAYCOUNT(logged))
+    {
+        logged[count++] = id;
+        sysLogHackData("%s %d asked for animation %d, which the table does not hold; skipped",
+                     who, num, id);
+    }
 }
 #endif
 

@@ -1,0 +1,47 @@
+{
+"title": "No Headset Required",
+"slug": "no_headset_required",
+"status": "published cut 2026-12-11; spec transcribed from the cut's own script",
+"hook": "I told him to try GoldenEye VR. He said, I haven't got a headset.",
+"duration": 24.5,
+"sources": {
+  "bean": "captures:bean.mp4",
+  "bean_36": "captures:bean_36.mp4",
+  "hd": "captures:hd.mp4",
+  "vr": "marketing:com.gevr.port-20261016-131429-0.mp4"
+},
+"beats": [
+  {"at": 0, "src": "bean", "in": 0.67, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "GOLDENEYE VR", "title": "GIVE IT A GO"},
+  {"at": 3.2, "src": "bean_36", "in": 0.33, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "BUT I DON\u2019T HAVE", "title": "A HEADSET"},
+  {"at": 6.5, "src": "hd", "in": 0.42, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "01   /   FLATSCREEN", "title": "USE YOUR MONITOR"},
+  {"at": 9.3, "src": "vr", "in": 34.72, "layout": "boxed", "box_scale": 1.13, "kicker": "02   /   IN VR", "title": "GOT A HEADSET?", "vertical": {"box_scale": 1.32}},
+  {"at": 11.3, "src": "vr", "in": 42.78, "speed": 0.39, "layout": "boxed", "box_scale": 1.13, "kicker": "02   /   VIRTUAL SCREEN", "title": "KEEP THE BIG SCREEN", "vertical": {"box_scale": 1.32}},
+  {"at": 14.3, "src": "vr", "in": 43.95, "speed": 1.29, "layout": "boxed", "box_scale": 1.13, "title": "OR...", "vertical": {"box_scale": 1.32}},
+  {"at": 15.6, "src": "vr", "in": 45.63, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.03, 3], "kicker": "03   /   FULL VR", "title": "STEP INSIDE"},
+  {"at": 18, "src": "vr", "in": 74.71, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.03, 3], "kicker": "SAME DAM", "title": "DIFFERENT VIEW"}
+],
+"end": {"at": 20.8, "src": "bean_36", "in": 0.7, "crop": [48, 48, 0, 0], "feature": "NO HEADSET REQUIRED", "sub": "FLATSCREEN   /   VIRTUAL SCREEN   /   VR"},
+"proof": [0.5, 2.7, 3.8, 5.2, 6.85, 8.6, 9.6, 10.9, 11.9, 13, 14.7, 15.9, 17.5, 18.9, 20.4, 22],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "duck": 0.39,
+  "lines": [
+    {"at": 0.08, "text": "I told him to try GoldenEye VR.", "say": "I told him to try GoldenEye V R."},
+    {"at": 3.3, "text": "He said, I haven\u2019t got a headset."},
+    {"at": 6.65, "text": "I said, use your monitor."},
+    {"at": 9.4, "text": "Got a headset?"},
+    {"at": 11.4, "text": "Keep the big screen."},
+    {"at": 14.35, "text": "Or step through it."},
+    {"at": 18.1, "text": "Same dam. Different view."},
+    {"at": 21, "text": "GoldenEye VR.", "say": "GoldenEye V R."}
+  ],
+  "effects": {
+    "impact": {"sub": [51, 0.31, 5, 1.9], "tone": [0.105, 15], "fifth": [660, 0.06, 19, 0.075], "snap": [1600, 0.11, 90, 0.55], "riser": [0.037, 9600]},
+    "impacts": [[0, 220], [3.2, 294], [6.5, 330], [9.3, 440], [11.3, 220], [14.3, 294], [15.6, 330], [18, 440], [20.8, 220]]
+  },
+  "music": [
+    {"at": 0, "offset": 171.18, "seconds": 14.25, "env": [[0, 0], [0.065, 0.45], [14.07, 0.45], [14.25, 0]]},
+    {"at": 15.6, "offset": 548.18, "seconds": 8.9, "env": [[0, 0], [0.03, 0.48], [8.3, 0.48], [8.9, 0]]}
+  ]
+}
+}

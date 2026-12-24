@@ -391,9 +391,9 @@ static void houseSpot(const uint8_t *data, const GevrStanInfo *info)
 static void houseDoorsJoined(void)
 {
     int d, k;
-    sysLogPrintf(LOG_NOTE, "house: in the level, its floor cut out of the level's: %d of %d tiles cut into %d pieces, %d took points, %d x %d cells; %d of %d doors out join it",
+    sysLogPrintf(LOG_NOTE, "house: in the level, its floor cut out of the level's: %d of %d tiles cut into %d pieces, %d took points, %d x %d cells; %d of %d doors out join it, %d linked (Horde: the level's pads round it share their uses, two ways in a door)",
                  s_cut.cutTiles, s_cut.levelTiles, s_cut.pieces, s_cut.grown, s_cut.nx, s_cut.nz, s_cut.doorCount,
-                 s_cut.doorsOut);
+                 s_cut.doorsOut, gevrHouseLevelDoorsJoined());
     for (d = 0; d < s_cut.doorCount; d++) {
         const GevrHouseCutDoor *door = &s_cut.doors[d];
         for (k = 0; k < s_pads.count; k++) {

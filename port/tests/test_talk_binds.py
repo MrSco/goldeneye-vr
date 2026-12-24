@@ -90,7 +90,11 @@ check('a. the left stick click is read by name only by the headset pad map and t
       sorted(stick_reads) == [('port/flat/window/flat_launcher.cpp', 1), ('port/src/input.c', 1)], f'{stick_reads}')
 check('a. ... and the headset pad map is the input.c one', 'SDL_CONTROLLER_BUTTON_LEFTSTICK, INPUT_VRPAD_LS' in inputc)
 tick = body(inputc, 'static void inputTalkTick(void)', '\n}\n')
-check('b. a headset build reads no pad for Talk', re.search(r'GEVR_PCVR\)[^\n]*\n\s*if \(vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN\) continue;', tick) is not None)
+# the skip is input.c's inputBindIsHeadsetPad, which Drop weapon shares (test_drop_weapon_binds.py)
+headset_pad = body(inputc, 'static inline s32 inputBindIsHeadsetPad(const u32 vk)', '\n}\n')
+check('b. a headset build reads no pad for Talk',
+      re.search(r'if \(!vk \|\| inputBindIsHeadsetPad\(vk\)\) continue;', tick) is not None
+      and re.search(r'GEVR_PCVR\)[^\n]*\n\s*return vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;', headset_pad) is not None)
 
 # b. the headset build's keyboard
 hkb = kb_rows(body(headset, 'pckbbinds', 'pcjoybinds'))

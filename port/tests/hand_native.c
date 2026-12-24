@@ -521,6 +521,7 @@ static int aDown, xDown, rightGrip, leftGrip, rightTrigger, leftTrigger;
 static unsigned padExtra;
 s32 gevrWeaponPanelOpen, gevrWeaponPanelLeft, gevrWeaponPanelRelease, gevrWeaponPanelStep;
 static int gevrReturnPrompt, gevrSwallowX, gevrSwallowA;
+static bool s_vrWheelDropped;   /* input.c (#409): a wheel Drop, its release chooses nothing */
 #define GEVR_WEAPON_PANEL_HOLD_MS 350
 #define LOGI(...) ((void) 0)
 static u32 SDL_GetTicks(void) { return inputTime; }
@@ -569,6 +570,17 @@ EXPORT int test_hand_input(void) {
     xDown = 0; tickInput(1, 0);
     CHECK(gevrWeaponPanelRelease && !gevrWeaponPanelOpen);
     CHECK(!player.hands[GUNLEFT].weapon_animation_trigger);
+    // A wheel Drop (#409: input.c closes the wheel and sets s_vrWheelDropped): letting go of
+    // its button chooses nothing, and the next wheel chooses again.
+    gevrWeaponPanelRelease = 0;
+    aDown = 1; inputTime += 80; tickInput(1, 0);
+    inputTime += 351; tickInput(1, 0); CHECK(gevrWeaponPanelOpen && !s_vrWheelDropped);
+    gevrWeaponPanelOpen = 0; s_vrWheelDropped = true;
+    aDown = 0; tickInput(1, 0);
+    CHECK(!gevrWeaponPanelRelease && !gevrWeaponPanelOpen && !s_vrWheelDropped);
+    aDown = 1; inputTime += 80; tickInput(1, 0);
+    inputTime += 351; tickInput(1, 0); CHECK(gevrWeaponPanelOpen);
+    aDown = 0; tickInput(1, 0); CHECK(gevrWeaponPanelRelease && !gevrWeaponPanelOpen);
     // The wheel's triggers step its category instead of firing: the button hand's forward.
     gevrWeaponPanelRelease = 0; gevrWeaponPanelStep = 0; padExtra = Z_TRIG | R_TRIG;
     aDown = 1; inputTime += 80; tickInput(1, 0);

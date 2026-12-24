@@ -28,8 +28,8 @@ android {
         applicationId "com.gevr.port"
         minSdk 24
         targetSdk 34
-        versionCode 152
-        versionName "0.6.4"
+        versionCode 153
+        versionName "0.6.5"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

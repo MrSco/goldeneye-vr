@@ -311,8 +311,8 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
         s32 padCount = 0;
         while (scan->plink != NULL) { padCount++; scan++; }
         if ((s32)arg1->PadID >= padCount) {
-            sysLogPrintf(LOG_NOTE, "setup: guard PadID %d out of range (%d pads) - skipped",
-                    (s32)arg1->PadID, padCount);
+            sysLogHackData("guard %d (setup object %d) stands at pad %d, past the stage's %d pads; it is left out",
+                    (s32)arg1->chrnum, arg2, (s32)arg1->PadID, padCount);
             return;
         }
     }
@@ -325,6 +325,27 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
             ? get_current_random_body()
             : arg1->BodyID;
 
+#ifdef GEVR
+        /* a body or head number past the character table (GoldenEye's, or the
+         * hack's own): the cartridge would read past the table; a random body
+         * and its own head stand in, as for a guard whose setup asks for none */
+        if (bodyid < 0 || bodyid >= g_GevrChrCount)
+        {
+            const s32 asked = bodyid;
+
+            /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+            sysFatalUnlessHack("guard %d (setup object %d) has body %d, past the %d characters",
+                               (s32)arg1->chrnum, arg2, asked, g_GevrChrCount);
+
+            bodyid = get_current_random_body();
+            if (bodyid < 0 || bodyid >= g_GevrChrCount)
+            {
+                bodyid = 0;
+            }
+            sysLogHackData("guard %d (setup object %d) has body %d, past the %d characters; body %d stands in",
+                           (s32)arg1->chrnum, arg2, asked, g_GevrChrCount, bodyid);
+        }
+#endif
         cmfr = &c_item_entries[bodyid];
         if (cmfr->hasHead == 0)
         {
@@ -334,6 +355,23 @@ void expand_09_characters(s32 stageid, GuardRecord *arg1, s32 arg2)
                 : gevrBodyChooseHead(bodyid, arg1->HeadID);
 #else
                 : bodyChooseHead(bodyid);
+#endif
+#ifdef GEVR
+            if (headid >= g_GevrChrCount)
+            {
+                const s32 asked = headid;
+
+                sysFatalUnlessHack("guard %d (setup object %d) has head %d, past the %d characters",
+                                   (s32)arg1->chrnum, arg2, asked, g_GevrChrCount);   /* as the body's */
+
+                headid = gevrBodyChooseHead(bodyid, -1);
+                if (headid < 0 || headid >= g_GevrChrCount)
+                {
+                    headid = -1;
+                }
+                sysLogHackData("guard %d (setup object %d) has head %d, past the %d characters; head %d stands in",
+                               (s32)arg1->chrnum, arg2, asked, g_GevrChrCount, headid);
+            }
 #endif
         }
 
@@ -653,6 +691,15 @@ void chrlvPerformAnimationForActor(ChrRecord *self, s32 animID, s32 startframe, 
     {
         phi_f0 = -0.5f;
     }
+
+#ifdef GEVR
+    if (!gevrAnimTable1Has(animID))
+    {
+        /* an id past the table, or a null row: the slot holds no animation to read (reports 3abf6bed/46430b0d) */
+        gevrAnimSkipped("chr", self->chrnum, animID);
+        return;
+    }
+#endif
 
     chrStopFiring(self);
     modelSetAnimation(self->model, (void *)animation_table_ptrs1[animID], (bitfield & ANIM_MIRROR) != 0, startframef, phi_f0, (f32)interpol_time60);
@@ -2553,6 +2600,12 @@ coord3d D_80030A44 = {0, 0, 0};
 bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, bool isPlayer)
 {
 #ifdef GEVR
+    const coord3d centre = {0};
+    return gevrHandleShotAt(self, hitpart, vector, weaponid, isPlayer, &centre);
+}
+
+s32 gevrHandleShotAt(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, s32 isPlayer, const coord3d *offset)
+{
     /* Reject friendly hits before grunts, blood and flinch reactions. */
     extern int netDamageAllowed(int attacker, int target);
     if (self->prop->type == PROP_TYPE_VIEWER &&
@@ -2567,7 +2620,7 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     /* Co-op (#94): a guard is hurt on the host, which runs it (net_coop.c) */
     if (self->prop->type == PROP_TYPE_CHR && isPlayer)
     {
-        s32 elsewhere = gevrCoopGuardHitElsewhere(self, hitpart, vector, weaponid);
+        s32 elsewhere = gevrCoopGuardHitElsewhere(self, hitpart, vector, weaponid, offset);
         if (elsewhere)
         {
             /* reported: the shooter hears the guard's grunt now, sees its hurt from the host */
@@ -2806,6 +2859,8 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
             {
                 extern void gevrHordeNotifyGuardHit(ChrRecord *chr, int attacker, int hitpart);
                 gevrHordeNotifyGuardHit(self, get_cur_playernum(), hitpart);
+                if (weaponid != ITEM_FIST && weaponid != ITEM_UNARMED && weaponid != ITEM_KNIFE && weaponid != ITEM_TASER)
+                    gevrCoopGuardWound(self, hitpart, vector, offset);
             }
             if (damageToCause > 0.0f)
             {
@@ -7510,6 +7565,9 @@ void chrlvFireWeaponRelated(ChrRecord *self, s32 hand)
                         if (sp264 != 0)
                         {
                             CapBeamLengthAndDecideIfRendered(&self->beams[hand], chrlvWeaponNumber(prop_selfchr), &sp240, &sp258);
+#ifdef GEVR
+                            gevrCoopGuardBeam(self, hand, &sp258);   /* its tracer on the other screens (net_coop.c) */
+#endif
                         }
                     }
                 }

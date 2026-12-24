@@ -40,11 +40,13 @@ extern void *g_gevrCoopGuardViewToWorld;
 int gevrCoopGuardDamageBlocked(void);
 extern int g_gevrCoopGuardTick;             /* the host is running a guard as its target player */
 int gevrCoopForwardGuardDamage(float damage, float vx, float vz); /* bondview2.c record_damage_kills */
-int gevrCoopGuardHitElsewhere(struct ChrRecord *chr, int hitpart, struct coord3d *vector, int weaponid);   /* 2 reported */
+int gevrCoopGuardHitElsewhere(struct ChrRecord *chr, int hitpart, struct coord3d *vector, int weaponid, const struct coord3d *offset);   /* 2 reported */
+void gevrCoopGuardWound(struct ChrRecord *chr, int part, const struct coord3d *dir, const struct coord3d *offset);
 void gevrCoopChrSpawned(struct ChrRecord *chr, struct AIRecord *ailist, int spawnflags);   /* chraction.c chrSpawnAtCoord */
 void gevrCoopChrIdentityChanged(struct ChrRecord *chr); /* cloning assigns/reassigns IDs after the initial spawn */
 void gevrCoopChrRemoved(struct ChrRecord *chr);   /* chr.c chrTick, CHRHIDDEN_REMOVE */
 void gevrCoopGuardLaunched(struct ObjectRecord *obj);   /* chraction.c: a guard's grenade or rocket, on the host */
+void gevrCoopGuardBeam(struct ChrRecord *chr, int hand, const struct coord3d *hit);   /* chraction.c: a guard's shot made its tracer, on the host */
 int gevrCoopGuardExplosive(struct ObjectRecord *obj);   /* explosion.c explosionCreate: one of those, going off */
 int gevrCoopGuardBlastNow(void);            /* explosion.c: the host is running a guard: its blast is the world's */
 int gevrCoopGuardCopy(struct ObjectRecord *obj);        /* explosion.c: a client's copy of a guard's explosive (no blast of its own) */

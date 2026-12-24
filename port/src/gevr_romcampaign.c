@@ -41,8 +41,6 @@ extern GunModelFileRecord gitem_structs[];
  */
 #define GEVR_ANIM_TABLE1_AT  0x80029d6cu
 #define GEVR_ANIM_TABLE2_AT  0x8002a04cu
-#define GEVR_ANIM_TABLE1_CAP 256
-#define GEVR_ANIM_TABLE2_CAP 8
 
 #define GEVR_CAST_AT 0x8002b600u
 #define GEVR_CAST_CAP 128
@@ -114,7 +112,7 @@ static int readCastTable(const struct gevrRomLayout *L)
         g_Cast[i].RESERVED = (s16)be16at(row + 14);
         g_Cast[i].flag = (s32)be32at(row + 16);
     }
-    sysLogPrintf(LOG_ERROR, "rom: %s cast table is invalid or unterminated", L->tag);
+    sysLogHackData("%s cast table is invalid or unterminated", L->tag);
     g_CastCount = 0;
     return pack;
 }
@@ -306,7 +304,7 @@ static const uint8_t *imageMetaTable(const uint8_t *rom, uint32_t romLen, uint32
 	at = (hi << 16) | lo;
 	table = codeAt(rom, romLen, at, 2 * count);
 	if (!table) {
-		sysLogPrintf(LOG_ERROR, "rom: the image detail table at %08X does not fit", at);
+		sysLogHackData("the image detail table at %08X does not fit", at);
 	}
 	return table;
 }
@@ -439,7 +437,7 @@ static int readHeader(uint32_t vram, struct ModelFileHeader *dst)
 			}
 		}
 		if (!dst->Skeleton) {
-			sysLogPrintf(LOG_ERROR, "rom: header at %08x names skeleton %08x, not one of GoldenEye's",
+			sysLogHackData("header at %08x names skeleton %08x, not one of GoldenEye's",
 					vram, skel);
 			return 0;
 		}
@@ -479,7 +477,7 @@ static int installCharacters(const struct gevrRomLayout *L)
 		const char *name = vramString(be32at(row + 4));
 
 		if (!readHeader(be32at(row), &headers[i])) {
-			sysLogPrintf(LOG_ERROR, "rom: character %u (%s) has no usable header", i, name);
+			sysLogHackData("character %u (%s) has no usable header", i, name);
 			free(records);
 			free(headers);
 			return 0;
@@ -493,6 +491,7 @@ static int installCharacters(const struct gevrRomLayout *L)
 	}
 	records[L->numchrs].scale = 1.0f;
 	c_item_entries = records;
+	g_GevrChrCount = (s32)L->numchrs;
 	sysLogPrintf(LOG_NOTE, "rom: %s characters %u", L->tag, L->numchrs);
 	return 1;
 }
@@ -534,7 +533,7 @@ static int installProps(const struct gevrRomLayout *L)
 		int k;
 
 		if (!readHeader(be32at(row), &headers[i])) {
-			sysLogPrintf(LOG_ERROR, "rom: prop %u (%s) has no usable header", i, vramString(be32at(row + 4)));
+			sysLogHackData("prop %u (%s) has no usable header", i, vramString(be32at(row + 4)));
 			free(records);
 			free(headers);
 			free(explosions);
@@ -582,7 +581,7 @@ static int installItemHeaders(void)
 		}
 		memset(&hdrs[k], 0, sizeof(hdrs[k]));
 		if (!readHeader(be32at(row), &hdrs[k])) {
-			sysLogPrintf(LOG_ERROR, "rom: item %d (%s) has no usable header", k, vramString(be32at(row + 4)));
+			sysLogHackData("item %d (%s) has no usable header", k, vramString(be32at(row + 4)));
 			return 0;
 		}
 		names[k] = vramString(be32at(row + 4));
@@ -800,14 +799,14 @@ static void installLangBanks(const uint8_t *rom, uint32_t romLen)
 	memset(g_LangBank, -1, sizeof(g_LangBank));
 	if (!fn || (be32at(fn) & 0xffff0000u) != 0x248e0000u || (be32at(fn + 4) & 0xffff0000u) != 0x2dc10000u
 			|| (be32at(fn + 0x10) & 0xffff0000u) != 0x3c010000u || (be32at(fn + 0x18) & 0xffff0000u) != 0x8c2e0000u) {
-		sysLogPrintf(LOG_ERROR, "rom: the text bank switch is not at %08X", GEVR_LANGSWITCH_AT);
+		sysLogHackData("the text bank switch is not at %08X", GEVR_LANGSWITCH_AT);
 		return;
 	}
 	first = (uint32_t)-(int16_t)be16at(fn + 2);
 	count = be16at(fn + 6);
 	table = ((uint32_t)be16at(fn + 0x12) << 16) + (uint32_t)(int32_t)(int16_t)be16at(fn + 0x1a);
 	if (first + count > GEVR_LANG_STAGES || !atVram(table, 4 * count)) {
-		sysLogPrintf(LOG_ERROR, "rom: text bank switch stages %u+%u at %08X do not fit", first, count, table);
+		sysLogHackData("text bank switch stages %u+%u at %08X do not fit", first, count, table);
 		return;
 	}
 	for (i = 0; i < count; i++) {
@@ -863,7 +862,7 @@ static void installHeadPools(const struct gevrRomLayout *L, const uint8_t *rom, 
 		ptr = be32at(len + 8 + 8 * pool + 4 * male);
 		list = codeAt(rom, romLen, ptr, len[i]);
 		if (!list || len[i] > GEVR_POOL_MAX) {
-			sysLogPrintf(LOG_ERROR, "rom: head pool %d (%s) is not where its code says", pool, male ? "men" : "women");
+			sysLogHackData("head pool %d (%s) is not where its code says", pool, male ? "men" : "women");
 			return;
 		}
 		g_PoolLen[i] = len[i];
@@ -1127,10 +1126,18 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 
 	for (i = 0; i < GEVR_LEVELINFO_ROWS && (parts & GEVR_LT_LEVELS); i++) {
 		p = atVram(GEVR_LEVELINFO_AT + 24u * i, 24);
-		if (!p || (s32)be32at(p) != levelinfotable[i].levelID) {
-			sysLogPrintf(LOG_ERROR, "rom: level table row %u is not level %d; left as GoldenEye's",
-					i, levelinfotable[i].levelID);
+		if (!p || (s32)be32at(p) < 0 || (s32)be32at(p) >= 100) {
+			sysLogHackData("level table row %u is level %d, not %d; left as GoldenEye's",
+					i, p ? (s32)be32at(p) : -1, levelinfotable[i].levelID);
 			continue;
+		}
+		if ((s32)be32at(p) != levelinfotable[i].levelID) {
+			/* a row the hack gave another level (Mario Characters' row 37: level 21 where
+			 * GoldenEye's has LEVELID_MAX): a stage finds its row by id (bg.c load_bg_file),
+			 * so the row is that level's, as on the cartridge: a note (system.h) */
+			sysLogHackNote("level table row %u is level %d where GoldenEye's is %d; a stage finds its row by id, "
+					"as on the cartridge", i, (s32)be32at(p), levelinfotable[i].levelID);
+			levelinfotable[i].levelID = (s32)be32at(p);
 		}
 		if (vramString(be32at(p + 4))[0]) {
 			levelinfotable[i].bg_seg_filename = (void *)vramString(be32at(p + 4));
@@ -1172,7 +1179,7 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 	}
 	if (!(parts & GEVR_LT_SETUPS)) {
 	} else if (i < GEVR_SETUPNAMES_ROWS) {
-		sysLogPrintf(LOG_ERROR, "rom: setup name table row %u is not a setup name; left as GoldenEye's", i);
+		sysLogHackData("setup name table row %u is not a setup name; left as GoldenEye's", i);
 	} else {
 		for (i = 0; i < GEVR_SETUPNAMES_ROWS; i++) {
 			uint32_t ptr = be32at(atVram(GEVR_SETUPNAMES_AT + 4u * i, 4));
@@ -1188,7 +1195,7 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 	} else if (fieldBytes(GEVR_FOG_FIELDS) != GEVR_FOG_ROW || sizeof(EnvironmentRecord) != GEVR_FOG_ROW
 			|| fieldBytes(GEVR_FOGLESS_FIELDS) != GEVR_FOGLESS_ROW
 			|| sizeof(EnvironmentFoglessRecord) != GEVR_FOGLESS_ROW) {
-		sysLogPrintf(LOG_ERROR, "rom: fog record layout is not the N64's; fog left as GoldenEye's");
+		sysLogHackData("fog record layout is not the N64's; fog left as GoldenEye's");
 	} else if (rows && rows <= cap) {
 		const uint32_t fogless = GEVR_FOG_AT + GEVR_FOG_ROW * rows;
 		uint32_t cap2, rows2;
@@ -1205,10 +1212,10 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 						GEVR_FOGLESS_FIELDS);
 			}
 		} else {
-			sysLogPrintf(LOG_ERROR, "rom: fogless table has %u rows, room for %u", rows2, cap2);
+			sysLogHackData("fogless table has %u rows, room for %u", rows2, cap2);
 		}
 	} else {
-		sysLogPrintf(LOG_ERROR, "rom: fog table has %u rows, room for %u", rows, cap);
+		sysLogHackData("fog table has %u rows, room for %u", rows, cap);
 	}
 
 	cap = (uint32_t)gevrMusicRowsMax - 1;   /* rows before the end row */
@@ -1247,7 +1254,7 @@ static void installLevelTables(const struct gevrRomLayout *L, unsigned parts)
 			random_tracks[i] = 0;   /* a shorter list ends where the hack's does */
 		}
 	} else {
-		sysLogPrintf(LOG_ERROR, "rom: music table does not fit the port's %u rows", cap);
+		sysLogHackData("music table does not fit the port's %u rows", cap);
 	}
 
 	p = atVram(GEVR_TARGETTIMES_AT, sizeof(solo_target_time_array));
@@ -1294,7 +1301,7 @@ static void installMpChars(const struct gevrRomLayout *L)
 	}
 	n = L->mpcharcount < (uint32_t)gevrMpCharRows ? L->mpcharcount : (uint32_t)gevrMpCharRows;
 	if (!atVram(L->mpchars, 12u * n)) {
-		sysLogPrintf(LOG_ERROR, "rom: %s multiplayer characters are not at %08X", L->name, L->mpchars);
+		sysLogHackData("%s multiplayer characters are not at %08X", L->name, L->mpchars);
 		return;
 	}
 	for (i = 0; i < n; i++) {
@@ -1322,7 +1329,7 @@ static void installMemStrings(const struct gevrRomLayout *L)
 		const char *s = vramString(be32at(p + 4));
 
 		if (!*s) {
-			sysLogPrintf(LOG_ERROR, "rom: memory string %u unreadable; stages keep GoldenEye's", i);
+			sysLogHackData("memory string %u unreadable; stages keep GoldenEye's", i);
 			return;
 		}
 		g_MemStrings[i].id = (s32)be32at(p);
@@ -1365,6 +1372,15 @@ static int readAnimTable(uint32_t at, uint32_t *dst, int cap)
 			break;
 		}
 		dst[n++] = be32at(p);
+	}
+	if (n == cap) {
+		const uint8_t *p = atVram(at + 4u * (uint32_t)n, 4);
+
+		if (p && be32at(p) != 0) {
+			/* the scripts' ids past the cap find no animation: initanitable.c's guard skips them */
+			sysLogHackData("the animation table at 0x%08X runs past %d records; the rest are not bound",
+					at, cap);
+		}
 	}
 	return n;
 }
@@ -1519,13 +1535,13 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 		inflatedLen = 0;
 	}
 	if (!inflatedLen) {
-		sysLogPrintf(LOG_ERROR, "rom: %s data segment did not inflate", L->name);
+		sysLogHackData("%s data segment did not inflate", L->name);
 		free(inflated);
 		return 0;
 	}
 	gevrRomDataFree(&g_Window);
 	if (!gevrRomDataMount(&g_Window, inflated, inflatedLen, rom, romLen, L)) {
-		sysLogPrintf(LOG_ERROR, "rom: %s expansion pieces did not fit", L->name);
+		sysLogHackData("%s expansion pieces did not fit", L->name);
 		free(inflated);
 		return 0;
 	}
@@ -1544,6 +1560,7 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 		struct ItemModelFileRecord *savedProps = PitemZ_entries;
 		ExplosionDetailsRecord *savedBlast = object_explosion_details;
 		s32 savedPropCount = g_GevrPropCount;
+		s32 savedChrCount = g_GevrChrCount;
 
 		g_FileRowCount = gevrRomParseFiles(g_Window.bytes, g_Window.len, g_FileRows, GEVR_FILE_ROWS);
 		g_FileRomLen = romLen;
@@ -1565,6 +1582,7 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 				free(c_item_entries);
 				free(headers);
 				c_item_entries = savedChr;
+				g_GevrChrCount = savedChrCount;
 			}
 			if (PitemZ_entries != savedProps) {
 				free(PitemZ_entries[0].header);
@@ -1575,7 +1593,7 @@ int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen)
 				g_GevrPropCount = savedPropCount;
 			}
 			clearLamps();
-			sysLogPrintf(LOG_ERROR, "rom: %s tables did not bind", L->name);
+			sysLogHackData("%s tables did not bind", L->name);
 			g_FileRowCount = 0;
 			gevrRomDataFree(&g_Window);
 			gevrRomClearItemMap();

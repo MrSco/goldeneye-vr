@@ -630,6 +630,11 @@ size_t gevrConvertSetup(uint8_t *data, size_t size, size_t capacity) {
 
     /* ---- intro: most cmds keep N64 word size; CAMERA expands 40→56 ---- */
     size_t credits_slot = 0;   /* host offset of SetupIntroCredits.unk04 (issue #51) */
+    /* test_gadget_watch_play.py: the item Bond starts holding (the first INTROTYPE_ITEM's
+     * item_right), as a ROM whose setup was patched so would give it; the game's own intro code
+     * hands it out. Tests only: an ITEM_IDS number. */
+    const char *startItem = getenv("GEVR_TEST_START_ITEM");
+    int startItemDone = startItem == NULL || *startItem == '\0';
     uint32_t credits_src = 0;  /* its CreditsEntry table, a cartridge file offset */
     if (hdr[2]) {
         intro_ofs = dstpos = align8(dstpos);
@@ -656,6 +661,10 @@ size_t gevrConvertSetup(uint8_t *data, size_t size, size_t capacity) {
                     /* INTROTYPE_ITEM: item_right and item_left, rewritten to the US gun. */
                     if (cmd == 1 && (w == 1 || w == 2))
                         word = (uint32_t)gevrRomItemHost((int)word);
+                    if (cmd == 1 && w == 1 && !startItemDone) {
+                        word = (uint32_t)atoi(startItem);
+                        startItemDone = 1;
+                    }
                     put32(dst + dstpos + w * 4, word);
                 }
                 if (cmd == 8) { /* INTROTYPE_CREDITS: unk04 is a cartridge file offset */

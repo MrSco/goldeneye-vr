@@ -120,6 +120,13 @@ static int coop_logs;
 #define COOP_LOG(...) ((void)coop_logs++)
 #define COOP_MAX_SLOTS 512
 s32 g_GlobalTimer;
+s32 g_gevrStereo;
+s32 gevrWeaponUsesCopies(s32 item) { (void)item; return 0; }
+void gevrPlayerDropObjectFreed(ObjectRecord *obj) { (void)obj; }
+s32 gevrPlayerDropIsTracked(ObjectRecord *obj) { (void)obj; return 0; }
+s32 gevrPlayerDropBlockedForPlayer(PropRecord *p, s32 playernum) { (void)p; (void)playernum; return 0; }
+s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out) { (void)wep; (void)ammo_out; return 0; }
+s32 gevrPlayerDropHandleClientPickup(PropRecord *p, s32 playernum) { (void)p; (void)playernum; return 0; }
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }   /* netbuf.c's overrun notes */
 static int is_host, local_slot = 1, places, collisions, projectile_frees;
 static u8 sent[256], sent_log[8][256];

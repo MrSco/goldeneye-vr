@@ -125,7 +125,11 @@ u8 * get_ptr_text_for_watch_breifing_page(WATCH_BRIEFING_PAGE page)
         }
     }
 
+#ifdef GEVR
+    if (langIsNone((const u8 *) textptr))   /* NULL, or a hack's stand-in (language.c) */
+#else
     if (textptr == NULL)
+#endif
     {
         if (page == 0)
         {

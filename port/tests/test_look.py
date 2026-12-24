@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,7 +39,7 @@ def main():
     # whether an outfit carries a head, every other decision goes through
     # gevrLookBodyTakesHead / gevrLookPhotoShows
     users = [p.relative_to(ROOT).as_posix() for d in ('src/game', 'port/src', 'port/vr', 'port/pc')
-             for p in sorted((ROOT / d).rglob('*.c*'))
+             for p in repo_files(d + '/**/*.c*')
              if p.name != 'gevr_look.c' and 'gevrLookOutfitHasHead(' in p.read_text(encoding='utf-8', errors='replace')]
     if users:
         print('FAIL: decided by the outfit alone, not the resolved body (gevrLookBodyTakesHead): ' + ', '.join(users))

@@ -264,9 +264,24 @@ with open(folder / 'out.txt', 'wb') as out:
         print(f'4. hand item {hand}, inventory {inv}, the model of item {gun}: {len(data)} bytes')
 
         # ---- 5. the Action Button: pause, unpause
+        # pressed by a living player: a dead one's START doesn't pause, and the bots hunt the
+        # one standing still (suite run 2026-12-19: killed as the press came, flags DEAD after
+        # it). A press that a death beat to the game is pressed again once the player lives.
         time.sleep(1)
-        t = send(CMD_WATCH)
-        up = wait_for(lambda s: s['flags'] & PAUSED, 6, t)
+        for attempt in range(3):
+            if wait_for(lambda s: not s['flags'] & DEAD, 30, time.monotonic()) is None:
+                fail('no living player to press the Action Button', folder)
+            t = send(CMD_WATCH)
+            up = wait_for(lambda s: s['flags'] & (PAUSED | DEAD), 6, t)
+            if up is None or up['flags'] & PAUSED:
+                break
+            late = wait_for(lambda s: s['flags'] & PAUSED, 2, t)   # paused after all: that press counts
+            if late is not None:
+                up = late
+                break
+            print(f'5. the player died as the press came (try {attempt + 1}); pressing again once alive')
+        if up is not None and not up['flags'] & PAUSED:
+            up = None
         if up is None:
             with lock:
                 after = [(s['mode'], s['flags']) for s in states if s['t'] > t]

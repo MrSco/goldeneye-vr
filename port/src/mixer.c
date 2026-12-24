@@ -215,9 +215,22 @@ void aSaveBufferImpl(int16_t *dest_addr) {
 #endif
 
 void aLoadADPCMImpl(int num_entries_times_16, const int16_t *book_source_addr) {
+ /* a hack's sound bank: the RSP copies the book into its DMEM table whatever its
+  * size, so a bigger book keeps what fits (its first eight predictors) and a
+  * missing one leaves the last book in place */
  if (!book_source_addr || num_entries_times_16 <= 0 ||
      (size_t)num_entries_times_16 > sizeof(rspa.adpcm_table)) {
-  sysFatalError("invalid ADPCM book size %d", num_entries_times_16);
+  sysFatalUnlessHack("invalid ADPCM book size %d", num_entries_times_16);   /* v0.6.4's, but in a hack's run (system.h) */
+  static int said;
+  if (!said) {
+   said = 1;
+   sysLogHackData("a sound's ADPCM book is %d bytes; the RSP's table holds %d, so it keeps what fits",
+                  num_entries_times_16, (int)sizeof(rspa.adpcm_table));
+  }
+  if (!book_source_addr || num_entries_times_16 <= 0) {
+   return;
+  }
+  num_entries_times_16 = (int)sizeof(rspa.adpcm_table);
  }
  memcpy(rspa.adpcm_table, book_source_addr, (size_t)num_entries_times_16);
 }

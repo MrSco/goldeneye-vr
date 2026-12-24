@@ -33,6 +33,7 @@ def main():
         subprocess.run([CC, "-std=c11", "-O1", "-include", "stdarg.h", "-I" + str(ROOT / "port/include"),
                         str(ROOT / "port/tests/gevr_bean_mag_dump.c"), str(ROOT / "port/src/gevr_beanmag.c"),
                         str(ROOT / "port/src/gevr_bean_logic.c"), str(ROOT / "port/src/gevr_bean_tex.c"),
+                        str(ROOT / "port/src/gevr_fsreplace.c"),
                         "-lm", "-o", str(dump)], check=True)
         table = [line.split() for line in subprocess.run([str(dump), "--guns"], capture_output=True, text=True,
                                                          check=True).stdout.splitlines() if line.strip()]

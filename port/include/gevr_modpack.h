@@ -163,6 +163,56 @@ uint8_t *gevrModRomBuild(const uint8_t *base, uint32_t baseLen, uint32_t *outLen
  * this run, and the launcher says why (GEVR_CAMPAIGN_FAILED_FILE). */
 void gevrModRomFailed(const char *why);
 
+/* ---- community ROM hacks: no crash reports, and out at unsupported data ----
+ *
+ * An imported community ROM hack is a "rom" pack (GEVR_MOD_ROM): a local
+ * import (id rom-<hash>, by "Local import") or a published pack ZIP. The
+ * built-in campaigns (GoldenEye, Goldfinger 64, TND64, Mirror Mode, Mario
+ * Characters, and the art sets: Bean, GoldenEye X, the Community Edition) are
+ * no pack and are supported as before (owner, 2026-12-18: "we support the
+ * hacks we support").
+ *
+ * GEVR_HACK_RUN_FILE: written when such a run starts (gevrModBoot), so the
+ * next start's crash reporter (port/pc/pc_reports.cpp, LogReporter.java)
+ * judges the dead run by its own record: "<pid> <ms since 1970>", then
+ * name=, id=, hash= (the cartridge's SHA-256), source= lines.
+ *
+ * GEVR_HACK_STOPPED_FILE: a hack run that stopped. Written by the game when
+ * a "hack data: " line (a fallback for data the port can't play) ends the
+ * session (reason=data, or reason=host when the party's host ended it), or
+ * by the crash reporter for a crash (reason=crash). The next start puts the
+ * campaign back to GoldenEye if it still names that hack, and shows why
+ * (vr_menus.cpp gevrHackStoppedAtBoot). Both live in the log's folder
+ * (gevrModRunPath). */
+#define GEVR_HACK_RUN_FILE "gevr_run_hack.txt"
+#define GEVR_HACK_STOPPED_FILE "gevr_hack_stopped.txt"
+#define GEVR_HACK_DATA_PREFIX "hack data: "
+typedef struct gevrHackRun {
+    char name[GEVR_MOD_TITLE_MAX + 1];
+    char id[GEVR_MOD_ID_MAX + 1];
+    char hash[65];                  /* the cartridge's SHA-256, hex */
+    char source[GEVR_MOD_SITE_MAX + 128];
+    char reason[16];                /* GEVR_HACK_STOPPED_FILE's: "data", "host" or "crash" */
+    char line[256];                 /* ... and the "hack data: " line, if one */
+} gevrHackRun;
+/* A file beside the game's log: the folder the crash reporters read. */
+void gevrModRunPath(char *out, size_t n, const char *name);
+/* 1 with out filled when this run plays an imported community ROM hack. */
+int gevrModHackRun(gevrHackRun *out);
+/* Every log line (system.c sysLogPrintf): a hack run's first "hack data: "
+ * line asks for the session to end (gevrModHackStop). */
+void gevrModLogLine(const char *msg);
+/* The host ended the party's session for its hack's data (net_core.c). */
+void gevrModHackStopRemote(void);
+/* 0 none; 1 this game's "hack data: " line; 2 the host's. Asked once per run:
+ * a second line, or one during the exit, changes nothing. */
+int gevrModHackStop(void);
+/* GEVR_HACK_STOPPED_FILE for this run's hack (reason "data" or "host"); 0, or -1. */
+int gevrModHackStopWrite(void);
+/* GEVR_HACK_STOPPED_FILE read back: 1 with out filled, 0 none. */
+int gevrModHackStoppedRead(gevrHackRun *out);
+void gevrModHackStoppedClear(void);
+
 #ifdef __cplusplus
 }
 #endif

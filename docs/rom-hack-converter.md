@@ -55,6 +55,46 @@ The game rejects unsupported layouts. Hacks relying on new N64 executable code
 can still behave differently even when conversion succeeds. Keep the original
 patch and use the audit tool below for a detailed compatibility report.
 
+### Community hacks: no crash reports, back to GoldenEye on unsupported data
+
+The supported hacks are GoldenEye, XBLA, Goldfinger 64, TND64, Mario, Mirror, GE-X
+and the Community Edition. They report crashes as before. A ROM hack the player
+imported (a patch, a cartridge or a pack ZIP: a `GEVR_MOD_ROM` pack) is a community
+hack. Issues with community hacks are welcome on GitHub and looked at in due time,
+but they aren't high priority (owner, 2026-12-18).
+
+- **The run's record.** Each boot writes `gevr_run_hack.txt` (`gevr_modpack.c
+  hackRunRecord`) while a ROM pack plays: the pid, the time, and the hack's name, id,
+  cartridge hash and source. Any other boot removes the file. On the next start the
+  crash reporter (`pc_reports.cpp`, `LogReporter.java`) reads it. A crash or an
+  unexpected exit in a run with its own record is never offered or sent.
+- **Unsupported data.** The first `hack data: ` log line (`sysLogPrintf` →
+  `gevrModLogLine`) ends the session through the game's own exits:
+  - Leave in a session; the panel's Back to title otherwise.
+  - The campaign is saved as GoldenEye.
+  - A host first ends the party's session with `NET_DISCONNECT_HACK_DATA` ('GEHD').
+    Every guest then leaves the same way.
+  - A guest's own line takes only that guest out.
+  - The stop happens once per run. Later lines change nothing.
+- **The next start** reads `gevr_hack_stopped.txt` (reason `data`, `host` or
+  `crash`) before the launcher picks a campaign:
+  - If that hack is still chosen, it plays GoldenEye, saved.
+  - The **Back to GoldenEye** notice is shown once, with **Open GitHub issues**,
+    **Save debug report** and **OK**.
+  - Only choosing the hack again under Options → Mods → Campaigns brings it back.
+- **Save debug report** writes what the uploader would have sent:
+  - PC and Apple: `debug-reports/` beside the game; a desktop also opens that folder.
+  - Quest and Android: `Download/GoldenEye VR`.
+  - Web: a browser download.
+  The notice and the hack variant of **Send debug log** both offer it.
+- The lobby Worker (goldeneyevr.com `services/lobbies/src/hackfilter.ts`) does not file
+  v0.6.4's reports from such runs. It recognises them by the dead run's own
+  `mods: built … from rom/`, `mods: playing rom-…` and `eeprom-mod-rom-…` lines, and
+  answers them 202.
+- Tests: `port/tests/test_hack_reports.py` (the hidden PC build, including co-op host
+  and guest through `gevr_coop_playtest.py --scenario hackhost|hackguest`),
+  `pc_services_native.cpp` and `HackRecordTest.java`.
+
 ## Why a converter is needed
 
 GoldenEye VR is a native decomp port, not an N64 emulator. It runs GoldenEye's

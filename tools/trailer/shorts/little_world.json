@@ -1,0 +1,43 @@
+{
+"title": "Little World",
+"slug": "little_world",
+"status": "DRAFT, not made: waiting on the owner's headset takes A01-A03 from the Little World capture kit (kits/little_world.json); times are the plan's, retime to the footage",
+"hook": "Remember when you had to look at someone else's screen to see where they were? Now you can just pick them up.",
+"duration": 29.5,
+"sources": {
+  "pc": "captures:net_dam-Ember.mp4",
+  "A01": "captures:A01.mp4",
+  "A02": "captures:A02.mp4",
+  "A03": "captures:A03.mp4"
+},
+"beats": [
+  {"at": 0, "src": "pc", "in": 0.5, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "YOU USED TO", "title": "SCREEN WATCH"},
+  {"at": 3, "src": "A01", "in": 2, "zoom": [1.2, 1], "kicker": "DIORAMA MODE", "title": "THE WHOLE WORLD"},
+  {"at": 6, "src": "A02", "in": 2, "kicker": "REACH IN", "title": "PICK THEM UP"},
+  {"at": 10, "src": "A02", "in": 6, "kicker": "LIVE PLAYER", "title": "IN YOUR HAND"},
+  {"at": 14, "src": "A03", "in": 8, "kicker": "DIVE IN", "title": "THEIR EYES"},
+  {"at": 18, "src": "A01", "in": 7, "kicker": "TURN IT", "title": "SCALE IT"},
+  {"at": 22, "src": "A03", "in": 14, "kicker": "BACK TO", "title": "FULL SIZE"}
+],
+"end": {"at": 26, "src": "A01", "in": 1, "feature": "DIORAMA MODE", "sub": "SPECTATE   /   PICK UP   /   DIVE IN"},
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "duck": 0.39,
+  "lines": [
+    {"at": 0.08, "text": "Remember screen watching?"},
+    {"at": 3.1, "text": "Now the whole level sits on your table."},
+    {"at": 6.1, "text": "Reach in."},
+    {"at": 10.1, "text": "Pick them up. Mid match."},
+    {"at": 14.1, "text": "Then see through their eyes."},
+    {"at": 22.1, "text": "And drop back in."},
+    {"at": 26.2, "text": "GoldenEye VR.", "say": "GoldenEye V R."}
+  ],
+  "effects": {
+    "impacts": [[0, 220], [3, 294], [6, 330], [10, 440], [14, 220], [18, 294], [22, 330], [26, 220]]
+  },
+  "music": [
+    {"at": 0, "offset": 45.26, "seconds": 13.9, "env": [[0, 0], [0.05, 0.42], [13.6, 0.42], [13.9, 0]]},
+    {"at": 14, "offset": 548.18, "seconds": 15.5, "env": [[0, 0], [0.03, 0.5], [14.9, 0.5], [15.5, 0]]}
+  ]
+}
+}

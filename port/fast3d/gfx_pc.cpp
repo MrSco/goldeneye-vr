@@ -48,6 +48,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
+extern "C" void gfx_opengl_set_painter_reach(float reach);   // GEVR_ZMODE_PAINTER's push
 extern "C" void gfx_opengl_set_portal(int mode);   // a house breach's slice kept to its hole
 extern "C" int gfx_opengl_env_depth_running(void);   // gfx_opengl.cpp: the house's room depth is on
 #include <menuimage.h>
@@ -73,6 +74,11 @@ static bool s_beanAlphaCore;   /* GEVR_NODE_CORE: a soft cut-out's core (gfx_bea
 static bool s_beanRoomFogRadial;   /* GEVR_ROOM_RADIAL: by the vertex's distance from the eye */
 static uint8_t s_depthPullArmed, s_depthPullList, s_depthPull;   /* VR_DEPTH_PULL_NEXT, see gfx_sp_set_other_mode */
 static const void *s_depthPullFirstPicture;
+/* VR_PAINTER_ALLOW and VR_PAINTER_* (gevr_model.h): a first-person model is being drawn
+ * (model.c subdraw), and its list is in a painter's section of this reach, in model units */
+static bool s_painterAllowed;
+static uint16_t s_painterReachUnits;
+static float s_painterReachSet = -1.0f;
 /* G_GEVR_BEAN_FADE: a fading chr's Bean draws (chrRenderProp's PropType 8). The
  * game's own lists fade through their render mode (modelApplyRenderModeType3:
  * env alpha, G_RM_AA_ZB_XLU_SURF2); Bean's set theirs, so the renderer applies
@@ -1068,6 +1074,7 @@ struct TpJob {
     uint32_t uw, uh;   // the tile it was drawn with
 };
 static std::unordered_map<int, std::vector<TpJob>> s_tpPending;
+static std::atomic<int> s_tpBusy{0};   /* gevrTexpackBusy (below) */
 static std::vector<std::pair<int, TpJob>> s_tpUploads;
 /* issue #52: texture cache traffic, logged every 5 s while there is any (gevr_texpack_frame) */
 static unsigned s_gevrTcMisses, s_gevrTcEvictions, s_gevrTcHdUploads, s_gevrTcRefused;
@@ -1710,6 +1717,92 @@ static void gfx_unpack_tmem_rows(uint8_t* dst, const uint8_t* src,
     }
 }
 
+/*
+ * A format and size GoldenEye never draws, as a hack's display lists may ask
+ * (RickrollEye: RGBA at 4 bits, which 0.6.4 refused with a fatal error). A
+ * declared RGBA 4/8-bit or IA 32-bit tile is already redrawn by
+ * gfx_dp_set_tile's own rule (GoldenEye submits those), so what reaches here
+ * is a tile the list never declared: all zeros, RGBA at 4 bits. Each
+ * is drawn as the RDP reads TMEM for it, after angrylion-rdp-plus
+ * (n64video/rdp/tmem.c fetch_texel and fetch_texel_entlut, tex.c
+ * calculate_tile_derivs), and named once in the log:
+ *  - formats past I (5-7) are read as I;
+ *  - with the TLUT on, a 4-bit texel indexes the tile's 16-entry palette, an
+ *    8-bit one the whole TLUT, and a 16-bit one by its high byte;
+ *  - with it off, RGBA at 4 and 8 bits reads as I4 and I8 (the intensity in
+ *    all four channels), and every 16- or 32-bit texel that is not RGBA or
+ *    IA16 as one 16-bit word: red and blue its high byte, green and alpha
+ *    its low. A 32-bit load keeps each texel's first word in that TMEM half.
+ * YUV has no conversion stage here: it is drawn as its raw words.
+ */
+static void import_texture_word16(int tile, const LoadedTexture& loaded_texture, uint32_t stride, bool tlut) {
+    GevrProfileSection profile(GEVR_TIME_TEX_CONVERT);
+    const uint8_t* addr = loaded_texture.addr;
+    const uint32_t width = rdp.texture_tile[tile].width;
+    const uint32_t height = rdp.texture_tile[tile].height;
+
+    uint8_t *dest = tex_upload_buffer;
+    for (uint32_t i = 0; i < width * height; i++, dest += 4) {
+        const uint8_t hi = addr[stride * i];
+        const uint8_t lo = addr[stride * i + 1];
+        if (tlut) {
+            palette_to_rgba32(rdp.palette[hi], dest);
+        } else {
+            dest[0] = hi;
+            dest[1] = lo;
+            dest[2] = hi;
+            dest[3] = lo;
+        }
+    }
+
+    gevr_upload_native(width, height);
+}
+
+static void gevr_import_texture_odd(int tile, uint8_t fmt, uint8_t siz, const LoadedTexture& loadedtexture, bool isrect) {
+    static const char *const formats[8] = { "RGBA", "YUV", "CI", "IA", "I", "5", "6", "7" };
+    static uint8_t said[8][4][2];
+    const bool tlut = rdp.palette_fmt != G_TT_NONE;
+    const char *how;
+
+    /* GoldenEye and the built-in campaigns stop here as v0.6.4 did; an imported hack's
+     * run draws it as the RDP reads it (system.h sysFatalUnlessHack) */
+    if (fmt == G_IM_FMT_RGBA || fmt == G_IM_FMT_IA || fmt == G_IM_FMT_CI || fmt == G_IM_FMT_I) {
+        sysFatalUnlessHack("Bad size for %s texture in tile %d: %02x", formats[fmt], tile, siz);
+    } else {
+        sysFatalUnlessHack("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
+    }
+    fmt &= 7;
+    siz &= 3;
+    if (fmt > G_IM_FMT_I) {
+        fmt = G_IM_FMT_I;
+    }
+    if (tlut && siz == G_IM_SIZ_4b) {
+        import_texture_ci4(tile, loadedtexture, isrect);
+        how = "4-bit palette indices";
+    } else if (tlut && siz == G_IM_SIZ_8b) {
+        import_texture_ci8(tile, loadedtexture, isrect);
+        how = "8-bit palette indices";
+    } else if (tlut) {
+        import_texture_word16(tile, loadedtexture, siz == G_IM_SIZ_32b ? 4 : 2, true);
+        how = "palette indices in each texel's high byte";
+    } else if (siz == G_IM_SIZ_4b) {
+        import_texture_i4(tile, loadedtexture, isrect);
+        how = "I4";
+    } else if (siz == G_IM_SIZ_8b) {
+        import_texture_i8(tile, loadedtexture, isrect);
+        how = "I8";
+    } else {
+        import_texture_word16(tile, loadedtexture, siz == G_IM_SIZ_32b ? 4 : 2, false);
+        how = "16-bit words, red and blue the high byte, green and alpha the low";
+    }
+    if (!said[rdp.texture_tile[tile].fmt & 7][siz][tlut]) {
+        said[rdp.texture_tile[tile].fmt & 7][siz][tlut] = 1;
+        /* the RDP's own reading: a note, the hack plays on (system.h) */
+        sysLogHackNote("texture format %s at %d bits in tile %d (TLUT %s), which GoldenEye never draws; drawn as the RDP reads it, as %s",
+                       formats[rdp.texture_tile[tile].fmt & 7], 4 << siz, tile, tlut ? "on" : "off", how);
+    }
+}
+
 static void importTextureNative(int tile, const LoadedTexture &loadedtexturein, bool isrect)
 {
     // D161: with TLUT disabled CI texels feed the intensity path directly.
@@ -1802,26 +1895,16 @@ static void importTextureNative(int tile, const LoadedTexture &loadedtexturein, 
     s_dumpByTile = loadedtexturein.loaded_by_tile;
 #endif
 
-    if (fmt == G_IM_FMT_RGBA) {
-        if (siz == G_IM_SIZ_16b) import_texture_rgba16(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_32b) import_texture_rgba32(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_IA) {
-        if (siz == G_IM_SIZ_4b) import_texture_ia4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_ia8(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_16b) import_texture_ia16(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_CI) {
-        if (siz == G_IM_SIZ_4b) import_texture_ci4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_ci8(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
-    } else if (fmt == G_IM_FMT_I) {
-        if (siz == G_IM_SIZ_4b) import_texture_i4(tile, loadedtexture, isrect);
-        else if (siz == G_IM_SIZ_8b) import_texture_i8(tile, loadedtexture, isrect);
-        else sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
-    } else {
-        sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
-    }
+    if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b) import_texture_rgba16(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_32b) import_texture_rgba32(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_4b) import_texture_ia4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_8b) import_texture_ia8(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_IA && siz == G_IM_SIZ_16b) import_texture_ia16(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_4b) import_texture_ci4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_CI && siz == G_IM_SIZ_8b) import_texture_ci8(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_4b) import_texture_i4(tile, loadedtexture, isrect);
+    else if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_8b) import_texture_i8(tile, loadedtexture, isrect);
+    else gevr_import_texture_odd(tile, fmt, siz, loadedtexture, isrect);
 }
 
 
@@ -2143,6 +2226,7 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
     if (img == nullptr) {
         // not decoded yet: the native texture now, the pack's once it is (gevr_texpack_frame)
         s_tpPending[id].push_back(job);
+        s_tpBusy.store(1, std::memory_order_relaxed);
         return false;
     }
     /*
@@ -2161,6 +2245,7 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
         return true;
     }
     s_tpUploads.push_back({ id, job });
+    s_tpBusy.store(1, std::memory_order_relaxed);
     return false;
 }
 
@@ -2201,6 +2286,17 @@ extern "C" const char *fsFullPath(const char *relPath);
  */
 static std::atomic<int> s_tpUserOff{0};
 static bool s_tpIndexed = false;
+/*
+ * A test script's "packready" (port/pc/pc_testinput.c): 1 while the pack, switched on, has a
+ * picture drawn last frame whose image is still decoding or queued for upload, so the frame
+ * shows the game's own picture there. Uploads are paced (gevr_texpack_frame, issue #52), and
+ * a busy computer's frames come far apart: on llvmpipe, four copies of the game each took
+ * 10-50 ms an image, and a watch held from the start of Dam showed the cartridge's dial for
+ * five seconds of play (test_gadget_watch_play). Raised as a draw finds its image missing (so
+ * a check in the next frame sees it, however far apart frames are), cleared at a frame's start
+ * once the queues are empty; 1 too while a chosen pack is still indexing. Read by any thread.
+ */
+extern "C" int gevrTexpackBusy(void) { return s_tpBusy.load(std::memory_order_relaxed); }
 extern "C" int gevrTexpackState(void) {
     /* a hack campaign: no pack, as Dab's Mod; Mirror Mode keeps GoldenEye's pictures */
     if (!gevrRomRetailArt()) return -1;
@@ -2319,7 +2415,11 @@ static void gevr_texpack_frame(void) {
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
         }
     }
-    if (!s_tpActive) return;
+    if (!s_tpActive) {
+        /* a pack chosen and still indexing: what is drawn is the game's own until it is done */
+        s_tpBusy.store(!s_tpIndexed && gevrTexpackState() == 1, std::memory_order_relaxed);
+        return;
+    }
     int ids[32];
     int n;
     while ((n = gevrtp::takeDone(ids, 32)) > 0) {
@@ -2377,6 +2477,8 @@ static void gevr_texpack_frame(void) {
         rendering_state.textures[0] = nullptr;   // unit 0 was rebound
         rdp.textures_changed[0] = true;
     }
+    /* what the frame before drew asked for its images there (gevr_texpack_import): all in now */
+    s_tpBusy.store(!s_tpUploads.empty() || !s_tpPending.empty(), std::memory_order_relaxed);
     gevrtp::trim((size_t)160 << 20);
 
     {
@@ -3284,6 +3386,25 @@ static void gevr_presentation_prepare(bool on) {
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices, const GevrWorldVertex* world = nullptr) {
     GevrProfileSection profile(GEVR_TIME_VERTEX);
     SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
+#ifdef GEVR
+    /* G_VTX's count comes from its byte length (up to 4095 vertices); a hack's list
+     * asking past the buffer loads what fits, as the RSP's DMA into its buffer would */
+    if (dest_index >= MAX_VERTICES || n_vertices > MAX_VERTICES - dest_index) {
+        /* GoldenEye and the built-in campaigns: v0.6.4 wrote past the buffer; a fatal now */
+        sysFatalUnlessHack("a display list loads %u vertices at %u; the vertex buffer holds %d",
+                           (unsigned)n_vertices, (unsigned)dest_index, MAX_VERTICES);
+        static bool said;
+        if (!said) {
+            said = true;
+            sysLogHackData("a display list loads %u vertices at %u; the vertex buffer holds %d, the rest are dropped",
+                           (unsigned)n_vertices, (unsigned)dest_index, MAX_VERTICES);
+        }
+        if (dest_index >= MAX_VERTICES) {
+            return;
+        }
+        n_vertices = MAX_VERTICES - dest_index;
+    }
+#endif
     gevr_perf_verts += (uint32_t)n_vertices;
 
     const bool probe = s_surfaceSampleFrame && (rsp.geometry_mode & G_LIGHTING)
@@ -4124,7 +4245,19 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
-    if (s_depthPull && zmode != ZMODE_DEC) zmode |= (uint16_t)(s_depthPull << GEVR_ZMODE_PULL_SHIFT);   /* VR_DEPTH_PULL_NEXT */
+    if (s_painterAllowed && s_painterReachUnits && depth_test && depth_update && depth_compare && zmode != ZMODE_DEC) {
+        /* a painter's section (gevr_model.h): its reach, from model units to the view's,
+         * by how fast the model's coordinates move w (the view distance the push is in) */
+        const float (*mp)[4] = rsp.MP_matrix;
+        const float reach = (float)s_painterReachUnits
+            * sqrtf(mp[0][3] * mp[0][3] + mp[1][3] * mp[1][3] + mp[2][3] * mp[2][3]);
+        zmode |= GEVR_ZMODE_PAINTER;   /* not pulled as well */
+        if (reach != s_painterReachSet) {
+            GEVR_FLUSH_BECAUSE(GEVR_FLUSH_DEPTH);
+            gfx_opengl_set_painter_reach(reach);
+            s_painterReachSet = reach;
+        }
+    } else if (s_depthPull && zmode != ZMODE_DEC) zmode |= (uint16_t)(s_depthPull << GEVR_ZMODE_PULL_SHIFT);   /* VR_DEPTH_PULL_NEXT */
     uint16_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
 
     if (depth_mode != rendering_state.depth_mode) {
@@ -5032,6 +5165,26 @@ static void load_tlut(const uint16_t* base, uint8_t tile, uint32_t count) {
 
 	const uint32_t palofs = rdp.texture_tile[tile].tmem - 256;
 	SUPPORT_CHECK(palofs + count <= 256);
+#ifdef GEVR
+	/* a TLUT load the palette half of TMEM (256-511) does not hold, from a hack's
+	 * list: the RDP writes those words into texture memory, so the palette takes
+	 * only what lands in its half */
+	if (rdp.texture_tile[tile].tmem < 256 || palofs + count > 256) {
+		/* GoldenEye and the built-in campaigns: v0.6.4 wrote past the palette; a fatal now */
+		sysFatalUnlessHack("a TLUT load of %u colours at TMEM %u runs past the palette (256-511)",
+						   count, (unsigned)rdp.texture_tile[tile].tmem);
+		static bool said;
+		if (!said) {
+			said = true;
+			sysLogHackData("a TLUT load of %u colours at TMEM %u runs past the palette (256-511); the palette keeps what fits",
+						   count, (unsigned)rdp.texture_tile[tile].tmem);
+		}
+		if (rdp.texture_tile[tile].tmem < 256) {
+			return;
+		}
+		count = 256 - palofs;
+	}
+#endif
 
 #ifdef GEVR
 	{
@@ -6204,6 +6357,8 @@ static volatile unsigned long s_dlThread;               // the thread drawing th
 static const void* volatile s_dlVtx;                    // the last vertex load's resolved address
 static volatile int s_gevrCrashTest;                    // gevr_crashtest.txt: the next top-level load faults
 static int s_gevrHangTest;                              // gevr_crashtest.txt "hang": a frame stops for 9 s
+static int s_gevrHackDataTest;                          // gevr_crashtest.txt "d": gevr_hackdata.txt's lines logged
+static int s_gevrVertexTest;                            // gevr_crashtest.txt "v": a vertex load past the buffer
 struct GevrDlTrack {
     const int depth;
     explicit GevrDlTrack(const Gfx* start) : depth(s_dlDepth) {
@@ -6343,7 +6498,16 @@ static void gevrMaybeCrashTest(void) {
         const int tkill = first == 't';
         fclose(f);
         remove(marker);
-        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang" : "");
+        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang"
+                     : first == 'd' ? ", hack data" : first == 'v' ? ", vertex load" : "");
+        if (first == 'v') {
+            s_gevrVertexTest = 1;   // gevrMaybeVertexTest: a real fallback site, no fault of its own
+            return;
+        }
+        if (first == 'd') {
+            s_gevrHackDataTest = 1;   // gevrMaybeHackDataTest: no fault, "hack data: " lines
+            return;
+        }
         if (first == 'h') {
             s_gevrHangTest = 1;   // gevrMaybeHangTest: no fault, a stop
             return;
@@ -6364,6 +6528,45 @@ extern "C" __attribute__((noinline)) void gevrCrashTestHang(void) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(9);
     while (std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+/* The community hack exit's test (gevr_modpack.h, test_hack_reports.py): with
+ * gevr_crashtest.txt saying "d" at the start, gevr_hackdata.txt (beside it) is
+ * looked for every quarter second; each of its lines is logged the way a fallback
+ * for data the port can't play logs one ("hack data: <line>"), and the file deleted.
+ * No file is looked for in a run that did not ask. */
+static void gevrMaybeHackDataTest(void) {
+    static int frames;
+    if (!s_gevrHackDataTest || (++frames % 15) != 0) return;
+#ifdef ANDROID
+    const char* path = "/sdcard/Android/data/com.gevr.port/files/gevr_hackdata.txt";
+#else
+    const char* path = "gevr_hackdata.txt";
+#endif
+    FILE* f = fopen(path, "rb");
+    if (!f) return;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0]) sysLogPrintf(LOG_WARNING, "hack data: %s", line);
+    }
+    fclose(f);
+    remove(path);
+}
+
+/* The fallback test (test_hack_reports.py f): with gevr_crashtest.txt saying "v" at the
+ * start, the 120th frame loads 200 vertices into the 128-vertex buffer, as a hack's list
+ * may (gfx_sp_vertex). GoldenEye and the built-in campaigns stop there with a fatal and
+ * its crash report; an imported hack's run drops the rest with a "hack data:" line, which
+ * ends it (system.h sysFatalUnlessHack). */
+static void gevrMaybeVertexTest(void) {
+    static int frames;
+    if (s_gevrVertexTest && ++frames == 120) {
+        static Vtx verts[200];
+        s_gevrVertexTest = 0;
+        sysLogPrintf(LOG_NOTE, "crashdl: vertex test: 200 vertices into the %d-vertex buffer", MAX_VERTICES);
+        gfx_sp_vertex(200, 0, verts);
     }
 }
 
@@ -6637,6 +6840,8 @@ static void gfx_run_dl(Gfx* cmd) {
         s_dlThread = tid;
         gevrMaybeCrashTest();
         gevrMaybeHangTest();
+        gevrMaybeHackDataTest();
+        gevrMaybeVertexTest();
     }
 
     for (;;) {
@@ -6690,6 +6895,24 @@ static void gfx_run_dl(Gfx* cmd) {
                         rdp.loaded_texture[0] = saved.loaded;
                         rdp.textures_changed[0] = rdp.textures_changed[1] = true;
                     }
+                    break;
+                }
+                if ((tag_w1 & 0xfffffffeu) == 0x47530000u) {
+                    // --blood-probe: count actual renderer submissions between the markers.
+                    static uint32_t start, tris;
+                    gfx_flush();
+                    if (tag_w1 & 1)
+                        sysLogPrintf(LOG_NOTE, "blood: draws=%u tris=%u", gevr_perf_draws - start, gevr_perf_tris - tris);
+                    start = gevr_perf_draws;
+                    tris = gevr_perf_tris;
+                    break;
+                }
+                if ((tag_w1 & 0xFFFFFFF8u) == 0x47540000u) {
+                    // test hook "rdppast" (bondview2.c): tile (tag & 7) back to its power-on
+                    // descriptor, all zeros (RGBA at 4 bits), as a hack's list draws a tile it
+                    // never declared (RickrollEye, test_texture_formats_play.py)
+                    memset(&rdp.texture_tile[tag_w1 & 7], 0, sizeof(rdp.texture_tile[0]));
+                    rdp.textures_changed[0] = rdp.textures_changed[1] = true;
                     break;
                 }
                 if ((tag_w1 & 0xffff0000) == 0x47450000) {
@@ -6760,6 +6983,22 @@ static void gfx_run_dl(Gfx* cmd) {
                     gfx_flush();
                     gevrDlSetId = (int)(tag_w1 & 0xFFFF);
                     gevrDlMask = 0;
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x566C0000u) {
+                    // VR_PAINTER_BEGIN / VR_PAINTER_END (gevr_model.h, written into a
+                    // model's list as tex.c expands it): the draws that follow are a
+                    // painter's section of this reach in model units (0 ends it)
+                    gfx_flush();
+                    s_painterReachUnits = (uint16_t)(tag_w1 & 0xFFFF);
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x566D0000u) {
+                    // VR_PAINTER_ALLOW (model.c subdraw): a first-person model, which
+                    // the N64 drew without depth, is drawn (1) or done (0)
+                    gfx_flush();
+                    s_painterAllowed = (tag_w1 & 1) != 0;
+                    s_painterReachUnits = 0;
                     break;
                 }
                 if ((tag_w1 & 0xFFFF0000u) == 0x56630000u) {
@@ -7365,6 +7604,8 @@ static void gfx_run_dl(Gfx* cmd) {
 
 static void gfx_sp_reset() {
     s_beanFadeAlpha = 255;
+    s_painterAllowed = false;
+    s_painterReachUnits = 0;
     gevrFadeDepthAlpha = 255;
     gevrDlSetId = -1;   // #386: no lights until a view stages its set
     gevrDlMask = 0;

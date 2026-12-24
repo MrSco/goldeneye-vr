@@ -25,8 +25,10 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <process.h>
 #else
 #include <unistd.h>
 #endif
@@ -2072,6 +2074,8 @@ void gevrModStartup(void)
     tidy();
 }
 
+static void hackRunRecord(void);
+
 void gevrModBoot(void)
 {
     char why[256];
@@ -2081,6 +2085,7 @@ void gevrModBoot(void)
     s_hasActive = 0;
     s_romOk = 0;
     if (!VrCampaignMod[0]) {
+        hackRunRecord();
         return;
     }
     int result = loadMod(VrCampaignMod, &s_active, why, sizeof(why), 2);
@@ -2101,9 +2106,11 @@ void gevrModBoot(void)
         VrCampaign = s_active.m.base;
         s_hasActive = 1;
         sysLogPrintf(LOG_NOTE, "mods: playing %s %s by %s", s_active.m.id, s_active.m.version, s_active.m.by);
+        hackRunRecord();
         return;
     }
     VrCampaignMod[0] = '\0';
+    hackRunRecord();
 }
 
 void gevrModBaseFailed(const char *campaignName)
@@ -2115,6 +2122,7 @@ void gevrModBaseFailed(const char *campaignName)
          campaignName ? campaignName : "its cartridge");
     s_hasActive = 0;
     VrCampaignMod[0] = '\0';
+    hackRunRecord();
 }
 
 const gevrModInfo *gevrModActive(void)
@@ -2131,4 +2139,211 @@ void gevrModRomFailed(const char *why)
     s_hasActive = 0;
     s_romOk = 0;
     VrCampaignMod[0] = '\0';
+    hackRunRecord();
+}
+
+/* ---- community ROM hack runs (gevr_modpack.h): no crash report, out at unsupported data ---- */
+
+#ifdef ANDROID
+extern const char *sysGetDataPath(void);
+#endif
+
+void gevrModRunPath(char *out, size_t n, const char *name)
+{
+#if defined(ANDROID)
+    /* the files folder (LogReporter's getExternalFilesDir, gevr.log's): data's parent */
+    snprintf(out, n, "%s/../%s", sysGetDataPath(), name);
+#elif defined(GEVR_WEB)
+    snprintf(out, n, "/data/%s", name);   /* IndexedDB's, kept over the page's reload */
+#else
+    snprintf(out, n, "%s", name);         /* beside gevr.log: the working folder */
+#endif
+}
+
+/* one line of the record: no line breaks from a manifest's text */
+static void oneLine(char *s)
+{
+    for (; *s; s++) {
+        if (*s == '\r' || *s == '\n') *s = ' ';
+    }
+}
+
+int gevrModHackDataFallback(void)
+{
+    static int test = -1;   /* GEVR_TEST_HACK_FALLBACK=1: a test plays a fallback on retail data */
+
+    if (test < 0) {
+        const char *e = getenv("GEVR_TEST_HACK_FALLBACK");
+        test = e != NULL && e[0] == '1';
+    }
+    return test || (s_hasActive && s_active.m.kind == GEVR_MOD_ROM);
+}
+
+int gevrModHackRun(gevrHackRun *out)
+{
+    size_t i;
+
+    if (!s_hasActive || s_active.m.kind != GEVR_MOD_ROM) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", s_active.m.title[0] ? s_active.m.title : s_active.m.id);
+    snprintf(out->id, sizeof(out->id), "%s", s_active.m.id);
+    if (s_romOk) {
+        for (i = 0; i < sizeof(s_rom.facts.target); i++) {
+            snprintf(out->hash + 2 * i, 3, "%02x", s_rom.facts.target[i]);
+        }
+    }
+    if (!strcmp(s_active.m.by, "Local import")) {
+        snprintf(out->source, sizeof(out->source), "local import (a patch or cartridge the player chose)");
+    } else {
+        snprintf(out->source, sizeof(out->source), "pack %s %s by %s%s%s", s_active.m.id, s_active.m.version,
+                 s_active.m.by, s_active.m.site[0] ? ", " : "", s_active.m.site);
+    }
+    oneLine(out->name);
+    oneLine(out->source);
+    return 1;
+}
+
+static long long nowMs(void)
+{
+    return (long long)time(NULL) * 1000;
+}
+
+static int myPid(void)
+{
+#ifdef _WIN32
+    return (int)_getpid();
+#else
+    return (int)getpid();
+#endif
+}
+
+static atomic_int s_hackStop;         /* gevrModHackStop's answer */
+static atomic_int s_hackStopLineSet;  /* s_hackStopLine is written */
+static char s_hackStopLine[256];
+static atomic_int s_hackDataWatch;    /* this run plays a hack: its log lines are looked at */
+
+/* GEVR_HACK_RUN_FILE, at every boot: this run's hack, or none */
+static void hackRunRecord(void)
+{
+    char path[PATH_CAP];
+    gevrHackRun h;
+    FILE *f;
+
+    gevrModRunPath(path, sizeof(path), GEVR_HACK_RUN_FILE);
+    atomic_store(&s_hackDataWatch, 0);
+#ifndef GEVR_HEADLESS   /* a dedicated server sends no report and has no menus */
+    if (gevrModHackRun(&h)) {
+        f = fopen(path, "wb");
+        if (f) {
+            fprintf(f, "%d %lld\nname=%s\nid=%s\nhash=%s\nsource=%s\n", myPid(), nowMs(), h.name, h.id, h.hash, h.source);
+            fclose(f);
+        }
+        atomic_store(&s_hackDataWatch, 1);
+        sysLogPrintf(LOG_NOTE, "mods: community ROM hack run: %s (%s, cartridge %s): reports are kept, not sent", h.name, h.source,
+                     h.hash[0] ? h.hash : "unknown");
+        return;
+    }
+#else
+    (void)h;
+    (void)f;
+#endif
+    remove(path);
+}
+
+void gevrModLogLine(const char *msg)
+{
+    int none = 0;
+
+    if (!atomic_load(&s_hackDataWatch) || strncmp(msg, GEVR_HACK_DATA_PREFIX, sizeof(GEVR_HACK_DATA_PREFIX) - 1) != 0) {
+        return;
+    }
+    if (!atomic_compare_exchange_strong(&s_hackStop, &none, 1)) {
+        return;   /* asked already: a second line, or one while the session ends */
+    }
+    snprintf(s_hackStopLine, sizeof(s_hackStopLine), "%s", msg);
+    oneLine(s_hackStopLine);
+    atomic_store(&s_hackStopLineSet, 1);
+}
+
+void gevrModHackStopRemote(void)
+{
+    int none = 0;
+
+    if (atomic_load(&s_hackDataWatch)) {
+        atomic_compare_exchange_strong(&s_hackStop, &none, 2);
+    }
+}
+
+int gevrModHackStop(void)
+{
+    return atomic_load(&s_hackDataWatch) ? atomic_load(&s_hackStop) : 0;
+}
+
+int gevrModHackStopWrite(void)
+{
+    char path[PATH_CAP];
+    gevrHackRun h;
+    FILE *f;
+    const int why = gevrModHackStop();
+
+    if (!why || !gevrModHackRun(&h)) {
+        return -1;
+    }
+    gevrModRunPath(path, sizeof(path), GEVR_HACK_STOPPED_FILE);
+    f = fopen(path, "wb");
+    if (!f) {
+        return -1;
+    }
+    fprintf(f, "reason=%s\nname=%s\nid=%s\nhash=%s\nsource=%s\nline=%s\n", why == 2 ? "host" : "data", h.name, h.id,
+            h.hash, h.source, atomic_load(&s_hackStopLineSet) ? s_hackStopLine : "");
+    fclose(f);
+    return 0;
+}
+
+int gevrModHackStoppedRead(gevrHackRun *out)
+{
+    char path[PATH_CAP];
+    char *text, *line, *next;
+    size_t len;
+
+    gevrModRunPath(path, sizeof(path), GEVR_HACK_STOPPED_FILE);
+    text = readSmall(path, 4096, &len);
+    if (!text) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    for (line = text; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next) {
+            *next++ = '\0';
+        }
+        line[strcspn(line, "\r")] = '\0';
+#define HACK_FIELD(key, field) \
+        if (!strncmp(line, key "=", sizeof(key))) snprintf(out->field, sizeof(out->field), "%s", line + sizeof(key));
+        HACK_FIELD("reason", reason)
+        HACK_FIELD("name", name)
+        HACK_FIELD("id", id)
+        HACK_FIELD("hash", hash)
+        HACK_FIELD("source", source)
+        HACK_FIELD("line", line)
+#undef HACK_FIELD
+    }
+    free(text);
+    if (!out->reason[0]) {
+        snprintf(out->reason, sizeof(out->reason), "crash");
+    }
+    if (!out->name[0]) {
+        snprintf(out->name, sizeof(out->name), "%s", out->id[0] ? out->id : "a community ROM hack");
+    }
+    return 1;
+}
+
+void gevrModHackStoppedClear(void)
+{
+    char path[PATH_CAP];
+
+    gevrModRunPath(path, sizeof(path), GEVR_HACK_STOPPED_FILE);
+    remove(path);
 }

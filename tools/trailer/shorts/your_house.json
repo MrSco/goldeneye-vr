@@ -1,0 +1,63 @@
+{
+"title": "Your House",
+"slug": "your_house",
+"status": "published cut 2026-12-11; spec transcribed from the cut's own script",
+"hook": "I used to play GoldenEye in my living room. Now my living room IS the level.",
+"duration": 29.5,
+"theme": {"title_top": [848, 1410], "title_size": [105, 110], "kicker_size": [53, 58], "kicker_gap": 80, "title_width": [1650, 875], "drop": 25, "flash": 88, "flash_decay": 12,
+  "end": {"brand_top": [135, 516], "brand_width": [1150, 940], "feature_top": [537, 870], "feature_size": 118, "sub_top": [668, 1005], "sub_size": 52, "url_top": [787, 1180], "url_size": 65, "credit_top": [941, 1440], "credit_size": 36, "blur": 6}},
+"sources": {
+  "tv": "captures:four.mp4",
+  "scan": "marketing:house-scan-model.mp4",
+  "mr1": "marketing:GoldenEyeVR-Horde-Mixed-Reality - Trim.mp4",
+  "mr2": "marketing:GoldenEyeVR-Horde-Mixed-Reality - Trim - Trim.mp4",
+  "mr3": "marketing:GoldenEyeVR-Horde-Mixed-Reality - Trim2.mp4"
+},
+"beats": [
+  {"at": 0, "src": "tv", "in": 0, "out": 2.53, "layout": "room", "kicker": "1997", "title": "IN MY LIVING ROOM", "flash": false},
+  {"at": 2.6, "src": "mr3", "in": 8.58, "speed": 0.34, "max": 8.84, "crop": [12, 12, 14, 14], "focus": {"src": [[8.58, 0.28], [8.84, 0.43]]}, "zoom": [1.1, 1.2235], "gain": [1.15, 2], "kicker": "NOW", "title": "MY LIVING ROOM IS THE LEVEL", "title_lines": ["MY LIVING ROOM", "IS THE LEVEL"], "vertical": {"zoom": [1.02, 1.1435], "title_shift": 60, "drop": false}},
+  {"at": 3.9, "src": "scan", "in": 12.95, "speed": 0.475, "layout": "scan", "crop": [162, 49, 18, 18], "kicker": "NOW", "title": "MY LIVING ROOM IS THE LEVEL", "title_lines": ["MY LIVING ROOM", "IS THE LEVEL"], "flash": false, "drop": false, "vertical": {"title_shift": 60}},
+  {"at": 5.1, "src": "scan", "in": 13.52, "out": 15.67, "layout": "scan", "crop": [162, 49, 18, 18], "focus": [0.5, 0.56], "kicker": "QUEST 3", "title": "SCAN YOUR HOME"},
+  {"at": 8.4, "src": "mr1", "in": 12.76, "out": 15.26, "crop": [12, 12, 14, 14], "focus": [0.52, 0.39], "zoom": 1.1, "gain": [1.15, 2], "kicker": "MIXED REALITY", "title": "HORDE MODE", "vertical": {"zoom": 1.02}},
+  {"at": 10.9, "src": "mr2", "in": 0.04, "out": 1.56, "crop": [12, 12, 14, 14], "focus": {"src": [[0.04, 0.83], [0.18, 0.78], [0.39, 0.56], [0.62, 0.46], [1, 0.42], [1.56, 0.37]]}, "zoom": 1.1, "gain": [1.15, 2], "title": "IN THE HALLWAY", "vertical": {"zoom": 1.02}},
+  {"at": 13.1, "src": "mr2", "in": 3.25, "out": 4.91, "crop": [12, 12, 14, 14], "focus": {"src": [[3.25, 0.32], [3.6, 0.32], [3.95, 0.45], [4.34, 0.46], [4.91, 0.47]]}, "zoom": 1.1, "gain": [1.15, 2], "title": "TWO MORE", "vertical": {"zoom": 1.02}},
+  {"at": 15.4, "src": "mr3", "in": 39.05, "out": 40.61, "crop": [12, 12, 14, 14], "focus": [0.16, 0.4], "zoom": 1.1, "gain": [1.15, 2], "title": "HANG ON...", "flash": false, "vertical": {"zoom": 1.02}},
+  {"at": 17.4, "src": "mr3", "in": 8.63, "speed": 0.88, "max": 8.84, "crop": [12, 12, 14, 14], "focus": {"src": [[8.63, 0.32], [8.84, 0.43]]}, "zoom": [1.1, 1.24], "gain": [1.15, 2], "title": "THEY'VE GOT THE TELLY", "title_lines": ["THEY'VE GOT", "THE TELLY"], "flash": false, "vertical": {"zoom": [1.02, 1.16]}},
+  {"at": 19.7, "src": "mr3", "in": 18.95, "out": 21.75, "crop": [12, 12, 14, 14], "focus": [0.47, 0.48], "zoom": 1.1, "gain": [1.15, 2], "vertical": {"zoom": 1.02}},
+  {"at": 22.5, "src": "mr3", "in": 21.75, "out": 24.85, "crop": [12, 12, 14, 14], "focus": [0.48, 0.38], "zoom": 1.1, "gain": [1.15, 2], "kicker": "HOW MANY WAVES", "title": "COULD YOU SURVIVE?", "flash": false, "vertical": {"zoom": 1.02}}
+],
+"end": {"at": 25.6, "src": "scan", "in": 13.58, "speed": 0.497, "crop": [162, 49, 18, 18], "feature": "YOUR HOUSE", "sub": "MIXED REALITY    /    HORDE"},
+"proof": [0.5, 3.4, 4.4, 6, 9, 11.3, 12, 13.7, 14.6, 16, 18, 20, 21, 23, 26, 28],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "lines": [
+    {"at": 0.07, "text": "I used to play GoldenEye in my living room."},
+    {"at": 2.77, "text": "Now my living room IS the level.", "say": "Now my living room is the level."},
+    {"at": 5.19, "text": "Scan your home on Quest 3.", "say": "Scan your home on Quest three."},
+    {"at": 8.03, "text": "Start Horde mode in mixed reality."},
+    {"at": 10.94, "text": "There's one in the hallway."},
+    {"at": 13.64, "text": "Two more."},
+    {"at": 15.82, "text": "Hang on."},
+    {"at": 17.72, "text": "They've got the telly."},
+    {"at": 22.59, "text": "How many waves could you survive?"},
+    {"at": 25.83, "text": "GoldenEye VR. Your House.", "say": "GoldenEye V R. Your house."}
+  ],
+  "effects": {
+    "impact": {"sub": [49, 0.34, 5, 2], "tone": [0.11, 16], "fifth": [1.5, 0.08, 12, 0.085], "snap": [1700, 0.10, 95, 0.62], "riser": [0.04, 10000]},
+    "impacts": [[0.04, 145], [2.6, 220], [5.1, 880], [8.4, 330], [10.9, 196], [13.1, 294], [15.4, 165], [17.4, 90], [19.7, 220], [22.5, 165], [25.6, 220]],
+    "hits": [
+      [5.2, 1210, 0.042, 49], [5.51, 1210, 0.042, 49], [5.82, 1210, 0.042, 49], [6.13, 1210, 0.042, 49], [6.44, 1210, 0.042, 49], [6.75, 1210, 0.042, 49],
+      [7.06, 1210, 0.042, 49], [7.37, 1210, 0.042, 49], [7.68, 1210, 0.042, 49], [7.99, 1210, 0.042, 49], [8.3, 1210, 0.042, 49],
+      [9.94, 136, 0.23, 24, 1, 0.16], [9.94, 307, 0.09, 37],
+      [10.16, 136, 0.23, 24, 1, 0.16], [10.16, 307, 0.09, 37],
+      [10.48, 136, 0.23, 24, 1, 0.16], [10.48, 307, 0.09, 37],
+      [17.41, 990, 0.074, 27], [17.55, 990, 0.074, 27]
+    ]
+  },
+  "music": [
+    {"at": 0, "offset": 171.18, "seconds": 2.59, "env": [[0, 0.18], [0.08, 0.46], [2.41, 0.45], [2.59, 0]]},
+    {"at": 2.6, "offset": 45.26, "seconds": 14.8, "env": [[0, 0], [0.03, 0.51], [0.21, 0.185], [2.1, 0.2], [2.39, 0.42], [2.56, 0.19], [4.35, 0.18], [4.65, 0.39], [5.33, 0.17], [7.3, 0.12], [7.9, 0.08], [8.3, 0.35], [8.46, 0.18], [9.82, 0.2], [10.4, 0.39], [11, 0.17], [12.2, 0.37], [13.16, 0.16], [14.61, 0.25], [14.8, 0]]},
+    {"at": 19.7, "offset": 548.18, "seconds": 9.8, "env": [[0, 0], [0.032, 0.55], [2.52, 0.46], [2.85, 0.17], [4.9, 0.18], [5.4, 0.43], [6, 0.18], [9.14, 0.19], [9.39, 0.44], [9.8, 0]]}
+  ]
+}
+}

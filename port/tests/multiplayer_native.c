@@ -48,16 +48,17 @@ EXPORT int test_protocol(void) {
     original.max_players=6;original.mode=1;original.difficulty=2;
     original.movement_speed=NET_MOVE_175;
     original.bot_mode=NET_BOT_FIXED;original.bot_count=5;original.bot_difficulty=NET_BOT_DARK;original.horde_start_wave=12;
-    original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;original.music=NET_MUSIC_CHOICES-1;original.faces_off=1;
+    original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;original.music=NET_MUSIC_CHOICES-1;original.faces_off=1;original.drop_weapon=1;
     netbufStartWrite(&b); netbufWriteMatchConfig(&b,&original);
-    if (b.error || b.wp != 30 || GEVR_NET_VERSION != 36 || GEVR_MAX_PLAYERS != 8) return 1;
+    if (b.error || b.wp != 31 || GEVR_NET_VERSION != 36 || GEVR_MAX_PLAYERS != 8) return 1;
+    if (NET_MSG_PLAYER_DROP != 76 || NET_MSG_COOP_WOUND != 77 || NET_MSG_MOD_REQUIRED != 78 || NET_MSG_MOD != 79) return 1;
     netbufStartReadData(&b,raw,b.wp); netbufReadMatchConfig(&b,&received);
     if (b.error || netbufReadLeft(&b) || memcmp(&original,&received,sizeof(original))) return 2;
-    for(int size=0;size<30;size++) {
+    for(int size=0;size<31;size++) {
         netbufStartReadData(&b,raw,size); netbufReadMatchConfig(&b,&received); if(!b.error) return 3;
     }
-    netbufStartReadData(&b,raw,30); netbufReadMatchConfig(&b,&received);
-    netbufStartWrite(&b); b.size=29; netbufWriteMatchConfig(&b,&original); if(!b.error) return 4;
+    netbufStartReadData(&b,raw,31); netbufReadMatchConfig(&b,&received);
+    netbufStartWrite(&b); b.size=30; netbufWriteMatchConfig(&b,&original); if(!b.error) return 4;
     original.spectators=2; if (netMatchConfigValid(&original)) return 5;   /* a byte, 0 or 1 */
     original.spectators=1;
     /* the match's music: the level's own, random, or one of GoldenEye's 43 */
@@ -65,6 +66,8 @@ EXPORT int test_protocol(void) {
     original.music=NET_MUSIC_CHOICES-1;
     original.faces_off=2; if (netMatchConfigValid(&original)) return 50;   /* the Faces rule: 0 or 1 */
     original.faces_off=1;
+    original.drop_weapon=2; if (netMatchConfigValid(&original)) return 51; /* Drop Weapon rule: 0 or 1 */
+    original.drop_weapon=1;
 
     /* protocol 26: a force pull step (gevr_forcepull.c), every field round trips, any cut is refused */
     {

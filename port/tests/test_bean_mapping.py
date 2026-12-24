@@ -7,6 +7,7 @@ python port/tests/test_bean_mapping.py ROM.z64 path/to/xbla/files
 are read locally and never committed; without them this says SKIP.
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import json
 import os
 import re
@@ -29,7 +30,7 @@ def header_skeleton(name):
     if _SKELETONS is None:
         _SKELETONS = {}
         rx = re.compile(r"MODELFILEHEADER\(\s*(\w+)\s*,[^,]*,\s*&SKELETON\((\w+)\)")
-        for path in (ROOT / "assets/obseg").rglob("*.inc.c"):
+        for path in repo_files("assets/obseg/**/*.inc.c"):
             for m in rx.finditer(path.read_text(encoding="utf-8", errors="replace")):
                 _SKELETONS[m.group(1).lower()] = m.group(2)
     stem = re.sub(r"[Zz]$", "", re.sub(r"^[A-Z]", "", name)).lower()
@@ -193,7 +194,7 @@ def main():
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             *[str(ROOT / "port/tests" / p) for p in ("gevr_bean_mapping_test.c", "gevr_bean_native_model.c")],
             *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic",
-                                                              "gevr_bean_folder")],
+                                                              "gevr_bean_folder", "gevr_fsreplace")],
             "-lm", "-o", str(exe),
         ], check=True)
         for name, kind, source in mappings:
@@ -216,6 +217,11 @@ def main():
                 result = run.stdout.strip()
                 if name == 'CcamguardZ':
                     assert 'COMBINED ' in result, 'guard whole-body proof was not exercised'
+                # the closed-hand guards (gevr_bean_mapping_test.c beanOpenEdges)
+                if name in ('GtriggerZ', 'GwatchlaserZ'):
+                    assert 'PRESSHAND ' in result, 'pressing-hand closure was not checked'
+                if name == 'Csuit_lf_handZ':
+                    assert 'WATCHARM ' in result, 'watch-arm closure was not checked'
                 results.append(result)
                 print(result, flush=True)
         room_exe = directory / "rooms.exe"
@@ -225,7 +231,7 @@ def main():
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             str(ROOT / "port/tests/gevr_bean_room_mapping_test.c"),
             str(ROOT / "port/src/gevr_romcheck.c"), str(ROOT / "port/src/gevr_rom_manifest.c"),
-            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic")],
+            *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic", "gevr_fsreplace")],
             "-lz", "-lm", "-o", str(room_exe),
         ], check=True)
         stage_ids = re.findall(r'\{\s*(LEVELID_\w+),', (ROOT / "port/src/gevr_bean_world.c").read_text())

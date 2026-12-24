@@ -45,6 +45,17 @@ void vr_log(const char* format, ...) {
 		va_start(args, format);
 		vfprintf(logfile, format, args);
 		va_end(args);
+#if defined(GEVR_PC) && !defined(GEVR_WEB)
+		{
+			/* a test script's "wait" lines (port/pc/pc_testinput.c) */
+			extern void pcTestInputLogLine(const char *line);
+			char line[1024];
+			va_start(args, format);
+			vsnprintf(line, sizeof(line), format, args);
+			va_end(args);
+			pcTestInputLogLine(line);
+		}
+#endif
 
 		fprintf(logfile, "\n");
 		fflush(logfile);

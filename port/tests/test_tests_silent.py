@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from gevr_sources import repo_files
 
 from test_boot_straight import logs, prepare
 from test_split_playtest import find_build, find_rom
@@ -50,8 +51,8 @@ def main():
         if not ok:
             failed.append(name)
 
-    sources = [p for d in ('port/tests', 'tools') for p in (ROOT / d).rglob('*.py')
-               if 'node_modules' not in p.parts and p.name != Path(__file__).name]
+    sources = [p for d in ('port/tests', 'tools') for p in repo_files(d + '/**/*.py')
+               if p.name != Path(__file__).name]
     loud = []
     for p in sources:
         text = p.read_text(errors='replace')
@@ -59,8 +60,7 @@ def main():
             loud += [f'{p.relative_to(ROOT)}' for s in statements(text, needle) if 'input-script' not in s]
     check('b. every game copy a test starts is a scripted run', not loud, f'{loud}')
 
-    scripts = [p for p in (ROOT / 'tools').rglob('*') if p.suffix in ('.js', '.mjs', '.cjs')
-               and 'node_modules' not in p.parts]
+    scripts = [p for p in repo_files('tools/**/*') if p.suffix in ('.js', '.mjs', '.cjs')]
     launches, unmuted = 0, []
     for p in scripts:
         for s in statements(p.read_text(errors='replace'), '.launch('):

@@ -80,6 +80,7 @@ void vrSyncGuestSeatConfigs(void);   // the guests' names, characters and kits t
 extern int VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat;
 extern int VrMpHandReloadOnly, VrMpHideButton;   // the host's "Hand reload only"; the Join list's filter
 extern int VrMpFaces;                            // host: the Faces rule, players' photo faces drawn (default on)
+extern int VrMpDropWeapon;                       // host: allow dropping held weapons in Co-op & Horde (default on)
 extern int VrMpAllowSpectators;                  // host: allow permanent voluntary spectators (default on)
 extern int VrMpMusic;                            // host: the match's music (net_rules.h NET_MUSIC_*), the Practice page's too
 // The Join page's server choice (0 all games, 1 dedicated servers, 2 player-hosted,
@@ -212,6 +213,7 @@ extern int VrGunSizeCheat;      // VR fun cheat: 0 normal, 1 tiny, 2 big guns
 extern int VrUnlockAll;         // every mission, 007 mode and every cheat unlocked (issue #54)
 extern int VrGunFitArmed;       // launcher "Gun fit...": fit the gun in the next level (not saved)
 extern int VrHideArms;
+extern int VrRemoteArms;   // remote VR players' arms (#423): 0 = Character IK (default), 1 = Floating
 
 extern float VrHudDistance;
 #define HUD_DISTANCE_MIN 0.30f

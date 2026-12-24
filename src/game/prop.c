@@ -36,6 +36,8 @@
 #include "gevr_arena.h"
 #include "gevr_modapi.h"   /* mods' items area: pickup_spawning */
 #include "gevr_house_setup.h"
+#include "chrobjdata.h"
+#include <stdlib.h>
 #endif
 #include "token.h"
 
@@ -63,6 +65,86 @@ void setupMultiMonitor(s32 stageID, MultiMonitorObjRecord* monitor, s32 cmdindex
 void sub_GAME_7F00324C(struct BoundPadRecord *arg0, s32 *arg1, s32 *arg2, struct coord3d *arg3, struct coord3d *arg4);
 void setupDoor(s32 arg0, struct DoorRecord *door, s32 arg2);
 
+
+#ifdef GEVR
+/*
+ * A setup object whose model number is past the prop table (GoldenEye's, or
+ * the hack's own): the cartridge would read a header past the table. It is
+ * left out as the difficulty flags leave an object out (its prop stays NULL,
+ * which every later pass checks), and named in one line.
+ */
+static s32 gevrSetupObjectBad(PropDefHeaderRecord *phead, s32 pdefIndex)
+{
+    s32 model;
+
+    switch (phead->type)
+    {
+        case PROPDEF_DOOR: case PROPDEF_COLLECTABLE: case PROPDEF_KEY: case PROPDEF_HAT:
+        case PROPDEF_CCTV: case PROPDEF_AUTOGUN: case PROPDEF_RACK: case PROPDEF_MONITOR:
+        case PROPDEF_MULTI_MONITOR: case PROPDEF_ARMOUR: case PROPDEF_TINTED_GLASS: case PROPDEF_PROP:
+        case PROPDEF_ALARM: case PROPDEF_MAGAZINE: case PROPDEF_GAS_RELEASING: case PROPDEF_UNK41:
+        case PROPDEF_GLASS: case PROPDEF_SAFE: case PROPDEF_AMMO: case PROPDEF_TANK:
+        case PROPDEF_VEHICHLE: case PROPDEF_AIRCRAFT:
+            break;
+        default:
+            return 0;
+    }
+    model = ((ObjectRecord *) phead)->obj;
+    if (model >= 0 && model < g_GevrPropCount && PitemZ_entries[model].header != NULL)
+    {
+        return 0;
+    }
+    /* GoldenEye and the built-in campaigns: v0.6.4 read past the table; a fatal now (system.h) */
+    sysFatalUnlessHack("setup object %d (type %d) is model %d, past the %d props",
+                       pdefIndex, phead->type, model, g_GevrPropCount);
+    sysLogHackData("setup object %d (type %d) is model %d, past the %d props; it is left out",
+                   pdefIndex, phead->type, model, g_GevrPropCount);
+    return 1;
+}
+
+/*
+ * Test hook (test_hack_data_play.py): with GEVR_TEST_BAD_SETUP set, the stage's
+ * setup is spoiled as a broken hack's would be before its objects are made:
+ * the first prop's model past the prop table, the first guard's body and the
+ * second's head past the character table, the third guard's pad past the pads.
+ */
+static void gevrTestBadSetup(void)
+{
+    PropDefHeaderRecord *p;
+    s32 guards = 0, props = 0;
+
+    if (getenv("GEVR_TEST_BAD_SETUP") == NULL)
+    {
+        return;
+    }
+    for (p = g_CurrentSetup.propDefs; p->type != PROPDEF_END; p = (PropDefHeaderRecord *) ((u32 *) p + sizepropdef(p)))
+    {
+        if (p->type == PROPDEF_PROP && props++ == 0)
+        {
+            ((ObjectRecord *) p)->obj = (s16) (g_GevrPropCount + 40);
+        }
+        else if (p->type == PROPDEF_GUARD)
+        {
+            GuardRecord *g = (GuardRecord *) p;
+
+            if (guards == 0)
+            {
+                g->BodyID = (u16) (g_GevrChrCount + 7);
+            }
+            else if (guards == 1)
+            {
+                g->HeadID = (s16) (g_GevrChrCount + 9);
+            }
+            else if (guards == 2)
+            {
+                g->PadID = 9999;
+            }
+            guards++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "testhook: setup spoiled (%d props, %d guards)", props, guards);
+}
+#endif
 
 s32 load_proptype(PROPDEF_TYPE type)
 {
@@ -1298,6 +1380,96 @@ void setupDoor(s32 arg0, struct DoorRecord *door, s32 arg2)
 }
 
 
+#ifdef GEVR
+#include "romdata.h"
+/*
+ * Whether the running campaign's cartridge has the setup file proplvreset2
+ * (below) loads for a stage: "Usetup<name>Z" for its mission, with mp
+ * "Ump_setup<name>Z", the multiplayer one. A ROM hack carries only its own:
+ * Goldfinger 64 has no Ump_setupstatueZ, TND64 no Ump_setuparkZ and no
+ * UsetupcontrolZ. The online stage list (net_match.c netStagePlayable) offers
+ * a map only where this finds its file; GoldenEye and Mario Characters have
+ * every one they list.
+ */
+s32 gevrStageSetupInRom(s32 stageId, s32 mp)
+{
+    char name[0x100];
+
+    if (stageId < 0 || stageId > LEVELID_MAX + 1 || !setup_text_pointers[stageId])
+    {
+        return 0;
+    }
+    snprintf(name, sizeof(name), "%c%s%s", setup_text_pointers[stageId][0], mp ? "mp_" : "",
+             setup_text_pointers[stageId] + 1);
+    return gevrRomHasFile(name);
+}
+#endif
+
+#ifdef GEVR
+/*
+ * A door whose pad stands on no floor tile is not reset (setupDoor above,
+ * Rare's "not reset": its prop stays NULL), but the doors linked to it in
+ * the setup still name it, and opening one, or its tick, moved the unreset
+ * door too and read its NULL prop and model. A ROM hack's leftover
+ * multiplayer setup on a level it rebuilt has such doors (Goldfinger 64's
+ * Facility); so does any setup a pad of which finds no floor. Each chain
+ * goes on past them, as the doors that are in the world; an unreset door
+ * links to nothing. GoldenEye's and Mario Characters' doors are all reset:
+ * their chains are as they were.
+ */
+static void gevrUnlinkUnresetDoors(void)
+{
+    PropDefHeaderRecord *phead;
+    s32 index = 0;
+    s32 unreset = 0;
+
+    /* an unreset door's own link was never resolved (setupDoor): resolve it to walk past it */
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)), index++)
+    {
+        struct DoorRecord *door = (struct DoorRecord *)phead;
+
+        if (phead->type == PROPDEF_DOOR && door->prop == NULL)
+        {
+            door->linkedDoor = door->linkedDoorOffset != 0
+                ? (struct DoorRecord *)setupGetPtrToCommandByIndex(door->linkedDoorOffset + index) : NULL;
+            unreset++;
+        }
+    }
+    if (unreset == 0)
+    {
+        return;
+    }
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)))
+    {
+        struct DoorRecord *door = (struct DoorRecord *)phead;
+        struct DoorRecord *next;
+        s32 steps = 0;
+
+        if (phead->type != PROPDEF_DOOR || door->prop == NULL)
+        {
+            continue;
+        }
+        next = door->linkedDoor;
+        while (next != NULL && next != door && next->prop == NULL && steps++ < 64)
+        {
+            next = next->linkedDoor;
+        }
+        door->linkedDoor = next == door || (next != NULL && next->prop == NULL) ? NULL : next;
+    }
+    for (phead = g_CurrentSetup.propDefs; phead->type != PROPDEF_END;
+         phead = (PropDefHeaderRecord *)(((u32 *)phead) + sizepropdef(phead)))
+    {
+        if (phead->type == PROPDEF_DOOR && ((struct DoorRecord *)phead)->prop == NULL)
+        {
+            ((struct DoorRecord *)phead)->linkedDoor = NULL;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "setup: %d door(s) on no floor tile: not reset, out of their links", unreset);
+}
+#endif
+
 // Perfect Dark void setupLoadFiles(s32 stagenum)
 void proplvreset2(enum LEVELID stageId)
 {
@@ -1427,6 +1599,9 @@ void proplvreset2(enum LEVELID stageId)
                 }
             }
         }
+#ifdef GEVR
+        gevrAiListAudit();   /* a list id no table holds, in the log (report 4f291d40) */
+#endif
 
         if (g_CurrentSetup.patrolpaths)
         {
@@ -1634,11 +1809,14 @@ void proplvreset2(enum LEVELID stageId)
 #endif
             phead = g_CurrentSetup.propDefs;
             pdefIndex = 0;
+#ifdef GEVR
+            gevrTestBadSetup();
+#endif
 
             while ((i1 = phead->type) != PROPDEF_END)
             {
 #ifdef GEVR
-                if (gevrHordeSkipProp(phead->type) || gevrArenaSkipProp(phead)) {
+                if (gevrHordeSkipProp(phead->type) || gevrArenaSkipProp(phead) || gevrSetupObjectBad(phead, pdefIndex)) {
                     phead=(PropDefHeaderRecord *)((u32 *)phead+sizepropdef(phead));
                     pdefIndex++; continue;
                 }
@@ -2010,6 +2188,9 @@ void proplvreset2(enum LEVELID stageId)
                 pdefIndex++;
             }
 
+#ifdef GEVR
+            gevrUnlinkUnresetDoors();
+#endif
             phead = g_CurrentSetup.propDefs;
             pdefIndex = 0;
 

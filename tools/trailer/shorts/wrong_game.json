@@ -1,0 +1,52 @@
+{
+"title": "Wrong Game",
+"slug": "wrong_game",
+"status": "published cut 2026-12-11; spec transcribed from the cut's own script",
+"hook": "I know this dam. Hang on. Was he always there?",
+"duration": 24.5,
+"sources": {
+  "original": "captures:original.mp4",
+  "mario_33": "captures:mario_33.mp4",
+  "tnd64_33": "captures:tnd64_33.mp4",
+  "tnd64_34": "captures:tnd64_34.mp4",
+  "goldfinger64": "captures:goldfinger64.mp4",
+  "goldfinger64_34": "captures:goldfinger64_34.mp4",
+  "mirror": "captures:mirror.mp4"
+},
+"beats": [
+  {"at": 0, "src": "original", "in": 0.22, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "DAM", "title": "I KNOW THIS PLACE"},
+  {"at": 2.4, "src": "mario_33", "in": 2.29, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "focus": {"src": [[2.29, 0.13], [2.8, 0.24], [3.5, 0.44], [4.5, 0.68], [5.5, 0.72], [6.5, 0.77], [7.2, 0.89]]}, "title": "HANG ON..."},
+  {"at": 4, "src": "mario_33", "in": 4.07, "speed": 0.92, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "focus": {"src": [[2.29, 0.13], [2.8, 0.24], [3.5, 0.44], [4.5, 0.68], [5.5, 0.72], [6.5, 0.77], [7.2, 0.89]]}, "kicker": "ROM HACK  /  01", "title": "MARIO"},
+  {"at": 7.2, "src": "tnd64_33", "in": 3, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "ROM HACK  /  02", "title": "TOMORROW NEVER DIES 64"},
+  {"at": 9.35, "src": "tnd64_34", "in": 0.25, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "focus": 0.68, "title": "TOMORROW NEVER DIES 64"},
+  {"at": 10.7, "src": "goldfinger64", "in": 0.36, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "focus": 0.68, "kicker": "ROM HACK  /  03", "title": "GOLDFINGER 64"},
+  {"at": 12.3, "src": "goldfinger64_34", "in": 1.1, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "title": "GOLDFINGER 64"},
+  {"at": 14.2, "src": "original", "in": 0.35, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "title": "BACK TO NORMAL"},
+  {"at": 16.8, "src": "mirror", "in": 0.35, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "title": "...RIGHT?", "vertical": {"stack_with": "original"}},
+  {"at": 18.75, "src": "mirror", "in": 2.3, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "ROM HACK  /  04", "title": "MIRROR MODE", "vertical": {"stack_with": "original"}}
+],
+"end": {"at": 20.8, "src": "mirror", "in": 0.7, "crop": [48, 48, 0, 0], "feature": "WRONG GAME", "sub": "FOUR ROM HACKS"},
+"proof": [0.5, 2.7, 3.8, 5.2, 6.85, 8.6, 9.6, 10.9, 11.9, 13, 14.7, 15.9, 17.5, 18.9, 20.4, 22],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "duck": 0.39,
+  "lines": [
+    {"at": 0.08, "text": "I know this dam."},
+    {"at": 2.45, "text": "Hang on."},
+    {"at": 4.1, "text": "Was he always there?"},
+    {"at": 7.3, "text": "Tomorrow Never Dies."},
+    {"at": 10.8, "text": "Goldfinger."},
+    {"at": 14.25, "text": "And back to the original."},
+    {"at": 17.25, "text": "Why is everything on the wrong side?"},
+    {"at": 21, "text": "GoldenEye VR.", "say": "GoldenEye V R."}
+  ],
+  "effects": {
+    "impact": {"sub": [51, 0.31, 5, 1.9], "tone": [0.105, 15], "fifth": [660, 0.06, 19, 0.075], "snap": [1600, 0.11, 90, 0.55], "riser": [0.037, 9600]},
+    "impacts": [[0, 220], [2.4, 294], [4, 330], [7.2, 440], [10.7, 220], [14.2, 294], [16.8, 330], [20.8, 440]]
+  },
+  "music": [
+    {"at": 0, "offset": 122.4, "seconds": 2.34, "env": [[0, 0], [0.065, 0.45], [2.16, 0.45], [2.34, 0]]},
+    {"at": 4, "offset": 45.26, "seconds": 20.5, "env": [[0, 0], [0.03, 0.48], [19.9, 0.48], [20.5, 0]]}
+  ]
+}
+}

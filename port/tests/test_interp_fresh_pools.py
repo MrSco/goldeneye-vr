@@ -13,6 +13,7 @@ reason its part is never drawn on the tick its slot is filled.
 Optional argument: another tree to scan (the code before the fix).
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import sys
 
@@ -23,7 +24,7 @@ QUAD = re.compile(r'gevrEffectQuadBegin\(\s*gdl\s*,[^;]*,\s*(\w+)\s*\)\s*;(.*)')
 REACH = 8   # lines after a tag in which its FRESH must follow
 
 failures, tags, quads = [], 0, 0
-files = sorted((ROOT / 'src').rglob('*.c')) + sorted((ROOT / 'port/src').rglob('*.c'))
+files = repo_files('src/**/*.c', root=ROOT) + repo_files('port/src/**/*.c', root=ROOT)
 for path in files:
     text = path.read_text(encoding='utf-8', errors='replace')
     if 'GEVR_INTERP_TAG_' not in text and 'gevrEffectQuadBegin' not in text:

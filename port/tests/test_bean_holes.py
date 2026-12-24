@@ -25,14 +25,14 @@ def main():
                         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "port/src"),
                         str(ROOT / "port/tests/bean_holes_native.c"),
                         str(ROOT / "port/src/gevr_bean_logic.c"),
-                        str(ROOT / "port/src/gevr_bean_tex.c"), "-lm", "-o", str(exe)], check=True)
+                        str(ROOT / "port/src/gevr_bean_tex.c"), str(ROOT / "port/src/gevr_fsreplace.c"), "-lm", "-o", str(exe)], check=True)
         doors = Path(directory) / "doors"
         subprocess.run([os.environ.get("CC") or shutil.which("gcc") or "cc",
                         "-std=c11", "-O1", "-g", "-include", "stdarg.h",
                         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "port/src"),
                         str(ROOT / "port/tests/bean_doors_native.c"),
                         str(ROOT / "port/src/gevr_bean_logic.c"),
-                        str(ROOT / "port/src/gevr_bean_tex.c"), "-lm", "-o", str(doors)], check=True)
+                        str(ROOT / "port/src/gevr_bean_tex.c"), str(ROOT / "port/src/gevr_fsreplace.c"), "-lm", "-o", str(doors)], check=True)
         run = subprocess.run([str(doors)], capture_output=True, text=True)
         sys.stdout.write(run.stdout)
         if run.returncode:

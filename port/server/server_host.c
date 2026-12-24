@@ -176,6 +176,7 @@ static void serverList(void)
 	printf("\nMpMaxPlayers=  2-%d, the server's own seat included\n", GEVR_MAX_PLAYERS);
 	printf("\nMpMusic=  each round's music\n");
 	for (i = 0; i < gevrMpMusicCount(); i++) printf("  %3d  %s\n", i, gevrMpMusicName(i));
+	printf("\nMpDropWeapon=  1: players may drop held weapons in co-op and Horde (default 1), 0: off\n");
 }
 
 void gevrLauncherRun(void)
@@ -450,6 +451,8 @@ void gevrLobbyGameTick(void)
 }
 
 void gevrLobbySessionStopped(void) { }
+/* a co-op party ended from its menus (front.c gevrCoopPartyEnd): a server has none */
+void gevrOnlinePartyEnd(void) { }
 
 /* The online engine (port/vr/vr_menus.cpp, port/include/gevr_online.h) is the
  * clients'; the server hosts its one match and offers no Online folder. */

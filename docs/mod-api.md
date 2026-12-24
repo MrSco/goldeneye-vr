@@ -53,7 +53,7 @@ For optional functionality, check the function itself, or use
 An older development build can report API 1 without `mod.hasEvent`,
 `mod.pickups.active` or `mod.hands.pose`. Event support does not imply an event
 will fire on this device: check `mod.capabilities()` and `mod.net.role()` too.
-Network protocol 36 is separate from the Lua API version.
+The network protocol is separate from the Lua API version. This branch still uses the v0.6.5 protocol number (36). Both peers need the mod build for script campaigns.
 
 ## Reading live state
 

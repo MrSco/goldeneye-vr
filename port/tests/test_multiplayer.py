@@ -71,7 +71,7 @@ def build_core():
     keep.update({"netLobbyCanLaunch","netRoundRosterReady","netLocalReady","gevrNetSetReady","netActiveFunFlags","netActiveLineMode","netActiveGunSize","netActiveMovementSpeed","gevrNetConfigGet","netConfigFieldOf","gevrNetConfigSet","netMatchConfigFromSettings","netClampChoice","netPracticeActive","netPracticeConfig","netPracticeBotCount","netPracticeValue","netPracticeStep","netCycle","netPracticeCheat","netPracticeToggleCheat","netPracticeTurbo","netPracticeWatchFor","netPracticeWatching","netPracticeScenarioName","netGunGameActive","netGunGameRung","netOddjobHatsActive","netScenarioLive","netCatchReset","netCatchScenario","netCatchPlaying","netCatchOddjob","netCatchRound","netCatchResult","netCatchEscapes","netCatchMsLeft","netCatchMsIn","netCatchHeadStart","netCatchSend","netCatchReceive","netCatchHostRound","netCatchHostKeepSending","netCtfReset","netCtfScenario","netCtfPlaying","netCtfShown","netCtfState","netCtfLogEvent","netCtfSend","netCtfReceive","netCtfOfferBases","netCtfHostStep","netSndReset","netSndScenario","netSndPlaying","netSndShown","netSndState","netSndMsLeft","netSndLogEvent","netSndSend","netSndReceive","netSndOfferSites","netSndHostStep","netSndHostAct","netSndAsk","netSndTakeAsk","netSndReceiveAsk","gevrNetSlotChr","gevrNetBotFoes","netActiveLoadoutItem","netActiveMusic","netActiveMusicTrack","netMatchFacesShown","netHostOptionsConfig","netHostValue","netHostStep","netMatchConfigText","netGetLobbyScenario","netTakeJoinedInProgress","netSyncLocalLooks","netReceiveLobbyLook","netSyncLocalPhotos","netHousePack","netHouseBeforeStart","netSyncHouse","netReceiveLobbyPhoto","netPhotoResetAll","netPhotoApply","netPhotoPut","netPhotoSendTo","gevrNetSlotLook","gevrNetSlotHands","netWriteLobbySlot","netReadLobbySlot","netConfigTakeScenario","gevrNetScenarioAccepted","netSessionCount","netStageLoadCount","netLobbyReturnCount","netVoteRequested","netWarmupSettingsPending","netScheduleRound","netAllLoaded","netReadyProgress","netHostStartRoundNow","netHostContinue","netIsActive","netDamageAllowed","netSetSlotChoosing","netSlotChoosing","netSlotChoosingSeen","netApplyAmmoPacket","netObjectByIndex","netSnapshotObjectType","netSendAmmoState","netPhotoSlotLeft","netPhotoSlotAttached","netHouseSend","netHousePut"})
     keep.update({"netInvalidateHitSlot","netClearHostHits","netSetHostEqualization","netGetHostEqualization","netHostBaseDelayMs","netGetSlotHostDelayMs","netHostEqualizationText","netTransitionRoundPhase","netBroadcastRoundPhase","netObserveHitMove","netHitReportAllowed","netProcessHitReport","netExecuteHostHit","netQueueHostHit","netDrainHostHits","netSlotOccupied","netSendHitReport"})
     keep.update({"netStartPad","netStartPadShare","netBroadcastVotes","netClearVotes","netTeamScore","netGetSlotTeam","netSetSlotTeam","netVoiceModeForPair"})
-    keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements", "netActiveDualWield", "netActiveCopiesPair"})
+    keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements", "gevrDropWeaponEnabled", "netActiveDualWield", "netActiveCopiesPair"})
     keep.update({"netJoinStartsSpectating", "netReceiveStageReady", "netLobbyHostLaunchMatch", "netSendMatchStartTo", "netHordeActive", "netHordeRunning", "netAllPlayersLoaded", "netHordeAdmitPlayers", "netMpPlayerCount", "netGetPlayingCount",
                  "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeSomeonePlays", "netHordeHostStart", "netHordeStartWave",
                  "netHordeMaySwitch", "netHordeSwitchTick", "netHordeHeldOut",
@@ -92,6 +92,7 @@ def build_core():
                  "netBotsPersonalityStep","netBotEditorCount","netBotSeatsOf","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
                  "netBotLookStep","netBotPersonalityStep","netBotLookSet","netBotsPersonalitySet","netBotsPersonalityMixed","netBotsLookMixed"})
     keep.update({"netSlotOwnsItself","netSlotReady"})
+    keep.update({"netHordeStageEligible","netPlayableStage","netCycleStage","netPracticeSet","netHostSet","netClientRoundUnplayable"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
     keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
@@ -218,7 +219,7 @@ def build_fixture(name, source=None, source_ref=None):
         start=inventory.index('#ifdef GEVR /* copy pairs */')   # the copy pairs' bookkeeping, then bondinvAddWeaponByProp
         end=inventory.index('#ifdef GEVR',inventory.index('    return added;',start))
         fixture=fixture.replace('/* INSERT_PICKUP */',inventory[start:end])
-        start=panel.index('static s32 gevrBodyCuff(')
+        start=panel.index('\ns32 gevrBodyCuff(')+1   # not static: gevr_remote_arms.c wears it too (#423)
         end=panel.index('#endif',start)  # Preserve ALL_BONDS conditional inside the switch.
         end=panel.index('void bondviewSelectCuff(',end)
         helper=panel[start:end].rsplit('#endif',1)[0]
@@ -371,6 +372,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_kill_feed_dead_code(self): self.assertEqual(self.core.test_core_dead_code(),0)
     def test_music_choice(self): self.assertEqual(self.core.test_core_music(),0)
     def test_host_faces_rule(self): self.assertEqual(self.core.test_core_faces(),0)
+    def test_host_drop_weapon_rule(self): self.assertEqual(self.core.test_core_drop_weapon(),0)
     def test_host_options_page(self): self.assertEqual(self.core.test_core_host_options(),0)
     def test_look(self): self.assertEqual(self.core.test_core_look(),0)
     def test_photo(self): self.assertEqual(self.core.test_core_photo(),0)
@@ -476,6 +478,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
     def test_bot_owner(self): self.assertEqual(self.core.test_core_bot_owner(),0)
     def test_full_maps(self): self.assertEqual(self.core.test_core_full_maps(),0)
+    def test_maps_the_campaign_lacks_are_never_offered(self): self.assertEqual(self.core.test_core_stage_playable(),0)
     def test_no_teleport_rule(self): self.assertEqual(self.core.test_core_no_teleport_rule(),0)
     def test_online_splitscreen_protocol_and_peers(self): self.assertEqual(self.core.test_core_online_splitscreen(),0)
     def test_bot_floor_routes(self): self.assertEqual(self.botnav.test_botnav(),0)

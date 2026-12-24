@@ -29,6 +29,15 @@
  *
  * The report goes to lobbies.goldeneyevr.com/v1/reports, or GEVR_REPORTS_URL
  * (tests point it at a local mock: a real report becomes a GitHub issue).
+ *
+ * Community ROM hacks (gevr_modpack.h; owner, 2026-12-18: "we support the hacks
+ * we support"): a dead run whose own record (gevr_run_hack.txt) says it played
+ * an imported hack is never offered or sent. It is marked offered at once, and
+ * gevr_hack_stopped.txt (reason=crash) has the next boot put the campaign back
+ * to GoldenEye and say why (vr_menus.cpp). Nor is a debug log sent while this
+ * run plays one. "save|note64|player64|build" writes what a send would have
+ * sent to debug-reports/ instead, for the player's own GitHub issue
+ * (reportStatus "saved:<path>").
  */
 
 #include <string>
@@ -38,6 +47,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cctype>
+#include <ctime>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -59,6 +69,13 @@ namespace {
 
 const char *const kEndpoint = "https://lobbies.goldeneyevr.com/v1/reports";
 const char *const kCrashFile = "gevr_crash.txt";
+const char *const kHackRunFile = "gevr_run_hack.txt";          // gevr_modpack.h GEVR_HACK_RUN_FILE
+const char *const kHackStoppedFile = "gevr_hack_stopped.txt";  // GEVR_HACK_STOPPED_FILE
+const char *const kSaveFolder = "debug-reports";
+/* A hack run's record is written at its boot, a second or so after the
+ * foreground marker the unexpected end goes by: the record belongs to the dead
+ * run when it is no later than this after its end. */
+const long long kHackRecordSlackMs = 60000;
 const size_t kMaxLog = 2500000;
 const size_t kMaxTrace = 1000000;
 
@@ -309,6 +326,87 @@ bool readCrashRecord(CrashRecord *c)
     return true;
 }
 
+/* gevr_run_hack.txt (gevr_modpack.c hackRunRecord): a run that played an imported community ROM hack */
+struct HackRecord {
+    int pid = 0;
+    long long at = 0;
+    std::string name, id, hash, source;
+    bool valid() const { return at > 0; }
+    std::string describe() const
+    {
+        return name + " (" + (source.empty() ? std::string("unknown source") : source) + ", cartridge "
+            + (hash.empty() ? std::string("unknown") : hash) + ")";
+    }
+};
+
+bool readHackRecord(HackRecord *h)
+{
+    std::string text;
+    if (!readFile(kHackRunFile, &text, 8192)) return false;
+    size_t start = 0;
+    bool first = true;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        start = end + 1;
+        if (first) {
+            first = false;
+            char *rest = nullptr;
+            h->pid = (int)strtol(line.c_str(), &rest, 10);
+            h->at = rest ? strtoll(rest, nullptr, 10) : 0;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "name") h->name = value;
+        else if (key == "id") h->id = value;
+        else if (key == "hash") h->hash = value;
+        else if (key == "source") h->source = value;
+    }
+    if (h->name.empty()) h->name = h->id.empty() ? std::string("a community ROM hack") : h->id;
+    return h->valid();
+}
+
+/* gevr_hack_stopped.txt for a crash: the next boot plays GoldenEye and says why (vr_menus.cpp) */
+void writeHackStopped(const HackRecord &h)
+{
+    writeFileAtomic(kHackStoppedFile, "reason=crash\nname=" + h.name + "\nid=" + h.id + "\nhash=" + h.hash
+                    + "\nsource=" + h.source + "\nline=\n");
+}
+
+/* A saved report's name: the local time, as a file name can have it */
+std::string saveName()
+{
+    const time_t now = time(nullptr);
+    struct tm tm;
+#ifdef _WIN32
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char buf[64];
+    strftime(buf, sizeof(buf), "gevr-report-%Y%m%d-%H%M%S.txt", &tm);
+    return buf;
+}
+
+/* Where a saved report is, said in full (the folder the player opens) */
+std::string shownPath(const std::string &rel)
+{
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH * 4];
+    const DWORD n = GetFullPathNameW(wide(rel).c_str(), MAX_PATH * 4, buf, nullptr);
+    return n && n < MAX_PATH * 4 ? narrow(std::wstring(buf, n)) : rel;
+#elif defined(ANDROID)
+    return "files/" + rel;   // the app's files folder (Klepton's)
+#else
+    char cwd[4096];
+    return getcwd(cwd, sizeof(cwd)) ? std::string(cwd) + "/" + rel : rel;
+#endif
+}
+
 class LogReporter {
 public:
     LogReporter()
@@ -368,6 +466,21 @@ public:
             state_ = "offer";
             sysLogPrintf(0, "reports: the run from %s ended unexpectedly", isoUtc(previousRun).c_str());
         }
+        // The dead run's own record: an imported community ROM hack is never
+        // offered or sent. Another pid's record is the run before this one; this
+        // run's boot writes its own (gevr_modpack.c).
+        HackRecord hack;
+        if (readHackRecord(&hack) && hack.pid != myPid()) {
+            removeFile(kHackRunFile);
+            if ((hasCrash_ || unexpectedExit_) && hack.at <= crashTimestamp_ + kHackRecordSlackMs) {
+                deadHack_ = hack;
+                prefSetInt("debug_reports.offered_crash", crashTimestamp_);   // not offered now, nor later
+                state_ = "idle";
+                writeHackStopped(hack);
+                sysLogPrintf(0, "reports: the run from %s played the community ROM hack %s: not sent (the next boot "
+                             "plays GoldenEye and says so)", isoUtc(crashTimestamp_).c_str(), hack.describe().c_str());
+            }
+        }
         foreground(true);
     }
 
@@ -414,8 +527,9 @@ public:
             if (state_ == "offer") state_ = "idle";
             return;
         }
-        if (command.compare(0, 5, "send|") != 0) return;
-        if (state_ == "sending") return;
+        const bool save = command.compare(0, 5, "save|") == 0;
+        if (!save && command.compare(0, 5, "send|") != 0) return;
+        if (state_ == "sending" || state_ == "saving") return;
         // split("\\|", 4): the build is the rest
         const size_t a = command.find('|', 5);
         const size_t b = a == std::string::npos ? a : command.find('|', a + 1);
@@ -427,7 +541,21 @@ public:
             state_ = "error:Report details too long";
             return;
         }
-        const bool withCrash = hasCrash_ || unexpectedExit_;
+        if (save) {
+            // all of it, the hack's crash too: the player attaches it to their own issue
+            const bool withCrash = hasCrash_ || unexpectedExit_;
+            state_ = "saving";
+            worker_.post([this, withCrash, note, player, build] { saveReport(withCrash, note, player, build); });
+            return;
+        }
+        HackRecord now;
+        if (readHackRecord(&now) && now.pid == myPid()) {
+            sysLogPrintf(0, "reports: not sent: this run plays the community ROM hack %s", now.describe().c_str());
+            state_ = "error:Reports from community ROM hacks aren't sent. Save the debug report for a GitHub issue instead.";
+            return;
+        }
+        // a community hack's crash is never sent: a debug log sent after it is this run's alone
+        const bool withCrash = (hasCrash_ || unexpectedExit_) && !deadHack_.valid();
         state_ = "sending";
         worker_.post([this, withCrash, note, player, build] { send(withCrash, note, player, build); });
     }
@@ -439,44 +567,90 @@ private:
         state_ = s;
     }
 
+    /* What a report holds: the log text (redacted, clipped), the crash's trace and its summary line. */
+    struct Bundle {
+        std::string plain, trace, crashSummary;
+    };
+
+    Bundle bundle(bool withCrash)
+    {
+        Bundle out;
+        std::string text;
+        const char *ini = isFile("data/goldeneye-vr.ini") ? "data/goldeneye-vr.ini" : "goldeneye-vr.ini";
+        if (isFile(ini)) text += "=== goldeneye-vr.ini ===\n" + tailFile(ini, 50000) + "\n";
+        /* Gun fit's gadget poses (bondview2.c gevrGadgetFitEnd): "item left up fwd rx ry rz scale fist" */
+        if (isFile("gevr_itempose.txt")) text += "=== gevr_itempose.txt ===\n" + tailFile("gevr_itempose.txt", 20000) + "\n";
+        CrashRecord crash;
+        bool hasCrash;
+        bool unexpected;
+        long long crashAt;
+        {
+            std::lock_guard<std::mutex> lock(lock_);
+            crash = crash_;
+            hasCrash = hasCrash_;
+            unexpected = unexpectedExit_;
+            crashAt = crashTimestamp_;
+        }
+        text += "=== exit history ===\ninstall " + isoUtc(installTime_) + " version " + appVersion() + "\n"
+            + (exitHistory_.empty() ? std::string("(no records)\n") : exitHistory_) + "\n";
+        text += "=== previous game run ===\n" + tailFile("gevr.prev.log", 1200000);
+        text += "\n=== current game run ===\n" + tailFile("gevr.log", 800000);
+        text += "\n=== vr_debug.txt ===\n" + tailFile("vr_debug.txt", 600000);   // the Quest's app logcat
+        out.plain = redact(text);
+        if (out.plain.size() > kMaxLog) out.plain = out.plain.substr(out.plain.size() - kMaxLog);
+        out.trace = withCrash && hasCrash ? crash.trace : std::string();
+        out.crashSummary = withCrash && hasCrash ? redact(describe(crash.at, crash.summary, installTime_))
+            : withCrash && unexpected ? "Previous foreground run from " + isoUtc(crashAt) + " ended unexpectedly" : "";
+        if (out.crashSummary.size() > 500) out.crashSummary.resize(500);
+        return out;
+    }
+
+    /* "save|": the report as a file the player can attach to a GitHub issue, nothing sent */
+    void saveReport(bool withCrash, const std::string &note, const std::string &player, const std::string &build)
+    {
+        try {
+            const Bundle b = bundle(withCrash);
+            HackRecord now;
+            const bool playing = readHackRecord(&now) && now.pid == myPid();
+            std::string hack = deadHack_.valid() ? "the run that stopped: " + deadHack_.describe()
+                : playing ? "this run: " + now.describe() : std::string("none");
+            std::string text = std::string("GoldenEye VR debug report (saved on this device, not sent)\n")
+                + "Version: " + appVersion() + "\nBuild: " + build + "\nDevice: " + device() + "\nPlayer: " + player
+                + "\nNote: " + note + "\nCrash: " + (b.crashSummary.empty() ? std::string("none") : b.crashSummary)
+                + "\nCommunity ROM hack: " + redact(hack) + "\nSaved: " + isoUtc(wallMs()) + "\n\n";
+            if (!b.trace.empty()) text += "=== crash trace (gevr_crash.txt) ===\n" + b.trace + "\n";
+            text += b.plain;
+            makeDirs(kSaveFolder);
+            const std::string rel = std::string(kSaveFolder) + "/" + saveName();
+            if (!writeFileAtomic(rel, text)) throw HttpError{0, "Could not write " + shownPath(rel)};
+            const std::string shown = shownPath(rel);
+            sysLogPrintf(0, "reports: saved a debug report to %s (%zu bytes)", shown.c_str(), text.size());
+            setState("saved:" + shown);
+        } catch (const HttpError &e) {
+            sysLogPrintf(1, "reports: save failed: %s", e.message.c_str());
+            setState("error:" + e.message);
+        } catch (...) {
+            setState("error:Could not save the report");
+        }
+    }
+
     void send(bool withCrash, const std::string &note, const std::string &player, const std::string &build)
     {
         try {
-            std::string text;
-            const char *ini = isFile("data/goldeneye-vr.ini") ? "data/goldeneye-vr.ini" : "goldeneye-vr.ini";
-            if (isFile(ini)) text += "=== goldeneye-vr.ini ===\n" + tailFile(ini, 50000) + "\n";
-            /* Gun fit's gadget poses (bondview2.c gevrGadgetFitEnd): "item left up fwd rx ry rz scale fist" */
-            if (isFile("gevr_itempose.txt")) text += "=== gevr_itempose.txt ===\n" + tailFile("gevr_itempose.txt", 20000) + "\n";
-            CrashRecord crash;
-            bool hasCrash;
-            bool unexpected;
-            long long crashAt;
-            {
-                std::lock_guard<std::mutex> lock(lock_);
-                crash = crash_;
-                hasCrash = hasCrash_;
-                unexpected = unexpectedExit_;
-                crashAt = crashTimestamp_;
-            }
-            text += "=== exit history ===\ninstall " + isoUtc(installTime_) + " version " + appVersion() + "\n"
-                + (exitHistory_.empty() ? std::string("(no records)\n") : exitHistory_) + "\n";
-            text += "=== previous game run ===\n" + tailFile("gevr.prev.log", 1200000);
-            text += "\n=== current game run ===\n" + tailFile("gevr.log", 800000);
-            text += "\n=== vr_debug.txt ===\n" + tailFile("vr_debug.txt", 600000);   // the Quest's app logcat
-            std::string plain = redact(text);
-            if (plain.size() > kMaxLog) plain = plain.substr(plain.size() - kMaxLog);
+            const Bundle b = bundle(withCrash);
+            const std::string &plain = b.plain;
             const std::string compressed = gzip(plain);
-            const std::string trace = withCrash && hasCrash ? crash.trace : std::string();
-            std::string crashSummary = withCrash && hasCrash ? redact(describe(crash.at, crash.summary, installTime_))
-                : unexpected ? "Previous foreground run from " + isoUtc(crashAt) + " ended unexpectedly" : "";
-            if (crashSummary.size() > 500) crashSummary.resize(500);
+            /* community_hack: the run this report is about played an imported community
+             * ROM hack (its name). Never sent so: "" tells the lobby Worker this build
+             * checked, where 0.6.4's sent no field and the Worker reads its log instead. */
             const std::string body = std::string("{\"kind\":") + q(withCrash ? "crash" : "manual")
                 + ",\"version\":" + q(appVersion()) + ",\"build\":" + q(build)
                 + ",\"device\":" + q(device())
                 + ",\"player\":" + q(player) + ",\"note\":" + q(note)
-                + ",\"crash_summary\":" + q(crashSummary)
+                + ",\"crash_summary\":" + q(b.crashSummary)
+                + ",\"community_hack\":\"\""
                 + ",\"log_gz_b64\":" + q(encodeBase64(compressed))
-                + ",\"tombstone_b64\":" + q(encodeBase64(trace)) + "}";
+                + ",\"tombstone_b64\":" + q(encodeBase64(b.trace)) + "}";
             HttpRequest r;
             r.method = "POST";
             r.url = envOr("GEVR_REPORTS_URL", kEndpoint);
@@ -505,6 +679,8 @@ private:
     CrashRecord crash_;
     bool hasCrash_ = false;
     bool unexpectedExit_ = false;
+    /** The dead run's record when it played an imported community ROM hack: not offered or sent. */
+    HackRecord deadHack_;
     /** When this exe was written (installed or updated); crashes before it belong to another build. */
     long long installTime_ = 0;
     /** The records as logged at startup, for the report's exit history section. */

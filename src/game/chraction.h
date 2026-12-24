@@ -61,6 +61,9 @@ s32 chrResolvePadId(ChrRecord *guardData,s32 padNo);
 void chrlvLineLineIntersection(coord3d *arg0, coord3d *arg1, coord3d *arg2, coord3d *arg3, coord3d *result);
 void chrlvStanLineDirIntersection(coord3d *arg0, coord3d *arg1, coord3d *result);
 void chrlvStanPointPointIntersection(coord3d *arg0, coord3d *arg1, coord3d *result);
+#ifdef GEVR
+s32 gevrHandleShotAt(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, s32 isPlayer, const coord3d *offset);
+#endif
 bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weaponid, bool isPlayer);
 bool chrCanSeeBond(ChrRecord *self);
 bool check_if_position_in_same_room(ChrRecord *self, coord3d *pos, StandTile *stan);

@@ -22,11 +22,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_boot_straight import prepare  # noqa: E402
+from test_boot_straight import prepare, title_starts  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
-SCRIPT = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-          '15500 pad start 100', '19000 quit']
+SCRIPT = title_starts(4) + ['12500 wait after menu=5 sched', '15500 pad start 100', '19000 quit']
 CLAMPED = {'Copy': 'GOLDENEYE#5A516EDA#0#3_all.png', 'Erase': 'GOLDENEYE#63999CD0#0#3_all.png'}
 WRAPPED = {'cover': 'GOLDENEYE#C1CD7453#0#2_all.png'}
 

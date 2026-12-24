@@ -28,13 +28,13 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_boot_straight import prepare  # noqa: E402
+from test_boot_straight import prepare, title_starts  # noqa: E402
 from test_death_texture_memory import link, unlink  # noqa: E402
 from test_house_holes import read_bmp  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
 # title -> file select, the crosshair where the file select puts it (test_bean_folder_mesh's presses)
-SCRIPT = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '13500 shot files', '14000 quit']
+SCRIPT = title_starts(3) + ['10500 wait after menu=4 sched', '13500 shot files', '14000 quit']
 # large enough that a texel is several pixels: the sliver and the line are whole rows and columns
 WIDTH, HEIGHT = 1920, 1080
 

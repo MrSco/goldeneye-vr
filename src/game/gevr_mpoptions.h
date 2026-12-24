@@ -37,6 +37,7 @@ enum {
     GEVR_SETUP_LEAVE,          /* in the lobby: this machine leaves the match (a split screen's guest: Drop Out) */
     GEVR_SETUP_WATCH,          /* a player's Watch Next Round: a spectator from the next round (docs/spectator.md) */
     GEVR_SETUP_FACES,          /* the host's Faces rule: players' photo faces drawn in the room (live) */
+    GEVR_SETUP_DROP_WEAPON,    /* the host's Drop Weapon rule: Co-op & Horde (live, #409) */
     GEVR_SETUP_ROW_COUNT
 };
 enum { GEVR_SETUP_MODE_DEATHMATCH, GEVR_SETUP_MODE_COOP, GEVR_SETUP_MODE_HORDE };

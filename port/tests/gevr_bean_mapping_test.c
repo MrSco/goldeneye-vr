@@ -679,6 +679,144 @@ static void checkScreens(ModelFileHeader *h, const struct gevrBeanMesh *mesh, in
 	assert(fitted == counts.screenfit && recess == counts.screenrecess);
 }
 
+/* A picture's open edges: each edge one of its triangles has and no other has the other
+ * way round. Through one a hand is hollow, its far wall culled. Every Bean hand first
+ * person or Floating arms draws is checked closed: the gun glove, the watch items'
+ * pressing hand and the watch arm's hand. */
+static int beanHandEdges(const struct gevrBeanMesh *mesh, int tex, int *pieces, int firstPatch)
+{
+	int open = 0;
+	/* Join by shared edges. Three individually sealed shells still leave
+	 * two fingers floating clear of the hand. */
+	int *parent = malloc(mesh->ntris * sizeof(*parent));
+	assert(parent);
+	for (int a = 0; a < mesh->ntris; a++)
+		parent[a] = a;
+	for (int a = 0; a < mesh->ntris; a++) {
+		if (mesh->tris[a].tex != tex)
+			continue;
+		for (int c = 0; c < 3; c++) {
+			const float *p = &mesh->tris[a].p[c * 3], *q = &mesh->tris[a].p[((c + 1) % 3) * 3];
+			int shared = 0;
+			for (int b = 0; b < mesh->ntris && !shared; b++) {
+				if (b == a || mesh->tris[b].tex != tex)
+					continue;
+				for (int d = 0; d < 3 && !shared; d++) {
+					const float *r = &mesh->tris[b].p[d * 3], *s = &mesh->tris[b].p[((d + 1) % 3) * 3];
+					shared = fabsf(p[0] - s[0]) + fabsf(p[1] - s[1]) + fabsf(p[2] - s[2]) < 0.02f &&
+					         fabsf(q[0] - r[0]) + fabsf(q[1] - r[1]) + fabsf(q[2] - r[2]) < 0.02f;
+					if (shared) {
+						/* Compare both ends against this edge's actual UV island,
+						 * not another triangle sharing the same position. The
+						 * generated atlas stores V one repeat below the release. */
+						if (a < firstPatch && b >= firstPatch) {
+							for (int k = 0; k < 2; k++) {
+								int x = (c + k) % 3, y = (d + 1 - k) % 3;
+								const struct gevrBeanTri *src = &mesh->tris[a], *dst = &mesh->tris[b];
+								assert(src->uv[2 * x] == dst->uv[2 * y]);
+								assert(src->uv[2 * x + 1] == dst->uv[2 * y + 1] + 1.0f);
+								assert(!memcmp(src->rgba + 4 * x, dst->rgba + 4 * y, 4));
+							}
+						}
+						int i = a, j = b;
+						while (parent[i] != i)
+							i = parent[i];
+						while (parent[j] != j)
+							j = parent[j];
+						parent[i] = j;
+					}
+				}
+			}
+			open += !shared;
+		}
+	}
+	if (pieces) {
+		*pieces = 0;
+		for (int a = 0; a < mesh->ntris; a++)
+			*pieces += mesh->tris[a].tex == tex && parent[a] == a;
+	}
+	free(parent);
+	return open;
+}
+
+static int beanOpenEdges(const struct gevrBeanMesh *mesh, int tex)
+{
+	return beanHandEdges(mesh, tex, NULL, 0);
+}
+
+/* The picture the watch items' pressing hand is drawn with: the one skinned to SKEL_FINGER
+ * (gevr_bean.c pressHand()), -1 when there is none or more than one. */
+static int beanPressPicture(const struct gevrBeanMesh *mesh)
+{
+	int finger = -1, tex = -1;
+	for (int b = 0; b < mesh->nbones && b < 64; b++)
+		if (!strcmp(mesh->boneName[b], "SKEL_FINGER"))
+			finger = b;
+	for (int t = 0; t < mesh->ntris && finger >= 0; t++)
+		for (int c = 0; c < 12; c++)
+			if (mesh->tris[t].bone[c] == finger && mesh->tris[t].weight[c] && mesh->tris[t].tex >= 0) {
+				if (tex >= 0 && tex != mesh->tris[t].tex)
+					return -1;
+				tex = mesh->tris[t].tex;
+			}
+	return tex;
+}
+
+/* Deform both emitted lists together through the floating hand's ten
+ * degrees of travel. A rigid split or mismatched weights at the new
+ * seams would pass the bind-pose test but leave open edges here. */
+static void beanPressPose(const ModelFileHeader *header, const struct gevrBeanMesh *mesh)
+{
+	const int finger = nodeMatrix(header->Switches[6]);
+	const int tex = beanPressPicture(mesh);
+	int expected = 0, lists = 0, blended = 0, moving = 0;
+	for (int i = 0; i < mesh->ntris; i++)
+		expected += mesh->tris[i].tex == tex;
+	struct gevrBeanMesh posed = {0};
+	posed.tris = calloc(expected, sizeof(*posed.tris));
+	assert(posed.tris);
+	float rest[2][3];
+	restOf(header->RootNode, rest[0]);
+	restOf(header->Switches[6], rest[1]);
+	for (int i = 0; i < s_nswap; i++) {
+		const struct beanSkin *skin = s_swap[i].skin;
+		if (!skin)
+			continue;
+		lists++;
+		assert(skin->anchor == nodeMatrix(header->RootNode));
+		assert(skin->nverts % 3 == 0 && posed.ntris + skin->nverts / 3 <= expected);
+		for (int j = 0; j < skin->nverts; j++) {
+			const struct beanSkinVert *v = &skin->verts[j];
+			float *p = posed.tris[posed.ntris + j / 3].p + 3 * (j % 3);
+			int total = 0, press = 0;
+			for (int w = 0; w < 4; w++) {
+				if (!v->weight[w])
+					continue;
+				const int on = v->matrix[w] == finger;
+				assert(on || v->matrix[w] == nodeMatrix(header->RootNode));
+				const float *q = v->p[w];
+				float x = q[0], y = q[1];
+				if (on) {
+					x = 0.98480775f * q[0] - 0.17364818f * q[1];
+					y = 0.17364818f * q[0] + 0.98480775f * q[1];
+					press += v->weight[w];
+				}
+				total += v->weight[w];
+				p[0] += (x + rest[on][0]) * v->weight[w] / 255;
+				p[1] += (y + rest[on][1]) * v->weight[w] / 255;
+				p[2] += (q[2] + rest[on][2]) * v->weight[w] / 255;
+			}
+			assert(total == 255);
+			blended += press > 0 && press < 255;
+			moving += press == 255;
+		}
+		posed.ntris += skin->nverts / 3;
+	}
+	assert(lists == 2 && moving && blended && posed.ntris == expected);
+	assert(beanOpenEdges(&posed, 0) == 0);
+	free(posed.tris);
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 9);
@@ -727,30 +865,45 @@ int main(int argc, char **argv)
 		assert(raw->ntris == rawCount);
 		gevrBeanMeshFree(raw);
 		/* dressed and closed, the glove has no open edge left: every edge two triangles' */
-		{
-			int open = 0;
-			for (int a = 0; a < mesh->ntris; a++) {
-				if (mesh->tris[a].tex != tex)
-					continue;
-				for (int c = 0; c < 3; c++) {
-					const float *p = &mesh->tris[a].p[c * 3], *q = &mesh->tris[a].p[((c + 1) % 3) * 3];
-					int shared = 0;
-					for (int b = 0; b < mesh->ntris && !shared; b++) {
-						if (b == a || mesh->tris[b].tex != tex)
-							continue;
-						for (int d = 0; d < 3 && !shared; d++) {
-							const float *r = &mesh->tris[b].p[d * 3], *s = &mesh->tris[b].p[((d + 1) % 3) * 3];
-							shared = fabsf(p[0] - s[0]) + fabsf(p[1] - s[1]) + fabsf(p[2] - s[2]) < 0.02f &&
-							         fabsf(q[0] - r[0]) + fabsf(q[1] - r[1]) + fabsf(q[2] - r[2]) < 0.02f;
-						}
-					}
-					open += !shared;
-				}
-			}
-			assert(open == 0);
-		}
+		assert(beanOpenEdges(mesh, tex) == 0);
 		printf("HANDPATCH %s 297 triangles and 43 closing it, existing atlas %d\n", argv[2], tex);
 		break;
+	}
+	/* The watch laser's and the detonator's pressing hand, which the headset's grip and
+	 * Floating arms' pointing hand draw alone, from every side: closed by the patch made
+	 * in Blender (gevr_bean_handpatch.inc.h). The release's is a back
+	 * shell, its palm and finger undersides open. */
+	if (!strcmp(argv[2], "GtriggerZ") || !strcmp(argv[2], "GwatchlaserZ")) {
+		struct gevrBeanMesh *raw = NULL;
+		assert(gevrBeanLoad(argv[6], 1, &raw));
+		const int press = beanPressPicture(raw);
+		assert(press >= 0 && beanPressPicture(mesh) == press);
+		int shells, pieces;
+		const int before = beanHandEdges(raw, press, &shells, 0);
+		const int after = beanHandEdges(mesh, press, &pieces, raw->ntris);
+		printf("PRESSHAND components %d before, %d after\n", shells, pieces);
+		assert(shells == 3 && pieces == 1);
+		printf("PRESSHAND %s picture %d: %d triangles added, open edges %d before, %d after\n", argv[2], press,
+		       mesh->ntris - raw->ntris, before, after);
+		assert(before == 116 && mesh->ntris > raw->ntris);
+		for (int t = raw->ntris; t < mesh->ntris; t++) {
+			assert(mesh->tris[t].tex == press && mesh->tris[t].cuff == -1);
+			const float *st = mesh->tris[t].uv;
+			assert((st[2] - st[0]) * (st[5] - st[1]) != (st[4] - st[0]) * (st[3] - st[1]));
+		}
+		assert(after == 0);
+		gevrBeanMeshFree(raw);
+	}
+	/* the watch arm's hand (its picture 3), as cachedLoad() seals it */
+	if (!strcmp(argv[2], "Csuit_lf_handZ")) {
+		struct gevrBeanMesh *arm = NULL;
+		assert(gevrBeanLoad(argv[6], 1, &arm) && arm->watchArm);
+		const int before = beanOpenEdges(arm, ARMSEAL_FIRST_TEX);
+		beanSealWatchArm(arm);
+		const int after = beanOpenEdges(arm, ARMSEAL_FIRST_TEX);
+		printf("WATCHARM %s hand picture: open edges %d before the seal, %d after\n", argv[2], before, after);
+		assert(after == 0);
+		gevrBeanMeshFree(arm);
 	}
 	s_want = s_available = 1;
     FILE *legacy=fopen("gevr_body_batch.txt","w");assert(legacy);fputs("0",legacy);fclose(legacy);
@@ -965,6 +1118,10 @@ int main(int argc, char **argv)
                 float expected=root[3][k]; for(int j=0;j<3;j++) expected+=rest[j]*root[j][k];
                 assert(fabsf(mv[3][k]-expected)<1e-3f);
             }
+            if (s->skin) {
+                assert(mesh->triggerCuffs && s->skin->mesh && s->skin->mesh->numRuns);
+                continue; /* both skinned lists are posed together in beanPressPose */
+            }
             Gfx *body=(void *)((Gfx *)s->ours)[1].words.w1;
             assert((body[0].words.w0>>24)==G_GEVR_MESH);
             GevrStaticMesh *gpu=(void *)body[0].words.w1;
@@ -1093,6 +1250,7 @@ int main(int argc, char **argv)
 		/* the body, six outfit sleeves, and the pressing hand on GoldenEye's
 		 * palm and finger (Switches[6]), which the headset's grip draws alone */
 		assert(lists == 9 && mesh->triggerCuffs);
+		beanPressPose(&header, mesh);
 		int finger = 0;
 		for (int i = 0; i < s_nswap; i++)
 			finger += s_swap[i].ours != s_blank && nodeMatrix(s_swap[i].node) == nodeMatrix(header.Switches[6]);

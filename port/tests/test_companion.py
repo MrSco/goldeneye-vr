@@ -460,7 +460,9 @@ static void word(int seq, int command, int forThisGame, const char *what)
     w.h.magic = GEVR_COMPANION_MAGIC; w.h.version = 1; w.h.kind = GEVR_COMP_FROM_WATCH;
     w.commandSeq = (uint8_t)seq; w.command = (uint8_t)command;
     gevrCompanionFromWatchFor(&w, (int)sizeof(w), forThisGame);
-    printf("%s %d\n", what, gevrCompanionTakeCommand());
+    /* "word": the companion's own thread logs to this output too ("watch: Looking for the
+     * iPhone app"), whenever it runs, so the test reads only these lines */
+    printf("word %s %d\n", what, gevrCompanionTakeCommand());
 }
 int main(void)
 {
@@ -482,7 +484,9 @@ int main(void)
     out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, check=True).stdout.split('\n')
     want = [('launch', 0), ('press', 1), ('resent', 0), ('lan', 0), ('lan-resent', 0),
             ('restart', 0), ('first', 1), ('restart', 0), ('same-count', 1)]
-    lines = [tuple(line.split()) for line in out if line.strip()]
+    # only the program's own lines: the companion's thread logs between them at any time
+    # (2026-12-20 Linux full suite: a three-word log line broke the unpacking here)
+    lines = [tuple(line.split()[1:]) for line in out if line.startswith('word ')]
     if [(a, int(b)) for a, b in lines] != want:
         fail(f'the platform presses ran as {lines}, not {want} (a LAN press runs here, '
              'or a restarted watch app\'s first press is lost)')

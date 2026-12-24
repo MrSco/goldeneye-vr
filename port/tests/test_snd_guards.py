@@ -19,6 +19,7 @@ b. The bomb's blast hurts nobody (same review): gevr_snd.c zeroed the grenade
 import re
 import unittest
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 BONDVIEW2 = ROOT / "src/game/bondview2.c"
@@ -75,7 +76,7 @@ class SndGuards(unittest.TestCase):
         self.assertLess(guard.start(), inflict.index("roomGetProps("), "the props are damaged before the guard")
         # the class: no game code changes a type's damage at run time (every explosion of the type reads it)
         writes = []
-        for path in list((ROOT / "src/game").glob("*.c")) + list((ROOT / "port/src").rglob("*.c")):
+        for path in repo_files("src/game/*.c", "port/src/**/*.c"):
             text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
             if re.search(r"g_ExplosionTypes\s*\[[^]]*\]\s*\.\s*(damage|dmg_range)\s*=[^=]", text):
                 writes.append(path.name)

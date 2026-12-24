@@ -18,7 +18,8 @@
  *   (the guests' VrGuestName, which the launcher's table typed).
  * - Hosting (GE32's host page): an online co-op host's, before the missions:
  *   the lobby's code (A or a click copies it), the players, voice, Stop
- *   hosting; START goes on to the party's mission select (front.c).
+ *   hosting (B too: the Coop Campaign page again, asked first with anyone in);
+ *   START goes on to the party's mission select (front.c).
  * - Face (GE32's FACE, HEAD and OUTFIT pages): an outfit and a head over the
  *   player's character, each from a page of portraits (gevr_look.c), and that
  *   character (MpChr); on a flat game players 2 to 4's too (Guest2Chr..., the
@@ -84,7 +85,6 @@ extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
 extern void vrSyncGuestSeatConfigs(void);
 extern void inputCopyText(const char *text);
-extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h: the session's end, a restart to the folder */
 extern const char *netGetLobbyCode(void);
 extern const char *netGetSlotName(int slot);
 extern int netGetLivePlayerCount(void);
@@ -112,6 +112,7 @@ extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrP
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
 extern int VrMpFaces;                      /* the host's Faces rule: players' photo faces in the room (J4) */
+extern int VrMpDropWeapon;                 /* the host's Drop Weapon rule: Co-op & Horde (default on, #409) */
 extern int netIsActive(void);
 extern int netIsHost(void);
 extern int VrCampaign;
@@ -130,7 +131,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
        ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING,
-       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_SHEETS };
+       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_STOPASK, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -157,7 +158,7 @@ enum {
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES, ROW_DROP_WEAPON,
     ROW_CUSTOM_GUNS, ROW_HOST_CHEATS, ROW_BOT_LOOKS, ROW_HOST_START, ROW_PRACTICE_GUNS,
     ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
     ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
@@ -167,6 +168,7 @@ enum {
     ROW_JOINAS_PLAY, ROW_JOINAS_WATCH,   /* a listed game chosen: play in it or watch it (ONLINE_JOINAS) */
     ROW_JOINSTATUS,   /* the join page's lines: what, how it goes, how long (they do nothing) */
     ROW_FACE_HANDS,   /* FACE's Hands (#405) */
+    ROW_STOPASK_STOP, ROW_STOPASK_KEEP,   /* Stop Hosting? (ONLINE_STOPASK): stop, or keep hosting */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_HOSTOPT_END = 1700,
@@ -397,6 +399,45 @@ s32 gevrMpFolderTakeHosting(void)
 
     s_hostedCoop = 0;
     return was;
+}
+
+/* the players in the hosted game from other machines (this screen's own guests are not) */
+static s32 onlineOthersJoined(void)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    s32 n = 0;
+    s32 i;
+
+    for (i = 0; i < 8; i++)
+    {
+        if (netGetSlotName(i) != NULL && !gevrNetSlotIsLocalHuman(i)) n++;
+    }
+    return n;
+}
+
+/*
+ * Hosting's Back, and its Stop Hosting (owner 2026-12-20): the hosting stops and the Coop
+ * Campaign page it was hosted from is up again, hosting again from there as before. With
+ * anyone joined it asks first (ONLINE_STOPASK: Stop Hosting or Keep Hosting, B keeps).
+ * The party ends from the menus (front.c gevrCoopPartyEnd): the others' goodbye, no restart
+ * (Stop Hosting was Leave match's restart to the folder, v0.6.4), and Back went to the
+ * folders still hosting, where a folder chosen was this page again.
+ */
+static void onlineStopHosting(s32 ask)
+{
+    const s32 others = onlineOthersJoined();
+
+    if (ask && others > 0)
+    {
+        onlineOpenSheet(ONLINE_STOPASK);
+        s_cursor[ONLINE_STOPASK] = 1;   /* on Keep Hosting: a second B or A by chance stops nothing */
+        vr_log("coop: stop hosting? %d joined", (int)others);
+        return;
+    }
+    vr_log("coop: stop hosting (%d joined)", (int)others);
+    gevrCoopPartyEnd();
+    gamemode = GAMEMODE_MULTI;   /* the Multiplayer folder's, as the mode select opened it */
+    onlineFolderOpenAt(ONLINE_COOP, "coop");
 }
 
 /* the box typed into */
@@ -882,18 +923,23 @@ static s32 onlineLevelTiles(FrontStageTile *tiles)
         tiles[n].full = 0;
         tiles[n].mine = inHouse;
         tiles[n].votes = 0;
+        tiles[n].index = -1;
         n++;
     }
-    for (i = 0; i < count && n < ONLINE_LEVEL_TILES; i++, n++)
+    for (i = 0; i < count && n < ONLINE_LEVEL_TILES; i++)
     {
         const NetMatchStage *stage = netStage(i);
 
+        /* only the maps the campaign's cartridge has the setup for (net_match.c netStagePlayable) */
+        if (!(horde ? netHordeStageEligible(i) : netStageEligible(i))) continue;
         tiles[n].level = (s32)netStageLevelId(stage->level_id);
         tiles[n].name = stage->name;
-        tiles[n].eligible = netStageEligible(i) != 0;
+        tiles[n].eligible = 1;
         tiles[n].full = netStageIsFull(stage->level_id) != 0;
         tiles[n].mine = !inHouse && i == mine;
         tiles[n].votes = 0;
+        tiles[n].index = (s16)i;
+        n++;
     }
     return n;
 }
@@ -923,7 +969,7 @@ static void onlineLevelPick(s32 tile)
     FrontStageTile tiles[ONLINE_LEVEL_TILES];
     const s32 n = onlineLevelTiles(tiles);
     const s32 house = n > 0 && tiles[0].level == ONLINE_LEVEL_HOUSE;
-    const s32 idx = tile - house;
+    const s32 idx = tile >= 0 && tile < n ? tiles[tile].index : -1;
     s32 took;
 
     if (tile < 0 || tile >= n) return;
@@ -1191,6 +1237,9 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
             if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
+            /* a host rule, shown where the others are: not on This Screen (couch co-op plays the
+             * saved rule, set in Host Options or here online) */
+            if (!here) add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
             if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
@@ -1213,6 +1262,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
             /* last, the rows above keep their places; live: the room's rule */
             add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);
+            add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", gevrNetConfigGet(CFG_DROP_WEAPON) ? "On" : "Off", 0, 0);
             *start = "START";
             snprintf(info, infosize, "%d/4 - %s", players,
                      code != NULL && code[0] ? gevrHint("{A} on the code copies it - {START}: the missions")
@@ -1498,6 +1548,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                     add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Theme:", netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
             }
             add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
+            if (!dm) add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
             if (dm) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
@@ -1602,6 +1653,20 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             else if (at < 0) snprintf(info, infosize, "%s", "That game has gone.");
             else if (!g.canJoin) snprintf(info, infosize, "%s", "No place to play in it now. Watch: see it all.");
             else snprintf(info, infosize, "%s", "Play: a place in the game. Watch: see it all, play later.");
+            break;
+        }
+        case ONLINE_STOPASK:
+        {
+            /* Hosting's Back or Stop Hosting with players in: asked, as Play or Watch asks.
+             * Those in play on without this host, one of them hosting (net_core.c netHostLost,
+             * as Leave match leaves a game) */
+            const s32 others = onlineOthersJoined();
+
+            add(rows, &n, ROW_STOPASK_STOP, "Stop Hosting", NULL, 0, 0);
+            add(rows, &n, ROW_STOPASK_KEEP, "Keep Hosting", NULL, 0, 0);
+            if (others > 0)
+                snprintf(info, infosize, "%d player%s joined: they go on without you.", (int)others, others == 1 ? " has" : "s have");
+            else snprintf(info, infosize, "%s", "Everyone has left: Stop Hosting ends the game.");
             break;
         }
         case ONLINE_LAN:
@@ -1790,6 +1855,11 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES));
             else VrMpFaces = !VrMpFaces;
             vr_log("host: faces %s", VrMpFaces ? "on" : "off");
+            break;
+        case ROW_DROP_WEAPON:
+            if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_DROP_WEAPON, !gevrNetConfigGet(CFG_DROP_WEAPON));
+            else VrMpDropWeapon = !VrMpDropWeapon;
+            vr_log("host: drop weapon %s", VrMpDropWeapon ? "on" : "off");
             break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
@@ -2117,11 +2187,12 @@ static void onlineChoose(const OnlineRow *r)
             gevrOnlineFolderClose();
             s_handoff = GEVR_MPFOLDER_MISSIONS;
             break;
-        case ROW_HOST_STOP:
-            /* every way a session ends: the goodbye, then a restart to the folder */
-            vr_log("coop: stop hosting");
-            gevrOnlineFolderClose();
-            gevrLeaveMatch();
+        case ROW_HOST_STOP: onlineStopHosting(1); break;
+        case ROW_STOPASK_STOP: onlineStopHosting(0); break;
+        case ROW_STOPASK_KEEP:
+            vr_log("coop: kept hosting");
+            s_sheet = ONLINE_HOSTING;
+            s_pointerRow = -1;
             break;
         case ROW_PLAYERNAME: break;
         case ROW_JOINSTATUS: onlineJoinBusy("A on the join page"); break;
@@ -2399,9 +2470,9 @@ static s32 onlineBack(void)
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
     {
-        /* the folders, as the party's mission select's PREVIOUS (front.c); still hosting */
-        gevrOnlineFolderClose();
-        s_handoff = GEVR_MPFOLDER_FILES;
+        /* the hosting stops, back on the Coop Campaign page it began on (asked first with
+         * anyone in). Not the folders: a folder chosen there was this page again, a loop */
+        onlineStopHosting(1);
         return 0;
     }
     else
@@ -2918,7 +2989,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Bots", "Edit Bot",
-                                                       NULL, NULL, "Play or Watch", "Joining", "Character", "Look" };   /* CHOICES has its row's */
+                                                       NULL, NULL, "Play or Watch", "Joining", "Character", "Look",
+                                                       "Stop Hosting?" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -3001,6 +3073,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                            : gevrHint("A weapon set for Shuffle and Playlist. {A}: favorite or not."));
     if (cursor < count && rows[cursor].id == ROW_FACES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "%s", "Players' photo faces, for everyone in your game.");
+    if (cursor < count && rows[cursor].id == ROW_DROP_WEAPON && !gevrOnlineMessage()[0])
+        snprintf(info, sizeof(info), "%s", "Drop your held weapon with its loaded ammo for teammates.");
     if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count

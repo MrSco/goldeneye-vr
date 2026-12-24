@@ -19,6 +19,7 @@ catches a C++-only mismatch).
 """
 import re
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -165,7 +166,7 @@ def prototypes(rel, text):
 def main():
     found = []
     for g in GLOBS:
-        for path in sorted(ROOT.glob(g)):
+        for path in repo_files(g):
             rel = path.relative_to(ROOT).as_posix()
             if SKIP.search(rel):
                 continue

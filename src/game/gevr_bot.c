@@ -60,6 +60,7 @@ extern s32 startpadcount;
 extern bool netSlotOccupied(int slot);
 extern int netPlayerIsSpectator(int slot);   /* a spectator (a dedicated server's seat): nobody to fight or step round */
 extern int bondinvHasInvItem(ITEM_IDS item);
+extern int bondinvAddInvItem(ITEM_IDS item);
 extern s32 get_ammo_count_for_weapon(ITEM_IDS weapon);
 extern s32 currentPlayerEquipWeaponWrapper(GUNHAND hand, s32 next_weapon);
 extern PropRecord *chrpropGetActiveTail(void);
@@ -245,8 +246,10 @@ static PropRecord *s_blockdoor[MAX_PLAYER_COUNT];   /* below: the door each play
 static u32 s_blockdoorframe[MAX_PLAYER_COUNT];
 
 /* gevr_cheat.txt "botsstill" / "botsgo" (bondview2.c): the live bots stand where they are, facing
- * as they were, so a play test's camera in front of one finds it there (test_bot_face_play.py) */
+ * as they were, so a play test's camera in front of one finds it there (test_bot_face_play.py);
+ * 2 ("botsfire"): and fire s_fireitem (test_online_tracers_play.py) */
 s32 g_gevrBotsStill;
+static s32 s_fireitem;
 
 void gevrBotStageLoaded(void)
 {
@@ -264,6 +267,37 @@ static s32 gevrBotRuns(s32 slot)
 {
     return slot >= 0 && slot < MAX_PLAYER_COUNT && netIsActive() && netIsHost() &&
            gevrNetSlotIsBot(slot) && gevrNetOwnsSlot(slot) && g_playerPointers[slot] != NULL;
+}
+
+/* gevr_cheat.txt "botsfire<N>" (bondview2.c): every bot this machine runs takes item N with 400 of
+ * its rounds, stands still, draws it and holds its trigger (gevrBotTick). How many bots */
+s32 gevrBotsFire(s32 item, s32 *first)
+{
+    const s32 was = get_cur_playernum();
+    s32 slot, n = 0;
+
+    for (slot = 0; item > ITEM_FIST && item < ITEM_IDS_MAX && slot < MAX_PLAYER_COUNT; slot++)
+    {
+        if (!gevrBotRuns(slot))
+        {
+            continue;
+        }
+        set_cur_player(slot);
+        bondinvAddInvItem((ITEM_IDS) item);
+        give_cur_player_ammo(get_ptr_item_statistics((ITEM_IDS) item)->AmmoType, 400);
+        s_bots[slot].changeguntimer60 = 0;
+        if (n++ == 0 && first != NULL)
+        {
+            *first = slot;
+        }
+    }
+    set_cur_player(was);
+    if (n > 0)
+    {
+        s_fireitem = item;
+        g_gevrBotsStill = 2;
+    }
+    return n;
 }
 
 /* joy.c: a bot's controller, for any slot; NULL when the slot is not a bot */
@@ -2416,6 +2450,24 @@ s32 gevrBotTickBegin(s32 slot)
         {
             gevrBotThink(slot, pl, bot, &pad);
             gevrBotArmsLog(slot, pl, bot, &pad);
+        }
+        else if (g_gevrBotsStill == 2 && pl->hands[GUNRIGHT].weaponnum != s_fireitem)
+        {
+            /* "botsfire": its gun drawn first, the game's own way (gevrBotChooseWeapon) */
+            bot->changeguntimer60 -= g_ClockTimer;
+            if (bot->changeguntimer60 <= 0)
+            {
+                currentPlayerEquipWeaponWrapper(GUNRIGHT, s_fireitem);
+                bot->changeguntimer60 = 60;
+            }
+        }
+        else if (g_gevrBotsStill == 2 && pl->hands[GUNRIGHT].weapon_ammo_in_magazine <= 0)
+        {
+            gevrBotReload(slot, pl, bot, &pad);   /* empty: reloaded as it would, then fires on */
+        }
+        else if (g_gevrBotsStill == 2)
+        {
+            pad.button |= Z_TRIG;
         }
     }
     bot->pressed = pad.button & ~bot->pad.button;

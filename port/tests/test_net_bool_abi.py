@@ -16,6 +16,7 @@ through s32 externs (net_coop.c); a call from C++ to one fails here too.
 import re
 import unittest
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "port/src/net/net_core.c"
@@ -46,13 +47,13 @@ class NetBoolAbi(unittest.TestCase):
 
     def test_cpp_calls_no_game_function_taking_bool(self):
         decl = set()
-        for f in (ROOT / "src").rglob("*.c"):
+        for f in repo_files("src/**/*.c"):
             text = strip_comments(f.read_text(encoding="utf-8", errors="replace"))
             for m in re.finditer(r"^(?!static\b)[A-Za-z_][\w \*]*?\b(\w+)\s*(\([^;{)]*\))\s*\{", text, re.M):
                 if BOOL_PARAM.search(m.group(2)):
                     decl.add(m.group(1))
         bad = []
-        for f in list((ROOT / "port").rglob("*.cpp")):
+        for f in repo_files("port/**/*.cpp"):
             if "tests" in f.parts:
                 continue
             text = strip_comments(f.read_text(encoding="utf-8", errors="replace"))

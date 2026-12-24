@@ -46,7 +46,8 @@ def build(out):
     subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                     "-I" + str(ROOT / "port/include"), str(ROOT / "port/tests/rom_import_native.c"),
                     str(ROOT / "port/src/gevr_romimport.c"), str(ROOT / "port/src/gevr_romcheck.c"),
-                    str(ROOT / "port/src/gevr_rom_manifest.c"), "-lz", "-o", str(exe)], check=True)
+                    str(ROOT / "port/src/gevr_rom_manifest.c"), str(ROOT / "port/src/gevr_fsreplace.c"),
+                    "-lz", "-o", str(exe)], check=True)
     return exe
 
 

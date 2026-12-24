@@ -36,19 +36,69 @@
 #define PLAYER_1 gevrWatchController()
 extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h */
 extern bool netIsActive(void);
+extern int netGetLocalSlot(void);
+extern void gevrNativePauseOpenPanel(void);   /* port/src/input.c */
 static void gevrMicOptionInput(void);
 static Gfx *gevrDrawMicOption(Gfx *gdl, s32 y);
-/* Row pitch while the Microphone row shares the eight toggles' space. */
-#define GEVR_MIC_YINC (YINC - 2)
+static void gevrMenuOptionInput(void);
+static Gfx *gevrDrawMenuOption(Gfx *gdl, s32 y);
+/* Row pitches as extra GEVR rows share the eight retail toggles' space. */
+#define GEVR_MIC_YINC  (YINC - 2)
+#define GEVR_MENU_YINC (YINC - 3)
 /*
- * The VR settings moved off the watch to the in-game panel (hold Menu,
- * port/vr/vr_pause_menu.cpp; user, 2026-11-04), which reads the rows below
- * from the settings table (port/src/gevr_settings.c). Game Options is the retail
- * page again, plus the Microphone row in a network game.
+ * The VR settings moved off the watch to the in-game panel (port/vr/vr_pause_menu.cpp),
+ * which reads the settings table (port/src/gevr_settings.c). Game Options keeps the
+ * retail page, plus Microphone in a network game and GEVR MENU for the primary local
+ * player (seat 0 / local headset, not split-screen guests 1-3) in both solo and co-op.
  */
-#define GEVR_LAST_OPTION (netIsActive() ? GAME_OPTIONS_INDEX_MIC : GAME_OPTIONS_INDEX_RATIO)
-/* Row pitch: the retail eight rows, nine with Microphone. */
-#define GEVR_OPTIONS_YINC (netIsActive() ? GEVR_MIC_YINC : YINC)
+static s32 gevrWatchShowsMenuOption(void)
+{
+    return !netIsActive() ? (get_cur_playernum() == 0) : (get_cur_playernum() == netGetLocalSlot());
+}
+static s32 gevrWatchOptionVisible(s32 idx)
+{
+    if (idx == GAME_OPTIONS_INDEX_MIC)
+    {
+        return netIsActive() ? 1 : 0;
+    }
+    if (idx == GAME_OPTIONS_INDEX_GEVR_MENU)
+    {
+        return gevrWatchShowsMenuOption();
+    }
+    return idx >= GAME_OPTIONS_INDEX_MUSIC && idx <= GAME_OPTIONS_INDEX_RATIO;
+}
+static s32 gevrWatchLastOption(void)
+{
+    if (gevrWatchShowsMenuOption())
+    {
+        return GAME_OPTIONS_INDEX_GEVR_MENU;
+    }
+    if (netIsActive())
+    {
+        return GAME_OPTIONS_INDEX_MIC;
+    }
+    return GAME_OPTIONS_INDEX_RATIO;
+}
+static s32 gevrWatchOptionRowCount(void)
+{
+    return 8 + (netIsActive() ? 1 : 0) + (gevrWatchShowsMenuOption() ? 1 : 0);
+}
+static s32 gevrWatchOptionsYinc(void)
+{
+    s32 rows = gevrWatchOptionRowCount();
+    if (rows >= 10)
+    {
+        return GEVR_MENU_YINC;
+    }
+    if (rows == 9)
+    {
+        return GEVR_MIC_YINC;
+    }
+    return YINC;
+}
+#define GEVR_LAST_OPTION  gevrWatchLastOption()
+/* Row pitch: retail eight rows (YINC), nine rows (YINC-2), ten rows (YINC-3). */
+#define GEVR_OPTIONS_YINC gevrWatchOptionsYinc()
 #endif
 
 #define WATCH_BACKGROUND_VERTEX_COUNT 30
@@ -1056,6 +1106,41 @@ void controller_options_inputs_navigation(void)
 
 void sub_GAME_7F0A5998(void)
 {
+#ifdef GEVR
+    s32 step = 0;
+
+    if ((joyGetButtonsPressedThisFrame(PLAYER_1, U_CBUTTONS|U_JPAD)) || (sub_GAME_7F0A5088()))
+    {
+        step = -1;
+    }
+    else if ((joyGetButtonsPressedThisFrame(PLAYER_1, D_CBUTTONS|D_JPAD)) || (sub_GAME_7F0A50C4()))
+    {
+        step = 1;
+    }
+
+    if (step != 0)
+    {
+        s32 next = (s32)game_options_index;
+        s32 last = GEVR_LAST_OPTION;
+
+        do
+        {
+            next += step;
+            if (next > last)
+            {
+                next = GAME_OPTIONS_INDEX_MUSIC;
+            }
+            else if (next < GAME_OPTIONS_INDEX_MUSIC)
+            {
+                next = last;
+            }
+        } while (!gevrWatchOptionVisible(next));
+
+        game_options_index = next;
+        disable_watch_stick_y_nav_ready();
+        reset_watch_item_is_actively_selected();
+    }
+#else
     s32 aux;
 
     if ((joyGetButtonsPressedThisFrame(PLAYER_1, U_CBUTTONS|U_JPAD)) || (sub_GAME_7F0A5088()))
@@ -1073,13 +1158,7 @@ void sub_GAME_7F0A5998(void)
 
     aux = game_options_index;
 
-    if (aux >=
-#ifdef GEVR
-        GEVR_LAST_OPTION + 1
-#else
-        10
-#endif
-        )
+    if (aux >= 10)
     {
         game_options_index = GAME_OPTIONS_INDEX_MUSIC;
         return;
@@ -1087,13 +1166,9 @@ void sub_GAME_7F0A5998(void)
 
     if (aux < 0)
     {
-        game_options_index =
-#ifdef GEVR
-            GEVR_LAST_OPTION;
-#else
-            GAME_OPTIONS_INDEX_RATIO;
-#endif
+        game_options_index = GAME_OPTIONS_INDEX_RATIO;
     }
+#endif
 }
 
 
@@ -1868,6 +1943,10 @@ void sub_GAME_7F0A6A80(void)
                 case GAME_OPTIONS_INDEX_MIC:
                     sub_GAME_7F0A5998();
                     gevrMicOptionInput();
+                    break;
+                case GAME_OPTIONS_INDEX_GEVR_MENU:
+                    sub_GAME_7F0A5998();
+                    gevrMenuOptionInput();
                     break;
 #endif
             }
@@ -4037,6 +4116,40 @@ static Gfx *gevrDrawMicOption(Gfx *gdl, s32 y)
 }
 
 
+/*
+ * In-game ImGui launcher/pause menu (port/vr/vr_pause_menu.cpp): reachable from
+ * the watch Game Options page for the primary local player in both solo and co-op.
+ * Pressing A/Z opens the panel immediately without latching watch_item_is_actively_selected.
+ */
+static void gevrMenuOptionInput(void)
+{
+    if (!gevrWatchShowsMenuOption())
+    {
+        return;
+    }
+
+    if (watch_item_is_actively_selected || joyGetButtonsPressedThisFrame(PLAYER_1, Z_TRIG|A_BUTTON))
+    {
+        watch_item_is_actively_selected = 0;
+        sndPlaySfx(g_musicSfxBufferPtr, CAMERA_BEEP1_SFX, 0);
+        gevrNativePauseOpenPanel();
+    }
+}
+
+
+static Gfx *gevrDrawMenuOption(Gfx *gdl, s32 y)
+{
+    s32 selected = game_options_index == GAME_OPTIONS_INDEX_GEVR_MENU;
+    u32 labelcolour = selected ? 0xA0FFA0F0 : 0xFF00B0;
+    u32 actioncolour = selected ? 0xA0FFA0F0 : 0x00FF00B0;
+
+    gdl = draw_options_labels(gdl, XOFFSET_1, y, "GEVR MENU", labelcolour, 0, -1, 0, 0, 0x3000B0, 0);
+    gdl = draw_options_labels(gdl, 0xFA, y, "Open", actioncolour, 0, -1, 1, 0, 0x3000B0, 0);
+
+    return gdl;
+}
+
+
 #endif
 
 
@@ -4308,9 +4421,19 @@ Gfx *draw_watch_game_options_page(Gfx *gdl, Mtx *param_2) {
 
         gdl = draw_toggle_options(gdl);
 #ifdef GEVR
-        if (netIsActive())
         {
-            gdl = gevrDrawMicOption(gdl, YOFFSET_1 + 8 * GEVR_OPTIONS_YINC);
+            s32 yinc = GEVR_OPTIONS_YINC;
+            s32 row = 8;
+
+            if (netIsActive())
+            {
+                gdl = gevrDrawMicOption(gdl, YOFFSET_1 + row * yinc);
+                row++;
+            }
+            if (gevrWatchShowsMenuOption())
+            {
+                gdl = gevrDrawMenuOption(gdl, YOFFSET_1 + row * yinc);
+            }
         }
 #endif
     }
@@ -4626,7 +4749,11 @@ Gfx *draw_watch_current_page(Gfx *gdl, Mtx *arg1, s32 watch_transitioning)
         sub_GAME_7F0BD8FC(0);
 
         // Handle A or Z button click when in any page but inventory page
-        if ((watch_screen_index != WATCH_INDEX_INVENTORY) && (joyGetButtonsPressedThisFrame(PLAYER_1, Z_TRIG|A_BUTTON)))
+        if ((watch_screen_index != WATCH_INDEX_INVENTORY)
+#ifdef GEVR
+            && !(watch_screen_index == WATCH_INDEX_GAME_OPTIONS && game_options_index == GAME_OPTIONS_INDEX_GEVR_MENU)
+#endif
+            && (joyGetButtonsPressedThisFrame(PLAYER_1, Z_TRIG|A_BUTTON)))
         {
             watch_play_beep_sound();
         }

@@ -58,6 +58,7 @@ int netCouchCoopActive(void);
 int netPracticeHost(void);
 int netPracticeLaunch(void);
 int netPracticeActive(void);
+int netPracticeLoadStage(int code);   /* a test's: Practice's next round on that stage code */
 int netHordeSoloHost(void);   /* the folder's solo Horde: Practice's loopback, Horde's saved choices */
 int netHordeSoloLaunch(void);
 int netHordeSoloActive(void);
@@ -78,6 +79,9 @@ const char *netPracticeScenarioName(void);
 bool netConnect(const char *host_addr, uint16_t port);
 bool netResolveHost(const char *name, char *ip, size_t cap);   /* blocks on DNS: off the frame thread */
 void netDisconnect(void);
+/* The host, before it leaves for its community ROM hack's data: every guest told why
+ * (NET_DISCONNECT_HACK_DATA), waiting at most half a second for them to hear it. */
+void netHostEndForHackData(void);
 
 /* Status Queries */
 NetState netGetState(void);

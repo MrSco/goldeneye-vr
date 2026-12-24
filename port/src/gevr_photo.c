@@ -24,6 +24,7 @@
 #include "gevr_photo.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#include "gevr_fsreplace.h"
 #include "fs.h"
 #include "system.h"
 #ifdef GEVR_WEB
@@ -921,8 +922,7 @@ static void faceMigrate(void)
             }
             faceFilesRemove(face, 0);
             snprintf(to, sizeof(to), "%s", facePath(face, ".png"));
-            remove(to);   /* Windows: rename does not replace */
-            if (rename(from, to) != 0)
+            if (!gevrFileReplace(from, to))
             {
                 sysLogPrintf(LOG_ERROR, "photo: could not make %s a face: %s", rel, strerror(errno));
                 continue;
@@ -1352,15 +1352,11 @@ s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch)
         remove(tmp);
         return 0;
     }
-    if (rename(tmp, path) != 0)
+    if (!gevrFileReplace(tmp, path))
     {
-        remove(path);   /* Windows: rename does not replace */
-        if (rename(tmp, path) != 0)
-        {
-            sysLogPrintf(LOG_ERROR, "photo: could not replace %s: %s", path, strerror(errno));
-            remove(tmp);
-            return 0;
-        }
+        sysLogPrintf(LOG_ERROR, "photo: could not replace %s: %s", path, strerror(errno));
+        remove(tmp);
+        return 0;
     }
     gevrCloudFileSaved(path);
     gevrSyncFileSaved(path);
@@ -1744,11 +1740,7 @@ static s32 writeBytes(const char *path, const u8 *data, s32 size)
     if ((f = fopen(tmp, "wb")) == NULL) return 0;
     ok = fwrite(data, 1, (size_t)size, f) == (size_t)size;
     ok = fclose(f) == 0 && ok;
-    if (ok && rename(tmp, path) != 0)
-    {
-        remove(path);   /* Windows: rename does not replace */
-        ok = rename(tmp, path) == 0;
-    }
+    ok = ok && gevrFileReplace(tmp, path);
     if (!ok) remove(tmp);
     return ok;
 }

@@ -20,6 +20,8 @@ int gevrAvatarAttachFrame(int slot, int on, int where, const float bodyAt[3], fl
 /* the same frame from a player's body model as just drawn, for one without
  * tracking (a flat player, a bot, the flat third person's own body); 0 none */
 int gevrAvatarModelAttachFrame(ChrRecord *chr, int on, int where, const float bodyAt[3], float unit, Mtxf *out);
+/* Whether this remote slot currently has live VR avatar tracking active. */
+int gevrAvatarTrackingActive(int slot);
 #ifdef __cplusplus
 }
 #endif

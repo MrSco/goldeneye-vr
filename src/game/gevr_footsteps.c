@@ -507,7 +507,9 @@ void gevrFootstepsStageStart(s32 stage)
     vmWrite(0x80700110u, vol, 2);
     vmWrite(0x80700114u, fov, 4);
     vmWrite(0x807000a0u, zero, sizeof(zero));
-    for (i = 0; levelinfotable[i].levelID != LEVELID_MAX && i < 64; i++) {
+    /* the table's 38 rows (bg.c STAGES_MAX): a hack may give its last row another level
+     * than LEVELID_MAX (gevr_romcampaign.c installLevelTables), and the walk stays in it */
+    for (i = 0; i < 38 && levelinfotable[i].levelID != LEVELID_MAX; i++) {
         if (levelinfotable[i].levelID == stage) {
             if (levelinfotable[i].unknownfloat == 0.0f) {
                 mTrack2Vol = 0;
@@ -658,6 +660,7 @@ s32 gevrFootstepsCheatTop(void)
 #include <music.h>
 #include <snd.h>
 #include "chrai.h"
+#include <bondaicommands.h>
 #include "propobj.h"
 
 /*
@@ -716,10 +719,21 @@ void gevrFootstepsSwapSkies(void)
 
 /*
  * GoldenEye's global AI lists as the cartridge has them (its table at
- * 0x8003744C): the Footsteps patch edits 0x000D, PersistentlyChaseAndAttack-
- * Bond, to the cancelled XBLA release's (a chasing guard holds his fire
- * until Bond is within 15 m). A list whose commands differ from the port's is
- * run from a copy of the cartridge's.
+ * 0x8003744C), bound for every hack campaign.
+ *
+ * A list id the port's table lacks is added (report 4f291d40, a crash on
+ * GoldenEye: Tower Project's Runway): Tower writes a 19th list, 00fd, into the
+ * retail table's end row (its end row then falls on setup_text_pointers[0],
+ * NULL in GoldenEye), and a Runway list switches to it. Unbound, the switch
+ * found no list and the guard's next command was read from address 0. The
+ * table has room for every global id (GEVR_GLOBAL_AILISTS_ROWS). An id the
+ * port only uses itself (Horde's chase, 0012) is the hack's when the hack
+ * declares it: its scripts name it.
+ *
+ * Footsteps hacks also edit GoldenEye's own: the patch edits 000D,
+ * PersistentlyChaseAndAttackBond, to the cancelled XBLA release's (a chasing
+ * guard holds his fire until Bond is within 15 m). There a list whose commands
+ * differ from the port's is run from a copy of the cartridge's.
  *
  * The copy is laid out as the port's global lists are (report 90f1cb48, a hang
  * on Mario's Dam): chraidata.c's PRINT is its bare byte, the string dropped,
@@ -730,6 +744,7 @@ void gevrFootstepsSwapSkies(void)
  * froze the game. Its PRINTs are cut to the bare byte here.
  */
 extern AIListRecord g_GlobalAILists[];
+extern const int gevrGlobalAiListsRows;
 
 /* src's list (len bytes, PRINTs with their strings) into dst, PRINTs bare: its length */
 static u32 globalListBare(const u8 *src, u32 len, u8 *dst)
@@ -775,44 +790,93 @@ static u32 globalListLength(const u8 *list, u32 max)
     return 0;
 }
 
-static void bindGlobalLists(void)
+/* the cartridge's list at ptr, PRINTs bare, in a copy of its own; NULL when it is not a list */
+static u8 *globalListCopy(u32 ptr, u32 *len, u32 *bare)
 {
-    static u8 *copies[64];   /* the bound copies, by the port's row */
-    s32 i, k;
+    const u8 *list = gevrRomWindowBytes(ptr, 1);
+    u32 room = 2048;
+    u8 *copy;
 
-    for (i = 0; g_GlobalAILists[i].ailist; i++) {
-        for (k = 0; k < 64; k++) {
-            const u8 *row = gevrRomWindowBytes(0x8003744cu + 8u * (u32)k, 8);
-            u32 ptr, id, len, mine, bare;
-            u8 *list, *copy;
+    while (room > 1 && !gevrRomWindowBytes(ptr, room)) {
+        room /= 2;   /* a list near the end of the window: what is left of it */
+    }
+    *len = list ? gevrRomAiListLength(list, room) : 0;
+    copy = *len ? (u8 *)malloc(*len) : NULL;
+    *bare = copy ? globalListBare(list, *len, copy) : 0;
+    if (copy && !*bare) {
+        free(copy);
+        copy = NULL;
+    }
+    return copy;
+}
 
-            if (!row) {
-                break;
-            }
-            ptr = ((u32)row[0] << 24) | ((u32)row[1] << 16) | ((u32)row[2] << 8) | row[3];
-            id = ((u32)row[4] << 24) | ((u32)row[5] << 16) | ((u32)row[6] << 8) | row[7];
-            if (!ptr) {
-                break;
-            }
-            if ((s32)id != g_GlobalAILists[i].ID) {
-                continue;
-            }
-            list = gevrRomWindowBytes(ptr, 1);
-            len = list && gevrRomWindowBytes(ptr, 2048) ? gevrRomAiListLength(list, 2048) : 0;
-            copy = len && i < 64 ? (u8 *)malloc(len) : NULL;
-            bare = copy ? globalListBare(list, len, copy) : 0;
-            mine = globalListLength((const u8 *)g_GlobalAILists[i].ailist, 4096);
-            if (bare && (bare != mine || memcmp(copy, g_GlobalAILists[i].ailist, bare) != 0)) {
-                free(copies[i]);   /* an earlier bind's, no longer anyone's (before a stage) */
-                copies[i] = copy;
-                g_GlobalAILists[i].ailist = (AIRecord *)copy;
-                sysLogPrintf(LOG_NOTE, "footsteps: global AI list %04x is the cartridge's (%u bytes, %u with its PRINTs bare)",
-                             id, len, bare);
-            } else {
-                free(copy);
-            }
+static void bindGlobalLists(s32 replace)
+{
+    static u8 *copies[GEVR_GLOBAL_AILISTS_ROWS];   /* the bound copies, by the port's row */
+    static u8 seen[1025];
+    s32 rows, i, k, added = 0;
+
+    for (rows = 0; g_GlobalAILists[rows].ailist; rows++) {
+    }
+    memset(seen, 0, sizeof(seen));
+    for (k = 0; k < GEVR_GLOBAL_AILISTS_ROWS; k++) {
+        const u8 *row = gevrRomWindowBytes(0x8003744cu + 8u * (u32)k, 8);
+        u32 ptr, id, len, mine, bare;
+        u8 *copy;
+
+        if (!row) {
             break;
         }
+        ptr = ((u32)row[0] << 24) | ((u32)row[1] << 16) | ((u32)row[2] << 8) | row[3];
+        id = ((u32)row[4] << 24) | ((u32)row[5] << 16) | ((u32)row[6] << 8) | row[7];
+        if (!ptr) {
+            break;
+        }
+        if (id > 1024 || seen[id]) {
+            continue;   /* no script reaches it: a script's id is 16 bits, and the first row of an id wins */
+        }
+        seen[id] = 1;
+        for (i = 0; i < rows && g_GlobalAILists[i].ID != (s32)id; i++) {
+        }
+        if (i < rows && id <= GAILIST_REMOVE_CHR && !replace) {
+            continue;   /* GoldenEye's own: the port's (a Footsteps hack's edits are below) */
+        }
+        copy = globalListCopy(ptr, &len, &bare);
+        if (!copy) {
+            sysLogHackData("global AI list %04x at %08x is not a list the port can read; a jump to it stops that AI",
+                           id, ptr);
+            continue;
+        }
+        if (i == rows) {
+            if (rows + 1 >= gevrGlobalAiListsRows) {   /* cannot happen: a row per id */
+                sysLogPrintf(LOG_ERROR, "rom: no room for global AI list %04x", id);
+                free(copy);
+                continue;
+            }
+            copies[rows] = copy;
+            g_GlobalAILists[rows].ailist = (AIRecord *)copy;
+            g_GlobalAILists[rows].ID = (s32)id;
+            rows++;
+            g_GlobalAILists[rows].ailist = NULL;
+            g_GlobalAILists[rows].ID = 0;
+            added++;
+            sysLogPrintf(LOG_NOTE, "rom: global AI list %04x is the hack's own (%u bytes, %u with its PRINTs bare)",
+                         id, len, bare);
+            continue;
+        }
+        mine = globalListLength((const u8 *)g_GlobalAILists[i].ailist, 4096);
+        if (bare != mine || memcmp(copy, g_GlobalAILists[i].ailist, bare) != 0) {
+            free(copies[i]);   /* an earlier bind's, no longer anyone's (before a stage) */
+            copies[i] = copy;
+            g_GlobalAILists[i].ailist = (AIRecord *)copy;
+            sysLogPrintf(LOG_NOTE, "rom: global AI list %04x is the cartridge's (%u bytes, %u with its PRINTs bare)",
+                         id, len, bare);
+        } else {
+            free(copy);
+        }
+    }
+    if (added) {
+        sysLogPrintf(LOG_NOTE, "rom: %d global AI lists added from the hack, %d in all", added, rows);
     }
 }
 
@@ -820,11 +884,10 @@ void gevrFootstepsBind(void)
 {
     s_touchedCount = s_pendingCount = 0;
     s_pendingOverflow = 0;
-    if (!gevrRomFootsteps()) {
-        return;
+    if (gevrRomFootsteps()) {
+        gevrFootstepsBindCheats();
     }
-    gevrFootstepsBindCheats();
-    bindGlobalLists();
+    bindGlobalLists(gevrRomFootsteps());   /* every hack's added lists; a Footsteps hack's edits too */
 }
 
 /* ---- Each player's own cheat lists ------------------------------------------

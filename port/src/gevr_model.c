@@ -2,6 +2,7 @@
  * Model files: cartridge layout to host layout. See gevr_model.h.
  */
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
@@ -1163,6 +1164,379 @@ static s32 gevrModelKeepOnlyTexture(Gfx *g, u32 n, u32 keep)
 	return kept;
 }
 
+/* ------------------------------------------------- painter's sections (#440) */
+
+#define PAINTER_TRIS      2048    /* a longer list is left alone (the watch arm's dial list has 370) */
+#define PAINTER_LIST      8192    /* commands read before giving up on a list's end */
+#define PAINTER_THIN_MIN  0.05f   /* nearer: the same plane */
+#define PAINTER_THIN_MAX  1.0f    /* whole-unit vertices: nearer than a unit is one surface painted over */
+#define PAINTER_FACING    0.2f    /* the two face the same way, to within ~78 degrees */
+#define PAINTER_RELIEF    64.0f   /* further apart than this, two layers are separate parts */
+
+struct painterTri {
+	f32 p[3][3];
+	f32 n[3];
+	f32 c[3];
+	uintptr_t mtx;    /* the G_MTX its vertices were loaded under */
+	s16 marker;       /* the texture marker it is drawn after, counted from 0 */
+	u16 tex;
+};
+
+static struct gevrPainterSection s_painter[GEVR_PAINTER_MAX];
+static s32 s_painterCount;
+static const struct ModelFileHeader *s_painterHeader;
+static s32 s_painterArmed = -1;
+static s32 s_painterMarker;
+static s32 s_painterOpen;
+static struct painterTri *s_painterTris;
+
+s32 gevrPainterCount(void)
+{
+	return s_painterCount;
+}
+
+const struct gevrPainterSection *gevrPainterGet(s32 i)
+{
+	return i >= 0 && i < s_painterCount ? &s_painter[i] : NULL;
+}
+
+static f32 pdot(const f32 *a, const f32 *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+/* p projected into triangle t's plane lies inside it (barycentric, edges included) */
+static s32 painterInside(const struct painterTri *t, const f32 *p)
+{
+	f32 v0[3], v1[3], v2[3], d00, d01, d11, d20, d21, den, u, v;
+	s32 k;
+
+	for (k = 0; k < 3; k++) {
+		v0[k] = t->p[2][k] - t->p[0][k];
+		v1[k] = t->p[1][k] - t->p[0][k];
+		v2[k] = p[k] - t->p[0][k];
+	}
+	d00 = pdot(v0, v0); d01 = pdot(v0, v1); d11 = pdot(v1, v1); d20 = pdot(v2, v0); d21 = pdot(v2, v1);
+	den = d00 * d11 - d01 * d01;
+	if (den > -1e-9f && den < 1e-9f) {
+		return FALSE;
+	}
+	u = (d11 * d20 - d01 * d21) / den;
+	v = (d00 * d21 - d01 * d20) / den;
+	return u >= 0.0f && v >= 0.0f && u + v <= 1.0f;
+}
+
+/* A converted list's address: tagged segment 5 is the file, 4 the node's vertices */
+static const u8 *painterAddr(const u8 *file, const Vertex *verts, uintptr_t w1)
+{
+	if ((w1 & 1) == 0 || (w1 >> 28) != 0) {
+		return NULL;
+	}
+	switch ((w1 >> 24) & 0xf) {
+	case 5: return file + (w1 & 0x00fffffe);
+	case 4: return (const u8 *)verts + (w1 & 0x00fffffe);
+	default: return NULL;
+	}
+}
+
+static void painterAddTri(struct painterTri *out, s32 *n, const Vertex *verts, const s32 *cache,
+		const uintptr_t *mtxOf, s32 a, s32 b, s32 c, s32 marker, u32 tex)
+{
+	const s32 slot[3] = { a & 15, b & 15, c & 15 };
+	struct painterTri *t;
+	f32 e1[3], e2[3], len;
+	s32 k, j;
+
+	if (*n >= PAINTER_TRIS || cache[slot[0]] < 0 || cache[slot[1]] < 0 || cache[slot[2]] < 0
+			|| mtxOf[slot[0]] != mtxOf[slot[1]] || mtxOf[slot[0]] != mtxOf[slot[2]]) {
+		return;
+	}
+	t = &out[*n];
+	for (k = 0; k < 3; k++) {
+		const Vertex *v = &verts[cache[slot[k]]];
+		t->p[k][0] = v->coord.x; t->p[k][1] = v->coord.y; t->p[k][2] = v->coord.z;
+	}
+	for (j = 0; j < 3; j++) {
+		e1[j] = t->p[1][j] - t->p[0][j];
+		e2[j] = t->p[2][j] - t->p[0][j];
+		t->c[j] = (t->p[0][j] + t->p[1][j] + t->p[2][j]) / 3.0f;
+	}
+	t->n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+	t->n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+	t->n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+	len = sqrtf(pdot(t->n, t->n));
+	if (!(len > 1e-6f)) {
+		return;   /* a sliver: no plane */
+	}
+	t->n[0] /= len; t->n[1] /= len; t->n[2] /= len;
+	t->mtx = mtxOf[slot[0]];
+	t->marker = (s16)marker;
+	t->tex = (u16)tex;
+	(*n)++;
+}
+
+/* The triangles one list draws, in order, as its markers count them; linear to its
+ * G_ENDDL as texLoadFromGdl walks it */
+static s32 painterCollect(const u8 *file, const Gfx *g, const Vertex *verts, s32 nv, struct painterTri *out)
+{
+	s32 cache[16];
+	uintptr_t mtxOf[16];
+	uintptr_t mtx = 0;
+	s32 n = 0, marker = -1, k, i;
+	u32 tex = 0;
+
+	for (i = 0; i < 16; i++) {
+		cache[i] = -1;
+		mtxOf[i] = 0;
+	}
+	for (k = 0; k < PAINTER_LIST; k++, g++) {
+		const u32 w0 = (u32)g->words.w0;
+		const uintptr_t w1 = (uintptr_t)g->words.w1;
+
+		switch ((u8)(w0 >> 24)) {
+		case 0xb8:   /* G_ENDDL */
+			return n;
+		case 0x06:   /* G_DL: texLoadFromGdl does not follow a call either */
+			if ((w0 >> 16) & 1) {
+				return n;
+			}
+			break;
+		case 0x01:   /* G_MTX */
+			mtx = w1;
+			break;
+		case 0xc0:   /* the model's texture marker */
+			marker++;
+			tex = (u32)(w1 & 0xfff);
+			break;
+		case 0x04: { /* G_VTX */
+			const s32 cnt = (s32)((w0 & 0xffff) / 16), v0 = (s32)((w0 >> 16) & 0xf);
+			const u8 *a = painterAddr(file, verts, w1);
+			for (i = 0; i < cnt; i++) {
+				s32 at = -1;
+				if (a != NULL) {
+					const ptrdiff_t ofs = a + 16 * i - (const u8 *)verts;
+					if (ofs >= 0 && ofs % 16 == 0 && ofs / 16 < nv) {
+						at = (s32)(ofs / 16);
+					}
+				}
+				cache[(v0 + i) & 15] = at;
+				mtxOf[(v0 + i) & 15] = mtx;
+			}
+			break;
+		}
+		case 0xbf:   /* G_TRI1 */
+			painterAddTri(out, &n, verts, cache, mtxOf, (s32)((w1 >> 16) & 0xff) / 10,
+					(s32)((w1 >> 8) & 0xff) / 10, (s32)(w1 & 0xff) / 10, marker, tex);
+			break;
+		case 0xb1:   /* Rare's G_TRI4 */
+			for (i = 0; i < 4; i++) {
+				const s32 x = (s32)((w1 >> (8 * i)) & 0xf), y = (s32)((w1 >> (8 * i + 4)) & 0xf);
+				const s32 z = (s32)((w0 >> (4 * i)) & 0xf);
+				if (x || y || z) {
+					painterAddTri(out, &n, verts, cache, mtxOf, x, y, z, marker, tex);
+				}
+			}
+			break;
+		default:
+			break;
+		}
+	}
+	return n;
+}
+
+/* One list: a painter's section, if its layers need one (see gevr_model.h) */
+static void painterScan(const u8 *file, u32 listOfs, const Gfx *list, const Vertex *verts, s32 nv, const char *name)
+{
+	const s32 n = painterCollect(file, list, verts, nv, s_painterTris);
+	s32 first = 0x7fff, last = -1, i, j, k;
+	f32 relief = 0.0f;
+	u32 reach;
+
+	for (i = 0; i < n; i++) {
+		const struct painterTri *a = &s_painterTris[i];
+		for (j = i + 1; j < n; j++) {
+			const struct painterTri *b = &s_painterTris[j];
+			f32 d[3], t, q[3];
+
+			if (b->tex == a->tex || b->mtx != a->mtx || pdot(a->n, b->n) < PAINTER_FACING) {
+				continue;
+			}
+			for (k = 0; k < 3; k++) {
+				d[k] = b->c[k] - a->p[0][k];
+			}
+			t = pdot(a->n, d);   /* b's centre along a's front: behind it, thinly */
+			if (!(t > -PAINTER_THIN_MAX && t < -PAINTER_THIN_MIN)) {
+				continue;
+			}
+			for (k = 0; k < 3; k++) {
+				q[k] = b->c[k] - t * a->n[k];
+			}
+			if (painterInside(a, q)) {
+				if (a->marker < first) first = a->marker;
+				if (b->marker > last) last = b->marker;
+			}
+		}
+	}
+	if (last < 0 || s_painterCount >= GEVR_PAINTER_MAX) {
+		return;
+	}
+	/* the reach: how far an earlier layer of the section rises over a later one */
+	for (j = 0; j < n; j++) {
+		const struct painterTri *b = &s_painterTris[j];
+		f32 samples[4][3];
+
+		if (b->marker < first || b->marker > last) {
+			continue;
+		}
+		for (k = 0; k < 3; k++) {
+			samples[0][k] = b->c[k];
+			samples[1][k] = 0.8f * b->p[0][k] + 0.2f * b->c[k];
+			samples[2][k] = 0.8f * b->p[1][k] + 0.2f * b->c[k];
+			samples[3][k] = 0.8f * b->p[2][k] + 0.2f * b->c[k];
+		}
+		for (i = 0; i < j; i++) {
+			const struct painterTri *a = &s_painterTris[i];
+			f32 den;
+			s32 s;
+
+			if (a->marker < first || a->tex == b->tex || a->mtx != b->mtx) {
+				continue;
+			}
+			den = pdot(b->n, a->n);
+			if (den < PAINTER_FACING) {
+				continue;
+			}
+			for (s = 0; s < 4; s++) {
+				f32 d[3], h, q[3];
+				for (k = 0; k < 3; k++) {
+					d[k] = a->p[0][k] - samples[s][k];
+				}
+				h = pdot(a->n, d) / den;   /* along b's front to a's plane */
+				if (!(h > 0.0f && h < PAINTER_RELIEF) || h <= relief) {
+					continue;
+				}
+				for (k = 0; k < 3; k++) {
+					q[k] = samples[s][k] + h * b->n[k];
+				}
+				if (painterInside(a, q)) {
+					relief = h;
+				}
+			}
+		}
+	}
+	reach = (u32)ceilf(3.0f * relief) + 2;
+	s_painter[s_painterCount].list = listOfs;
+	s_painter[s_painterCount].first = (s16)first;
+	s_painter[s_painterCount].last = (s16)last;
+	s_painter[s_painterCount].reach = (u16)(reach > 0xffff ? 0xffff : reach);
+	s_painterCount++;
+	sysLogPrintf(LOG_NOTE, "model %s: painter's section in list 0x%06x, markers %d-%d, reach %u (#440)",
+			name, listOfs, first, last, reach);
+}
+
+/* gevrModelConvert, once the file is in host layout at data: every list node's lists */
+static void painterScanModel(struct conv *c, u8 *data, u32 outSize)
+{
+	s32 i;
+
+	s_painterCount = 0;
+	s_painterHeader = gevrModelPendingHeader;
+	s_painterArmed = -1;
+	if (s_painterTris == NULL) {
+		s_painterTris = malloc(PAINTER_TRIS * sizeof(*s_painterTris));
+		if (s_painterTris == NULL) {
+			return;
+		}
+	}
+	for (i = 0; i < c->numBlocks; i++) {
+		const struct block *b = &c->blocks[i];
+		const void *rec = data + b->dst;
+		u32 lists[2] = { 0, 0 }, vertices = 0;
+		s32 count = 0, k;
+
+		if (b->kind != BK_RODATA) {
+			continue;
+		}
+		if (b->opcode == MODELNODE_OPCODE_DL) {
+			const ModelRoData_DisplayListRecord *d = rec;
+			lists[0] = (u32)(uintptr_t)d->Primary; lists[1] = (u32)(uintptr_t)d->Secondary;
+			vertices = (u32)(uintptr_t)d->Vertices; count = d->numVertices;
+		} else if (b->opcode == MODELNODE_OPCODE_DLCOLLISION) {
+			const ModelRoData_DisplayList_CollisionRecord *d = rec;
+			lists[0] = (u32)(uintptr_t)d->Primary; lists[1] = (u32)(uintptr_t)d->Secondary;
+			vertices = (u32)(uintptr_t)d->Vertices; count = d->numVertices;
+		} else if (b->opcode == MODELNODE_OPCODE_DLPRIMARY) {
+			const ModelRoData_DisplayListPrimaryRecord *d = rec;
+			lists[0] = (u32)(uintptr_t)d->Primary;
+			vertices = (u32)(uintptr_t)d->Vertices; count = d->numVertices;
+		} else {
+			continue;
+		}
+		/* still segment-5 offsets into the file */
+		if (SEG(vertices) != SEG_MODEL || count <= 0 || OFS(vertices) + (u32)count * CART_VERTEX_SIZE > outSize) {
+			continue;
+		}
+		for (k = 0; k < 2; k++) {
+			if (SEG(lists[k]) == SEG_MODEL && OFS(lists[k]) < outSize) {
+				painterScan(data, OFS(lists[k]), (const Gfx *)(data + OFS(lists[k])),
+						(const Vertex *)(data + OFS(vertices)), count, c->name);
+			}
+		}
+	}
+}
+
+void gevrPainterListBegin(const struct ModelFileHeader *header, u32 listOfs)
+{
+	s32 i;
+
+	s_painterArmed = -1;
+	s_painterMarker = -1;
+	s_painterOpen = FALSE;
+	if (header == NULL || header != s_painterHeader) {
+		return;
+	}
+	for (i = 0; i < s_painterCount; i++) {
+		if (s_painter[i].list == (listOfs & 0x00ffffff)) {
+			s_painterArmed = i;
+			return;
+		}
+	}
+}
+
+void gevrPainterListEnd(void)
+{
+	s_painterArmed = -1;
+	s_painterOpen = FALSE;
+}
+
+void *gevrPainterMarker(void *out)
+{
+	Gfx *g = out;
+	const struct gevrPainterSection *sec;
+
+	if (s_painterArmed < 0) {
+		return g;
+	}
+	sec = &s_painter[s_painterArmed];
+	s_painterMarker++;
+	if (s_painterMarker == sec->first) {
+		gDPNoOpTag(g++, VR_PAINTER_BEGIN | sec->reach);
+		s_painterOpen = TRUE;
+	} else if (s_painterMarker == sec->last + 1 && s_painterOpen) {
+		gDPNoOpTag(g++, VR_PAINTER_END);
+		s_painterOpen = FALSE;
+	}
+	return g;
+}
+
+void *gevrPainterListDone(void *out)
+{
+	Gfx *g = out;
+
+	if (s_painterOpen) {
+		gDPNoOpTag(g++, VR_PAINTER_END);
+		s_painterOpen = FALSE;
+	}
+	return g;
+}
+
 /* ---------------------------------------------------------------- entry */
 
 u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numTextures, const char *name)
@@ -1265,6 +1639,8 @@ u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numT
 
 	memcpy(data, out, outSize);
 	free(out);
+	/* issue #440: the lists' painter's sections, for tex.c to mark as it expands them */
+	painterScanModel(&c, data, outSize);
 	free(c.blocks);
 
 	sysLogPrintf(c.warnings ? LOG_WARNING : LOG_NOTE,

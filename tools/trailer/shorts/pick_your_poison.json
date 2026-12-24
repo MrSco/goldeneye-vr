@@ -1,0 +1,52 @@
+{
+"title": "Pick Your Poison",
+"slug": "pick_your_poison",
+"status": "published cut 2026-12-11; spec transcribed from the cut's own script",
+"hook": "Which one do you remember? Same mission. Three different looks.",
+"duration": 24.5,
+"sources": {
+  "original": "captures:original.mp4",
+  "hd": "captures:hd.mp4",
+  "bean": "captures:bean.mp4",
+  "original_36": "captures:original_36.mp4",
+  "hd_36": "captures:hd_36.mp4",
+  "bean_36": "captures:bean_36.mp4"
+},
+"beats": [
+  {"at": 0, "src": "original", "in": 0.94, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "DAM  /  01", "title": "REMEMBER THIS?"},
+  {"at": 0.85, "src": "hd", "in": 1.79, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "DAM  /  02", "title": "REMEMBER THIS?"},
+  {"at": 1.65, "src": "bean", "in": 2.59, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "DAM  /  03", "title": "REMEMBER THIS?"},
+  {"at": 2.6, "src": "original", "in": 0.94, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "01   /   DAM", "title": "ORIGINAL"},
+  {"at": 5, "src": "hd", "in": 0.45, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "02   /   DAM", "title": "HD TEXTURES"},
+  {"at": 8.4, "src": "bean", "in": 0.8, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "03   /   XBLA", "title": "PROJECT BEAN"},
+  {"at": 11.2, "src": "original_36", "in": 0.15, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "SURFACE", "title": "ORIGINAL"},
+  {"at": 12.5, "src": "hd_36", "in": 1.45, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "SURFACE", "title": "HD TEXTURES"},
+  {"at": 13.8, "src": "bean_36", "in": 2.75, "crop": [48, 48, 0, 0], "zoom": [1, 1.04], "gain": [1.18, 3], "kicker": "SURFACE", "title": "PROJECT BEAN"},
+  {"at": 15, "layout": "panels", "in": 0.71, "crop": [48, 48, 0, 0], "flash": false, "panels": [{"src": "original", "name": "01  ORIGINAL"}, {"src": "hd", "name": "02  HD"}, {"src": "bean", "name": "03  BEAN"}]},
+  {"at": 18.5, "layout": "panels", "in": 0.9, "crop": [48, 48, 0, 0], "flash": false, "panels": [{"src": "original_36", "name": "01  ORIGINAL"}, {"src": "hd_36", "name": "02  HD"}, {"src": "bean_36", "name": "03  BEAN"}]}
+],
+"end": {"at": 20.8, "src": "bean", "in": 0.7, "crop": [48, 48, 0, 0], "feature": "PICK YOUR POISON", "sub": "ORIGINAL   /   HD   /   XBLA"},
+"proof": [0.5, 2.7, 3.8, 5.2, 6.85, 8.6, 9.6, 10.9, 11.9, 13, 14.7, 15.9, 17.5, 18.9, 20.4, 22],
+"audio": {
+  "voice": {"name": "en-GB-RyanNeural", "rate": "+0%", "pitch": "+0Hz"},
+  "duck": 0.39,
+  "lines": [
+    {"at": 0.08, "text": "Which one do you remember?"},
+    {"at": 2.65, "text": "The original."},
+    {"at": 5.1, "text": "The same view, with HD textures."},
+    {"at": 8.5, "text": "Or Project Bean."},
+    {"at": 11.2, "text": "Look at the trees."},
+    {"at": 15.1, "text": "Same mission. Three different looks."},
+    {"at": 18.6, "text": "Which one are you keeping?"},
+    {"at": 21, "text": "GoldenEye VR.", "say": "GoldenEye V R."}
+  ],
+  "effects": {
+    "impact": {"sub": [51, 0.31, 5, 1.9], "tone": [0.105, 15], "fifth": [660, 0.06, 19, 0.075], "snap": [1600, 0.11, 90, 0.55], "riser": [0.037, 9600]},
+    "impacts": [[0, 220], [0.85, 294], [1.65, 330], [2.6, 440], [5, 220], [8.4, 294], [11.2, 330], [12.5, 440], [13.8, 220], [15, 294], [18.5, 330], [20.8, 440]]
+  },
+  "music": [
+    {"at": 0, "offset": 69.1, "seconds": 10.95, "env": [[0, 0], [0.065, 0.45], [10.77, 0.45], [10.95, 0]]},
+    {"at": 11.2, "offset": 410.2, "seconds": 13.3, "env": [[0, 0], [0.03, 0.48], [12.7, 0.48], [13.3, 0]]}
+  ]
+}
+}

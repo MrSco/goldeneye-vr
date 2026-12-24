@@ -353,6 +353,10 @@ u8 get_player_mp_char_gender(int player);
 s32 pull_and_display_text_for_folder_a0(s32 arg0);
 void set_players_team_or_scenario_item_flag(int player, s32 flag);
 #ifdef GEVR
+/* The player did something the cartridge's idle check can't see (a VR
+ * controller's laser, button or movement, the mouse, a key, a finger): the
+ * file select's 30-second attract timeout starts again (front.c). */
+void gevrMenuActivity(void);
 /* The Select Character panel for one match slot (online, mpmenu.c) */
 void frontCharSelectBegin(s32 slot, s32 chr, s32 count);
 s32 frontCharSelectTick(s32 slot, s32 count);
@@ -375,6 +379,7 @@ typedef struct {
     u8 full;
     u8 mine;
     u8 votes;
+    s16 index;   /* its place in the stage list (net_match.c), -1 the No vote tile and Your House */
 } FrontStageTile;
 s32 frontStageSelectPhoto(s32 level);
 void frontStageSelectLayout(s32 vw, s32 gridh, s32 count, f32 *scale, s32 *cols, s32 *rows);
@@ -504,8 +509,7 @@ enum {
     GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
     GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
     GEVR_MPFOLDER_COUCH = 3,  /* Coop Campaign on this screen: the join page, co-op */
-    GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
-    GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
+    GEVR_MPFOLDER_MISSIONS = 4    /* hosting co-op, START: the party's mission select */
 };
 /* whose cheats GoldenEye's Cheat Options page shows (front.c gevrCheatRowsBuild) */
 enum { GEVR_CHEATS_SOLO, GEVR_CHEATS_HOST, GEVR_CHEATS_PRACTICE };
@@ -516,6 +520,11 @@ void gevrMpFolderOpenCoop(void);
 void gevrMpFolderOpenHosting(void);
 /* once, after a co-op game hosted from the folder: the party's first file select goes to it */
 s32 gevrMpFolderTakeHosting(void);
+/* A co-op party ended from its menus (Back or Stop Hosting on the Hosting page, Back on
+ * the party's mission select): the others' goodbye, the session torn down, and the
+ * menus go on here: no restart, no title reload. The folders are never PREVIOUS's
+ * way out of a live party: choosing one there leads back into it */
+void gevrCoopPartyEnd(void);
 #endif
 
 #endif

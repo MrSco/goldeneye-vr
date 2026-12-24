@@ -1238,7 +1238,9 @@ void objFree(ObjectRecord* obj, s32 freeprop, s32 canregen)
     if (canregen == 0)
     {
         extern void gevrCoopObjectFreed(ObjectRecord *obj);
+        extern void gevrPlayerDropObjectFreed(ObjectRecord *obj);
         gevrCoopObjectFreed(obj);
+        gevrPlayerDropObjectFreed(obj);
     }
 #endif
 
@@ -7326,6 +7328,15 @@ Gfx *weaponRenderTracers(Gfx *gdl)
             if (type_chr == type)
             {
                 chr = prop->chr;
+#ifdef GEVR
+                {
+                    /* play tests: a guard's tracer drawn in this view (gunfire.c) */
+                    extern void gevrNoteGuardBeamDrawn(ChrRecord *chr, s32 hand, BeamRecord *beam);
+
+                    gevrNoteGuardBeamDrawn(chr, 0, &chr->beams[0]);
+                    gevrNoteGuardBeamDrawn(chr, 1, &chr->beams[1]);
+                }
+#endif
                 gdl = sub_GAME_7F061E18(gdl, &chr->beams[0], one);
                 gdl = sub_GAME_7F061E18(gdl, &chr->beams[1], one);
             }
@@ -7346,6 +7357,15 @@ Gfx *weaponRenderTracers(Gfx *gdl)
                     if (get_cur_playernum() != playernum)
                     {
                         chr2 = prop->chr;
+#ifdef GEVR
+                        {
+                            /* play tests: another player's tracer drawn in this view (gunfire.c) */
+                            extern void gevrNoteBeamDrawn(s32 playernum, s32 hand, BeamRecord *beam);
+
+                            gevrNoteBeamDrawn(playernum, 0, &chr2->beams[0]);
+                            gevrNoteBeamDrawn(playernum, 1, &chr2->beams[1]);
+                        }
+#endif
                         gdl = sub_GAME_7F061E18(gdl, &chr2->beams[0], one);
                         gdl = sub_GAME_7F061E18(gdl, &chr2->beams[1], one);
                     }
@@ -11540,6 +11560,19 @@ s32 ammo_collected_from_weapon(WeaponObjRecord *weapon)
     s32 ammotype;
     s32 qty;
 
+#ifdef GEVR
+    {
+        /* Co-op & Horde player-dropped weapon (#409): grant exact transferred rounds
+         * without default full-clip ammo or solo multiplier (zero duping). */
+        extern s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out);
+        s32 dropQty = 0;
+        if (gevrPlayerDropGetAmmo(weapon, &dropQty))
+        {
+            return dropQty;
+        }
+    }
+#endif
+
     ammotype = get_ammo_type_for_weapon(weapon->weaponnum);
     qty = 1;
 
@@ -12157,6 +12190,31 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         weaponObj = (WeaponObjRecord*)prop->obj;
 
+#ifdef GEVR
+        {
+            /* Co-op & Horde player-dropped weapon (#409): the dropper waits 1.5 s and then
+             * must walk out of its reach once before walking back takes it; teammates
+             * pick up immediately. Also refuse eating a
+             * 0-ammo dropped gun if the player already owns it (and won't dual-wield). */
+            extern s32 gevrPlayerDropBlockedForPlayer(PropRecord *p, s32 playernum);
+            extern s32 gevrPlayerDropGetAmmo(WeaponObjRecord *wep, s32 *ammo_out);
+            extern s32 g_gevrStereo;
+            extern s32 gevrWeaponUsesCopies(s32 item);
+            s32 dropAmmo = 0;
+            if (gevrPlayerDropBlockedForPlayer(prop, get_cur_playernum()))
+            {
+                OBJTICK_REFUSE("its dropper has not walked away from it yet");
+            }
+            if (gevrPlayerDropGetAmmo(weaponObj, &dropAmmo) && dropAmmo == 0 &&
+                bondinvHasInvItem(weaponObj->weaponnum) != 0 &&
+                !(g_gevrStereo && gevrWeaponUsesCopies(weaponObj->weaponnum) &&
+                  !bondinvHasDualWeapon(weaponObj->weaponnum, weaponObj->weaponnum)))
+            {
+                OBJTICK_REFUSE("empty dropped gun already owned");
+            }
+        }
+#endif
+
         if (((weaponObj->weaponnum == ITEM_GRENADE) || (weaponObj->weaponnum == ITEM_GRENADEROUND))
             && ((weaponObj->timer >= 0) || (obj->runtime_bitflags & 4)))
         {
@@ -12346,6 +12404,11 @@ TICKOP objTickPlayer(struct PropRecord* prop)
      * line of sight or looking-down rule */
     if (prop == g_gevrHandGrabProp)
     {
+        extern s32 gevrPlayerDropHandleClientPickup(PropRecord *p, s32 playernum);
+        if (gevrPlayerDropHandleClientPickup(prop, get_cur_playernum()))
+        {
+            return TICKOP_NONE;
+        }
         return propPickupByPlayer(prop, TRUE);
     }
 #endif
@@ -12410,6 +12473,13 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (pickup != 0)
         {
+#ifdef GEVR
+            extern s32 gevrPlayerDropHandleClientPickup(PropRecord *p, s32 playernum);
+            if (gevrPlayerDropHandleClientPickup(prop, get_cur_playernum()))
+            {
+                return TICKOP_NONE;
+            }
+#endif
             return propPickupByPlayer(prop, TRUE);
         }
 
@@ -12638,6 +12708,7 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
 #ifdef GEVR
     /* co-op (#377): a gun the party shares, freed only when nothing else is (net_coop.c) */
     extern s32 gevrCoopKeepsWeapon(ObjectRecord *obj);
+    extern s32 gevrPlayerDropIsTracked(ObjectRecord *obj);
     extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
     s32 gevrSharedOff = -1;
     s32 gevrSharedAny = -1;
@@ -12664,6 +12735,17 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
                 {
 #ifdef GEVR
                     if (gevrCoopKeepsWeapon((ObjectRecord *)slot))
+                    {
+                        if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
+                        {
+                            gevrSharedOff = i;
+                        }
+                        if (gevrSharedAny < 0)
+                        {
+                            gevrSharedAny = i;
+                        }
+                    }
+                    else if (gevrPlayerDropIsTracked((ObjectRecord *)slot))
                     {
                         if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
                         {
@@ -13547,6 +13629,15 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
     chr = ((ChrRenderContext *)renderContext)->chr;
     prop = chrGetEquippedWeaponProp(chr, hand);
 #ifdef GEVR
+    {
+        extern s32 gevrPlayerBodyWatchAnimActive(PropRecord *prop);
+        /* Hide a dual-wielded left-hand weapon while the body raises its left
+         * wrist for ANIM_bond_watch, matching first-person watch lowering. */
+        if (hand == GUNLEFT && chr != NULL && gevrPlayerBodyWatchAnimActive(chr->prop))
+        {
+            prop = NULL;
+        }
+    }
     gevrHeldGunBegin(chr, hand);
 #endif
 
@@ -13568,8 +13659,19 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
 
                 int physicalLeft = hand == GUNLEFT;
 #ifdef GEVR
-                ModelNode *trackedHand = gevrAvatarWeaponHand(chr, hand, &physicalLeft);
-                if (trackedHand) renderData.basemtx = modelFindNodeMtx(chrModel, trackedHand, 0);
+                Mtxf gevrFloatingMtx;
+                extern int gevrRemoteArmsWeaponBaseMtx(ChrRecord *chr, GUNHAND hand, Mtxf *out, int *physicalLeft);
+                /* #423: a floating hand draws its own first-person gun; this one is only placed */
+                const int gevrFloatingGun = gevrRemoteArmsWeaponBaseMtx(chr, hand, &gevrFloatingMtx, &physicalLeft);
+                if (gevrFloatingGun)
+                {
+                    renderData.basemtx = &gevrFloatingMtx;
+                }
+                else
+                {
+                    ModelNode *trackedHand = gevrAvatarWeaponHand(chr, hand, &physicalLeft);
+                    if (trackedHand) renderData.basemtx = modelFindNodeMtx(chrModel, trackedHand, 0);
+                }
 #endif
                 if (physicalLeft)
                 {
@@ -13634,7 +13736,7 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                     {
 #ifdef GEVR
                         /* other players online hold the first-person model (gevr_heldgun.c, chr.c draws it) */
-                        if (!gevrHeldGunCompute(chr, prop, hand, renderData.basemtx, heldModel))
+                        if (!gevrFloatingGun && !gevrHeldGunCompute(chr, prop, hand, renderData.basemtx, heldModel))
 #endif
                         *gdl = sub_GAME_7F06B120(*gdl, heldModel);
                     }
@@ -14778,6 +14880,15 @@ void doorFinishClose(DoorRecord* door)
 void doorSetOpenState(DoorRecord *door, s32 newstate)
 {
 #ifdef GEVR
+    /*
+     * A door the load did not reset is not in the world: its pad stands on no
+     * floor tile, so prop.c (proplvreset2's door setup, Rare's "not reset")
+     * left its prop NULL. A ROM hack's leftover multiplayer setup on a level
+     * it rebuilt has such doors (Goldfinger 64's Facility), and the door
+     * linked to one, an AI list or a script moved it and played its sound at
+     * the NULL prop. Nothing to move.
+     */
+    if (door->prop == NULL) return;
     /* Reject before doorStartClose/Open clears KEEP_OPEN and plays sound. */
     extern int gevrHordeDoorHeldOpen(const DoorRecord *door);
     if (gevrHordeDoorHeldOpen(door)) return;

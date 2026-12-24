@@ -235,16 +235,20 @@ void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4])
 #define beanAnchorAsDrawn gevrBeanAnchorAsDrawn
 
 static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex,
-                           int backIndex, ModelNode *neck, const float inverse[9])
+                           int backIndex, ModelNode *neck, const float inverse[9], const RenderPosView *pose)
 {
     if (!beanSkinMesh(skin))
         return NULL;
+    GevrStaticMesh *mesh = skin->mesh;
+    /* floating arms (#423): the arms closed into the shoulders, their cones seen from either side */
+    const int twoSided = pose != model->render_pos;
     GevrSkinDraw *draw = beanFrameAllocate(sizeof(*draw));
     Gfx *commands = beanFrameAllocate(3 * sizeof(Gfx));
     if (!draw || !commands)
         return NULL;
     memset(draw, 0, sizeof(*draw));
-    draw->mesh = skin->mesh;
+    draw->mesh = mesh;
+    draw->twoSided = twoSided;
     draw->authoredColor = 1;
     draw->bindVertices = skin->vtx;
     draw->pose = beanSkinPose;
@@ -257,7 +261,7 @@ static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex
             matrix = backIndex >= 0 ? backIndex : anchorIndex;
         if (matrix < 0 || matrix >= model->obj->numMatrices)
             continue;
-        const float (*m)[4] = model->render_pos[matrix].pos.m;
+        const float (*m)[4] = pose[matrix].pos.m;
         float origin[3];
         for (int k = 0; k < 3; k++) {
             origin[k] = m[3][k] - anchor[3][k];

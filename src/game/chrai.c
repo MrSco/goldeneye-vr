@@ -842,6 +842,143 @@ s32 chraiGoToLabel(AIRecord *AIList, s32 Offset, u8 LabelNum)
     }
 }
 
+#ifdef GEVR
+#include "system.h"
+/*
+ * Every AI list id a stage's scripts name (a list switch, a return list, a
+ * spawn or a clone), checked once the stage's lists are in place: an id that
+ * neither the stage nor the global table holds is logged, each once. On the
+ * cartridge such a jump reads address 0 and crashes, so a hack never ships
+ * one; a hit here means the port lost one of the hack's lists (report
+ * 4f291d40, Tower's Runway).
+ */
+/* 1: every list switch a script makes goes to the log (the test hook "jumptrace", bondview2.c) */
+s32 g_gevrListTrace = 0;
+
+/*
+ * The last line of defence when a script still names a list no table holds
+ * (bindGlobalLists binds every list a hack's table declares, and
+ * gevrAiListAudit logs a stage's dangling names as it loads): AI_SetChrAiList
+ * to itself or AI_Return found no list, and ai() would read the next command
+ * at address 0 (report 4f291d40). The entity's AI stops, as ai() does for one
+ * whose list is NULL on entry, and the log names the list, each id once.
+ */
+static void gevrAiListMissing(ChrRecord *chr, VehichleRecord *veh, AircraftRecord *air, s32 ID)
+{
+    static s32 said[16];
+    static s32 saidCount;
+    s32 i;
+
+    for (i = 0; i < saidCount && said[i] != ID; i++)
+    {
+    }
+    /* GoldenEye and the built-in campaigns: v0.6.4 read the next command at address 0; a
+     * fatal now (system.h) */
+    sysFatalUnlessHack("%s %d jumped to AI list %04x, which neither the stage nor the global table holds",
+                       chr ? "chr" : veh ? "vehicle" : "aircraft", chr ? chr->chrnum : -1, ID & 0xffff);
+    if (i == saidCount && saidCount < 16)
+    {
+        said[saidCount++] = ID;
+        sysLogHackData("%s %d jumped to AI list %04x, which neither the stage nor the global table holds; its AI stops",
+                       chr ? "chr" : veh ? "vehicle" : "aircraft", chr ? chr->chrnum : -1, ID & 0xffff);
+    }
+    if (chr)
+    {
+        chr->ailist   = NULL;
+        chr->aioffset = 0;
+    }
+    else if (veh)
+    {
+        veh->ailist   = NULL;
+        veh->aioffset = 0;
+    }
+    else if (air)
+    {
+        air->ailist   = NULL;
+        air->aioffset = 0;
+    }
+}
+
+static void gevrListTraceLog(const char *how, ChrRecord *chr, s32 ID, AIRecord *found)
+{
+    if (g_gevrListTrace)
+    {
+        sysLogPrintf(LOG_NOTE, "jumptrace: %s %d %s AI list %04x (%s)", chr ? "chr" : "object",
+                     chr ? chr->chrnum : -1, how, ID & 0xffff, found ? "found" : "missing");
+    }
+}
+
+static s32 gevrAiListRefAt(u8 *list, s32 at)
+{
+    switch (list[at])
+    {
+        case AI_SetChrAiList:            return (list[at + 2] << 8) | list[at + 3];
+        case AI_SetReturnAiList:         return (list[at + 1] << 8) | list[at + 2];
+        case AI_TRYSpawningChrAtPad:     return (list[at + 5] << 8) | list[at + 6];
+        case AI_TRYSpawningChrNextToChr: return (list[at + 4] << 8) | list[at + 5];
+        case AI_TRYCloningChr:           return (list[at + 2] << 8) | list[at + 3];
+    }
+    return -1;
+}
+
+static s32 gevrAiListAuditOne(u8 *list, s32 owner, bool global, s32 *missing, s32 count)
+{
+    s32 at = 0;
+
+    while (at < 0x10000)
+    {
+        s32 ref = gevrAiListRefAt(list, at);
+        s32 n;
+
+        if (ref >= 0 && ailistFindById(ref) == NULL)
+        {
+            s32 k;
+
+            for (k = 0; k < count && missing[k] != ref; k++)
+            {
+            }
+            if (k == count && count < 32)
+            {
+                missing[count++] = ref;
+                /* an audit at load, a note: the list may never run; a jump that does is hack data (gevrAiListMissing) */
+                sysLogHackNote("AI list %04x names AI list %04x (command %02x), which neither the stage nor the global table holds; "
+                               "a jump to it would stop that AI", owner, ref, list[at]);
+            }
+        }
+        if (list[at] == AI_EndList)
+        {
+            break;
+        }
+        n = d310ItemSize(list, at, global);
+        if (n <= 0)
+        {
+            break;
+        }
+        at += n;
+    }
+    return count;
+}
+
+void gevrAiListAudit(void)
+{
+    s32 missing[32];
+    s32 count = 0;
+    s32 i;
+
+    if (g_CurrentSetup.ailists)
+    {
+        for (i = 0; g_CurrentSetup.ailists[i].ailist; i++)
+        {
+            count = gevrAiListAuditOne((u8 *)g_CurrentSetup.ailists[i].ailist, g_CurrentSetup.ailists[i].ID, FALSE, missing, count);
+        }
+    }
+    for (i = 0; g_GlobalAILists[i].ailist; i++)
+    {
+        count = gevrAiListAuditOne((u8 *)g_GlobalAILists[i].ailist, g_GlobalAILists[i].ID, TRUE, missing, count);
+    }
+}
+#endif
+
 AIRecord *ailistFindById(s32 ID)
 {
     s32 i;
@@ -910,6 +1047,8 @@ extern bool            g_isBondKIA;
 
 #ifdef GEVR
 #include "system.h"
+/* 1: every AI_PlayAnimation a list runs goes to the log (the test hook "animtrace", bondview2.c) */
+s32 g_gevrAnimTrace = 0;
 /*
  * A mission script's spawn (AI_TRYSpawningChrAtPad), made or refused, in the
  * log. Some characters come from one try only: Statue's Natalya appears at
@@ -1148,6 +1287,14 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
 #endif
                         AiListp = ailistFindById(AI_LIST_ID);
                         Offset  = 0;
+#ifdef GEVR
+                        gevrListTraceLog("switches to", ChrEntityp, AI_LIST_ID, AiListp);
+                        if (AiListp == NULL)
+                        {
+                            gevrAiListMissing(ChrEntityp, VehichleEntityp, AircraftEntityp, AI_LIST_ID);
+                            return;
+                        }
+#endif
                     }
                     else
                     {
@@ -1198,6 +1345,20 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                         AiListp = ailistFindById(AircraftEntityp->aireturnlist);
                     }
                     Offset = 0;
+#ifdef GEVR
+                    {
+                        const s32 back = ChrEntityp ? ChrEntityp->aireturnlist
+                                       : VehichleEntityp ? VehichleEntityp->aireturnlist
+                                       : AircraftEntityp ? AircraftEntityp->aireturnlist : -1;
+
+                        gevrListTraceLog("returns to", ChrEntityp, back, AiListp);
+                        if (AiListp == NULL)
+                        {
+                            gevrAiListMissing(ChrEntityp, VehichleEntityp, AircraftEntityp, back);
+                            return;
+                        }
+                    }
+#endif
                     break;
                 }
                 case AI_Stop:
@@ -1229,11 +1390,28 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     {
                         endframe = -1;
                     }
+#ifdef GEVR
+                    if (g_gevrAnimTrace)
+                    {
+                        /* the test hook "animtrace" (test_anim_table_play.py) */
+                        sysLogPrintf(LOG_NOTE, "animtrace: %s %d plays %d (%s)", ChrEntityp ? "chr" : "aircraft",
+                                     ChrEntityp ? ChrEntityp->chrnum : AircraftEntityp ? (s32)AircraftEntityp->obj : -1,
+                                     anim_id, (ChrEntityp ? gevrAnimTable1Has(anim_id) : gevrAnimTable2Has(anim_id))
+                                     ? "held" : "not held");
+                    }
+#endif
 
                     if (ChrEntityp)
                     {
                         check_if_able_to_then_perform_animation(ChrEntityp, anim_id, startframe, endframe, ai->BITFIELD, ai->INTERPOL_TIME60);
                     }
+#ifdef GEVR
+                    else if (AircraftEntityp && !gevrAnimTable2Has(anim_id))
+                    {
+                        /* the aircraft's table by the script's id, as chrlvPerformAnimationForActor reads the guards' */
+                        gevrAnimSkipped("aircraft", AircraftEntityp->obj, anim_id);
+                    }
+#endif
                     else if (AircraftEntityp)
                     {
                         zero = 0; // debug value maybe?

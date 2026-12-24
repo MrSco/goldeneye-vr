@@ -273,9 +273,12 @@ s32 pcTestInputTakeBurst(char *name, s32 len)
     if (name && len > 0) name[0] = '\0';
     return 0;
 }
+void pcTestInputBurstDone(void) {}
+void pcTestInputLogLine(const char *line) { (void)line; }
 u32 pcTestInputOwnPresses(void) { return 0; }
 s32 pcTestInputPointer(s32 *x, s32 *y) { (void)x; (void)y; return 0; }
 s32 pcTestInputMouse(f32 *fx, f32 *fy) { (void)fx; (void)fy; return 0; }
+s32 pcTestInputFingerDown(s64 touch, s64 finger) { (void)touch; (void)finger; return 0; }
 s32 pcTestInputLeftDown(void) { return 0; }
 s32 pcTestInputTakePick(char *out, s32 outLen)
 {

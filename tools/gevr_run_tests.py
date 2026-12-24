@@ -21,7 +21,11 @@ fails the run unless --allow-skips (a machine without the assets).
 A test whose source has the line GAME_PORT_MARK hosts on the game's one port (27007,
 net_protocol.h GEVR_DEFAULT_PORT): those run one at a time, else two hosting at once
 fail by chance ("Failed to create ENet host"). The turn is a file lock in the system's
-temp folder (GamePort), so runs from other checkouts on this computer wait too.
+temp folder (GamePort), so runs from other checkouts on this computer wait too, in the
+order they asked (a ticket queue: one that takes it again at once can't starve the rest).
+
+A test whose source has the line "# gevr_run_tests: timeout N" may take N seconds rather
+than --timeout's, if longer (test_campaign_level_sweep plays every stage of eight runs).
 
 A test that can only run on one platform has the line "# gevr_run_tests: only on windows"
 (or linux): elsewhere it is not run and is listed as not for this platform, neither a
@@ -42,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
+TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
 
 
@@ -56,6 +61,16 @@ def run_env(env, folder):
 def is_link(path):
     """a symlink or a Windows junction: removed, never followed"""
     return os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
+
+
+def game_port_lines(path):
+    """the game's own word that a test's copies hosted on or joined the game's one port:
+    net_core.c netGamePortUsed appends a line to GEVR_TEST_PORT_FILE (path) for each. Not
+    from the copies' logs: tests delete their game folders when they pass"""
+    try:
+        return [l.strip() for l in Path(path).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return []
 
 
 def remove_run_folder(path):
@@ -95,42 +110,124 @@ def remove_run_folder(path):
     return left
 
 
+def try_lock(file):
+    """Lock a file's first byte without waiting: True if this handle now holds it. Another
+    handle's lock refuses, in this process too; the OS drops a lock when its process ends."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def unlock(file):
+    if os.name == "nt":
+        import msvcrt
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
 class GamePort:
     """The game's port, one hosting test at a time on this computer: this run's threads
-    (a lock) and other runs, other checkouts' too (a byte locked in a shared file)"""
+    (a lock) and other runs, other checkouts' too, served in the order they asked.
 
-    def __init__(self):
+    A bare file lock was not fair: on 2026-12-19 a stress loop that took it again the moment
+    it let go (and a second runner) kept another checkout's full run waiting over 70 minutes,
+    its 2 s polls never landing in the gap. So each waiter takes a numbered ticket in a queue
+    folder beside the lock, and goes when its ticket is the lowest one left: one that let go
+    and asks again queues behind everyone already waiting. A ticket's file stays locked by its
+    waiter, so a waiter that died (its lock gone) is dropped from the queue. The holder still
+    locks the old byte too, for runs whose runner predates the queue (test_run_tests_port_fair)."""
+
+    def __init__(self, path=None, poll=0.1):
         self.threads = threading.Lock()
-        self.path = Path(tempfile.gettempdir()) / "gevr-game-port.lock"
+        self.path = Path(path) if path else Path(tempfile.gettempdir()) / "gevr-game-port.lock"
+        self.queue = self.path.with_name(self.path.name + ".queue")
+        self.poll = poll
+
+    def _guarded(self, work):
+        """work() with the queue's own short lock held (taking or dropping a ticket)"""
+        self.queue.mkdir(parents=True, exist_ok=True)
+        with open(self.queue / "guard", "a+b") as guard:
+            while not try_lock(guard):
+                time.sleep(0.01)
+            try:
+                return work()
+            finally:
+                unlock(guard)
+
+    def _take_ticket(self):
+        counter = self.queue / "counter"
+        try:
+            number = int(counter.read_text() or 0)
+        except (OSError, ValueError):
+            number = 0
+        # never below a waiting ticket (a counter lost or cut short must not jump the queue)
+        number = max([number] + [int(t.name[1:13]) for t in self.queue.glob("t*") if t.name[1:13].isdigit()]) + 1
+        counter.write_text(str(number))
+        path = self.queue / f"t{number:012d}-{os.getpid()}"
+        file = open(path, "a+b")
+        try_lock(file)   # held while waiting: the sign this waiter is alive
+        return number, path, file
+
+    def _first(self, mine):
+        """True when no live ticket is before mine; a dead waiter's ticket is removed"""
+        for path in sorted(self.queue.glob("t*")):
+            if path == mine:
+                return True
+            try:
+                with open(path, "a+b") as other:
+                    if not try_lock(other):
+                        return False   # a live waiter before this one
+                    unlock(other)
+                os.remove(path)        # its waiter is gone
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False   # open elsewhere (Windows won't remove it): treat as live
+        return True
 
     def __enter__(self):
         self.threads.acquire()
-        self.file = open(self.path, "a+b")
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    self.file.seek(0)
-                    msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                time.sleep(2)   # another run's hosting test: its turn first
+        self.ticket = self.file = None
+        try:
+            self.number, ticket, self.ticket = self._guarded(self._take_ticket)
+            self.file = open(self.path, "a+b")
+            while not (self._guarded(lambda: self._first(ticket)) and try_lock(self.file)):
+                time.sleep(self.poll)   # another run's hosting test, or an earlier ticket: theirs first
+            self._guarded(lambda: self._drop(ticket))
+            return self
+        except BaseException:   # interrupted while waiting: leave the queue
+            for f in (self.ticket, self.file):
+                if f:
+                    f.close()
+            self.threads.release()
+            raise
+
+    def _drop(self, path):
+        self.ticket.close()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
     def __exit__(self, *exc):
         try:
-            if os.name == "nt":
-                import msvcrt
-                self.file.seek(0)
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
+            unlock(self.file)
         finally:
             self.file.close()
             self.threads.release()
+
+
 # the asset files, by the variable each test reads (port/tests)
 ASSETS = {
     "GEVR_GE_ROM": "007 - GoldenEye.z64",
@@ -148,6 +245,22 @@ ASSETS = {
     "GEVR_TND64_PATCH": "tnd64.zip",
     "GEVR_MARIO_PATCH": "GE with Mario Characters V3.17.zip",
     "GEVR_MIRRORMULTI_PATCH": "gemirrormulti.zip",
+    # GoldenEye: Tower Project 1.0 (n64vault.com/ge-campaigns:goldeneye-tower-project): an xdelta
+    # in a zip, 210 guard animations; its stage 33 cutscene crashed 0.6.4 (reports #87/#88,
+    # #439; test_anim_table_play)
+    "GEVR_TOWER_PATCH": "GoldenEye Tower.zip",
+    # Store by jan84 (n64vault.com/ge-levels:store): an xdelta in a zip, one level in Dam's slot on the
+    # Footsteps patch, its music row with no X track; its ending stopped 0.6.4 with "FATAL: music:
+    # invalid sequence -1" (report a82c5c5d, #90; test_music_hack_play)
+    "GEVR_STORE_PATCH": "GoldenEye Store.zip",
+    # RickRollEye 64 2.0 (n64vault.com/ge-for-fun:rickrolleye-64): four xdeltas in a zip, 2.0 the
+    # first; its boot screen draws with a tile it never declared, which stopped 0.6.4 with "Bad size
+    # for RGBA texture in tile 0: 00" (test_texture_formats_play)
+    "GEVR_RICKROLL_PATCH": "RickRollEye 64 2.0.zip",
+    # GoldenEye X 6a (data/gex.z64, gevr_gex.c) and the XBLA Community Edition updater (the Mods
+    # page's, gevr_bean_ce.c): the GE-X and CE art sets every stage plays on (test_campaign_level_sweep)
+    "GEVR_GEX_ROM": "gex-6a.z64",
+    "GEVR_CE_PATCH": "CommunityEditionUpdaterV6.zip",
 }
 
 
@@ -272,10 +385,15 @@ def main():
 
     def run_one(test, log, start):
         folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
+        port_file = log.with_suffix(".port")   # the copies' game port use (game_port_lines)
+        port_file.unlink(missing_ok=True)
+        mark = TIMEOUT_MARK.search(test.read_text(encoding="utf-8", errors="replace"))
+        timeout = max(args.timeout, int(mark.group(1))) if mark else args.timeout
         with open(log, "wb") as out:
             try:
-                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT, env=run_env(env, folder), stdout=out,
-                                    stderr=subprocess.STDOUT, timeout=args.timeout).returncode
+                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT,
+                                    env=dict(run_env(env, folder), GEVR_TEST_PORT_FILE=str(port_file)), stdout=out,
+                                    stderr=subprocess.STDOUT, timeout=timeout).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
         return test.stem, rc, time.monotonic() - start, log, folder
@@ -285,6 +403,16 @@ def main():
     with ThreadPoolExecutor(args.jobs) as pool:
         for name, rc, secs, log, folder in pool.map(run, tests):
             skips = skipped(log) if rc == 0 else []
+            # a test that hosted on or joined the game's port without the mark ran beside
+            # others that do (2026-12-18: a solo test reached another checkout's host, "ROM pack
+            # differs"): it fails until it carries GAME_PORT_MARK
+            if rc == 0 and GAME_PORT_MARK not in (ROOT / "port" / "tests" / (name + ".py")).read_text(
+                    encoding="utf-8", errors="replace"):
+                used = game_port_lines(log.with_suffix(".port"))
+                if used:
+                    rc = "used the game's port without the mark"
+                    with open(log, "a", encoding="utf-8") as out:
+                        out.write(f"\nFAIL: the game's port without the line \"{GAME_PORT_MARK}\": {'; '.join(used[:3])}\n")
             if rc == 0 and not skips:
                 left = remove_run_folder(folder)
                 print(f"  ok    {name} ({secs:.0f} s)" + (f"; {len(left)} left in {folder}" if left else ""))

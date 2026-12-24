@@ -15,6 +15,9 @@
 #include <bondgame.h>
 #include <bondaicommands.h>
 #include "chrobjdata.h"
+#ifdef GEVR
+#include "gevr_romlayout.h"
+#endif
 
 #pragma region Private Members
 
@@ -962,7 +965,14 @@ AIListRecord g_GlobalAILists[] = {
     {m_XblaRunToBondPersistent , GAILIST_GEVR_HORDE_CHASE},   /* #393: the same list */
 #endif
     {NULL, 0}
+#ifdef GEVR
+    /* room for the lists a hack adds (gevr_footsteps.c bindGlobalLists) */
+    , [GEVR_GLOBAL_AILISTS_ROWS - 1] = {NULL, 0}
+#endif
 };
+#ifdef GEVR
+const int gevrGlobalAiListsRows = sizeof(g_GlobalAILists) / sizeof(g_GlobalAILists[0]);
+#endif
 
 
 /*D:800374E4 Also happens to be the same indices as levelID */

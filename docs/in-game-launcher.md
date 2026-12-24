@@ -184,9 +184,17 @@ and options live in the game's menus. One release at the end.
      Code (A or a click copies it, "copied" beside it), Players (who is in,
      the host marked), Voice, Choose the Mission, Stop Hosting; START goes
      on to the party's mission select (`front.c` GEVR_MPFOLDER_MISSIONS),
-     whose PREVIOUS comes back to Hosting; Hosting's PREVIOUS goes to the
-     folders, still hosting. Stop Hosting ends it as every exit does
-     (gevrLeaveMatch: a restart to the folder). The others see only the
+     whose PREVIOUS comes back to Hosting. Hosting's PREVIOUS and Stop
+     Hosting end it and put the Coop Campaign page it was hosted from back
+     up, with no restart (`front.c` gevrCoopPartyEnd: the others' goodbye,
+     the session torn down, the menus go on); with anyone joined they ask
+     first, "Stop Hosting?" (Stop Hosting, Keep Hosting; B keeps). Until
+     2026-12-20 PREVIOUS went to the folders still hosting, and a folder
+     chosen there was the Hosting page again: no way back to Solo or
+     Multiplayer but Stop Hosting's restart. Couch co-op's mission select
+     PREVIOUS ends its party the same way, back on the Coop page. No route
+     goes to the folders with a party live (`frontChangeMenu` logs one as
+     an error; `test_coop_back.py`). The others see only the
      mission screens mirrored (`net_coop_menu.c`), so the host's folder
      pages are the host's own. Anywhere online, the pause window's and the
      lobby's header code copies on a click, tap or the laser

@@ -515,9 +515,53 @@ void gevrVrHeadQuat(float out[4]) { out[0] = 1.0f; out[1] = out[2] = out[3] = 0.
 void gevrVrSetWorldScale(float unitsPerMetre) { (void)unitsPerMetre; }
 void gevrVrSnapshotCameraPose(void) { }
 unsigned gevrVrGripSnapshotId(void) { return 0; }
+#ifdef GEVR_PC
+/*
+ * #423 tests, PC only: GEVR_TEST_STEREO_HANDS=N gives this flat copy tracked
+ * controllers held still in its view (metres; the grip's quaternion x y z w as
+ * the headset's: +X right, +Y back, -Z up; 1 the gun hand), which its fake
+ * avatar sends (gevr_remote_arms.c gevrRemoteArmsTestPose, GEVR_TEST_FAKE_AVATAR=3)
+ * and its own first person draws in stereo (bondview2.c maybe_mp_interface):
+ * test_remote_hands_match_play.py compares the two. Pose 1 both hands ahead,
+ * barrels forward; 2 the same rolled outward 50 degrees, wrists turned up.
+ */
+static int flatTestHands(void)
+{
+    static int s_on = -1;
+    if (s_on < 0) {
+        const char *env = getenv("GEVR_TEST_STEREO_HANDS");
+        s_on = env != NULL && env[0] >= '1' && env[0] <= '2' ? env[0] - '0' : 0;
+    }
+    return s_on;
+}
+int gevrVrGripTracked(int hand) { return flatTestHands() && (hand == 0 || hand == 1); }
+int gevrVrGripUsable(int hand) { return flatTestHands() && (hand == 0 || hand == 1); }
+int gevrVrGripPoseCamera(int hand, float pos[3], float q[4])
+{
+    static const float at[2][3] = { { -0.18f, -0.24f, -0.34f }, { 0.16f, -0.22f, -0.38f } };
+    const int pose = flatTestHands();
+    /* barrel forward: the grip turned 90 degrees about the view's X */
+    float x = 0.70710678f, y = 0.0f, z = 0.0f, w = 0.70710678f;
+
+    if (!pose || hand < 0 || hand > 1)
+        return 0;
+    if (pose == 2) {
+        /* rolled about the view's Z, outward for each hand: (0,0,s,c) times the grip */
+        const float half = (hand == 1 ? -25.0f : 25.0f) * 3.14159265f / 180.0f, s = sinf(half), c = cosf(half);
+        const float nx = c * x - s * y, ny = c * y + s * x, nz = c * z + s * w, nw = c * w - s * z;
+        x = nx; y = ny; z = nz; w = nw;
+    }
+    pos[0] = at[hand][0];
+    pos[1] = at[hand][1];
+    pos[2] = at[hand][2];
+    q[0] = x; q[1] = y; q[2] = z; q[3] = w;
+    return 1;
+}
+#else
 int gevrVrGripTracked(int hand) { (void)hand; return 0; }
 int gevrVrGripUsable(int hand) { (void)hand; return 0; }
 int gevrVrGripPoseCamera(int hand, float pos[3], float q[4]) { (void)hand; (void)pos; (void)q; return 0; }
+#endif
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) { (void)hand; (void)pos; (void)quat; return 0; }
 int gevrVrWatchGesture(void) { return 0; }
 int gevrVrTalkGesture(int which) { (void)which; return 0; }

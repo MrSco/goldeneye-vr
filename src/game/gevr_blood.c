@@ -27,7 +27,8 @@
  * - A body bleeds whatever killed it, not only after a shot this headset saw:
  *   in co-op another player's kill bleeds on every headset, as its death
  *   plays everywhere. A Ragdolls body bleeds where it came to rest.
- * - All of it is cosmetic and local, so it never draws from the game's
+ * - The co-op host announces each accepted wound. The effects follow
+ *   each view's own pose and physics and never draw from the game's
  *   random sequence (co-op, replays and speedruns depend on it), as the
  *   ragdolls' cuts don't (gevr_ragdoll.c rdChance).
  *
@@ -62,6 +63,9 @@
 #include "gevr_ragdoll.h"
 #include "gevr_modblood.h"
 #include "system.h"
+#include "dyn.h"
+#include "net_core.h"
+#include "player.h"
 
 extern int VrBloodPatch;   /* vr_settings: Mods, the blood patch */
 s32 bgGetConnectedRooms(s32 roomIndex, s32 *list, s32 max);   /* bg.c */
@@ -704,7 +708,7 @@ static int bloodDrip(ChrRecord *chr, int type)
     return bloodSplat(&from, down, bloodChrRoom(chr), type);
 }
 
-void gevrBloodChrHit(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotdir)
+static void bloodShot(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotdir)
 {
     BloodChr *s;
     float dir[3], len;
@@ -763,6 +767,13 @@ void gevrBloodStamp(const float pos[3], const float normal[3], int room, float r
         sysLogPrintf(LOG_NOTE, "blood: a pack's drop made a %s splat in room %d", n[1] > 0.7f ? "floor" : "wall", room);
 }
 
+void gevrBloodChrHit(ChrRecord *chr, const coord3d *hitpos, const coord3d *shotdir)
+{
+    /* The co-op host announces the accepted hit to all views instead. */
+    if (chr && chr->prop && chr->prop->type == PROP_TYPE_CHR && netCoopActive()) return;
+    bloodShot(chr, hitpos, shotdir);
+}
+
 /*
  * A blade's or a gun butt's blow (chrprop.c chraiFistAttackHandler, the
  * headset's gevrChopHit): neither GoldenEye nor PD bleeds for a melee hit, so
@@ -809,8 +820,257 @@ void gevrBloodMeleeHit(ChrRecord *chr, s32 hitpart, const coord3d *dir)
 
     for (k = 0; k < 3; k++) world.f[k] = mtx->m[3][k];
     mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &world);
-    gevrBloodChrHit(chr, &world, dir);
+    bloodShot(chr, &world, dir);
 }
+
+/* PD sparks.c's small groups of coloured, velocity-aligned streaks, with
+ * ballistic flight and swept contacts for the larger drops. Times are in
+ * game ticks (60 Hz), independent of views, refresh rate and wall time. */
+enum { BLOOD_JETS = 12, BLOOD_DROPS = 96, BLOOD_SWEEPS = 10 };
+typedef struct BloodJet {
+    ChrRecord *chr;
+    Model *model;
+    int chrnum, part, neck, age, next, room, posed, splat;
+    unsigned serial, seed;
+    coord3d at, dir, offset, impact;
+} BloodJet;
+typedef struct BloodDrop {
+    coord3d pos, vel, traced;
+    float radius;
+    int room, life, pending, mist;
+} BloodDrop;
+
+static BloodJet s_jets[BLOOD_JETS];
+static BloodDrop s_drops[BLOOD_DROPS];
+static unsigned s_jet, s_drop, s_sweep;
+static int s_airborne, s_probe;
+
+void gevrBloodForgetChr(ChrRecord *chr)
+{
+    for (int i = 0; i < BLOOD_JETS; i++)
+        if (s_jets[i].chr == chr) {
+            s_jets[i].splat = 0;
+            if (!s_jets[i].serial) s_jets[i].chr = NULL;
+        }
+}
+
+void gevrBloodWound(ChrRecord *chr, int part, int fatal, const coord3d *dir, const coord3d *offset, unsigned seed)
+{
+    /* The pack owns the spray and landing marks offline. Online the
+     * host's accepted wound drives the stock effect on every peer. */
+    if (gevrModBloodEnabled()) return;
+    if (s_probe) sysLogPrintf(LOG_NOTE, "blood hit: part=%d fatal=%d seed=%u", part, fatal, seed);
+    if (!BLOOD_ON || !bloodChrBleeds(chr) || part < HIT_LEFT_FOOT || part > HIT_CHEST) return;
+    float len = sqrtf(dir->x * dir->x + dir->y * dir->y + dir->z * dir->z);
+    if (!isfinite(len) || len < 0.0001f) return;
+    BloodJet *j = &s_jets[s_jet++ % BLOOD_JETS];
+    *j = (BloodJet){ .chr = chr, .model = chr->model, .chrnum = chr->chrnum,
+        .part = part, .neck = fatal && part == HIT_HEAD, .seed = seed, .room = bloodChrRoom(chr) };
+    for (int k = 0; k < 3; k++) {
+        j->dir.f[k] = dir->f[k] / len;
+        if (!j->neck && fabsf(offset->f[k]) <= 127) j->offset.f[k] = roundf(offset->f[k]);
+    }
+    s_airborne = 1;
+}
+
+/* chrTick: model matrices are still floats here. The head box rides the
+ * neck pivot. Use that joint, not the centre of the skull. */
+void gevrBloodPose(ChrRecord *chr)
+{
+    extern ModelNode *gevrWoundChest(ModelNode *node, s32 part);
+    if (!s_airborne || !BLOOD_ON) return;
+    for (int i = 0; i < BLOOD_JETS; i++) {
+        BloodJet *j = &s_jets[i];
+        if (j->chr != chr || j->serial || j->model != chr->model || j->chrnum != chr->chrnum) continue;
+        ModelNode *box = gevrWoundChest(chr->model->obj->RootNode, j->part);
+        Mtxf *m = box ? modelFindNodeMtx(chr->model, box, 0) : NULL;
+        if (!m) continue;
+        memcpy(j->at.f, m->m[3], sizeof(j->at.f));
+        mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &j->at);
+        j->room = bloodChrRoom(chr);
+        j->posed = 1;
+    }
+}
+
+/* A remote shot also tests props. Their matrices are floats only after
+ * propsTick and before the draw, never during network receive or lvlTick. */
+void gevrBloodFlush(void)
+{
+    if (!BLOOD_ON || !s_airborne) return;
+    for (int i = 0; i < BLOOD_JETS; i++) {
+        BloodJet *j = &s_jets[i];
+        if (!j->splat || !j->chr) continue;
+        j->splat = 0;
+        unsigned saved = s_random;
+        s_random = j->seed;
+        bloodShot(j->chr, &j->impact, &j->dir);
+        s_random = saved;
+    }
+}
+
+static void bloodPulse(BloodJet *j)
+{
+    /* A broad fan of fine spray only on impact. A narrow jet follows in
+     * groups of four, with a smaller head of pressure on each beat. */
+    const int period = j->neck ? 24 : 12;
+    const int beat = j->next / period, phase = j->next % period;
+    const float lift = (j->neck ? 376.0f - 29.0f * beat : 212.0f) - phase * 10.0f;
+    const unsigned saved = s_random;
+    s_random = j->seed;
+    for (int i = 0; i < (j->next == 0 ? 34 : 2); i++) {
+        BloodDrop *d = &s_drops[s_drop++ % BLOOD_DROPS];
+        const int spray = i >= 2;
+        const float side = (bloodFrac() - 0.5f) * (spray ? 550.0f : 52.0f) + (beat % 2 ? -46 : 46);
+        const float speed = spray ? 540.0f * bloodFrac() - 180.0f : -55.0f - bloodFrac() * 52.0f;
+        d->pos = d->traced = j->at;
+        d->vel.x = j->dir.x * speed - j->dir.z * side;
+        d->vel.z = j->dir.z * speed + j->dir.x * side;
+        d->vel.y = spray ? bloodFrac() * 430.0f - 140.0f : lift + bloodFrac() * 44.0f;
+        d->mist = i >= 10;
+        d->radius = d->mist ? 0.5f + bloodFrac() : (spray ? 1.0f : 1.9f) + bloodFrac() * 1.4f;
+        d->room = i == 0 || (spray && i < 6) ? j->room : 0;
+        d->life = d->room ? 84 : (spray ? 16 : 21);
+        d->pending = 0;
+    }
+    j->seed = s_random;
+    s_random = saved;
+    if (s_probe) sysLogPrintf(LOG_NOTE, "blood: pulse part=%d neck=%d tick=%d body=%u at=%.1f,%.1f,%.1f",
+        j->part, j->neck, j->next, j->serial, j->at.x, j->at.y, j->at.z);
+    j->next += phase == 6 ? period - 6 : 2;
+}
+
+static void bloodFlightTick(int ticks)
+{
+    int sweeps = 0;
+    s_airborne = 0;
+    for (int i = 0; i < BLOOD_JETS; i++) {
+        BloodJet *j = &s_jets[i];
+        if (!j->chr) continue;
+        if (!j->serial && (!bloodChrBleeds(j->chr) || j->chr->model != j->model || j->chr->chrnum != j->chr->chrnum)) {
+            j->chr = NULL;
+            continue;
+        }
+        unsigned serial = gevrRagdollWound(j->chr, j->serial, j->part, &j->at, &j->room);
+        if (serial || j->posed) {
+            j->serial = serial;
+            for (int k = 0; k < 3; k++) j->at.f[k] += j->offset.f[k];
+            if (!j->next && netCoopActive()) {
+                j->splat = 1;
+                j->impact = j->at;
+            }
+            /* Never replay a backlog when an animated guard comes back into view. */
+            if (j->next + 8 < j->age) {
+                int period = j->neck ? 24 : 12;
+                j->next = j->age - j->age % period;
+                if (j->age - j->next > 6) j->next += period;
+            }
+            while (j->next <= j->age && j->next < (j->neck ? 120 : 24)) bloodPulse(j);
+            j->posed = 0;
+        }
+        j->age += ticks;
+        if (j->age >= (j->neck ? 120 : 24)) {
+            if (s_probe) sysLogPrintf(LOG_NOTE, "blood: end neck=%d tick=%d", j->neck, j->age);
+            j->chr = NULL;
+        } else s_airborne = 1;
+    }
+    int active = 0;
+    const float dt = ticks / 60.0f;
+    for (int i = 0; i < BLOOD_DROPS; i++) {
+        BloodDrop *d = &s_drops[i];
+        if (d->life <= 0) continue;
+        active++;
+        for (int k = 0; k < 3; k++) d->pos.f[k] += dt * d->vel.f[k];
+        d->pos.y -= 0.5f * 860.0f * dt * dt;
+        d->vel.y -= 860.0f * dt;
+        d->life -= ticks;
+        d->pending += ticks;
+        s_airborne = 1;
+    }
+    /* Round-robin under heavy fire. The start of a deferred sweep stays
+     * at the last checked position, so no part of the path is skipped. */
+    for (int i = 0; i < BLOOD_DROPS && sweeps < BLOOD_SWEEPS; i++) {
+        BloodDrop *d = &s_drops[s_sweep++ % BLOOD_DROPS];
+        int room;
+        float hit[3], normal[3];
+        if (!d->room || d->life <= 0 || d->pending < 3) continue;
+        sweeps++;
+        if (bloodTrace(&d->traced, &d->pos, d->room, hit, normal, &room)) {
+            int next = s_next;
+            bloodDecalCreate(hit, normal, room, d->radius * 2.7f, d->radius * 2.1f, 12.0f);
+            if (s_probe && next != s_next) sysLogPrintf(LOG_NOTE, "blood: landed splat floor=%d", normal[1] > 0.7f);
+            d->life = 0;
+        }
+        d->traced = d->pos;
+        d->pending = 0;
+    }
+    if (s_probe) sysLogPrintf(LOG_NOTE, "blood: active=%d sweeps=%d", active, sweeps);
+}
+
+/* One untextured, depth-tested batch. Use quarter-unit view coordinates
+ * so a narrow streak stays round even on levels with a small room scale. */
+Gfx *gevrBloodDraw(Gfx *gdl)
+{
+    extern f32 D_800364CC;
+    if (!BLOOD_ON || !s_airborne) return gdl;
+    Mtxf *view = camGetWorldToScreenMtxf();
+    int count = 0;
+    for (int i = 0; i < BLOOD_DROPS; i++) {
+        BloodDrop *d = &s_drops[i];
+        if (d->life <= 0) continue;
+        coord3d p = d->pos, v = d->vel;
+        mtx4TransformVecInPlace(view, &p);
+        if (p.z > -24 || p.z < -7000 || fabsf(p.x) > 7000 || fabsf(p.y) > 7000) continue;
+        mtx4RotateVecInPlace(view, &v);
+        float len = sqrtf(v.x * v.x + v.y * v.y);
+        float radius = d->radius * fminf(1.0f, d->life / 8.0f);
+        float trail = radius + fminf(d->mist ? 4 : 22, len * (v.y > 0 ? 0.055f : 0.019f));
+        float opacity = fminf(1, (-p.z - 24) / 60) * (d->mist ? 0.76f : 1.0f);
+        float x = len > 0.01f ? v.x / len : 1, y = len > 0.01f ? v.y / len : 0;
+        if (!count++) {
+            float scale = D_800364CC * 0.25f;
+            Mtxf m = {.m = {{scale,0,0,0},{0,scale,0,0},{0,0,scale,0},{0,0,0,1}}};
+            Mtx *matrix = dynAllocateMatrix();
+            guMtxF2L(m.m, matrix);
+            if (s_probe) gDPNoOpTag(gdl++, 0x47530000);
+            gDPPipeSync(gdl++);
+            gSPMatrix(gdl++, osVirtualToPhysical(currentPlayerGetProjectionMatrix()), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+            gSPMatrix(gdl++, osVirtualToPhysical(matrix), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH);
+            gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH);
+            gSPSetGeometryMode(gdl++, G_SHADE | G_SHADING_SMOOTH | G_ZBUFFER);
+            gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+            gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+            gDPSetAlphaCompare(gdl++, G_AC_NONE);
+            gDPSetRenderMode(gdl++, G_RM_AA_ZB_XLU_SURF, G_RM_AA_ZB_XLU_SURF2);
+            gDPSetCombineMode(gdl++, G_CC_SHADE, G_CC_SHADE);
+        }
+        /* A rounded leading bead and a tapered, translucent tail. */
+        static const float sides[] = { 0, 0.94f, 0.68f, 0, -0.68f, -0.94f };
+        static const float lengths[] = { 1, 0.28f, -0.34f, -1, -0.34f, 0.28f };
+        Vtx *verts = dynAllocateVertices(6);
+        for (int n = 0; n < 6; n++) {
+            float along = lengths[n] * (n < 2 || n == 5 ? radius : trail);
+            float side = sides[n] * radius;
+            Vtx *a = &verts[n];
+            *a = (Vtx){0};
+            a->v.ob[0] = lroundf(4 * (p.x + x * along - y * side));
+            a->v.ob[1] = lroundf(4 * (p.y + y * along + x * side));
+            a->v.ob[2] = lroundf(4 * p.z);
+            for (int k = 0; k < 3; k++) a->v.cn[k] = fminf(255, gBloodColour.rgba[k] * (n == 1 ? 2.1f : 1.35f));
+            a->v.cn[3] = (u8)(opacity * (n == 3 ? 48 : 240));
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(verts), 6, 0);
+        gSP2Triangles(gdl++, 0, 1, 5, 0, 1, 2, 5, 0);
+        gSP2Triangles(gdl++, 2, 4, 5, 0, 2, 3, 4, 0);
+    }
+    if (count) {
+        gSPPopMatrix(gdl++, G_MTX_MODELVIEW);
+        gDPPipeSync(gdl++);
+        gDPSetRenderMode(gdl++, G_RM_AA_ZB_OPA_SURF, G_RM_AA_ZB_OPA_SURF2);
+        if (s_probe) gDPNoOpTag(gdl++, 0x47530001);
+    }
+    return gdl;
+}
+
 
 static int bloodChrDownEnough(ChrRecord *chr)
 {
@@ -899,7 +1159,7 @@ void gevrBloodTick(int ticks)
     int i;
 
     if (!BLOOD_ON) {
-        if (s_live || s_onobjects) {
+        if (s_live || s_onobjects || s_airborne) {
             gevrBloodReset();
             gevrExplosionClearBlood();
             s_onobjects = 0;
@@ -907,6 +1167,7 @@ void gevrBloodTick(int ticks)
         return;
     }
     if (ticks <= 0) return;
+    if (s_airborne) bloodFlightTick(ticks);
 
     for (i = 0; i < BLOOD_DECALS; i++) {
         BloodDecal *d = &s_decals[i];
@@ -933,6 +1194,10 @@ void gevrBloodReset(void)
     memset(s_chrs, 0, sizeof(s_chrs));
     memset(s_bodies, 0, sizeof(s_bodies));
     s_next = s_live = 0;
+    memset(s_jets, 0, sizeof(s_jets));
+    memset(s_drops, 0, sizeof(s_drops));
+    s_airborne = s_jet = s_drop = s_sweep = 0;
+    s_probe = sysArgCheck("--blood-probe");
 }
 
 int gevrBloodDecals(void) { return BLOOD_ON ? BLOOD_DECALS : 0; }

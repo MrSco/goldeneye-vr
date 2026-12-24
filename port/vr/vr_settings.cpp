@@ -2,6 +2,7 @@
 #include "gevr_romlayout.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#include "gevr_fsreplace.h"
 #ifdef GEVR_WEB
 #include "web_platform.h"
 #endif
@@ -248,22 +249,14 @@ static void vrSettingsWrite(const std::string &text)
     fclose(f);
 
     if (useTmp) {
-#ifdef _WIN32
-        gevrEnsureWritable(VR_INI_PATH);
-        remove(VR_INI_PATH);
-        if (rename(tmpPath, VR_INI_PATH) != 0) {
-            vr_log("vrSettingsSave: rename failed: %s", strerror(errno));
-        }
-#else
+        // one step over the old file (MoveFileEx on Windows): removing it first lost every
+        // setting whenever the move then failed
         gevrEnsureWritable(tmpPath);
-        if (rename(tmpPath, VR_INI_PATH) != 0) {
-            gevrEnsureWritable(VR_INI_PATH);
-            remove(VR_INI_PATH);
-            if (rename(tmpPath, VR_INI_PATH) != 0) {
-                vr_log("vrSettingsSave: rename failed: %s", strerror(errno));
-            }
+        gevrEnsureWritable(VR_INI_PATH);
+        if (!gevrFileReplace(tmpPath, VR_INI_PATH)) {
+            vr_log("vrSettingsSave: could not replace %s: %s", VR_INI_PATH, strerror(errno));
+            remove(tmpPath);
         }
-#endif
     }
     gevrCloudFileSaved(VR_INI_PATH);   // iCloud on the Apple builds (port/ios/ios_icloud.mm)
     gevrSyncFileSaved(VR_INI_PATH);    // the cross-platform sync (port/pc/gevr_sync.cpp)
@@ -476,6 +469,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; 1 = every mission at every difficulty, 007 mode and every cheat unlocked.\n");
     iniPrintf(f, "UnlockAll=%d\n", VrUnlockAll ? 1 : 0);
     iniPrintf(f, "HideArms=%d\n", VrHideArms ? 1 : 0);
+    iniPrintf(f, "; Remote VR players' arms (#423): 0 = Character IK (default), 1 = Floating first-person hands.\n");
+    iniPrintf(f, "RemoteVrArms=%d\n", VrRemoteArms ? 1 : 0);
     iniPrintf(f, "ActiveTexturePack=%s\n", g_ActiveExtTexPack);
     iniPrintf(f, "; Your standing EYE height in cm -- where your eyes are off the floor, which is\n");
     iniPrintf(f, "; what the headset reports, roughly 13 cm below the top of your head. Set it from\n");
@@ -554,6 +549,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; The host's \"Hand reload only\", and the Join list's \"Hide games with button reload\".\n");
     iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\nMpAllowSpectators=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0, VrMpAllowSpectators ? 1 : 0);
     iniPrintf(f, "MpFaces=%d\n", VrMpFaces ? 1 : 0);
+    iniPrintf(f, "MpDropWeapon=%d\n", VrMpDropWeapon ? 1 : 0);
     iniPrintf(f, "MpServerFilter=%d\nMpCustomServers=%s\n", VrMpServerFilter, VrMpCustomServers);
     iniPrintf(f, "MpScenario=%d\nMpLength=%d\nMpHealth=%d\nMpDual=%d\nMpLoadouts=%d\nMpNextRound=%d\n",
             VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound);
@@ -1230,6 +1226,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "GunSizeCheat") == 0) VrGunSizeCheat = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "UnlockAll") == 0) VrUnlockAll = ival != 0;
             else if (strcmp(key, "HideArms") == 0) VrHideArms = (ival != 0);
+            else if (strcmp(key, "RemoteVrArms") == 0) VrRemoteArms = (ival != 0) ? 1 : 0;
             else if (strcmp(key, "MatchCharacterHeight") == 0) VrMatchCharacterHeight = (ival != 0);
             else if (strcmp(key, "GexFistClench") == 0) VrFistClench = ival != 0;
             else if (strcmp(key, "AutoSwitchKeepMs") == 0) VrAutoSwitchKeepMs = ival < 0 ? 0 : ival > 5000 ? 5000 : ival;
@@ -1276,6 +1273,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHideButton") == 0) VrMpHideButton = ival != 0;
             else if (strcmp(key, "MpAllowSpectators") == 0) VrMpAllowSpectators = ival != 0;
             else if (strcmp(key, "MpFaces") == 0) VrMpFaces = ival != 0;
+            else if (strcmp(key, "MpDropWeapon") == 0) VrMpDropWeapon = ival != 0;
             else if (strcmp(key, "MpServerFilter") == 0) VrMpServerFilter = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "FriendsShowDetail") == 0) VrFriendsShowDetail = ival != 0;
             else if (strcmp(key, "FriendsAppearOffline") == 0) VrFriendsAppearOffline = ival != 0;

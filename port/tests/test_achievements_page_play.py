@@ -18,18 +18,15 @@ Needs a PC build and the ROM; without them it skips.
 import re
 import tempfile
 
-from test_boot_straight import find_build, find_rom, run
+from test_boot_straight import TITLE, find_build, find_rom, run
 
 # window thousandths of the 640x360 window (a pillarboxed 4:3; y = 3.03 a game unit + 18,
 # x = 125 + 1.7 a unit). The mode select's fourth row is at y 0x12C (front.c
 # MODE_ROW_Y(3)): 945. The tabs (front.h): NEXT at x 399, y 160 (803 503), PREVIOUS
 # at y 260 (803 806). Page 4's last row, y 0x36 + 14 * 0x0F + 7 = 271: 839. Cheat
 # Options is clicked at 866 (y 280), as test_cheats_page_play.py does.
-SCRIPT = """6000 pad start 100
-8000 pad start 100
-10000 pad start 100
-12000 pad start 100
-14000 pad start 100
+# the title's presses, each waiting for its screen (test_boot_straight.title_starts)
+SCRIPT = '\n'.join(TITLE) + """
 16000 mouse 490 945
 16300 mouse 491 946
 17000 pad a 100

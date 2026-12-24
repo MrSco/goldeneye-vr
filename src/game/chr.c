@@ -1809,6 +1809,7 @@ void chrpropCleanupForRemoval(PropRecord *prop)
     chr = prop->chr;
     model = chr->model;
 #ifdef GEVR
+    gevrBloodForgetChr(chr);
     gevrRagdollForgetChr(chr);
     {
         extern void gevrModAttachChrGone(ChrRecord *chr);   /* gevr_modattach.c: what a mod put on him */
@@ -2814,7 +2815,12 @@ after_position_update:
         subcalcmatrices(&renderdata, model);
 #ifdef GEVR
         gevrAvatarApply(chr, &renderdata);
+        {
+            extern void gevrRemoteArmsPrepare(ChrRecord *chr);
+            gevrRemoteArmsPrepare(chr);
+        }
         gevrRagdollCapture(chr);
+        gevrBloodPose(chr);
 #endif
 
         g_ModelJointPositionedFunc = NULL;
@@ -3404,13 +3410,26 @@ Gfx *chrRenderProp(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 gDPNoOpTag(mrData.gdl++, 0x56620000 | (u8)chrfadealpha);
             }
 #endif
+#ifdef GEVR_PC
+            {
+                /* #423 tests: a view in this player's eyes (bondview2.c g_gevrTestEyes) sees no body of theirs */
+                extern s32 g_gevrTestEyes;
+
+                if (!(g_gevrTestEyes >= 0 && chr->prop != NULL && chr->prop->type == PROP_TYPE_VIEWER
+                      && getPlayerPointerIndex(chr->prop) == g_gevrTestEyes))
+                    drawjointlist(&mrData, chr->field_20);
+            }
+#else
             drawjointlist(&mrData, chr->field_20);
+#endif
 #ifdef GEVR
             {
                 /* other players' first-person gun models (gevr_heldgun.c) */
                 extern Gfx *gevrHeldGunDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
+                extern Gfx *gevrRemoteArmsDraw(ChrRecord *chr, ModelRenderData *body, Gfx *gdl, s32 withalpha);
 
                 mrData.gdl = gevrHeldGunDraw(chr, &mrData, mrData.gdl, withalpha);
+                mrData.gdl = gevrRemoteArmsDraw(chr, &mrData, mrData.gdl, withalpha);
             }
             /* mines stuck to him */
             mrData.gdl = gevrChrEmbeddedRender(chr, &mrData, chrfadealpha, withalpha);
@@ -4288,9 +4307,18 @@ void chrHandleBulletHit(struct ShotData *shot, struct BulletHit *bhit)
 
 #ifdef GEVR
     gevrRagdollNoteHit(chr, bhit->room, bhit->hitpart, shot->dir.f, shot->weapon);
-#endif
-    // Apply damage to the character.
+    /* Keep the entry point relative to the struck joint for the short
+     * wound jet. A fatal head wound uses the neck pivot itself. */
+    coord3d offset = {0};
+    if (chr->prop->type == PROP_TYPE_CHR && bhit->hitpart >= HIT_LEFT_FOOT && bhit->hitpart <= HIT_CHEST) {
+        mtx = modelFindNodeMtx(bhit->model, bhit->node, 0);
+        for (i = 0; i < 3; i++) offset.f[i] = hitpos.f[i] - mtx->m[3][i];
+        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &offset);
+    }
+    if (!gevrHandleShotAt(chr, bhit->hitpart, &shot->dir, shot->weapon, TRUE, &offset)) {
+#else
     if (!handles_shot_actors(chr, bhit->hitpart, &shot->dir, shot->weapon, TRUE)) {
+#endif
         return;
     }
 

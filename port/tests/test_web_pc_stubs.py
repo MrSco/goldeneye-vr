@@ -11,6 +11,7 @@ is declared in port/pc/pc_testinput.h and defined in port/web.
 """
 import re
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ("port/src", "port/flat", "port/fast3d", "port/vr", "src")
@@ -19,7 +20,7 @@ DEFINED = re.compile(r"^[\w \t\*]*?\b(pcTestInput\w+)\s*\([^;{]*\)\s*\{", re.M)
 
 called = {}
 for folder in SHARED:
-    for path in (ROOT / folder).rglob("*"):
+    for path in repo_files(folder + "/**/*"):
         if path.suffix in (".c", ".cpp", ".h"):
             for name in CALL.findall(path.read_text(errors="replace")):
                 called.setdefault(name, path.relative_to(ROOT).as_posix())

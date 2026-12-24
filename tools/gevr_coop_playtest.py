@@ -69,6 +69,24 @@ are checked for every run): --level and --difficulty pick the mission.
   control     Control (--level 23): Boris's exit to the armory leaves both screens, Natalya's
               door list gets past its sight test with only the client in her sight, and her
               exit leaves both screens (#428); --explore warps players and logs her sight
+  playerdrop  Drop weapon (#409): the host drops a loaded KF7, it lies in the same place on
+              both screens, the client takes it with exactly its rounds and it goes on
+              the host; the client drops it back and the host takes it; the host's
+              rule off, nobody may drop, back on, the client drops again; each
+              dropper's drop against a wall: not taken back standing still, taken
+              walking away and back; a teammate in the toss's way takes one at once;
+              each drops its KF7, takes it back, drops it again, three times, with the
+              game's own weapon switches between (owner 2026-12-20), no round made or lost
+  blood       client and host each shoot a different guard, both screens see each wound once
+  tracers     each player fires a KF7 with the other looking on from behind its shoulder: the
+              watcher's copy of the shooter makes its body's tracer, the watcher's view draws it
+              and its pixels are on the watcher's screen along the shot (owner 2026-12-20: only
+              the impacts showed); client to host, then host to client
+  guardtracers  armed guards the host runs fire at one player with the other looking on from
+              beside it: the watcher's machine makes each guard's tracer (the host from the
+              guard's fire, a client from the host's guard state), its view draws it and its
+              pixels lie along the shot on its screen (up to six bursts of 96 frames); at the
+              client, then at the host
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -77,6 +95,16 @@ are checked for every run): --level and --difficulty pick the mission.
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
               is Valentin's "Now I must leave - the guards ..." on a phone)
+  cutscene    a ROM hack's level script plays its own animations, past GoldenEye's 183
+              (--rom-pack GoldenEye Tower, --level 33: its opening cutscene plays 189-192):
+              the host plays each from the table, none is skipped, both play on (#439)
+  cutscenehostleave the same, the host's game ending at the hack's first own animation: the
+              client takes the match over and plays the cutscene's rest (reports #87/#88:
+              0.6.4 crashed on the host at 191, then on the client that took over)
+  hacklist    a ROM hack's global AI list GoldenEye lacks (--rom-pack GoldenEye Tower,
+              --level 35: Runway's background list jumps to 00fd once chr 16 dies): the
+              host kills the guards, its list finds 00fd and returns, both play on
+              (report 4f291d40: 0.6.4 read the next command at address 0)
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -132,6 +160,7 @@ CAMPAIGNS = {'ge': (0, None, None), 'gf64': (1, 'goldfinger64.z64', 'GEVR_GF64_R
 KNOWN_ERRORS = [
     # the loader tries the game's folder before data/, where the ROM is
     (r'fsFileLoad: could not find file: \./ge\.z64', 'the ROM is read from data/ after ./'),
+    (r'crash: handler on \(gevr_crash\.txt\)', "Linux's crash handler says it is on at startup (crash.c)"),
 ]
 
 GOLDENEYE_INI = f"""[Video]
@@ -165,12 +194,14 @@ class Copy:
         self._partial = b''
         self.menu = None
         self.intro = None
+        self.played = False   # the intro reached 4 (play) on this stage: a level's own cutscene may follow at once
         self._pressed = 0.0
 
-    def start(self, env):
+    def start(self, env, blood=False):
         out = open(self.dir / 'out.txt', 'wb')
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'] +
+                                     (['--blood-probe'] if blood else []),
                                      cwd=self.dir, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
 
     def alive(self):
@@ -197,8 +228,10 @@ class Copy:
             m = re.search(r'intro-mode: \d+ -> (\d+)', line)
             if m:
                 self.intro = int(m.group(1))
+                self.played |= self.intro == 4
             if 'stage: switching to' in line:
                 self.intro = None
+                self.played = False
 
     def find(self, pattern, since=0):
         rx = re.compile(pattern)
@@ -382,6 +415,81 @@ def check_radar(path):
 TITLE_RX = re.compile(r'\((\d+) game \+ (\d+) redraw\)')
 
 
+TRACER_MADE = r"tracer: player {s} hand 0's shot \(item {i}\) makes its body's beam"
+TRACER_DRAWN = (r"tracer: player {w}'s view draws player {s} hand 0's beam \(item {i}\), "
+                r"screen (\S+) (\S+) to (\S+) (\S+)")
+# a guard's (gunfire.c gevrNoteGuardBeamDrawn, net_coop.c coopLogBeam): the host from his fire,
+# a client from the host's guard state ("shot on the host")
+GUARD_MADE = r"tracer: guard (\d+) hand (\d)'s shot{where} \(item (\d+)\) makes its beam"
+GUARD_DRAWN = (r"tracer: player {w}'s view draws guard (\d+) hand (\d)'s beam \(item (\d+)\), "
+               r"screen (\S+) (\S+) to (\S+) (\S+)")
+
+
+def tracer_px(rgb):
+    """a tracer's orange (gunfire.c sub_GAME_7F061E18's flare, white vertices: about 185 120 45
+    at its head, measured on a held beam), not the level's grey, sky or dim hazard stripes"""
+    r, g, b = rgb
+    return r >= 140 and r - b >= 100 and g >= 60
+
+
+def tracer_streak(path, line, base):
+    """the tracer on the shot at path: the pixels within 6 of the shot's screen line (its last
+    8 left out, the hit's sparks) that are a tracer's orange, with nothing of that colour within
+    4 pixels on any baseline shot (the level's own stripes). A tracer is a thin streak lying
+    along the line; a body crossing it (the shooter's own collar near its gun) spreads across
+    the band: (count, length along the line, spread across it as a standard deviation)"""
+    w, h, px = read_bmp(path)
+    ax, ay, bx, by = ((line[0] + 1) * 0.5 * w, (1 - line[1]) * 0.5 * h,
+                      (line[2] + 1) * 0.5 * w, (1 - line[3]) * 0.5 * h)
+    length = math.hypot(bx - ax, by - ay)
+    if length < 40:
+        return 0, 0.0, 0.0
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    # only the stretch on the screen (and the band's 6 beside it): a beam cut just in front of
+    # the eye ends thousands of pixels off it
+    k0, k1 = 0.0, float(int(length) - 8)
+    for p0, du, lo, hi in ((ax, ux, -3, w + 3), (ay, uy, -3, h + 3)):
+        if abs(du) < 1e-9:
+            if not lo <= p0 <= hi:
+                return 0, 0.0, 0.0
+            continue
+        ta, tb = (lo - p0) / du, (hi - p0) / du
+        k0, k1 = max(k0, min(ta, tb)), min(k1, max(ta, tb))
+    if k1 <= k0:
+        return 0, 0.0, 0.0
+    olds = [read_bmp(p)[2] for p in base]
+    seen = set()
+    hits = []
+    for k in range(int(k0), int(math.ceil(k1))):
+        for d in range(-6, 7):
+            x, y = int(round(ax + ux * k - uy * d)), int(round(ay + uy * k + ux * d))
+            if (x, y) in seen or not (4 <= x < w - 4 and 4 <= y < h - 4):
+                continue
+            seen.add((x, y))
+            if tracer_px(px(x, y)) and not any(tracer_px(o(x + i, y + j)) for o in olds
+                                               for i in range(-4, 5) for j in range(-4, 5)):
+                hits.append(((x - ax) * ux + (y - ay) * uy, -(x - ax) * uy + (y - ay) * ux))
+    if not hits:
+        return 0, 0.0, 0.0
+    along = [a for a, _ in hits]
+    across = [c for _, c in hits]
+    mean = sum(across) / len(across)
+    spread = math.sqrt(sum((c - mean) ** 2 for c in across) / len(across))
+    return len(hits), max(along) - min(along), spread
+
+
+def tracer_seen(frames, lines, base):
+    """the frames with a tracer's streak along one of the shot lines (tracer_streak: 12 pixels or
+    more, 12 long, 1.5 spread at most), and each line's best (pixels, length, spread)"""
+    seen, best = [], []
+    for line in lines:
+        streaks = [tracer_streak(p, line, base) for p in frames]
+        seen += [p.name for p, (n, along, across) in zip(frames, streaks)
+                 if n >= 12 and along >= 12 and across <= 1.5 and p.name not in seen]
+        best.append(max(streaks, default=(0, 0.0, 0.0)))
+    return seen, best
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('exe_dir', help='the folder with GoldenEyeVR.exe and its DLLs (a build folder)')
@@ -398,7 +506,8 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -453,6 +562,9 @@ def main():
                 config.write(f'Campaign=0\nCampaignMod={pack.name}\n')
         if hack_file:
             shutil.copy2(hack_rom, d / hack_file)   # the first place the game looks
+        if args.scenario in ('hackhost', 'hackguest'):
+            # gfx_pc.cpp gevrMaybeHackDataTest: gevr_hackdata.txt's lines logged as "hack data: "
+            (d / 'gevr_crashtest.txt').write_text('d')
         # an axis at rest: the script's virtual pad is there from the start, as a player's
         (d / 'script.txt').write_text('0 axis leftx 0 1\n')
         copies.append(Copy(name, d))
@@ -520,7 +632,7 @@ def main():
             c.press('start', every=2.0)
 
     def join(c):
-        c.start(env)
+        c.start(env, args.scenario == 'blood')
         c.hook('gevr_net.txt', 'join 127.0.0.1')
         wait(f'{c.name} is in the host\'s match', lambda: c.find(r'net: Connected! Assigned local slot'), 40)
 
@@ -632,8 +744,8 @@ def main():
         """c walks onto what lies at `at`: it takes it, and the other copy's goes"""
         since = {k.name: len(k.lines) for k in copies}
         warp(c, at[0], y, at[2], ang)
-        wait(f'{c.name} takes {key}', lambda: c.find(taken_rx, since[c.name]), 10)
-        wait(f'{other.name} loses it', lambda: other.find(gone_rx, since[other.name]), 10)
+        wait(f'{c.name} takes {key}', lambda: c.find(taken_rx, since[c.name]), 20)
+        wait(f'{other.name} loses it', lambda: other.find(gone_rx, since[other.name]), 20)
         return since
 
     def surrender():
@@ -660,6 +772,274 @@ def main():
         pause(3.0)
         scheck('1. taken once: the host finds nothing there', not host.find(rf"player 0 took guard {g}'s gun", before))
         same_world('1. after the pickup, the same guns on both screens', guns(host), guns(client))
+
+    DROP_RX = (r'drop: player {p} dropped .*?\(item (\d+), hand (\d), (\d+) rounds: magazine (-?\d+) -> (-?\d+), '
+               r'pool (-?\d+) -> (-?\d+), dual_down (\d)\)')
+    MAY_RX = r'cheathook: dropgun: player {p} may drop (\d+) \(item (-?\d+), magazine (-?\d+), pool (-?\d+)\)'
+
+    def all_rounds(c, ammo_type):
+        """every round of ammo_type c's player has: the pool and the magazines of guns taking it"""
+        return int(cheat(c, f'rounds{ammo_type}', rf'cheathook: rounds type {ammo_type}: (-?\d+) ').group(1))
+
+    def dropgun(c, p):
+        """c's player presses Drop weapon (the cheat hook queues it, the game's own path drops it):
+        (may, item, magazine, pool) before, and the drop line's numbers or None"""
+        since = len(c.lines)
+        may = cheat(c, 'dropgun', MAY_RX.format(p=p))
+        if may.group(1) != '1':
+            pause(1.5)
+            return tuple(int(v) for v in may.groups()), None
+        wait(f'{c.name}: the drop', lambda: c.find(DROP_RX.format(p=p), since), 20)
+        return tuple(int(v) for v in may.groups()), tuple(int(v) for v in c.find(DROP_RX.format(p=p), since).groups())
+
+    def ready_to_drop(c, p, item, secs=20):
+        """wait until c's player could drop item now (a hold cheat's weapon switch takes frames, many
+        on a loaded computer): asks the read-only candrop word, never presses Drop weapon"""
+        rx = rf'cheathook: candrop: player {p} may drop (\d+) \(item (-?\d+)\)'
+
+        def ready():
+            m = cheat(c, 'candrop', rx)
+            return m.group(1) == '1' and int(m.group(2)) == item
+        wait(f'{c.name}: ready to drop item {item}', ready, secs, step=lambda: pause(0.3))
+
+    def set_drop_rule(on):
+        """the host's Drop weapon rule, live (the hook's "drop N", the pause window's row), and its
+        arrival: the host's own log, then the client's from the host's round settings"""
+        since = {c.name: len(c.lines) for c in copies}
+        word = 'on' if on else 'off'
+        while not host.hook_free('gevr_net.txt'):
+            pause(0.2)
+        host.hook('gevr_net.txt', f'drop {1 if on else 0}')
+        wait(f'the host turns Drop weapon {word}', lambda: host.find(rf'net: drop weapon rule {word}, live', since['host']), 20)
+        wait(f'the client has the rule {word}', lambda: client.find(rf"net: drop weapon rule {word}, the host's",
+                                                                       since['client']), 20)
+
+    def drop_spot(c, since, p, rounds):
+        """the host's spawn of player p's drop and where it rests: (id, (x, y, z))"""
+        spawn_rx = rf'drop: drop (\d+) of player {p} \(item \d+, {rounds} rounds\) spawned at'
+        wait(f'the host spawns player {p}\'s drop', lambda: host.find(spawn_rx, since['host']), 20)
+        did = int(host.find(spawn_rx, since['host']).group(1))
+        rest_rx = rf'drop: drop {did} rests at (\S+) (\S+) (\S+)'
+        wait(f'drop {did} rests on the host', lambda: host.find(rest_rx, since['host']), 20)
+        return did, tuple(float(v) for v in host.find(rest_rx, since['host']).groups())
+
+    def playerdrop():
+        """#409: Drop weapon in co-op, both ways, through the host (gevr_weapondrop.c)"""
+        invincible()
+        hx, hy, hz, hang = where(host)
+        ahead = (-math.sin(math.radians(hang)), math.cos(math.radians(hang)))   # theta_transform: Bond's forward
+        back = (hx - ahead[0] * 60 + ahead[1] * 120, hy, hz - ahead[1] * 60 - ahead[0] * 120)
+        warp(client, *back, hang)   # beside the host and behind it, on floor: the toss goes the other way
+        # 1. the host drops a loaded KF7 (item 8, rifle rounds: ammo type 3)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        ready_to_drop(host, 0, 8)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(host, 0)
+        scheck('1. the host may drop the KF7 it holds', may[0] == 1 and may[1] == 8, f'may {may[0]}, item {may[1]}')
+        if d is None:
+            return
+        item, hand, rounds, mag0, mag1, pool0, pool1, dual = d
+        scheck('1. the drop carries the loaded magazine and nothing more: the pool keeps its rounds',
+               item == 8 and rounds == mag0 > 0 and mag1 == 0 and pool1 == pool0,
+               f'{rounds} rounds, magazine {mag0} -> {mag1}, pool {pool0} -> {pool1}')
+        did, at = drop_spot(host, since, 0, rounds)
+        here_rx = rf'drop: drop {did} of player 0 \(item 8, {rounds} rounds\) spawned here, as on the host'
+        lies_rx = rf'drop: drop {did}: this copy now lies at (\S+) (\S+) (\S+)'
+        wait('the client sees the drop', lambda: client.find(here_rx, since['client']), 20)
+        wait('the client\'s copy settles', lambda: client.find(lies_rx, since['client']), 20)
+        lay = tuple(float(v) for v in client.find(lies_rx, since['client']).groups())
+        scheck('1. the client\'s copy lies where the host\'s rests', math.dist(at, lay) <= 1.5,
+               f'gap {math.dist(at, lay):.1f}')
+        # 2. the client walks onto it: the gun and exactly its rounds, once, gone on the host
+        s = take(client, host, f'drop {did}', at, hy, hang,
+                 rf'drop: drop {did} granted to player 1 \({rounds} rounds\), pool (-?\d+) -> (-?\d+)',
+                 rf'drop: drop {did} given to player 1')
+        g = client.find(rf'drop: drop {did} granted to player 1 \({rounds} rounds\), pool (-?\d+) -> (-?\d+)', s['client'])
+        before, after = int(g.group(1)), int(g.group(2))
+        scheck('2. the client gets exactly the dropped rounds', after - before == rounds, f'pool {before} -> {after}')
+        mark = len(host.lines)
+        warp(host, at[0], hy, at[2], hang)
+        pause(3.0)
+        scheck('2. taken once: the host finds nothing there', not host.find(rf'drop: drop {did} (taken here|granted)', mark))
+        # the host goes back to its start: standing on the client's spot, it took the client's
+        # next drop as it landed, before it ever rested (a race on a loaded computer)
+        warp(host, hx, hy, hz, hang)
+        # 3. the client drops it back: the host spawns it, the host takes it, gone on the client
+        cheat(client, 'hold8', r'cheathook: hold item 8')
+        ready_to_drop(client, 1, 8)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(client, 1)
+        client.hook('gevr_warp.txt', f'at {back[0]:.0f} {back[1]:.0f} {back[2]:.0f} {hang:.1f}')   # away, before 1.5 s
+        scheck('3. the client may drop the KF7', may[0] == 1 and may[1] == 8, f'may {may[0]}, item {may[1]}')
+        if d is None:
+            return
+        item, hand, rounds2, mag0, mag1, pool0, pool1, dual = d
+        scheck('3. the client\'s drop: its magazine, or one clip from the pool, never more than it had',
+               rounds2 > 0 and rounds2 + (mag1 if mag1 > 0 else 0) + pool1 == mag0 + pool0,
+               f'{rounds2} rounds, magazine {mag0} -> {mag1}, pool {pool0} -> {pool1}')
+        did2, at2 = drop_spot(host, since, 1, rounds2)
+        wait('the client sees its own drop', lambda: client.find(
+            rf'drop: drop {did2} of player 1 \(item 8, {rounds2} rounds\) spawned here, as on the host', since['client']), 20)
+        pause(1.0)
+        scheck('3. the dropper does not take its own drop back at once',
+               not client.find(rf'drop: drop {did2} granted', since['client']))
+        r0 = all_rounds(host, 3)
+        take(host, client, f'drop {did2}', at2, hy, hang, rf'drop: drop {did2} taken here by player 0 \({rounds2} rounds\)',
+             rf'drop: drop {did2} taken by player 0: this copy goes')
+        pause(1.0)
+        r1 = all_rounds(host, 3)
+        scheck('3. the host gets exactly the dropped rounds', r1 - r0 == rounds2, f'rifle rounds {r0} -> {r1}')
+        # 4. the host turns the rule off (the pause window's DROP WEAPON row, the hook's "drop 0"): nobody
+        # drops. Both hold a gun ready to drop first, so the rule is the only thing that says no; each
+        # check waits for the rule's arrival on that screen, never for time
+        cheat(host, 'hold8', r'cheathook: hold item 8')
+        cheat(client, 'hold4 ammo1_20', r'cheathook: ammo type 1 -> \d+')
+        ready_to_drop(host, 0, 8)
+        ready_to_drop(client, 1, 4)
+        set_drop_rule(False)
+        may_h, d_h = dropgun(host, 0)
+        may_c, d_c = dropgun(client, 1)
+        scheck('4. with the rule off neither player may drop', may_h[0] == 0 and may_c[0] == 0 and d_h is None and d_c is None,
+               f'host may {may_h[0]}, client may {may_c[0]}')
+        set_drop_rule(True)
+        may_c, d_c = dropgun(client, 1)   # at once: no window after the rule arrives
+        scheck('4. turned back on, the client drops again', may_c[0] == 1 and d_c is not None, f'client may {may_c[0]}')
+        # 5. the dropper's own drop: never taken back standing still, taken walking away and back;
+        # a teammate takes one at once. Facing 45 degrees left of the start, a wall stops the toss
+        # within reach (about 30 units off)
+        wall = (hx, hy, hz, hang + 45)
+        away = (hx + ahead[0] * 250, hy, hz + ahead[1] * 250)   # down the open floor ahead, 230 off the gun
+
+        def line_at(c, rx, since):
+            return next((i for i in range(since, len(c.lines)) if re.search(rx, c.lines[i])), None)
+
+        def stand_still_then_walk_back(dropper, other, p, label):
+            warp(other, *back, hang)
+            warp(dropper, *wall)
+            cheat(dropper, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+            ready_to_drop(dropper, p, 8)
+            since = {c.name: len(c.lines) for c in copies}
+            may, d = dropgun(dropper, p)
+            if d is None:
+                scheck(f'5. {label} drops a KF7 by the wall', False, f'may {may[0]}')
+                return
+            rounds5 = d[2]
+            did, at = drop_spot(host, since, p, rounds5)
+            sx, sy, sz, _ = where(dropper)
+            off = math.hypot(at[0] - sx, at[2] - sz)
+            scheck(f'5. {label}\'s drop rests within its reach', off <= 90, f'{off:.0f} units off')
+            pause(5.0)
+            left_rx = rf'drop: drop {did}: player {p} left its reach'
+            took_rx = rf'drop: drop {did} (taken here by player {p}|given to player {p}|granted to player {p})'
+            scheck(f'5. {label} stands by its drop for 5 s: never taken back',
+                   not host.find(took_rx, since['host']) and not dropper.find(took_rx, since[dropper.name])
+                   and not host.find(left_rx, since['host']),
+                   f'{off:.0f} units off')
+            r0 = all_rounds(dropper, 3)
+            warp(dropper, *away, hang)
+            wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 20)
+            if dropper is client:
+                wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 20)
+            warp(dropper, *wall)
+            if dropper is host:
+                wait(f'{label} walks back onto it', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 20)
+                wait('the client\'s copy goes', lambda: client.find(rf'drop: drop {did} taken by player 0: this copy goes',
+                                                                       since['client']), 20)
+            else:
+                wait(f'{label} walks back onto it', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 20)
+                wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
+            pause(1.0)
+            r1 = all_rounds(dropper, 3)
+            scheck(f'5. {label} walks away and back: its drop again, exactly its rounds', r1 - r0 == rounds5,
+                   f'rifle rounds {r0} -> {r1} ({rounds5} dropped)')
+
+        stand_still_then_walk_back(host, client, 0, 'the host')
+        stand_still_then_walk_back(client, host, 1, 'the client')
+        # a teammate in the toss's way takes it at once: before it rests, well inside 1.5 s
+        warp(host, hx, hy, hz, hang)
+        warp(client, hx + ahead[0] * 120, hy, hz + ahead[1] * 120, hang + 180)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        ready_to_drop(host, 0, 8)
+        since = {c.name: len(c.lines) for c in copies}
+        may, d = dropgun(host, 0)
+        spawn_rx = r'drop: drop (\d+) of player 0 \(item 8, \d+ rounds\) spawned at'
+        wait('the host spawns the drop', lambda: host.find(spawn_rx, since['host']), 20)
+        did = int(host.find(spawn_rx, since['host']).group(1))
+        wait('the teammate takes it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
+        given = line_at(host, rf'drop: drop {did} given to player 1', since['host'])
+        rests = line_at(host, rf'drop: drop {did} rests at', since['host'])
+        scheck('5. a teammate takes a drop at once (in flight, before it rests)', rests is None or given < rests,
+               f'given at line {given}, rests at line {rests}')
+        pause(2.0)
+
+        # 6. drop, take it back, drop again, three times each (owner, 2026-12-20: on the PC, the gun
+        # taken back could not be dropped again; in VR nothing dropped after a weapon switch). Only
+        # the game's own switches between drops - the drop's to the next gun, the A tap back to
+        # the KF7 (gun.c gunRequestHandWeaponChange) - never the hold cheat, whose equip cleared
+        # the switch flag the drop misread. Every round stays someone's: none made, none lost.
+
+        def drop_soon(c, p, item, secs=10):
+            """c's player may drop item within secs (its switch over): asks candrop, never presses"""
+            rx = rf'cheathook: candrop: player {p} may drop (\d+) \(item (-?\d+)\)'
+            end = time.time() + secs
+            while True:
+                m = cheat(c, 'candrop', rx)
+                if m.group(1) == '1' and int(m.group(2)) == item:
+                    return True, m.group(0)
+                if time.time() > end:
+                    return False, m.group(0)
+                pause(0.3)
+
+        def again_and_again(dropper, other, p, label, times=3):
+            warp(other, *back, hang)
+            warp(dropper, *wall)
+            cheat(dropper, 'hold4 hold8 ammo3_40 ammo1_20', r'cheathook: ammo type 1 -> \d+')   # a PP7 carried, the KF7 in hand
+            ready_to_drop(dropper, p, 8)
+            total0, other0 = all_rounds(dropper, 3), all_rounds(other, 3)
+            for n in range(1, times + 1):
+                if n > 1:
+                    pause(1.0)   # a pickup's own switch to the KF7, if it makes one, is under way
+                    for _ in range(6):   # A, the game's next-weapon tap (advance_through_inventory), to the KF7
+                        m = cheat(dropper, 'candrop', rf'cheathook: candrop: player {p} may drop \d+ \(item (-?\d+)\)')
+                        if int(m.group(1)) == 8:
+                            break
+                        dropper.script('0 pad a 120')
+                        pause(1.5)
+                    ok, said = drop_soon(dropper, p, 8)
+                    scheck(f'6. {label} took its KF7 back: it may drop it again (drop {n})', ok, said)
+                    if not ok:
+                        return
+                since = {c.name: len(c.lines) for c in copies}
+                may, d = dropgun(dropper, p)
+                if d is None:
+                    scheck(f'6. {label} drops the KF7 (drop {n})', False, f'may {may[0]}, item {may[1]}')
+                    return
+                rounds = d[2]
+                did, at = drop_spot(host, since, p, rounds)
+                mid = all_rounds(dropper, 3)
+                scheck(f'6. {label}\'s drop {n} carries {rounds} rounds, all from its own', mid == total0 - rounds,
+                       f'rifle rounds {total0} -> {mid}')
+                left_rx = rf'drop: drop {did}: player {p} left its reach'
+                warp(dropper, *away, hang)
+                wait(f'the host sees {label} leave drop {did}', lambda: host.find(left_rx, since['host']), 20)
+                if dropper is client:
+                    wait('the client hears it', lambda: client.find(left_rx + r', as on the host', since['client']), 20)
+                warp(dropper, *wall)
+                if dropper is host:
+                    wait(f'{label} takes drop {did} back', lambda: host.find(rf'drop: drop {did} taken here by player 0', since['host']), 20)
+                    wait('the client\'s copy goes', lambda: client.find(rf'drop: drop {did} taken by player 0: this copy goes',
+                                                                           since['client']), 20)
+                else:
+                    wait(f'{label} takes drop {did} back', lambda: client.find(rf'drop: drop {did} granted to player 1', since['client']), 20)
+                    wait('the host gave it', lambda: host.find(rf'drop: drop {did} given to player 1', since['host']), 20)
+                pause(1.0)
+                total, oth = all_rounds(dropper, 3), all_rounds(other, 3)
+                scheck(f'6. {label} took drop {n} back: every rifle round its own again, none made',
+                       total == total0 and oth == other0, f'{label} {total0} -> {total}, the other {other0} -> {oth}')
+
+        warp(host, hx, hy, hz, hang)
+        again_and_again(host, client, 0, 'the host')
+        again_and_again(client, host, 1, 'the client')
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
@@ -1140,6 +1520,145 @@ def main():
         scheck('11. the campaigns\' chase is the XBLA release\'s, byte for byte', game[0x0D] == xbla,
                f'{len(game[0x0D])} bytes')
 
+    def blood():
+        """The client shoots one guard and the host another. Each gets one burst on both copies."""
+        invincible()
+        warp(host, 20167, 60, 16893, 180)
+        warp(client, 20227, 60, 16893, 180)
+        cheat(host, 'spawn3', 'cheathook: spawn 3: 3 guards')
+        pause(2)
+        for shooter in (client, host):
+            marks = [len(c.lines) for c in copies]
+            shooter.script('0 capture', '300 move 0 -42 1', '800 shot before', '1000 click 90', '1150 shot hit')
+            pause(4)
+            events = [[m.groups() for m in c.findall(r'blood: pulse part=(\d+) neck=(\d+) tick=0 ', start)]
+                      for c, start in zip(copies, marks)]
+            hits = [[m.groups() for m in c.findall(r'blood hit: part=(\d+) fatal=(\d+) seed=(\d+)', start)]
+                    for c, start in zip(copies, marks)]
+            scheck(f'{shooter.name} hit seen once on both screens',
+                   len(hits[0]) == 1 and hits[0] == hits[1] and events == [[('8', '1')]] * 2,
+                   f'{hits}, bursts {events}')
+
+    def tracers():
+        """a teammate's shots draw their tracer on the other screen, both ways (owner 2026-12-20:
+        "can't see coop teammates shot tracers... just their bullet impacts")"""
+        invincible()
+        item = 8   # the KF7: an automatic, every shot a tracer's chance (gunUpdateAndFire's list)
+        for shooter, watcher, s, wn in ((client, host, 1, 0), (host, client, 0, 1)):
+            label = f'{shooter.name} fires, {watcher.name} watches'
+            cheat(shooter, f'hold{item} ammo3_400', r'cheathook: ammo type 3 -> \d+')
+            pause(1.5)
+            # side by side, as a party plays: the watcher a metre beside the shooter, both facing
+            # the shooter's start heading, into the level (a wall stands close behind Dam's start,
+            # and to its sides), so the shot runs past the watcher's shoulder to its far end and
+            # no body stands over it. "where" and "at" degrees: ahead is (-sin, cos), 90 faces -x
+            sx, sy, sz, sang = where(shooter)
+            ax, az = -math.sin(math.radians(sang)), math.cos(math.radians(sang))
+            warp(shooter, sx, sy, sz, sang)
+            for side in (110, -110, 160, -160):
+                if warp(watcher, sx + az * side, sy, sz - ax * side, sang):
+                    break
+            else:
+                scheck(f'{label}: the watcher stands beside the shooter', False, 'no floor beside it')
+                continue
+            pause(2.0)
+            base = [shot(watcher, f'tracers_{shooter.name}_base{n}') for n in range(3)]
+            since = {c.name: len(c.lines) for c in copies}
+            shooter.script('0 axis righttrigger 1 5000')
+            pause(0.8)
+            # every frame shown for a while (the input script's burst: game frames and the
+            # redraws between them), as a tracer lives a few game frames and a shot is one frame
+            name = f'tracers_{shooter.name}_fire'
+            at = len(watcher.lines)
+            watcher.script(f'0 burst {name} 96')
+            wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
+            fired = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+            pause(1.0)
+            made = watcher.findall(TRACER_MADE.format(s=s, i=item), since[watcher.name])
+            drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
+            impacts = watcher.findall(r'shot: ', since[watcher.name])
+            scheck(f'{label}: the shooter\'s copy makes its body\'s tracer on the watcher', bool(made),
+                   f'{len(made)} beam lines, {len(impacts)} shot lines')
+            scheck(f'{label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
+            if not drawn:
+                continue
+            line = tuple(float(v) for v in drawn[-1].groups())
+            streaks = [tracer_streak(p, line, base) for p in fired]
+            seen = [p.name for p, (n, along, across) in zip(fired, streaks)
+                    if n >= 12 and along >= 12 and across <= 1.5]
+            log(f'  {label}: line {line}, orange on it (pixels/length/spread) '
+                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in streaks if n))
+            scheck(f'{label}: the tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
+                   f'{len(seen)} of {len(fired)} frames: {", ".join(seen[:6]) or "none"} '
+                   '(12 pixels or more, 12 long, 1.5 spread at most)')
+            shooter.script('0 axis righttrigger 0 10')
+            pause(1.0)
+
+    def guardtracers():
+        """guards the host runs fire at one player, the other looking on from beside it: each
+        screen draws their tracers (owner 2026-12-20: "enemy tracers" online). Fresh guards each
+        round, spawned by the host at its start and given rifles and the chase (chasenear: they
+        run at the nearest player and fire); the target 10 m ahead into the level, facing back
+        at them, the watcher a metre farther and 1.6 m aside: the shots cross its screen, and a
+        guard who runs up to the target is not behind it"""
+        invincible()
+        sx, sy, sz, sang = where(host)
+        ax, az = -math.sin(math.radians(sang)), math.cos(math.radians(sang))
+        back = (sang + 180.0) % 360.0
+        for target, watcher, tn, wn in ((host, client, 0, 1), (client, host, 1, 0)):
+            label = f'guards fire at the {target.name}, the {watcher.name} watches'
+            warp(host, sx, sy, sz, sang)
+            cheat(host, 'spawn4', r'cheathook: spawn 4: [1-9]\d* guards')
+            if not warp(target, sx + ax * 1000, sy, sz + az * 1000, back):
+                scheck(f'{label}: the target stands 10 m ahead', False, 'no floor there')
+                continue
+            for side in (160, -160):
+                if warp(watcher, sx + ax * 1100 + az * side, sy, sz + az * 1100 - ax * side, back):
+                    break
+            else:
+                scheck(f'{label}: the watcher stands beside the target', False, 'no floor there')
+                continue
+            pause(2.0)
+            base = [shot(watcher, f'guardtracers_{watcher.name}_base{n}') for n in range(3)]
+            since = {c.name: len(c.lines) for c in copies}
+            cheat(host, f'chasenear{tn}', r'cheathook: chase \d+: [1-9]\d* guards')
+            pause(3.0)   # they arm, turn and open fire
+            # a burst is half a second at 180 frames a second, and two or three guards' tracers
+            # come a few times a second, each shown a few frames, none while they reload or run:
+            # a burst misses about one time in three, so up to six bursts until one shows a streak
+            frames, seen, best, lines = [], [], [], []
+            for attempt in range(6):
+                name = f'guardtracers_{watcher.name}_fire{attempt}'
+                at = len(watcher.lines)
+                watcher.script(f'0 burst {name} 96')
+                wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
+                frames += sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+                pause(1.0)
+                drawn = watcher.findall(GUARD_DRAWN.format(w=wn), since[watcher.name])
+                lines = list(dict.fromkeys(tuple(float(v) for v in m.groups()[3:]) for m in drawn))[-8:]
+                seen, best = tracer_seen(frames, lines, base)
+                if seen:
+                    break
+            hosts = host.findall(GUARD_MADE.format(where=''), since['host'])
+            made = watcher.findall(GUARD_MADE.format(where='' if watcher is host else ' on the host'),
+                                   since[watcher.name])
+            scheck(f'{label}: the host\'s guards fire with tracers', bool(hosts), f'{len(hosts)} beam lines on the host')
+            scheck(f'{label}: the {watcher.name}\'s machine makes their tracers', bool(made),
+                   f'{len(made)} beam lines, guards {sorted(set(m.group(1) for m in made))}')
+            scheck(f'{label}: the {watcher.name}\'s view draws them', bool(drawn), f'{len(drawn)} drawn lines')
+            log(f'  {label}: lines {lines}, best orange on each (pixels/length/spread) '
+                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
+            scheck(f'{label}: a tracer\'s streak along a shot on the {watcher.name}\'s screen', bool(seen),
+                   f'{len(seen)} of {len(frames)} frames: {", ".join(seen[:6]) or "none"}')
+            if os.environ.get('GEVR_KEEP_SHOTS'):   # a passing run's folder is deleted
+                out = Path(os.environ['GEVR_KEEP_SHOTS'])
+                out.mkdir(parents=True, exist_ok=True)
+                for p in [base[0]] + [f for f in frames if f.name in seen[:1]] + ([] if seen else frames[48:49]):
+                    shutil.copy2(p, out / p.name)
+            # the next round's guards are new: these die where they stand
+            cheat(host, 'kill3000', r'cheathook: kill 3000: \d+')
+            pause(1.0)
+
     def leave():
         # #393: the client quits mid-mission; the host's screen names who went
         mark = len(host.lines)
@@ -1193,6 +1712,186 @@ def main():
         pause(20.0)
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
+
+    def hack_logs(c):
+        """every run's text in c's folder: a restarted copy rotates gevr.log, vr_log appends"""
+        text = ''
+        for name in ('gevr.prev.log', 'gevr.log', 'vr_debug.txt'):
+            for attempt in range(20):
+                try:
+                    p = c.dir / name
+                    text += p.read_text(errors='replace') if p.exists() else ''
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+        return text
+
+    def hack_restarted_copies_quit():
+        """the copies' own restarts (gevrLeaveMatch) outlive the processes started here"""
+        for c in copies:
+            try:
+                c.script('0 quit')
+            except OSError:
+                pass
+        time.sleep(5)
+        if os.name != 'nt':   # Linux: each process's executable is /proc/<pid>/exe
+            for c in copies:
+                inside = os.path.realpath(c.dir) + os.sep
+                for pid in filter(str.isdigit, os.listdir('/proc')):
+                    try:
+                        if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
+                            os.kill(int(pid), 9)
+                    except OSError:
+                        pass   # gone already, or not ours to read
+        else:
+            for c in copies:
+                subprocess.run(['powershell', '-NoProfile', '-Command',
+                                f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{c.dir}\\*' }} | "
+                                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
+
+    def hack_stop(who):
+        """the community hack exit (gevr_modpack.h): who's "hack data: " line, mid-mission. The
+        host's ends the party's session (every guest told), a guest's only its own; each copy
+        out says why once, at its next start, in GoldenEye with the hack's choice saved off"""
+        out = [host, client] if who is host else [client]
+        stay = [c for c in copies if c not in out]
+        # a. first: each has the other on its screen, before the session ends
+        wait('each copy tracks the other', lambda: all(
+            c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies), 60)
+        for c in out:
+            c.leaving = True   # each restarts itself (gevrLeaveMatch)
+        mark = {c.name: len(c.lines) for c in copies}
+        who.hook('gevr_hackdata.txt', 'test: an unsupported thing\ntest: a second line in the same frame')
+        notice = 'notice: a community ROM hack stopped'
+        try:
+            end = time.time() + 90
+            while time.time() < end and not all(hack_logs(c).count(notice) >= 1 for c in out):
+                for c in stay:
+                    if not c.alive():
+                        raise Stop(f'{c.name} exited (code {c.proc.returncode})')
+                time.sleep(1)
+            pause(2.0)
+            shots = {}
+            for c in out:
+                c.script(f'0 shot hack_notice_{args.scenario}_{c.name}')
+            time.sleep(3)
+            for c in copies:
+                text = hack_logs(c)
+                ini = (c.dir / 'goldeneye-vr.ini').read_text(errors='replace')
+                mod = re.search(r'^CampaignMod=(.*)$', ini, re.M)
+                if c in out:
+                    why = 'unsupported hack data' if c is who else 'the host ended the session'
+                    scheck(f'{c.name}: the session ends once ({why})', text.count('hack stop: ') >= 2
+                           and len(re.findall(r'hack stop: .*; ending the session', text)) == 1 and why in text,
+                           f"{len(re.findall(r'hack stop: .*; ending the session', text))} stops")
+                    scheck(f'{c.name}: GoldenEye saved (CampaignMod empty)', mod is not None and mod.group(1).strip() == '',
+                           mod.group(0) if mod else 'no CampaignMod line')
+                    reason = 'data' if c is who else 'host'   # the notice's wording (vr_menus.cpp GEVR_NOTICE_HACK)
+                    scheck(f'{c.name}: the message once, at its next start, as {reason}', text.count(notice) == 1
+                           and f'stopped last run ({reason})' in text, f'{text.count(notice)} shown')
+                    scheck(f'{c.name}: the new run plays GoldenEye', 'restarted to online' in text
+                           and (c.dir / 'shots' / f'hack_notice_{args.scenario}_{c.name}.bmp').is_file())
+                else:
+                    scheck(f'{c.name}: plays on, no exit of its own', c.alive() and 'hack stop:' not in text
+                           and notice not in text and mod is not None and mod.group(1).strip() == args.rom_pack.name)
+            if who is client:
+                scheck('host: told the guest left', bool(host.find(r'notice: Client Agent DISCONNECTED|net: .*disconnect',
+                                                                   mark['host'])))
+        finally:
+            hack_restarted_copies_quit()
+
+    def hackhost():
+        hack_stop(host)
+
+    def hackguest():
+        hack_stop(client)
+
+    # the test hook "animtrace" (chrai.c): each AI_PlayAnimation a level's list runs
+    ANIM_RX = r'animtrace: (chr|aircraft) (-?\d+) plays (\d+) \((held|not held)\)'
+    SKIP_RX = r'hack data: \w+ -?\d+ asked for animation -?\d+, which the table does not hold'
+    GE_ANIMS = 183   # GoldenEye's own guard animations: a hack's start at this id
+
+    def played(c, since, least):
+        """(id, held) of each animation c's lists played from line since, id least and up"""
+        return [(int(m.group(3)), m.group(4) == 'held') for m in c.findall(ANIM_RX, since) if int(m.group(3)) >= least]
+
+    def cutscene_start():
+        # on before the hack's cutscene reaches its own animations (Tower: ~40 s in)
+        for c in copies:
+            cheat(c, 'animtrace', r'cheathook: animtrace 1')
+        return {c.name: len(c.lines) for c in copies}
+
+    def cutscene():
+        # #439: GoldenEye Tower's stage 33 opens on a cutscene whose list plays its own
+        # animations (189-192); with 8 spare slots 0.6.4 read 191 past the table and crashed
+        mark = cutscene_start()
+        wait('the host plays the hack\'s animations past slot 190',
+             lambda: played(host, mark['host'], 191), 120)
+        pause(10.0)
+        own = played(host, mark['host'], GE_ANIMS)
+        scheck('13. the host plays the hack\'s own animations, each from the table', own and all(h for _, h in own),
+               ', '.join(f'{i}{"" if h else " (not held)"}' for i, h in own))
+        skipped = [c.find(SKIP_RX) for c in copies]
+        scheck('13. no animation is skipped', not any(skipped),
+               '; '.join(m.group(0) for m in skipped if m))
+        scheck('13. both play on 10 s after the cutscene\'s last', host.alive() and client.alive())
+
+    def cutscenehostleave():
+        # reports #87/#88: the host crashed at 191; the client took the match over, ran the
+        # same list on and crashed a second later. Here the host's game ends at the hack's
+        # first own animation, before 191, so the client plays the rest as the new host.
+        mark = cutscene_start()
+        wait('the host starts the hack\'s own animations', lambda: played(host, mark['host'], GE_ANIMS), 120)
+        before = played(host, mark['host'], GE_ANIMS)
+        cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
+        since = len(client.lines)
+        host.leaving = True
+        host.proc.kill()
+        host.proc.wait()
+        host.poll()
+        late = played(host, mark['host'], 191)
+        scheck('14. the host left before the cutscene\'s animations past slot 190', not late,
+               'host played ' + ', '.join(str(i) for i, _ in played(host, mark['host'], GE_ANIMS)))
+        wait('the client takes the match over',
+             lambda: client.find(r'net: Host left: this headset \(slot \d+\) takes the match over', since), 90)
+        wait('the client plays the cutscene\'s animations past slot 190', lambda: played(client, since, 191), 60)
+        pause(10.0)
+        own = played(client, since, GE_ANIMS)
+        scheck('14. the new host plays the rest of the hack\'s own animations, each from the table',
+               own and all(h for _, h in own),
+               'host played ' + ', '.join(str(i) for i, _ in before) + '; the client then '
+               + ', '.join(f'{i}{"" if h else " (not held)"}' for i, h in own))
+        m = client.find(SKIP_RX)
+        scheck('14. no animation is skipped', not m, m.group(0) if m else '')
+        scheck('14. the new host plays on 10 s after the cutscene\'s last', client.alive())
+
+    # the test hook "jumptrace" (chrai.c): each AI list switch and return a level's lists make
+    JUMP_RX = r'jumptrace: (chr|object) (-?\d+) (switches to|returns to) AI list (\w+) \((found|missing)\)'
+    MISSING_RX = r'hack (?:data|note): (AI list \w+ names AI list \w+|\w+ -?\d+ jumped to AI list \w+)'
+
+    def hacklist():
+        # report 4f291d40: GoldenEye Tower's Runway (stage 35) has a background list that waits
+        # for chr 16 to die and then jumps to global list 00fd, one the hack adds; 0.6.4 bound
+        # only GoldenEye's own ids, found no list and the co-op host crashed
+        for c in copies:
+            cheat(c, 'jumptrace', r'cheathook: jumptrace 1')
+        mark = {c.name: len(c.lines) for c in copies}
+        cheat(host, 'kill100000', r'cheathook: kill 100000: \d+ guards')
+        wait('the host\'s list jumps to 00fd', lambda: host.find(r'jumptrace: \w+ -?\d+ switches to AI list 00fd', mark['host']), 30)
+        pause(10.0)
+        hits = host.findall(JUMP_RX, mark['host'])
+        who = next((m.group(2) for m in hits if m.group(4) == '00fd'), None)
+        jumps = [m.groups()[2:] for m in hits if m.group(2) == who]
+        found = ('switches to', '00fd', 'found') in jumps
+        scheck('15. the host\'s list finds the hack\'s 00fd and returns to 0001',
+               found and ('returns to', '0001', 'found') in jumps[jumps.index(('switches to', '00fd', 'found')):],
+               f'{who}: ' + ', '.join(' '.join(j) for j in jumps[:4]))
+        missing = [m.group(0) for c in copies for m in c.findall(MISSING_RX)]
+        scheck('15. no list names one the tables lack, none jumps to one', not missing, '; '.join(missing[:4]))
+        # an imported hack's first "hack data:" line ends its run (gevr_modpack.h)
+        data = [m.group(0) for c in copies for m in c.findall(r'hack data: .*')]
+        scheck('15. no copy logs hack data: the hack plays on', not data, '; '.join(data[:3]))
+        scheck('15. both play on 10 s after it', host.alive() and client.alive())
 
     CHR_RX = (r'cheathook: chrs: chr (-?\d+) body (\d+) list (0x\w+) \+(\d+) at (\S+) (\S+) (\S+) room (-?\d+), '
               r'(\w+), alpha (\d+), sees players \[([\d,]*)\](, removed)?')
@@ -1442,7 +2141,10 @@ def main():
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
-                 'guardaim': guardaim, 'control': control, 'camera': camera}
+                 'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
+                 'hackhost': hackhost, 'hackguest': hackguest,
+                 'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
+                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -1453,7 +2155,7 @@ def main():
     stopped = None
     try:
         # into a co-op match: A hosts, B joins (gevr_net.txt, the launcher's Host and Direct IP)
-        host.start(env)
+        host.start(env, args.scenario == 'blood')
         host.hook('gevr_net.txt', 'host coop')
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
@@ -1469,7 +2171,8 @@ def main():
             raise Done()
         host.script('0 pad start 120')
         wait('the host starts the mission', lambda: host.find(r'net: co-op: the host starts'), 20)
-        wait('playing (the intro over)', lambda: host.intro == 4 and (late or client.intro == 4), 90)
+        # played: GoldenEye Tower's stage 33 goes from the intro (4) to its own cutscene (7) within one log read
+        wait('playing (the intro over)', lambda: host.played and (late or client.played), 90)
         level_at = {c.name: len(c.lines) for c in copies}
         pause(3.0)
         if args.scenario != 'guns':
@@ -1644,13 +2347,17 @@ def main():
         for line in c.lines:
             if not re.search(r'ERROR|assert|Assert|crash|FATAL|fatal error', line):
                 continue
+            if re.match(r'(\S+ \S+ )?version: ', line):
+                continue   # the build's branch name (t3/suppress-hack-crash-reports) is no error
             if 'reports:' in line and 'crash' not in line.lower():
                 continue
             if any(re.search(rx, line) for rx, _ in KNOWN_ERRORS):
                 continue
+            if args.scenario in ('hackhost', 'hackguest') and 'crashdl: crash test armed' in line and 'hack data' in line:
+                continue   # the hack exit's own test hook (no crash: gevr_hackdata.txt's lines)
             bad.append(line)
         code = c.proc.returncode if c.proc else None
-        if c is host and args.scenario in ('hostleave', 'hostleavemenu'):
+        if c is host and args.scenario in ('hostleave', 'hostleavemenu', 'cutscenehostleave'):
             code = 0   # killed on purpose
         check(f'e. no crash or new errors ({c.name})', code == 0 and not bad,
               f'exit code {code}' + (f', {len(bad)} lines, first: {bad[0][20:160]}' if bad else ''))

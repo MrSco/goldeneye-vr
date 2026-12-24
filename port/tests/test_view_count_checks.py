@@ -19,6 +19,7 @@ count here, with the file's reason if it is new.
 """
 import re
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,7 +67,7 @@ COMPARISON = re.compile(r"getPlayerCount\(\)\s*(?:==|!=|<=|>=|<|>)\s*\d|\d\s*(?:
 def counts():
     found = {}
     for top in ("src", "port"):
-        for path in (ROOT / top).rglob("*"):
+        for path in repo_files(top + "/**/*"):
             if path.suffix not in (".c", ".cpp", ".h") or "tests" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")

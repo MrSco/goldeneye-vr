@@ -228,8 +228,8 @@ work in both where it can. A mod that doesn't name any runs in both.
   content check (so the joiner has the same mod build). One it doesn't run
   for is turned away: the host sends `NET_MSG_MOD_REQUIRED` (the mod's
   title), then disconnects with `NET_DISCONNECT_MOD_PLAY | the mod's
-  GEVR_MOD_PLAY_* bits` (`'GES'` in the top three bytes; additive on
-  protocol 36). The joiner reads "Cannot
+  GEVR_MOD_PLAY_* bits` (`'GES'` in the top three bytes; introduced on
+  the mod branch). The joiner reads "Cannot
   join: this party's mod Hands On is for VR only. Set Play mode to Stereo VR
   to join." (a headset) or "...Join from a headset." (a flat build), and the
   same for flat screen. A class the host doesn't know (an older or headless
@@ -253,14 +253,14 @@ work in both where it can. A mod that doesn't name any runs in both.
 
 - Co-op in a mod campaign needs the same mod on every machine. The lobby's
   content check (`net_protocol.h` `NET_CONTENT_*`) compares the ROM and
-  campaign. With a mod, protocol 36 also compares all 32 bytes of its
+  campaign. With a mod, the host also compares all 32 bytes of its
   SHA-256 content ID in four 64-bit parts starting at `NET_CONTENT_MOD`.
   Zero words count too. A missing or invalid selection cannot join as
   a built-in campaign.
   - A host with a mod refuses a joiner without it or with another build;
     a host without one refuses a joiner with one. The mod is named before
     the campaign, as it names its cartridge too.
-  - Before the refusal the host sends `NET_MSG_MOD_REQUIRED` (its mod's id,
+  - Before the refusal the host sends `NET_MSG_MOD_REQUIRED` (message 78, its mod's id,
     title and version), so the joiner reads "this party plays the mod
     Tactical 1.0.0: install it on Options > Mods", "...and yours is 0.9", "a
     different build", or "this party plays without a mod".
@@ -1105,7 +1105,7 @@ in-game screen). We maintain the adapters, not the mods.
   - Not built: bullet impacts. `explosionCreateBulletImpact()` marks a
     surface a shot hit, with its normal and room; a mod has no shot's hit
     to give it.
-- **Network.** One message, `NET_MSG_MOD` (protocol 36), sent and
+- **Network.** One message, `NET_MSG_MOD` (message 79), sent and
   checked in `net_core.c` (`netSendModMessage()`, `netReceiveMod()`);
   the calls and the held messages are in `gevr_modapi.c`.
   - `mod.net.send(channel, data [, to])`: `data` is a string of any

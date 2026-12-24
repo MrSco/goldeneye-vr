@@ -68,16 +68,99 @@ struct n64_bankfile {
 	u32 bankArray[1]; // ptr to struct n64_bank
 };
 
+/*
+ * The bank's own size, for a hack's bank whose pointers or counts run past it:
+ * an item past the bank is left out, as a null pointer in the bank is, and
+ * named in one line (the first per bank); a count takes what the bank holds.
+ */
+static u32 s_srcLen, s_dstLen;
+static int s_srcSaid, s_bookSaid, s_dstSaid;
+
+/* the host buffer's room: items a bank names more of than it converts into
+ * (the same bytes read as several items) are left out past it */
+static int dstRoom(u32 dstpos, u32 bytes)
+{
+	if (dstpos <= s_dstLen && bytes <= s_dstLen - dstpos) {
+		return 1;
+	}
+	/* GoldenEye and the built-in campaigns: v0.6.4 wrote past the buffer; a fatal now (system.h) */
+	sysFatalUnlessHack("a sound bank converts past its %u byte buffer", s_dstLen);
+	if (!s_dstSaid) {
+		s_dstSaid = 1;
+		sysLogHackData("a sound bank converts past its %u byte buffer; the rest is left out", s_dstLen);
+	}
+	return 0;
+}
+
+/* how many of count host pointers after a header of head bytes at dstpos fit */
+static s32 dstEntries(u32 dstpos, u32 head, s32 count)
+{
+	s32 fit;
+
+	if (count <= 0) {
+		return 0;
+	}
+	fit = dstpos + head <= s_dstLen ? (s32)((s_dstLen - dstpos - head) / sizeof(uintptr_t)) + 1 : 0;
+	if (count > fit) {
+		dstRoom(dstpos, head + (u32)(count - 1) * sizeof(uintptr_t));
+		return fit;
+	}
+	return count;
+}
+
+static int bankHas(u32 srcpos, u32 bytes, const char *what)
+{
+	/* An N64 bank's items are word aligned: the CPU's loads take an address error on one that
+	 * is not, and the host would read it misaligned (undefined behaviour). An offset off a word
+	 * is no item of the bank; GoldenEye's and the built-in campaigns' banks have none. */
+	if (srcpos & 3) {
+		if (!s_srcSaid) {
+			s_srcSaid = 1;
+			sysLogHackData("a sound bank's %s at 0x%x is not word aligned; it is left out", what, srcpos);
+		}
+		return 0;
+	}
+	if (srcpos <= s_srcLen && bytes <= s_srcLen - srcpos) {
+		return 1;
+	}
+	/* GoldenEye and the built-in campaigns: v0.6.4 read past the bank; a fatal now (system.h) */
+	sysFatalUnlessHack("a sound bank's %s at 0x%x runs past the bank's %u bytes", what, srcpos, s_srcLen);
+	if (!s_srcSaid) {
+		s_srcSaid = 1;
+		sysLogHackData("a sound bank's %s at 0x%x runs past the bank's %u bytes; it is left out", what, srcpos, s_srcLen);
+	}
+	return 0;
+}
+
+/* how many of count 4-byte entries from srcpos the bank holds */
+static s32 bankEntries(u32 srcpos, s32 count, const char *what)
+{
+	s32 fit;
+
+	if (count <= 0) {
+		return 0;
+	}
+	fit = srcpos <= s_srcLen ? (s32)((s_srcLen - srcpos) / 4) : 0;
+	if (count > fit) {
+		bankHas(srcpos, (u32)count * 4, what);
+		return fit;
+	}
+	return count;
+}
+
 // only proceeds to convert the next item if it's not already converted
-#define AL_NEXT_ITEM(field, func) { \
+#define AL_NEXT_ITEM(field, func, bytes) { \
 	dstpos = PD_ALIGN(dstpos, 8); \
-	struct ptrmarker *marker = ptrFind(srcpos); \
-	if (marker == NULL) { \
-		field = (void *)(uintptr_t)(dstpos); \
-		ptrAdd(srcpos, (uintptr_t)(field)); \
-		dstpos = func(dst, dstpos, src, srcpos); \
+	if (!bankHas(srcpos, bytes, #func + 12) || !dstRoom(dstpos, 64)) { \
+		field = NULL; \
 	} else { \
-		field = (void *)marker->ptr_host; } \
+		struct ptrmarker *marker = ptrFind(srcpos); \
+		if (marker == NULL) { \
+			field = (void *)(uintptr_t)(dstpos); \
+			ptrAdd(srcpos, (uintptr_t)(field)); \
+			dstpos = func(dst, dstpos, src, srcpos); \
+		} else { \
+			field = (void *)marker->ptr_host; } } \
 }
 
 static u32 convertAudioEnvelope(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
@@ -141,8 +224,26 @@ static u32 convertAudioAdpcmBook(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 	s32 ncoeffs = order * npredictors * 8;
 	s32 i;
 
-	if (order < 1 || order > 8 || npredictors < 1 || npredictors > 16 || ncoeffs < 1 || ncoeffs > 1024) {
-		sysFatalError("ALADPCMBook at src 0x%x: bad order=%d npredictors=%d", srcpos, order, npredictors);
+	const int bad = order < 1 || order > 8 || npredictors < 1 || npredictors > 16 || ncoeffs < 1 || ncoeffs > 1024;
+
+	if (bad) {
+		/* v0.6.4's, but in a hack's run (system.h) */
+		sysFatalUnlessHack("ALADPCMBook at src 0x%x: bad order=%d npredictors=%d", srcpos, order, npredictors);
+	}
+	if (bad || !bankHas(srcpos, 8 + (u32)ncoeffs * 2, "ADPCM book") || !dstRoom(dstpos, 8 + (u32)ncoeffs * 2)) {
+		/* a hack's sound bank: the RSP would predict from whatever the book holds;
+		 * a zero book (order 2, one predictor) decodes the samples' residuals alone */
+		if (bad && !s_bookSaid) {
+			s_bookSaid = 1;
+			sysLogHackData("a sound bank's ADPCM book at 0x%x has order %d and %d predictors; a zero book stands in",
+					srcpos, order, npredictors);
+		}
+		host_book->order = 2;
+		host_book->npredictors = 1;
+		for (i = 0; i < 2 * 8; i++) {
+			host_book->book[i] = 0;
+		}
+		return PD_ALIGN(dstpos + 8 + 2 * 8 * sizeof(s16), 8);
 	}
 
 	host_book->order = order;
@@ -186,21 +287,21 @@ static u32 convertAudioWaveTable(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 	if (host_wavetable->type == AL_ADPCM_WAVE) {
 		if (n64_wavetable->waveInfo.adpcmWave.loop) {
 			srcpos = PD_BE32(n64_wavetable->waveInfo.adpcmWave.loop);
-			AL_NEXT_ITEM(host_wavetable->waveInfo.adpcmWave.loop, convertAudioAdpcmLoop);
+			AL_NEXT_ITEM(host_wavetable->waveInfo.adpcmWave.loop, convertAudioAdpcmLoop, 48);
 		} else {
 			host_wavetable->waveInfo.adpcmWave.loop = NULL;
 		}
 
 		if (n64_wavetable->waveInfo.adpcmWave.book) {
 			srcpos = PD_BE32(n64_wavetable->waveInfo.adpcmWave.book);
-			AL_NEXT_ITEM(host_wavetable->waveInfo.adpcmWave.book, convertAudioAdpcmBook);
+			AL_NEXT_ITEM(host_wavetable->waveInfo.adpcmWave.book, convertAudioAdpcmBook, 8);
 		} else {
 			host_wavetable->waveInfo.adpcmWave.book = NULL;
 		}
 	} else if (host_wavetable->type == AL_RAW16_WAVE) {
 		if (n64_wavetable->waveInfo.rawWave.loop) {
 			srcpos = PD_BE32(n64_wavetable->waveInfo.rawWave.loop);
-			AL_NEXT_ITEM(host_wavetable->waveInfo.rawWave.loop, convertAudioRawLoop);
+			AL_NEXT_ITEM(host_wavetable->waveInfo.rawWave.loop, convertAudioRawLoop, 12);
 		} else {
 			host_wavetable->waveInfo.rawWave.loop = NULL;
 		}
@@ -218,21 +319,21 @@ static u32 convertAudioSound(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 
 	if (n64_sound->envelope) {
 		srcpos = PD_BE32(n64_sound->envelope);
-		AL_NEXT_ITEM(host_sound->envelope, convertAudioEnvelope);
+		AL_NEXT_ITEM(host_sound->envelope, convertAudioEnvelope, 14);
 	} else {
 		host_sound->envelope = NULL;
 	}
 
 	if (n64_sound->keyMap) {
 		srcpos = PD_BE32(n64_sound->keyMap);
-		AL_NEXT_ITEM(host_sound->keyMap, convertAudioKeyMap);
+		AL_NEXT_ITEM(host_sound->keyMap, convertAudioKeyMap, 6);
 	} else {
 		host_sound->keyMap = NULL;
 	}
 
 	if (n64_sound->wavetable) {
 		srcpos = PD_BE32(n64_sound->wavetable);
-		AL_NEXT_ITEM(host_sound->wavetable, convertAudioWaveTable);
+		AL_NEXT_ITEM(host_sound->wavetable, convertAudioWaveTable, 20);
 	} else {
 		host_sound->wavetable = NULL;
 	}
@@ -248,7 +349,8 @@ static u32 convertAudioInstrument(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 {
 	struct n64_instrument *n64_instrument = (struct n64_instrument *) &src[srcpos];
 	ALInstrument *host_instrument = (ALInstrument *) &dst[dstpos];
-	const s16 soundCount = PD_BE16(n64_instrument->soundCount);
+	const s16 soundCount = (s16)dstEntries(dstpos, sizeof(ALInstrument),
+			bankEntries(srcpos + 16, PD_BE16(n64_instrument->soundCount), "sound list"));
 
 	host_instrument->volume = n64_instrument->volume;
 	host_instrument->pan = n64_instrument->pan;
@@ -269,7 +371,7 @@ static u32 convertAudioInstrument(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 
 	for (int i = 0; i < soundCount; i++) {
 		srcpos = PD_BE32(n64_instrument->soundArray[i]);
-		AL_NEXT_ITEM(host_instrument->soundArray[i], convertAudioSound);
+		AL_NEXT_ITEM(host_instrument->soundArray[i], convertAudioSound, 15);
 	}
 
 	return PD_ALIGN(dstpos, 8);
@@ -279,7 +381,8 @@ static u32 convertAudioBank(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 {
 	struct n64_bank *n64_bank = (struct n64_bank *) &src[srcpos];
 	ALBank *host_bank = (ALBank *) &dst[dstpos];
-	const s16 instCount = PD_BE16(n64_bank->instCount);
+	const s16 instCount = (s16)dstEntries(dstpos, sizeof(ALBank),
+			bankEntries(srcpos + 12, PD_BE16(n64_bank->instCount), "instrument list"));
 
 	host_bank->instCount = (instCount);
 	host_bank->flags = 0;
@@ -290,14 +393,14 @@ static u32 convertAudioBank(u8 *dst, u32 dstpos, u8 *src, u32 srcpos)
 
 	if (n64_bank->percussion) {
 		srcpos = PD_BE32(n64_bank->percussion);
-		AL_NEXT_ITEM(host_bank->percussion, convertAudioInstrument);
+		AL_NEXT_ITEM(host_bank->percussion, convertAudioInstrument, 16);
 	} else {
 		host_bank->percussion = 0;
 	}
 
 	for (int i = 0; i < instCount; i++) {
 		srcpos = PD_BE32(n64_bank->instArray[i]);
-		AL_NEXT_ITEM(host_bank->instArray[i], convertAudioInstrument);
+		AL_NEXT_ITEM(host_bank->instArray[i], convertAudioInstrument, 16);
 	}
 
 	return PD_ALIGN(dstpos, 8);
@@ -307,7 +410,7 @@ static u32 convertAudioBankFile(u8 *dst, u8 *src)
 {
 	struct n64_bankfile *n64_bankfile = (struct n64_bankfile *)src;
 	ALBankFile *host_bankfile = (ALBankFile *)dst;
-	const s16 bankCount = PD_BE16(n64_bankfile->bankCount);
+	const s16 bankCount = (s16)bankEntries(4, PD_BE16(n64_bankfile->bankCount), "bank list");
 
 	host_bankfile->revision = PD_BE16(n64_bankfile->revision);
 	host_bankfile->bankCount = (bankCount);
@@ -316,8 +419,12 @@ static u32 convertAudioBankFile(u8 *dst, u8 *src)
 
 	for (int i = 0; i < bankCount; i++) {
 		dstpos = PD_ALIGN(dstpos, 8);
-		host_bankfile->bankArray[i] = (void *)(uintptr_t)(dstpos);
 		u32 srcpos = PD_BE32(n64_bankfile->bankArray[i]);
+		if (!bankHas(srcpos, 12, "bank") || !dstRoom(dstpos, sizeof(ALBank))) {
+			host_bankfile->bankArray[i] = NULL;
+			continue;
+		}
+		host_bankfile->bankArray[i] = (void *)(uintptr_t)(dstpos);
 		dstpos = convertAudioBank(dst, dstpos, src, srcpos);
 	}
 
@@ -327,12 +434,17 @@ static u32 convertAudioBankFile(u8 *dst, u8 *src)
 u8 *preprocessALBankFile(u8 *src, u32 size, u32 *outSize)
 {
 	ptrReset();
+	s_srcLen = size;
+	s_srcSaid = s_bookSaid = s_dstSaid = 0;
 
 	const u32 dstlen = size * 4; /* pointers widen + full ADPCM books */
+	s_dstLen = dstlen;
 	u8 *dst = sysMemZeroAlloc(dstlen);
 
 	u32 reallen = convertAudioBankFile(dst, src);
 	if (reallen > dstlen || ALIGN16(reallen) > dstlen) {
+		/* written past the buffer already: memory is spoiled, so this stays fatal */
+		sysLogHackData("a sound bank of %u bytes converts to %u, past its %u byte buffer", size, reallen, dstlen);
 		sysFatalError("overflow when trying to preprocess an ALBankFile, size %u dstlen %u reallen %u", size, dstlen, reallen);
 	}
 

@@ -425,6 +425,47 @@ void langClearBank(s32 textBank) {
  * @param slotID: UniqueID of string (a combination of Bank ID and string index)
  * @return char* string.
  */
+#ifdef GEVR
+/*
+ * A text id no loaded bank holds (a hack's setup or script naming a string
+ * GoldenEye's banks lack): the cartridge reads through a NULL bank or slot and
+ * stops; every caller strcats or draws the result. In an imported hack's run
+ * (system.h gevrModHackDataFallback) an empty string stands in, named once per
+ * id (the first 16). GoldenEye and the built-in campaigns get v0.6.4's NULL, which
+ * the callers that ask test (str.c makes strcpy and strcat take it as "").
+ */
+static u8 s_gevrLangMissingText[1];
+
+static u8 *gevrLangMissing(s32 slotID, const char *why)
+{
+    static s32 said[16];
+    static s32 count;
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (said[i] == slotID)
+        {
+            return s_gevrLangMissingText;
+        }
+    }
+    if (count < (s32) ARRAYCOUNT(said))
+    {
+        said[count++] = slotID;
+        sysLogHackData("text 0x%X (bank %d, entry %d) %s; an empty string stands in", slotID, slotID >> 10,
+                       slotID & 0x3FF, why);
+    }
+    return s_gevrLangMissingText;
+}
+
+/* 1 for no string: v0.6.4's NULL, or a hack's stand-in for one (a caller that tests
+ * langGet's answer for NULL tests it with this, and treats both the same) */
+s32 langIsNone(const u8 *text)
+{
+    return text == NULL || text == s_gevrLangMissingText;
+}
+#endif
+
 u8 * langGet(s32 slotID)
 {
     /*
@@ -442,6 +483,10 @@ u8 * langGet(s32 slotID)
      * string. */
     if ((u32)slotID >= (u32)(ARRAYCOUNT(g_LangBanks) << 10))
     {
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "is past the text banks");
+        }
         sysLogPrintf(LOG_ERROR, "text: slot 0x%X is outside the %d banks", slotID, (s32)ARRAYCOUNT(g_LangBanks));
         return NULL;
     }
@@ -450,6 +495,12 @@ u8 * langGet(s32 slotID)
 
     if (textbank_ptr == NULL)
     {
+#ifdef GEVR
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "asks for a bank that is not loaded");
+        }
+#endif
         sysLogPrintf(LOG_ERROR, "text: slot 0x%X asks for bank %d, which is not loaded", slotID, slotID >> 10);
         return NULL;
     }
@@ -458,6 +509,12 @@ u8 * langGet(s32 slotID)
 
     if (textslot_offset == 0)
     {
+#ifdef GEVR
+        if (gevrModHackDataFallback())
+        {
+            return gevrLangMissing(slotID, "is an empty entry");
+        }
+#endif
         sysLogPrintf(LOG_WARNING, "text: slot 0x%X (bank %d, entry %d) is empty; table starts %08X %08X %08X",
                 slotID, slotID >> 10, slotID & 0x3FF, textbank_ptr[0], textbank_ptr[1], textbank_ptr[2]);
     }

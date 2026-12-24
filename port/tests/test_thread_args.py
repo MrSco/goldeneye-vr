@@ -15,6 +15,7 @@ beside test_coop_playtest, 2026-12-04; a busy Quest the same).
      lambda's capture; a std::string(...) made on the caller's side is the fix
 """
 from pathlib import Path
+from gevr_sources import repo_files
 import re
 import shutil
 import subprocess
@@ -91,7 +92,7 @@ def offenders(path, source):
 
 def check_class():
     found = []
-    for path in sorted((ROOT / "port").rglob("*")):
+    for path in repo_files("port/**/*"):
         rel = path.relative_to(ROOT).as_posix()
         if path.suffix not in (".cpp", ".cc", ".mm", ".h", ".hpp") or rel.startswith(SKIP_DIRS) \
                 or rel.startswith("port/tests/"):

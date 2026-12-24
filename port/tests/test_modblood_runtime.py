@@ -107,7 +107,7 @@ def main():
         log_path = root / "gevr.log"
         console = open(root / "console.txt", "wb")   # never a pipe: nobody reads it while the game runs
         proc = subprocess.Popen(
-            [str(runner), "--no-launcher", "--boot-stage", "33", "--input-script", "input.txt", "--hidden"],
+            [str(runner), "--no-launcher", "--boot-stage", "33", "--input-script", "input.txt", "--hidden", "--blood-probe"],
             cwd=root, env=env, stdout=console, stderr=subprocess.STDOUT)
         try:
             # A first run in a fresh folder spends about 40 s preparing the ROM
@@ -147,6 +147,7 @@ def main():
         own = lines(r"blood: a shot's spray made \d+ splats")
         assert sprays, ("no shot hit a guard", tail)
         assert landed and stamped, ("the pack's drops left no Blood patch splats", tail)
+        assert not lines(r"blood: pulse part="), ("stock spurts ran alongside the pack", tail)
         assert not own, ("a shot the pack sprayed made Blood patch splats of its own too", own[:5])
         before, after = (green_pixels(root / "shots" / f"{name}.bmp") for name in ("before", "after"))
         assert before == 0 and after > 200, ("the splats don't draw in the pack's sheet", before, after)

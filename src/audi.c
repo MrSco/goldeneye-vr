@@ -719,10 +719,33 @@ s32 amDmaCallback(s32 addr, s32 len, void* state)
 
     static u64 silence[(AUDIO_DMA_MAX_BUFFER_LENGTH + 16) / sizeof(u64)];
     /* Bound the request before doing address arithmetic or looking up a cache. */
+    if (g_RomFile && len > AUDIO_DMA_MAX_BUFFER_LENGTH - 8 && addr >= (uintptr_t)g_RomFile &&
+        addr - (uintptr_t)g_RomFile < g_RomFileSize && (u32)len + 16 <= g_RomFileSize - (addr - (uintptr_t)g_RomFile)) {
+        /* a hack's sound asking for more than a DMA buffer holds (a sample pitched past
+         * GoldenEye's own: RickrollEye's 550 bytes): the cartridge's decoder reads on past
+         * its 512-byte buffer. The ROM is resident on the host, so the sound reads straight
+         * from it, every byte the hack's sample has: a note, it plays on (system.h) */
+        static int said;
+        if (!said) {
+            said = 1;
+            sysLogHackNote("a sound reads %d bytes in one go at ROM offset %lld, past the %d-byte DMA buffer; "
+                           "it reads straight from the ROM", len, (long long)(addr - (uintptr_t)g_RomFile),
+                           AUDIO_DMA_MAX_BUFFER_LENGTH - 8);
+        }
+        return addr;
+    }
     if (!g_RomFile || len <= 0 || len > AUDIO_DMA_MAX_BUFFER_LENGTH - 8 ||
         addr < (uintptr_t)g_RomFile ||
         addr - (uintptr_t)g_RomFile >= g_RomFileSize) {
-        sysLogPrintf(LOG_NOTE, "amDma: reject addr=%p len=%d", (void *)addr, len);
+        /* a sound asking for bytes outside its ROM: there is nothing to read; silence
+         * plays, named once */
+        static int said;
+        if (!said) {
+            said = 1;
+            sysLogHackData("a sound asks for %d bytes at ROM offset %lld; the DMA buffer holds %d and the ROM %u; it plays silence",
+                           len, g_RomFile ? (long long)((intptr_t)addr - (intptr_t)g_RomFile) : -1LL,
+                           AUDIO_DMA_MAX_BUFFER_LENGTH - 8, g_RomFileSize);
+        }
         return (uintptr_t)silence;
     }
 

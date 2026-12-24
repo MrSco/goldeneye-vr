@@ -32,6 +32,7 @@
 #include "random.h"
 #ifdef GEVR
 #include "gevr_photohead.h"
+#include "gevr_model.h"   /* VR_PAINTER_* (#440) */
 #endif
 
 
@@ -1066,6 +1067,55 @@ f32 sub_GAME_7F06D3F4(s32 jointnum, s32 flip, ModelSkeleton *skeleton, ModelAnim
 
     return ((f32)angle * M_TAU_F) / M_U16_MAX_VALUE_F;
 }
+
+#ifdef GEVR
+/*
+ * An animation with no root height keeps the height the body has. GoldenEye's
+ * unused ANIM_bond_watch, which a paused co-op teammate's body plays (#409),
+ * holds its root joint at y 0 on every frame where a standing animation holds
+ * the hips about 1085 up: played as it is, the body sank through the floor
+ * while its player's watch was open (test_split_playtest g). Every root path
+ * below takes its height from sub_GAME_7F06D3F4, so each asks this after it:
+ * a root height of 0 on every frame is no height track, and the height the
+ * body has stays. Looked up once per animation and skeleton (direct-mapped).
+ */
+static s32 gevrAnimHasNoRootHeight(s32 jointnum, s32 flip, ModelSkeleton *skeleton, ModelAnimation *anim)
+{
+    static ModelAnimation *s_anim[64];
+    static ModelSkeleton *s_skel[64];
+    static s16 s_joint[64];
+    static s8 s_none[64];
+    const u32 slot = (u32)(((uintptr_t)anim >> 3) ^ ((uintptr_t)skeleton >> 5) ^ (u32)jointnum) & 63u;
+    coord3d pos;
+    s32 f;
+    s8 none = 1;
+
+    if (anim == NULL || skeleton == NULL) return FALSE;
+    if (s_anim[slot] == anim && s_skel[slot] == skeleton && s_joint[slot] == jointnum) return s_none[slot];
+    for (f = 0; f < (s32)anim->unk04 && none; f++)
+    {
+        sub_GAME_7F06D3F4(jointnum, flip, skeleton, anim, f, &pos);
+        if (pos.y != 0.0f) none = 0;
+    }
+    if (anim->unk04 == 0) none = 0;
+    s_anim[slot] = anim;
+    s_skel[slot] = skeleton;
+    s_joint[slot] = (s16)jointnum;
+    s_none[slot] = none;
+    return none;
+}
+
+/* the root position just read: with no height track, the height the body has (in the
+ * animation's units, so the caller's scale gives it back) */
+static void gevrRootHeightKeep(s32 jointnum, s32 flip, ModelSkeleton *skeleton, ModelAnimation *anim,
+                               coord3d *pos, f32 height, f32 scale)
+{
+    if (gevrAnimHasNoRootHeight(jointnum, flip, skeleton, anim))
+    {
+        pos->y = scale != 0.0f ? height / scale : height;
+    }
+}
+#endif
 
 
 /**
@@ -2715,6 +2765,9 @@ void modelSetAnimation2(Model *model, ModelAnimation *anim, s32 flip, f32 frame,
 
         angleDelta = sub_GAME_7F06D3F4(animPart, model->gunhand, skeleton, model->anim, model->frameb, &pos
         );
+#ifdef GEVR
+        gevrRootHeightKeep(animPart, model->gunhand, skeleton, model->anim, &pos, rwdata->pos.f[1] - rwdata->ground, scale);
+#endif
 
         if (scale != 1.0f) {
             pos.f[0] *= scale;
@@ -3183,6 +3236,9 @@ void modelSetAnimFrame2WithChrStuff(Model *model, f32 framea, f32 frameb, f32 fr
                 else
                 {
                     angledelta = sub_GAME_7F06D3F4(jointnum, modelptr->gunhand, skeleton, modelptr->anim, framenum, &pos);
+#ifdef GEVR
+                    gevrRootHeightKeep(jointnum, modelptr->gunhand, skeleton, modelptr->anim, &pos, pos34.f[1], scale);
+#endif
 
                     if (scale != 1.0f)
                     {
@@ -3235,6 +3291,9 @@ void modelSetAnimFrame2WithChrStuff(Model *model, f32 framea, f32 frameb, f32 fr
                 if (modelptr->frameb != modelptr->framea)
                 {
                     angledelta = sub_GAME_7F06D3F4(jointnum, modelptr->gunhand, skeleton, modelptr->anim, framenum, &pos);
+#ifdef GEVR
+                    gevrRootHeightKeep(jointnum, modelptr->gunhand, skeleton, modelptr->anim, &pos, pos34.f[1], scale);
+#endif
                     flag = 1;
 
                     if (scale != 1.0f)
@@ -3387,6 +3446,9 @@ void modelSetAnimFrame2WithChrStuff(Model *model, f32 framea, f32 frameb, f32 fr
                     modelptr->frame2b = framenum;
 
                     sub_GAME_7F06D3F4(jointnum, modelptr->unk25, skeleton, modelptr->anim2, framenum, &pos);
+#ifdef GEVR
+                    gevrRootHeightKeep(jointnum, modelptr->unk25, skeleton, modelptr->anim2, &pos, pos34.f[1], scale);
+#endif
 
                     if (scale != 1.0f)
                     {
@@ -5727,6 +5789,14 @@ static void subdrawFiltered(ModelRenderData *mrData, Model *mdl, int gunHandOnly
     #endif
     gSPSegment(mrData->gdl++, 3, osVirtualToPhysical(mdl->render_pos));
 #ifdef GEVR
+    /*
+     * Issue #440: a first-person model (the gun and hands, PropType 4; the watch
+     * arm, a weapon), which the N64 drew without depth, drawn depth-tested here:
+     * its lists' painter's sections apply (gevr_model.h VR_PAINTER_*).
+     */
+    const s32 painter = mrData->zbufferenabled
+        && (mrData->PropType == PROP_TYPE_CHR + 1 || mrData->PropType == PROP_TYPE_WEAPON);
+    if (painter) gDPNoOpTag(mrData->gdl++, VR_PAINTER_ALLOW);
     if(!gunHandOnly && mrData->unk18==0 && (mrData->flags&1))
         modelDrawBeanBody(mrData,gevrBeanWholeModelGdl(mdl));
 #endif
@@ -5784,6 +5854,7 @@ static void subdrawFiltered(ModelRenderData *mrData, Model *mdl, int gunHandOnly
         }
     }
 #ifdef GEVR
+    if (painter) gDPNoOpTag(mrData->gdl++, VR_PAINTER_DISALLOW);
     if (trace) {
         sysLogPrintf(LOG_NOTE, "menubg-walk: visited=%u commands=%d detail-limit=128",
             visited, (s32)(mrData->gdl - drawStart));

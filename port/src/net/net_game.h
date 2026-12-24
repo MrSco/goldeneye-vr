@@ -11,10 +11,12 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_CUSTOM2, CFG_CUSTOM3, CFG_VOICE_MODE, CFG_FRIENDLY_FIRE, CFG_FUN_FLAGS, CFG_GUN_SIZE,
        CFG_MAX_PLAYERS, CFG_FAST_REINFORCEMENTS, CFG_BOT_MODE, CFG_BOT_COUNT, CFG_BOT_DIFFICULTY, CFG_MOVEMENT_SPEED,
        CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC,
-       CFG_HORDE_HOUSE, CFG_FACES };
+       CFG_HORDE_HOUSE, CFG_FACES, CFG_DROP_WEAPON };
 /* the host's Faces rule (NetMatchConfig.faces_off): 1 while players' photo faces are drawn in this
  * session (always offline) */
 int netMatchFacesShown(void);
+/* the host's Drop Weapon rule (NetMatchConfig.drop_weapon, #409): 1 when active in Co-op or Horde */
+int gevrDropWeaponEnabled(void);
 int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: came into a running match */
 /* The Host Options page (gevr_online.c): the saved match hosting starts with, a row's value and its
  * step by the host's rules, saved (net_core.c netHostStep: CFG_BOT_COUNT is the Bots row, 0 Off,
@@ -78,6 +80,7 @@ int gevrNetSlotChr(int slot);
 int gevrNetSlotIsBot(int slot);       /* the host runs this slot with AI input (gevr_bot.c) */
 int gevrNetOwnsSlot(int slot);        /* this headset decides the slot's life: its own, the host's bots */
 int gevrNetSlotIsLocalHuman(int slot); /* controlled by a local human at this machine */
+int gevrNetPlayerPaused(int playernum); /* co-op: local or remote player has pause/watch menu open */
 int gevrLocalViewCount(void);         /* viewports drawn on this screen (online: local humans; a couch match: its seats; offline: getPlayerCount) */
 int gevrLocalViewIndex(int slot);     /* 0..3 viewport index on this screen, or -1 if remote/bot */
 int gevrCouchLoadPlayers(int players, int eligible); /* a couch match loads four for drop-ins (net_core.c) */
@@ -141,6 +144,7 @@ void gevrVoiceListenerBasis(float forward[3], float up[3]);
 int gevrNetSlotLoadout(int slot, int k);
 unsigned char gevrNetItemAt(int idx);
 int netStageEligible(int idx);
+int netHordeStageEligible(int idx);   /* Horde's list: the same, its first entries */
 int netActiveDualWield(void);
 int netActiveCopiesPair(void);   /* flat screens: a second gun of a kind makes the pair (deathmatch only) */
 int netActiveFunFlags(void);

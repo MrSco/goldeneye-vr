@@ -1,11 +1,25 @@
-# GoldenEye VR trailer: "One mission. Every screen."
+# GoldenEye VR trailers
+
+Two kinds live here:
+
+- **Feature shorts** (24-30 s, vertical + widescreen, one feature each: On Your Wrist,
+  Keep It, Your House, Pick Your Poison, Wrong Game, No Headset Required, The Gang's
+  Back). Start with [PLAYBOOK.md](PLAYBOOK.md): the format, the capture recipes, the
+  lessons and the publishing templates. The tools: `shoot.py` + `takes.json` (scripted
+  PC takes), `short.py` + `shorts/*.json` (one spec per short), `sound.py` (narration,
+  hits, music cues), `check.py` (decode + loudness + ZIP checks), `capture_kit.py` +
+  `kits/*.json` (the volunteers' offline kit) and `contest_kit.py` + `contest/` (the
+  Community Trailer Challenge).
+- **The 1:52 master trailer**, below.
+
+## The master trailer: "One mission. Every screen."
 
 A 1:52 YouTube cut built entirely from code. `cut.py` holds the whole edit
 (the `SEGMENTS` list), `score.py` synthesizes an original 120 BPM temp score,
 and the narration is a scratch Mission Control read (Piper TTS through a radio
 filter). Every cut lands on the music's two-second bar grid.
 
-## Structure
+### Structure
 
 | Time | Beat | Shot IDs |
 |---|---|---|
@@ -21,7 +35,7 @@ filter). Every cut lands on the music's two-second bar grid.
 | 1:36 | Every platform, 15 tiles popping on the beat | PLAT01–12 |
 | 1:44 | End card: logo, GOLDENEYEVR.COM, ROM line | (none) |
 
-## Dropping in real clips
+### Dropping in real clips
 
 1. Put clips in `build/trailer/shots/` named the way the capture kit names
    them (`VR01_T01_quest.mp4`). A file whose name starts with a shot ID fills

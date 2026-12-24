@@ -69,8 +69,11 @@ struct Entry {
 
 static std::vector<Entry> s_entries;                          // fixed once the scan is published
 static std::unordered_map<uint64_t, std::vector<int>> s_index;
-static std::mutex s_mu;
-static std::condition_variable s_cv;
+/* Never destroyed: the loader thread is detached and may still wait on them when the game
+ * exits, and glibc's pthread_cond_destroy blocks while a thread waits (Linux hung on quit
+ * with pack textures still queued). test_static_condvars.py */
+static std::mutex &s_mu = *new std::mutex;
+static std::condition_variable &s_cv = *new std::condition_variable;
 static std::deque<int> s_queue;
 static std::deque<int> s_bootFonts, s_bootMenu, s_bootBackground;
 static std::deque<int> s_stageGuns;                            // after the boot warming, before nothing visible
@@ -557,8 +560,9 @@ struct DumpJob {
     std::vector<uint8_t> rgba;
     uint32_t w, h;
 };
-static std::mutex s_dumpMu;
-static std::condition_variable s_dumpCv;
+/* never destroyed, as s_mu/s_cv: the dump thread is detached */
+static std::mutex &s_dumpMu = *new std::mutex;
+static std::condition_variable &s_dumpCv = *new std::condition_variable;
 static std::deque<DumpJob> s_dumpQueue;
 static std::string s_dumpDir;
 

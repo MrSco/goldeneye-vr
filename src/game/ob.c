@@ -84,6 +84,11 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
 #ifdef GEVR
     /* Validate integer sizes before forming a pointer outside the allocation. */
     if (!ptrdata || bytes < 8 || lookupdata->rom_size > (((u32)bytes - 8u) & ~7u)) {
+        /* a file bigger than the room the game gives it: there is no stage without
+         * it, so this stays fatal, named as the hack's for the crash rule */
+        if (ptrdata && bytes >= 8)
+            sysLogHackData("file %s is %u compressed bytes; the game gives it %d", srcfile->filename,
+                           lookupdata->rom_size, bytes);
         sysFatalError("rom: no room to load %s (%u compressed bytes, %d available)",
                 srcfile->filename, lookupdata->rom_size, bytes);
     }
@@ -105,6 +110,7 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
         u32 written;
         int result = gevrInflate1172(source, lookupdata->rom_size, ptrdata, (u32)bytes, &written);
         if (result != 0) {
+            sysLogHackData("file %s does not decompress (error %d)", srcfile->filename, result);
             sysFatalError("rom: cannot decompress %s (%u compressed bytes, %d available, error %d)",
                     srcfile->filename, lookupdata->rom_size, bytes, result);
         }
@@ -170,7 +176,10 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
         else if (srcfile->filename != NULL && strncmp(srcfile->filename, "Tbg", 3) == 0)
         {
             size_t converted = gevrConvertStan(ptrdata, lookupdata->poolRemaining, bytes);
-            if (!converted) sysFatalError("stage: collision conversion failed for %s", srcfile->filename);
+            if (!converted) {
+                sysLogHackData("stage collision file %s is not one the port can read", srcfile->filename);
+                sysFatalError("stage: collision conversion failed for %s", srcfile->filename);
+            }
             /* the player's scanned home, when the house is chosen (docs/house-mixed-reality.md) */
             converted = gevrHouseLevelStan(ptrdata, converted, bytes);
             lookupdata->poolRemaining = converted;
@@ -185,7 +194,10 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
                      || strncmp(srcfile->filename, "Ump_", 4) == 0))
         {
             size_t converted = gevrConvertSetup(ptrdata, lookupdata->poolRemaining, bytes);
-            if (!converted) sysFatalError("stage: setup conversion failed for %s", srcfile->filename);
+            if (!converted) {
+                sysLogHackData("stage setup file %s is not one the port can read", srcfile->filename);
+                sysFatalError("stage: setup conversion failed for %s", srcfile->filename);
+            }
             lookupdata->poolRemaining = converted;
             sysLogPrintf(LOG_NOTE, "stage: converted setup %s (%u host bytes)", srcfile->filename, (u32)converted);
         }

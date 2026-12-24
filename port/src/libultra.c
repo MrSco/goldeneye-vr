@@ -17,6 +17,7 @@
 #include "gevr_modpack.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#include "gevr_fsreplace.h"
 
 #define EEPROM_SIZE (EEP16K_MAXBLOCKS * 8)
 #define EEPROM_FNAME "eeprom.bin"
@@ -505,7 +506,10 @@ static inline void osEeepromSave(const char *fname)
 	if (fp) {
 		s32 ok = fwrite(eeprom, 1, EEPROM_SIZE, fp) == EEPROM_SIZE;
 		ok = fclose(fp) == 0 && ok;
-		if (ok && rename(tmp, path) == 0) {
+		/* rename() does not replace an existing file on Windows: every save there took the
+		 * in-place path below and warned "File exists" (gevrFileReplace = MoveFileEx;
+		 * port/tests/test_eeprom_save.py) */
+		if (ok && gevrFileReplace(tmp, path)) {
 			gevrCloudFileSaved(path);   /* iCloud on the Apple builds (port/ios/ios_icloud.mm) */
 			gevrSyncFileSaved(path);    /* the cross-platform sync (port/pc/gevr_sync.cpp) */
 			return;

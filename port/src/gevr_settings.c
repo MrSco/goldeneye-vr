@@ -44,7 +44,7 @@ extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;
 extern int VrHeadBob;   /* vr_settings.cpp: the walk's head bob in a flat game (#269) */
 extern int VrThirdPerson, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide;
 extern int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
-extern int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements;
+extern int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrMpDropWeapon;
 extern int VrRagdolls, VrDismemberment, VrDismemberChance;
 extern float VrDismemberDamage;
 extern int VrGexGuns;
@@ -55,6 +55,7 @@ extern int VrTextureAniso;           /* anisotropic filtering of HD pack and Bea
 extern int VrVolumetricExplosions;   /* 1 = 3D volumetric smoke/explosions, 0 = classic sprites (#249) */
 extern int VrDynamicLights;          /* #386: 0 off, 1 explosions, 2 all (gevr_dlight.h) */
 extern int VrFog;                    /* 1 the levels' own fog, 0 none */
+extern int VrRemoteArms;             /* #423: remote VR players' arms: 0 Character IK, 1 Floating */
 extern float vr_render_scale(void);  /* the eye images' scale this session */
 extern int VrPlayMode, VrBodySlotShow, VrCampaign;
 extern int VrAlly, VrAllyWeapon, VrAllyAggression, VrAllyHealth, VrAllyDamage, VrAllyInvincible;
@@ -96,6 +97,7 @@ extern float VrGyroSpeed;
 static const char *const s_gyroNames[] = { "Off", "While aiming", "Always" };
 static const char *const s_volExpNames[] = { "Classic", "Volumetric" };
 static const char *const s_dynLightNames[] = { "Off", "Explosions", "On" };
+static const char *const s_remoteArmsNames[] = { "Character IK", "Floating" };
 extern void vr_screen_resize(float dist, float fov);
 extern int VrRefreshRate;
 extern int VrSpaceWarp;
@@ -500,6 +502,30 @@ static const char *blockedFast(void)
     if (!gevrNetConfigCoop()) return "Co-op only";
     return netIsHost() ? NULL : "Host's choice";
 }
+
+/* Drop weapon: host rule for Co-op and Horde (default on, #409) */
+static int dropWeaponGet(void)
+{
+    if (netIsActive()) return gevrNetConfigPve() && gevrNetConfigGet(CFG_DROP_WEAPON) ? 1 : 0;
+    return VrMpDropWeapon != 0;
+}
+static void dropWeaponSet(int i)
+{
+    if (netIsActive()) gevrNetConfigSet(CFG_DROP_WEAPON, i);
+    else VrMpDropWeapon = i != 0;
+}
+static int dropWeaponPositions(void) { return 2; }
+static void dropWeaponText(int i, char *b, int n)
+{
+    if (netIsActive()) snprintf(b, n, "%s", i ? "Host: on" : "Host: off");
+    else snprintf(b, n, "%s", i ? "On" : "Off");
+}
+static const char *blockedDropWeapon(void)
+{
+    return !netIsActive() || netIsHost() ? NULL : "Host's choice";
+}
+/* online, only where the rule plays: Co-op and Horde (a deathmatch's Game rules page keeps its fit) */
+static int shownDropWeapon(void) { return !netIsActive() || gevrNetConfigPve(); }
 
 /*
  * Each headset's graphics defaults: what Refresh, Resolution and Anisotropic filtering
@@ -1242,6 +1268,11 @@ static const Row s_rows[] = {
     { .label = "Passthrough", .headset = 1,
       .tooltip = "Your room behind Flat screen and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenPassthrough, .def = NAN, .blocked = blockedPassthrough },
+    { .label = "VR player arms",
+      .tooltip = "How other VR players' arms are drawn online: Character IK bends their body's arms to their hands; "
+                 "Floating hides their body's arms and draws first-person hands at their tracked wrists.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrRemoteArms,
+      .ivalues = s_two, .names = s_remoteArmsNames, .count = 2, .def = NAN },
     { .label = "Fullscreen", .pcflat = 1,
       .tooltip = "Fill the monitor (Alt+Enter also toggles fullscreen at any time).",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
@@ -1315,6 +1346,10 @@ static const Row s_rows[] = {
     CHOICE(GEVR_SEC_RULES, "Bodies stay", VrBodiesStay, s_bodies, s_bodyNames, "How many bodies stay before the oldest fades."),
     CUSTOM(GEVR_SEC_RULES, "Fast reinforcements", GEVR_SET_TOGGLE, fastPositions, fastGet, fastSet, fastText, 0,
            "Reinforcements arrive sooner. In co-op it is the host's rule."),
+    { .label = "Drop weapon", .tooltip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde. Host's rule online.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .def = NAN,
+      .blocked = blockedDropWeapon, .cpositions = dropWeaponPositions, .cget = dropWeaponGet,
+      .cset = dropWeaponSet, .ctext = dropWeaponText, .cdefault = 1, .shown = shownDropWeapon },
     TOGGLE(GEVR_SEC_RULES, "Ragdolls", VrRagdolls, "Bodies fall with physics. Each headset simulates its own."),
     { .label = "Dismemberment", .tooltip = "Strong hits can take limbs off a ragdoll.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .where = GEVR_SET_BOTH, .ivar = &VrDismemberment, .def = NAN, .blocked = blockedDismember },

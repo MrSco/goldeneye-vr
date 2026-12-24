@@ -504,6 +504,7 @@ struct rectbbox folder_option_ERASE_bound = { 0 };
 #define GEVR_OPTIONS_Y 0x16
 static struct rectbbox gevr_folder_option_OPTIONS_bound = { 0 };
 extern void gevrNativePauseOpenPanel(void);   /* port/src/input.c */
+extern int gevrNativePauseOpen(void);         /* port/src/input.c: the in-game panel is up */
 static s32 gevrOnOptions(void)
 {
     return folder_selection_screen_option_icon == 0
@@ -1190,6 +1191,31 @@ static void gevrCouchCoopLeave(void)
 #define GEVR_MP_PADS() joyGetControllerCount()
 /* a headset's Multiplayer is online (the Online folder) */
 #define GEVR_MP_SELECTABLE() (joyGetControllerCount() >= 2 || gevrOnlineAvailable())
+#endif
+#ifdef GEVR
+/* A co-op party ended from its menus (front.h): couch co-op's session and seats as its
+ * own leave does (gevrCouchCoopLeave); online, the goodbye Leave match gives (vr_menus.cpp
+ * gevrOnlinePartyEnd: the others hear it, the lobby service too), without its restart.
+ * boss.c forgets the session first: its end is not a dropped one's (a title reload: the
+ * legal screen, then the folders) */
+void gevrCoopPartyEnd(void)
+{
+    extern void bossNetSessionForget(void);
+    extern void gevrOnlinePartyEnd(void);
+
+#ifdef GEVR_FLAT
+    if (netCouchCoopActive())
+    {
+        gevrCouchCoopLeave();
+        sysLogPrintf(LOG_NOTE, "coop: the couch party ended from its menus");
+        return;
+    }
+#endif
+    if (!netIsActive()) return;
+    bossNetSessionForget();
+    gevrOnlinePartyEnd();
+    sysLogPrintf(LOG_NOTE, "coop: the party ended from its menus");
+}
 #endif
 #ifdef GEVR
 /* The Online folder (gevr_online.c, docs/in-game-launcher.md): Multiplayer's Online */
@@ -2611,7 +2637,8 @@ void init_menu05_fileselect(void)
 
 #ifdef GEVR
 #ifdef GEVR_FLAT
-    /* back to the folders from a couch co-op party's mission select: the party ends */
+    /* a couch co-op party here ends (its mission select's PREVIOUS ends it first and goes
+     * to the Coop Campaign page, gevrCoopPartyEnd: no route brings a live party here) */
     gevrCouchCoopLeave();
 #endif
     /* co-op (#94): the party arrives here past the legal screen, which reads the saves */
@@ -2687,6 +2714,33 @@ void toggle_deletion_menu_for_folder(int index)
  * Tick function for the file folder select screen. Rebuild's each folder model's render matrix
  * then handles input. Also keeps track of the 30 second idle timeout for going back to the legal screen.
  */
+#ifdef GEVR
+/*
+ * A player's input that the cartridge's idle check below cannot see: the VR
+ * controllers' laser, buttons and movement (port/vr), the mouse, the keys and
+ * touch (port/src/input.c, flat_touch.cpp's fingers). Each source calls
+ * gevrMenuActivity when the player does something; the file select takes it
+ * as a press, so a player using the menu by pointer is never sent to the
+ * attract loop and only an idle one is, after the cartridge's 30 seconds.
+ * The head's pose is not activity: a headset left on a desk drifts, and it
+ * must still reach the attract loop. test_menu_music_loop.py.
+ */
+static volatile s32 s_menuActivity;
+
+void gevrMenuActivity(void)
+{
+    s_menuActivity = 1;
+}
+
+static s32 gevrMenuActivityTake(void)
+{
+    const s32 seen = s_menuActivity;
+
+    s_menuActivity = 0;
+    return seen;
+}
+#endif
+
 void interface_menu05_fileselect(void)
 {
     s32 walletnum;
@@ -2707,6 +2761,15 @@ void interface_menu05_fileselect(void)
     {
         g_MenuTimer += g_ClockTimer;
     }
+#ifdef GEVR
+    /* the pointer, VR, mouse and touch: as a press. And the file select waits
+     * while the in-game panel (its Options) is up over it: the player is in a
+     * menu, and the attract loop came up behind the open panel. */
+    if (gevrMenuActivityTake() || gevrNativePauseOpen())
+    {
+        g_MenuTimer = 0;
+    }
+#endif
 
     viSetFovY(FOV_Y_F);
     viSetAspect(ASPECT_RATIO_SD);
@@ -2959,6 +3022,11 @@ void interface_menu05_fileselect(void)
     }
 
     // Change to the legal screen if 30 seconds of no input have elapsed
+    /* GEVR: kept (owner, 2026-12-19): the attract loop is the cartridge's. Its
+     * intros play the title's theme (M_INTRO) after the folders' (M_FOLDERS),
+     * which a player heard as the menu music not looping, so any input the port
+     * has counts as a press above (gevrMenuActivity): only an idle player gets
+     * the intros. test_menu_music_loop.py. */
 #if defined(VERSION_EU)
     if (g_MenuTimer >= 1501) // PAL (50fps): 30 seconds + 1 frame
 #else
@@ -3164,7 +3232,11 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
             {
                 langp = get_ptr_difficulty_name(highestdifficulty);
 
+#ifdef GEVR
+                if (!langIsNone((const u8 *) langp))   /* NULL, or a hack's stand-in (language.c) */
+#else
                 if (langp != NULL)
+#endif
                 {
                     strcpy((char *)&difficultytext, langp);
                     strcat((char *)&difficultytext, "\n");
@@ -4320,7 +4392,10 @@ void interface_menu07_missionsel(void)
     else if (tab_prev_selected != 0)
     {
 #ifdef GEVR
-        /* co-op (#94): no mode select; back to the folders (an online host: its Hosting page) */
+        /* co-op (#94): no mode select. An online host: its Hosting page. Couch co-op (and
+         * a teammate, who follows the host's screens and presses nothing here): the party
+         * ends, back on the Coop Campaign page it began on. Not the folders: a folder
+         * chosen there is the party's mission select again (owner 2026-12-20) */
         if (gevrCoopSession())
         {
             if (gevrCoopHostsOnline())
@@ -4329,7 +4404,10 @@ void interface_menu07_missionsel(void)
                 gevrMpFolderOpenHosting();
                 return;
             }
-            frontChangeMenu(MENU_FILE_SELECT, 0);
+            gevrCoopPartyEnd();
+            gamemode = GAMEMODE_MULTI;
+            frontChangeMenu(MENU_MP_OPTIONS, 0);
+            gevrMpFolderOpenCoop();
             return;
         }
 #endif
@@ -5492,10 +5570,6 @@ void interface_menu0E_mpoptions(void)
                 gamemode = GAMEMODE_SOLO;
                 frontChangeMenu(MENU_MISSION_SELECT, FALSE);
                 set_cursor_to_stage_solo(0);
-                break;
-            case GEVR_MPFOLDER_FILES:
-                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-                frontChangeMenu(MENU_FILE_SELECT, 0);
                 break;
 #ifdef GEVR_FLAT
             case GEVR_MPFOLDER_LOCAL:
@@ -13706,6 +13780,16 @@ static Gfx *constructor_menu_mplobby(Gfx *DL)
 
 void frontChangeMenu(MENU menu, s32 reload)
 {
+#ifdef GEVR
+    /* the folders with a co-op party live lead back into it (a folder chosen: the host's
+     * Hosting page, the party's mission select), a loop with no way out (owner
+     * 2026-12-20). Every way there ends the party first (gevrCoopPartyEnd); the party's
+     * own first visit is net_core.c's menu_update, not this. test_coop_back.py */
+    if (menu == MENU_FILE_SELECT && gevrCoopSession())
+    {
+        sysLogPrintf(LOG_ERROR, "menu: to the folders with a co-op party live");
+    }
+#endif
     if ((menu == MENU_RUN_STAGE) || (menu == MENU_SPECTRUM_EMU))
     {
         is_emulating_spectrum = TRUE;
@@ -14105,7 +14189,7 @@ const char *gevrCoopStageLabel(u8 stage)
             continue;
         }
         text = g_LangBanks[id >> 10] ? (const char *)langGet(id) : NULL;
-        if (text == NULL)
+        if (langIsNone((const u8 *) text))   /* NULL, or a hack's stand-in (language.c) */
         {
             break;
         }

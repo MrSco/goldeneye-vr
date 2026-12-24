@@ -14,6 +14,7 @@ behind a check that excludes __EMSCRIPTEN__.
 import re
 import sys
 from pathlib import Path
+from gevr_sources import repo_files
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED = {"CLOCK_MONOTONIC", "CLOCK_REALTIME"}
@@ -21,7 +22,7 @@ CALL = re.compile(r"clock_gettime\(\s*([A-Z_]+)")
 
 
 def main():
-    files = [p for d in ("port", "src") for p in (ROOT / d).rglob("*")
+    files = [p for d in ("port", "src") for p in repo_files(d + "/**/*")
              if p.suffix in (".c", ".cpp", ".h") and "port/external/" not in p.as_posix().replace(str(ROOT.as_posix()) + "/", "")
              and "port/tests" not in p.as_posix()]
     files = sorted(set(files) | {ROOT / "port/include/external/enet.h"})

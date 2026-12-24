@@ -352,6 +352,7 @@ extern int VrMpLobby, VrMpWarmup;
 extern int VrMpVoiceMode, VrMpFriendlyFire, VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers;
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty;
 extern int VrCoopFastReinforcements;
+extern int VrMpDropWeapon;
 extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
 extern int VrHouseWarned;   /* Your House's safety warning read (vr_settings_defaults.c) */
 extern unsigned long long VrMpFavStages;
@@ -647,6 +648,14 @@ static bool netReadRoundSettings(struct netbuf *buf, NetRoundSettings *r) {
     r->lobby = netbufReadU8(buf);
     if (r->lobby > 1 || (r->lobby && r->config.mode != NET_MODE_DEATHMATCH)) return false;
     return !buf->error && netValidConfig(&r->config);
+}
+
+/* a client taking the host's round settings: the Drop Weapon rule's live change, in the log
+ * (#409; the host logs its own in netLobbySetConfig), so a test waits on its arrival */
+static void netNoteDropRule(const NetRoundSettings *r) {
+    if (netIsHost() || !netModePve(r->config.mode)) return;
+    if ((r->config.drop_weapon != 0) != (netModePve(s_round.config.mode) && s_round.config.drop_weapon != 0))
+        NET_LOG("drop weapon rule %s, the host's", r->config.drop_weapon ? "on" : "off");
 }
 
 int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield : 0; }
@@ -1099,9 +1108,23 @@ int netDamageAllowed(int attacker, int target) {
         attacker == target, s_round.team[attacker], s_round.team[target]);
 }
 /* Every stage takes the host's player count (net_match.c), so any listed stage
- * can be picked, voted for or rotated to whoever is in the lobby. */
+ * the campaign's cartridge has the setup for (netStagePlayable: a ROM hack
+ * lacks some) can be picked, voted for or rotated to whoever is in the lobby. */
 int netStageEligible(int idx) {
-    return idx >= 0 && idx < netStageCount();
+    return idx >= 0 && idx < netStageCount() && netStagePlayable(netStage(idx)->level_id, NET_MODE_DEATHMATCH);
+}
+/* the same for Horde's list (its first entries) */
+int netHordeStageEligible(int idx) {
+    return idx >= 0 && idx < netHordeStageCount() && netStagePlayable(netStage(idx)->level_id, NET_MODE_HORDE);
+}
+/* A map the campaign's cartridge cannot play in mode (a saved choice from
+ * another campaign): the list's first it can, as the game's own menu lists
+ * only the hack's maps. Every campaign plays some; failing that, the code. */
+static uint8_t netPlayableStage(unsigned code, int mode, int count) {
+    if (netStagePlayable(code, mode)) return (uint8_t)code;
+    for (int i = 0; i < count; i++)
+        if (netStagePlayable(netStage(i)->level_id, mode)) return netStage(i)->level_id;
+    return (uint8_t)code;
 }
 static char s_slot_app_version[GEVR_MAX_PLAYERS][32];
 static char s_local_app_version[32] = "";
@@ -1391,6 +1414,20 @@ static int netHostBindError(const ENetAddress *address, char *text, size_t size)
     return bindFailed;
 }
 
+/* The game's one port used, said in the log and, under tools/gevr_run_tests.py, appended to
+ * GEVR_TEST_PORT_FILE: the runner fails a test without its port mark whose copies host on
+ * the port or join a host on it (tests delete their game folders, so not from the log) */
+static void netGamePortUsed(const char *what, const char *addr, unsigned port) {
+    const char *path = getenv("GEVR_TEST_PORT_FILE");
+    FILE *f;
+
+    NET_LOG("game port: %s %s:%u", what, addr, port);
+    if (path && path[0] && (f = fopen(path, "a")) != NULL) {
+        fprintf(f, "%s %s:%u\n", what, addr, port);
+        fclose(f);
+    }
+}
+
 /* An ENet host on ip:port; NET_PORT_GAME is GEVR_DEFAULT_PORT, else the next free
  * fallback port. NULL with s_host_error set when none opens. */
 static ENetHost *netCreateHost(const char *ip, uint16_t port) {
@@ -1402,6 +1439,10 @@ static ENetHost *netCreateHost(const char *ip, uint16_t port) {
     for (int i = 0;; i++) {
         ENetHost *host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
         if (host) {
+            /* tools/gevr_run_tests.py: a test whose game logs this hosts on the game's one
+             * port, and carries the mark that runs such tests one at a time */
+            if (fallback)
+                netGamePortUsed("hosting on", netTestLoopback() ? "127.0.0.1" : ip, (unsigned)address.port);
             if (i > 0)
                 NET_LOG("Hosting on UDP port %u instead of %u: %s. Direct IP players add :%u to the address; LAN and internet players find it as usual",
                         (unsigned)address.port, (unsigned)GEVR_DEFAULT_PORT, s_host_error, (unsigned)address.port);
@@ -1514,6 +1555,7 @@ bool netCouchCoopStart(int seats) {
     c.max_players = NET_COOP_MAX_PLAYERS;
     c.fun_flags = (uint8_t)(c.fun_flags & ~NET_COOP_FAST_REINFORCEMENTS);
     if (VrCoopFastReinforcements) c.fun_flags |= NET_COOP_FAST_REINFORCEMENTS;
+    c.drop_weapon = VrMpDropWeapon ? 1 : 0;
     netLobbySetConfig(&c);
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (s_lobby_state.slots[i].connected) s_lobby_state.slots[i].ready = 1;
@@ -1623,6 +1665,17 @@ int netPracticeHost(void) {
     return 1;
 }
 
+/* A test's (bondview2.c "stage<N>" in Practice, test_campaign_level_sweep.py): the next
+ * round on the Deathmatch list's stage code, straight into play as Practice's Restart
+ * match loads it. 0 when Practice is not hosting or the code is not a listed stage. */
+int netPracticeLoadStage(int code) {
+    if (!s_practice || !netIsHost() || !netStageEligible(netStageIndexOf((uint8_t)code))) return 0;
+    s_lobby_state.config.stage = (uint8_t)code;
+    netLatchRoundSettings();
+    netBeginRoundReset(true);
+    return 1;
+}
+
 int netPracticeLaunch(void) {
     if (!s_practice || !netIsHost()) return 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
@@ -1720,6 +1773,8 @@ bool netConnect(const char *host_addr, uint16_t port) {
     ENetAddress address;
     enet_address_set_ip(&address, host_addr ? host_addr : "127.0.0.1");
     address.port = port ? port : GEVR_DEFAULT_PORT;
+    if (address.port == GEVR_DEFAULT_PORT)   /* as a host on it (netCreateHost) */
+        netGamePortUsed("joining", host_addr ? host_addr : "127.0.0.1", (unsigned)address.port);
     
     s_server_peer = enet_host_connect(s_host, &address, NET_CHAN_MAX, 0);
     if (!s_server_peer) {
@@ -3167,6 +3222,56 @@ static bool netClientContentRefused(ENetPeer *peer, uint32_t reason) {
     return true;
 }
 
+/* A guest given a round on a map its campaign's cartridge has no setup for
+ * (netStagePlayable): out of the session with the reason, never a crash in the
+ * stage's load. The content check gives a guest the host's cartridge, whose
+ * lists never offer such a map; this is the backstop. */
+static bool netClientRoundUnplayable(const NetRoundSettings *round) {
+    const NetMatchConfig *c = &round->config;
+    if (round->lobby || c->mode == NET_MODE_COOP || netStagePlayable(c->stage, c->mode)) return false;
+    snprintf(s_join_refusal, sizeof(s_join_refusal), "Cannot play %s: this game's campaign has no setup for it.",
+             netStageName(netStageIndexOf((uint8_t)netStageLevelId(c->stage))));
+    NET_ERR("%s", s_join_refusal);
+    netDisconnect();
+    return true;
+}
+
+/* The guest's side of NET_DISCONNECT_HACK_DATA: out of the session, and the game's tick
+ * (vr_menus.cpp gevrHackStopTick) takes it from there. */
+static bool netClientHackDataDisconnected(ENetPeer *peer, uint32_t reason) {
+    if (!peer || netIsHost() || peer != s_server_peer || reason != NET_DISCONNECT_HACK_DATA) return false;
+    NET_LOG("The host ended the session: its community ROM hack ran into data this game can't play");
+    gevrModHackStopRemote();
+    s_server_peer = NULL;
+    s_state = NET_STATE_OFFLINE;
+    netVoiceReset();
+    return true;
+}
+
+void netHostEndForHackData(void) {
+    if (!s_host || !netIsHost()) return;
+    int told = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        ENetPeer *p = s_client_peers[i];
+        if (p && !netPeerSeenBefore(i, p) && p->state == ENET_PEER_STATE_CONNECTED) {
+            enet_peer_disconnect(p, NET_DISCONNECT_HACK_DATA);
+            told++;
+        }
+    }
+    NET_LOG("Ending the session for the community ROM hack's data: %d guest%s told", told, told == 1 ? "" : "s");
+    /* a graceful disconnect is acknowledged: serve the host until each has it, or half a second */
+    const uint64_t until = sysGetMicroseconds() + 500000;
+    ENetEvent event;
+    while (told > 0 && sysGetMicroseconds() < until) {
+        const int got = enet_host_service(s_host, &event, 20);
+        if (got < 0) break;
+        if (got == 0) continue;
+        if (event.type == ENET_EVENT_TYPE_RECEIVE) enet_packet_destroy(event.packet);
+        else if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT) told--;
+    }
+    enet_host_flush(s_host);
+}
+
 const char *netTakeJoinRefusal(void) {
     static char taken[sizeof(s_join_refusal)];
     if (!s_join_refusal[0]) return NULL;
@@ -3756,6 +3861,10 @@ void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
     /* co-op: a guard's dropped gun is named by its guard and hand, the same on every
      * machine, whatever slot its object has here (net_coop.c, #374) */
     if (gevrCoopGuardGunTaken(obj, netActingSlot())) return;
+    {
+        extern s32 gevrPlayerDropOnTakenLocal(ObjectRecord *obj, s32 playernum);   /* gevr_weapondrop.c */
+        if (gevrPlayerDropOnTakenLocal(obj, netActingSlot())) return;
+    }
     {
         extern void gevrCoopObjectCollected(ObjectRecord *obj);   /* net_coop.c */
         gevrCoopObjectCollected(obj);
@@ -4648,6 +4757,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     NetMatchConfig c;
     memset(&c, 0, sizeof(c));
     c.stage = (uint8_t)(netStageIndexOf((uint8_t)VrMpStage) >= 0 ? VrMpStage : 27);
+    c.stage = netPlayableStage(c.stage, NET_MODE_DEATHMATCH, netStageCount());
     c.scenario = (uint8_t)netClampChoice(VrMpScenario, netScenarioCount(), 0);
     c.weapon_set = (uint8_t)netClampChoice(VrMpWeaponSet, netWeaponSetCount(), 4);
     if (netScenarioWeaponSet(c.scenario) >= 0) c.weapon_set = (uint8_t)netScenarioWeaponSet(c.scenario);   /* its own */
@@ -4685,6 +4795,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     if (VrMpMode == NET_MODE_HORDE) {
         c.mode=NET_MODE_HORDE;c.difficulty=0;
         c.stage=(uint8_t)(netHordeStageValid((unsigned)VrHordeStage)?VrHordeStage:NET_HORDE_STAGE);
+        c.stage=netPlayableStage(netStageLevelId(c.stage),NET_MODE_HORDE,netHordeStageCount());
         /* a saved YOUR HOUSE counts once its safety warning was read (mpmenu.c gevrHordeHouseToggle) */
         if (VrHordeHouse && VrHouseWarned && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
@@ -4692,6 +4803,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
         c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_ANY;c.handicaps=0;
         c.lobby=0;c.warmup=0;
+        c.drop_weapon = VrMpDropWeapon ? 1 : 0;
         return c;
     }
     if (VrMpMode == NET_MODE_COOP) {
@@ -4703,8 +4815,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.stage = NET_COOP_FRONT_STAGE;
         c.difficulty = 0;
         c.max_players = NET_COOP_MAX_PLAYERS;
+        c.drop_weapon = VrMpDropWeapon ? 1 : 0;
         return c;
     }
+    c.drop_weapon = 0;
     return c;
 }
 
@@ -4712,6 +4826,11 @@ NetMatchConfig netMatchConfigFromSettings(void) {
  * in the lobby state and told to everyone; they take effect at the next load. */
 void netLobbySetConfig(const NetMatchConfig *config) {
     if (!netIsHost() || !config || !netValidConfig(config)) return;
+    /* never a map the campaign's cartridge has no setup for (netStagePlayable) */
+    if (config->mode != NET_MODE_COOP && !netStagePlayable(config->stage, config->mode)) {
+        NET_ERR("lobby: %s is not in this campaign", netStageName(netStageIndexOf((uint8_t)netStageLevelId(config->stage))));
+        return;
+    }
     /* Fewer players than are connected (or a slot past the new count) is refused. */
     int cap = netConfigSlots(config);
     for (int i=cap;i<GEVR_MAX_PLAYERS;i++) if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot) return;
@@ -4720,6 +4839,7 @@ void netLobbySetConfig(const NetMatchConfig *config) {
     oldRound.voice_mode = newRound.voice_mode = 0;
     oldRound.movement_speed = newRound.movement_speed = 0;
     oldRound.friendly_fire = newRound.friendly_fire = 0;
+    oldRound.drop_weapon = newRound.drop_weapon = 0;
     if (oldRound.mode == NET_MODE_COOP && newRound.mode == NET_MODE_COOP) {
         oldRound.fun_flags &= ~NET_COOP_FAST_REINFORCEMENTS;
         newRound.fun_flags &= ~NET_COOP_FAST_REINFORCEMENTS;
@@ -4736,6 +4856,11 @@ void netLobbySetConfig(const NetMatchConfig *config) {
     }
     s_round.config.friendly_fire = config->friendly_fire;
     s_round.config.movement_speed = config->movement_speed;
+    if (netModePve(s_round.config.mode) && netModePve(config->mode)) {
+        if ((s_round.config.drop_weapon != 0) != (config->drop_weapon != 0))
+            NET_LOG("drop weapon rule %s, live", config->drop_weapon ? "on" : "off");
+        s_round.config.drop_weapon = config->drop_weapon;
+    }
     if (s_round.config.mode == NET_MODE_COOP && config->mode == NET_MODE_COOP)
         s_round.config.fun_flags = (s_round.config.fun_flags & ~NET_COOP_FAST_REINFORCEMENTS)
             | (config->fun_flags & NET_COOP_FAST_REINFORCEMENTS);
@@ -4976,6 +5101,9 @@ int gevrCoopSession(void) { return netCoopSession(); }
 
 int gevrCoopFastReinforcements(void) {
     return netCoopSession() && (s_round.config.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+}
+int gevrDropWeaponEnabled(void) {
+    return (netCoopSession() || netHordeActive()) && netDropWeaponRuleActive(s_round.config.mode, s_round.config.drop_weapon);
 }
 
 /*
@@ -5515,6 +5643,7 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
     case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
     case CFG_FACES: return !c->faces_off;
+    case CFG_DROP_WEAPON: return netModePve(c->mode) && c->drop_weapon != 0;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
@@ -5527,6 +5656,14 @@ static void netConfigTakeScenario(NetMatchConfig *c, int value) {
     else if (c->game_length >= netScenarioLengthCount(value)) c->game_length = 2;
 }
 static int netCycle(int v, int dir, int count) { v += dir; return v < 0 ? count - 1 : v >= count ? 0 : v; }
+/* the next map along the list the campaign's cartridge can play in mode (netStagePlayable) */
+static int netCycleStage(int idx, int dir, int count, int mode) {
+    for (int i = 0; i < count; i++) {
+        idx = netCycle(idx, dir, count);
+        if (netStagePlayable(netStage(idx)->level_id, mode)) break;
+    }
+    return idx;
+}
 /* The Practice page's left and right (gevr_online.c): a choice stepped by the host's
  * rules (a scenario's own weapons and length), saved; whether it changed */
 int netPracticeStep(int field, int dir) {
@@ -5534,7 +5671,7 @@ int netPracticeStep(int field, int dir) {
     const NetMatchConfig was = c;
     const int stage = netStageIndexOf(c.stage);
     switch (field) {
-    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_STAGE: c.stage = netStage(netCycleStage(stage < 0 ? 0 : stage, dir, netStageCount(), NET_MODE_DEATHMATCH))->level_id; break;
     case CFG_SCENARIO: {
         /* each scenario, and after Normal and Gun Game their Watch (GE32's Watch bots, Watch gun game) */
         extern int VrPracticeCheats;
@@ -5605,7 +5742,7 @@ int netHostStep(int field, int dir) {
     const NetMatchConfig was = c;
     const int stage = netStageIndexOf(c.stage);
     switch (field) {
-    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_STAGE: c.stage = netStage(netCycleStage(stage < 0 ? 0 : stage, dir, netStageCount(), NET_MODE_DEATHMATCH))->level_id; break;
     case CFG_SCENARIO: {
         int scenario = c.scenario;
         /* the next scenario the config takes (each is valid on its own; a team one sizes itself) */
@@ -5648,7 +5785,7 @@ int netHostStep(int field, int dir) {
     }
     case CFG_HORDE_STAGE: {
         extern int VrHordeStage;
-        const int idx = netCycle(netHostValue(CFG_HORDE_STAGE), dir, netHordeStageCount());
+        const int idx = netCycleStage(netHostValue(CFG_HORDE_STAGE), dir, netHordeStageCount(), NET_MODE_HORDE);
         VrHordeStage = (int)netStage(idx)->level_id;
         return 1;
     }
@@ -5692,7 +5829,7 @@ int netPracticeSet(int field, int value) {
     int watch = (VrPracticeCheats & NET_PRACTICE_WATCH) != 0;
     switch (field) {
     case CFG_STAGE:
-        if (value < 0 || value >= netStageCount()) return 0;
+        if (!netStageEligible(value)) return 0;
         c.stage = netStage(value)->level_id;
         break;
     case CFG_SCENARIO:
@@ -5722,7 +5859,7 @@ int netHostSet(int field, int value) {
     NetMatchConfig c = netHostOptionsConfig();
     switch (field) {
     case CFG_STAGE:
-        if (value < 0 || value >= netStageCount()) return 0;
+        if (!netStageEligible(value)) return 0;
         c.stage = netStage(value)->level_id;
         break;
     case CFG_SCENARIO: {
@@ -5742,7 +5879,7 @@ int netHostSet(int field, int value) {
         c.music = (uint8_t)value;
         break;
     case CFG_HORDE_STAGE:
-        if (value < 0 || value >= netHordeStageCount()) return 0;
+        if (!netHordeStageEligible(value)) return 0;
         VrHordeStage = (int)netStage(value)->level_id;
         return 1;
     default: return 0;
@@ -5758,8 +5895,8 @@ int netHostSet(int field, int value) {
 void netMatchConfigText(const NetMatchConfig *c, char *out, int size) {
     if (!c || !out || size <= 0) return;
     if (c->mode != NET_MODE_DEATHMATCH) {
-        snprintf(out, (size_t)size, "%s, stage %d, faces %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
-                 c->faces_off ? "off" : "on");
+        snprintf(out, (size_t)size, "%s, stage %d, faces %s, drop %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
+                 c->faces_off ? "off" : "on", c->drop_weapon ? "on" : "off");
         return;
     }
     snprintf(out, (size_t)size, "%s on %s, %s (%s %s %s %s), %s, players %d, bots %s %d %s, music %d, rules 0x%02x, faces %s",
@@ -5815,9 +5952,14 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
     /* the host's Faces rule: every mode, live (gevr_photohead.c reads the lobby's config) */
     case CFG_FACES: if (value > 1) return; c.faces_off = (uint8_t)!value; break;
+    /* Co-op & Horde Drop Weapon rule (#409, next protocol): applies live */
+    case CFG_DROP_WEAPON:
+        if (!netModePve(c.mode) || value > 1) return;
+        c.drop_weapon = (uint8_t)value;
+        break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
-    case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
+    case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || !netHordeStageEligible(value)) return;
         c.stage = netStage(value)->level_id | (c.stage & NET_STAGE_HOUSE); break;
     /* "Your House" (docs/house-mixed-reality.md): the map above is its theme */
     case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && (!gevrHouseLevelAvailable() || !VrHouseWarned))) return;
@@ -5863,6 +6005,7 @@ void gevrNetConfigSet(int field, int value) {
     VrMpFunFlags=c.fun_flags & NET_FUN_MASK; VrMpGunSize=c.gun_size;
     VrMpMovementSpeed=c.movement_speed;
     if (c.mode == NET_MODE_COOP) VrCoopFastReinforcements = (c.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+    if (netModePve(c.mode)) VrMpDropWeapon = c.drop_weapon != 0;
     if (s_practice) {
         /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's
          * rules; its Turbo mode and the Scenario row's Watch stay */
@@ -6028,6 +6171,7 @@ bool netLobbyHostLaunchMatch(void) {
 }
 
 /* An owned player's move: the local player's, or the host's bot's */
+_Static_assert(NET_PLAYER_STATE_BYTES + 128 <= NET_PLAYER_STATE_BUF, "a player state keeps headroom in its send buffer");
 void netSendOwnedMove(int slot, const struct netplayermove *input) {
     if(!netSlotOwned(slot) || !s_combat_epoch)return;
     struct netplayermove local=*input;local.epoch=s_combat_epoch;local.life_id=s_hit_life[slot];
@@ -6038,7 +6182,7 @@ void netSendOwnedMove(int slot, const struct netplayermove *input) {
     if (netIsHost()) netObserveHitMove(slot,move);
     if (s_state != NET_STATE_INGAME || netSlotIsSpectator(slot)) return;
     
-    u8 raw[256];
+    u8 raw[NET_PLAYER_STATE_BUF];
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -7453,6 +7597,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (voice_changed) for (int i=0;i<GEVR_MAX_PLAYERS;i++) netVoiceForgetSlot((uint8_t)i);
             s_lobby_received_us = sysGetMicroseconds();
             s_lobby_state = next;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             netSyncRoundHandicaps();   /* a guest dropped in here, or a seat changed hands mid-round */
             s_lobby_open = lobby_open;
@@ -7518,6 +7663,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t num_players = netbufReadU8(&buf);
             uint8_t phase = netbufReadU8(&buf);
             if (buf.error || netbufReadLeft(&buf) || phase > NET_PHASE_IN_PROGRESS) break;
+            if (netClientRoundUnplayable(&round)) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             s_max_players = netConfigSlots(&round.config);
             s_rng_seed = seed;
@@ -7556,6 +7703,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) break;
             NetRoundSettings round;
             if (!netReadRoundSettings(&buf, &round) || netbufReadLeft(&buf)) break;
+            if (netClientRoundUnplayable(&round)) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             s_phase = NET_PHASE_WARMUP;
             s_match_ended = false;
@@ -7683,12 +7832,20 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         case NET_MSG_COOP_CLOCK:
         case NET_MSG_COOP_SCRIPT:
         case NET_MSG_COOP_SHOT:
+        case NET_MSG_COOP_WOUND:
         case NET_MSG_COOP_POKES:
             if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) break;
             netCoopReceive(msg_type, slot_id, 1, &buf);
             break;
         case NET_MSG_COOP_GUN:
             /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup or shot to the host */
+            if (s_state != NET_STATE_INGAME) break;
+            if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
+            else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))
+                netCoopReceive(msg_type, slot_id, 0, &buf);
+            break;
+        case NET_MSG_PLAYER_DROP:
+            /* Co-op & Horde player-dropped weapon (#409, next protocol): host broadcasts or client requests */
             if (s_state != NET_STATE_INGAME) break;
             if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
             else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))
@@ -7785,6 +7942,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 special[i] = netbufReadU8(&buf);
             }
             if (buf.error || netbufReadLeft(&buf) != 0) break;
+            netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             netSyncRoundHandicaps();
             s_lobby_state.config = pending;
@@ -9495,6 +9653,8 @@ void netPoll(void) {
                     if (primary >= 0) netHostDropSlot(primary, NULL);
                 } else if (netClientKickDisconnected(event.peer, event.data)) {
                     return;
+                } else if (netClientHackDataDisconnected(event.peer, event.data)) {
+                    /* the game's tick ends the hack's run (vr_menus.cpp gevrHackStopTick) */
                 } else if (netClientContentRefused(event.peer, event.data)) {
                     /* the launcher shows why (netTakeJoinRefusal) */
                 } else if (s_state == NET_STATE_INGAME && event.peer == s_server_peer) {

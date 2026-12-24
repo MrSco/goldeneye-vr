@@ -1,0 +1,12 @@
+CAPTURE CARD  /  Pick a few ideas, not every shot.
+Record the current public build where possible. Note the device, build, mode and take number. Keep originals. Aim for clean landscape 1080p60 or stable 30 fps. Capture one eye, not a side-by-side feed. Test five seconds for black frames, stutter and audio. Turn music and notifications off. Keep game sounds separate from voice if possible. Hold still for two seconds before and after each action. Avoid fast head turns. Save as family-map-device-take.mp4.
+
+ONE POSSIBLE 60-SECOND CUT
+00–03  Cold open: show the impossible moment, cut away before the payoff.
+03–12  Recognition: the Dam you remember. Match its geometry to a new view.
+12–28  Escalation: screen to full VR. Let the change breathe.
+28–43  Bring in friends: one screen becomes four. Show who is doing what.
+43–57  Return to the opener. Finish the joke or reveal. Let the sound drop.
+57–60  Logo, site, ROM requirement. No tiny credits; put credits in the entry.
+
+KIT-ONLY ROUTE: 01 → 07 → 10 → 11 → 08 → 12 → 04/05/06 → 02/03 → 13/14/15/16 → end card. Add your own story, titles and rhythm. This is a starting point, not a required sequence.

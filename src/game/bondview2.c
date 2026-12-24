@@ -1262,6 +1262,19 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: bots %s", g_gevrBotsStill ? "stand still" : "think again");
             continue;
         }
+        /* "botsfire<N>": every bot this machine runs takes item N, with 400 of its rounds,
+         * draws it and stands still holding its trigger ("botsgo" ends it): a bot's tracers
+         * online (test_online_tracers_play.py, gevr_bot.c gevrBotsFire) */
+        if (strncasecmp(word, "botsfire", 8) == 0)
+        {
+            extern s32 gevrBotsFire(s32 item, s32 *first);
+            s32 first = -1;
+
+            id = atoi(word + 8);
+            i = gevrBotsFire(id, &first);
+            sysLogPrintf(LOG_NOTE, "cheathook: bots fire item %d: %d bots, the first slot %d", id, i, first);
+            continue;
+        }
         /* "hitch<ms>x<frames>": that many frames from now each take that many ms more (a busy
          * computer's slow frames: big steps a frame), so a play test can put them over a throw
          * or a walk (test_house_throw.py); x<frames> left out: one */
@@ -1273,6 +1286,103 @@ static void gevrCheatProbe(s32 inlevel)
             g_gevrHitchMs = atoi(word + 5) < 1000 ? atoi(word + 5) : 1000;
             g_gevrHitchFrames = x != NULL && atoi(x + 1) > 0 ? atoi(x + 1) : 1;
             sysLogPrintf(LOG_NOTE, "cheathook: %d frames of %d ms more", g_gevrHitchFrames, g_gevrHitchMs);
+            continue;
+        }
+        /*
+         * A sweep of every stage a campaign has (test_campaign_level_sweep.py). "stages" logs
+         * the campaign's solo stages (its mission folder, as installFolder bound it, then
+         * Cuba), the Deathmatch list's maps its cartridge has the setup for ("mp", the maps
+         * every list offers, net_core.c netStageEligible) and those it lacks ("mp-lacks"),
+         * LEVELIDs and stage codes; "stage<N>" loads
+         * stage N next: solo at 00 Agent as the briefing's START would, or, while Practice
+         * plays, its next round on map code N; "practice[N]": Practice on map code N (or its
+         * saved map) with its saved bots (the Multiplayer folder's START, gevrOnlinePractice),
+         * from a solo stage.
+         */
+        if (strcasecmp(word, "stages") == 0)
+        {
+            char line[400];
+            s32 n = 0, e;
+
+            line[0] = '\0';
+            for (e = 0; e < (s32) ARRAYCOUNT(mission_folder_setup_entries)
+                        && mission_folder_setup_entries[e].folder_text_preset != 0; e++)
+            {
+                if (mission_folder_setup_entries[e].type == MISSION_PART && mission_folder_setup_entries[e].stage_id >= 0
+                    && n < (s32) sizeof(line) - 8)
+                {
+                    n += snprintf(line + n, sizeof(line) - n, " %d", mission_folder_setup_entries[e].stage_id);
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: stages: solo%s %d", line, LEVELID_CUBA);
+            {
+                char lacks[400];
+                s32 m = 0;
+
+                n = 0;
+                line[0] = '\0';
+                lacks[0] = '\0';
+                for (e = 0; e < netStageCount(); e++)
+                {
+                    if (netStageIsFull(netStage(e)->level_id))
+                    {
+                        continue;
+                    }
+                    if (netStageEligible(e) && n < (s32) sizeof(line) - 8)
+                    {
+                        n += snprintf(line + n, sizeof(line) - n, " %d", netStage(e)->level_id);
+                    }
+                    else if (!netStageEligible(e) && m < (s32) sizeof(lacks) - 8)
+                    {
+                        m += snprintf(lacks + m, sizeof(lacks) - m, " %d", netStage(e)->level_id);
+                    }
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: stages: mp%s", line);
+                sysLogPrintf(LOG_NOTE, "cheathook: stages: mp-lacks%s", lacks);
+            }
+            continue;
+        }
+        if (strncasecmp(word, "stage", 5) == 0 && word[5] >= '0' && word[5] <= '9')
+        {
+            extern int netPracticeLoadStage(int code);
+            extern int netPracticeActive(void);
+            const s32 stage = atoi(word + 5);
+
+            if (netPracticeActive())
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: stage %d (practice): %s", stage,
+                             netPracticeLoadStage(stage) ? "loading" : "not offered");
+                continue;
+            }
+            if (netIsActive() || stage <= 0 || stage == LEVELID_TITLE || stage >= 0x40)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: stage %d: refused", stage);
+                continue;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: stage %d (solo): loading", stage);
+            set_solo_and_ptr_briefing(stage);
+            set_selected_difficulty(DIFFICULTY_00);
+            lvlSetSelectedDifficulty(DIFFICULTY_00);
+            set_missionstate(MISSION_STATE_0);   /* as the speedrun restart (gevr_speedrun.c) */
+            bossSetLoadedStage(stage);
+            continue;
+        }
+        if (strncasecmp(word, "practice", 8) == 0)
+        {
+            extern int gevrOnlinePractice(void);
+            extern int VrMpStage;
+
+            if (word[8] >= '0' && word[8] <= '9')
+            {
+                VrMpStage = atoi(word + 8);   /* the Practice page's Map row */
+            }
+#ifndef GEVR_HEADLESS
+            sysLogPrintf(LOG_NOTE, "cheathook: practice on %d: %s", VrMpStage,
+                         gevrOnlinePractice() ? "loading" : "could not start");
+#else
+            /* the dedicated server has no Practice page (port/vr is left out) */
+            sysLogPrintf(LOG_NOTE, "cheathook: practice on %d: not on the server", VrMpStage);
+#endif
             continue;
         }
         /* "relaunch": the menu-hold restart, back to the title (issue #16) */
@@ -1844,6 +1954,93 @@ static void gevrCheatProbe(s32 inlevel)
                          chr == NULL ? "no such chr" : ailistFindById(list) == NULL ? "no such list" : "started");
             continue;
         }
+        if (strncasecmp(word, "chranim", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            /*
+             * chranim<chr>x<id>: the chr runs a list of its own, PlayAnimation(id), Yield, EndList,
+             * through chrai.c as a level's script would: an id the table may not hold (reports
+             * 3abf6bed/46430b0d, test_anim_table_play.py)
+             */
+            static u8 s_list[16];
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const s32 id = atoi(strchr(word, 'x') + 1);
+
+            s_list[0] = AI_PlayAnimation;
+            s_list[1] = (u8) (id >> 8);
+            s_list[2] = (u8) id;
+            s_list[3] = s_list[4] = s_list[5] = s_list[6] = 0xff;   /* the whole animation */
+            s_list[7] = 0x02 | 0x04;   /* bondaicommands.h ANIM_UNKNOWN | ANIM_LOOP_HOLD_LAST_FRAME */
+            s_list[8] = 16;
+            s_list[9] = AI_Yield;     /* EndList keeps no offset: without it the list would start again each frame */
+            s_list[10] = AI_EndList;
+            if (chr != NULL && !chrIsDead(chr))
+            {
+                chr->ailist = (AIRecord *) s_list;
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d plays animation %d: %s", atoi(word + 7), id,
+                         chr == NULL ? "no such chr" : chrIsDead(chr) ? "dead" : "started");
+            continue;
+        }
+        if (strncasecmp(word, "chrjump", 7) == 0 && word[7] >= '0' && word[7] <= '9' && strchr(word, 'x') != NULL)
+        {
+            /*
+             * chrjump<chr>x<id>: the chr runs a list of its own that switches itself to AI list id
+             * (AI_SetChrAiList); chrjump<chr>x<id>r returns to it (AI_SetReturnAiList, AI_Return):
+             * a list the stage may not hold (report 4f291d40, test_ai_lists_play.py)
+             */
+            static u8 s_list[8];
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 7));
+            const char *x = strchr(word, 'x') + 1;
+            const s32 id = atoi(x);
+            const s32 back = x[strlen(x) - 1] == 'r';
+
+            if (back)
+            {
+                s_list[0] = AI_SetReturnAiList;
+                s_list[1] = (u8) (id >> 8);
+                s_list[2] = (u8) id;
+                s_list[3] = AI_Return;
+                s_list[4] = AI_EndList;
+            }
+            else
+            {
+                s_list[0] = AI_SetChrAiList;
+                s_list[1] = (u8) CHR_SELF;
+                s_list[2] = (u8) (id >> 8);
+                s_list[3] = (u8) id;
+                s_list[4] = AI_EndList;
+            }
+            if (chr != NULL && !chrIsDead(chr))
+            {
+                chr->ailist = (AIRecord *) s_list;
+                chr->aioffset = 0;
+                chr->sleep = 0;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chr %d %s AI list %04x: %s", atoi(word + 7), back ? "returns to" : "jumps to",
+                         id, chr == NULL ? "no such chr" : chrIsDead(chr) ? "dead" : "started");
+            continue;
+        }
+        if (strncasecmp(word, "chract", 6) == 0 && word[6] >= '0' && word[6] <= '9')
+        {
+            /* chract<chr>: is it playing an animation, and which of the table's (test_anim_table_play.py) */
+            ChrRecord *chr = chrFindByLiteralId(atoi(word + 6));
+            ModelAnimation *anim = chr != NULL && chr->model != NULL ? objecthandlerGetModelAnim(chr->model) : NULL;
+            s32 k, index = -1;
+
+            for (k = 0; anim != NULL && animation_table_ptrs1[k] != 0; k++)
+            {
+                if ((ModelAnimation *) animation_table_ptrs1[k] == anim)
+                {
+                    index = k;
+                    break;
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chract %d: %s, animation %d", atoi(word + 6),
+                         chr == NULL ? "no such chr" : chr->actiontype == ACT_ANIM ? "anim" : "other", index);
+            continue;
+        }
         if (strcasecmp(word, "objdone") == 0)
         {
             extern s32 g_gevrObjectivesDone;
@@ -1957,6 +2154,59 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: chrtrace %d", g_gevrChrTrace);
             continue;
         }
+        /* "animtrace": every AI_PlayAnimation a list runs, in the log (chrai.c); "animtrace0" off */
+        if (strncasecmp(word, "animtrace", 9) == 0)
+        {
+            extern s32 g_gevrAnimTrace;
+            g_gevrAnimTrace = word[9] ? atoi(word + 9) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: animtrace %d", g_gevrAnimTrace);
+            continue;
+        }
+        /* "texfmt<fmt>x<bits>[t]": a 16x16 rectangle in that texture format (gevrDrawTexFormatTests) */
+        if (strncasecmp(word, "texfmt", 6) == 0 && word[6] >= '0' && word[6] <= '9' && strchr(word + 6, 'x') != NULL)
+        {
+            extern void gevrTexFormatTestQueue(s32 fmt, s32 bits, s32 tlut);
+            const char *x = strchr(word + 6, 'x') + 1;   /* "texfmt" has an x of its own */
+            const s32 tlut = x[strlen(x) - 1] == 't';
+
+            gevrTexFormatTestQueue(atoi(word + 6), atoi(x), tlut);
+            sysLogPrintf(LOG_NOTE, "cheathook: texfmt %d at %d bits, TLUT %s", atoi(word + 6), atoi(x), tlut ? "on" : "off");
+            continue;
+        }
+        if (strcasecmp(word, "rdppast") == 0)
+        {
+            extern void gevrRdpPastTestQueue(void);
+
+            gevrRdpPastTestQueue();
+            sysLogPrintf(LOG_NOTE, "cheathook: rdppast");
+            continue;
+        }
+        /* "tune<slot>": a level script's AI_MusicPlaySlot(slot, 30, 60) (mp_music.c): the stage's X track
+         * plays from its music row as the next frame's slots are counted (test_music_hack_play.py) */
+        if (strncasecmp(word, "tune", 4) == 0 && word[4] >= '0' && word[4] <= '9')
+        {
+            musicPlaySlot(atoi(word + 4), 30, 60);
+            sysLogPrintf(LOG_NOTE, "cheathook: tune %d", atoi(word + 4));
+            continue;
+        }
+        /* "langget<hex>": a script's text id, looked up and measured as a caller would (language.c):
+         * an id no loaded bank holds is an empty string (test_hack_data_play.py) */
+        if (strncasecmp(word, "langget", 7) == 0 && word[7] != 0)
+        {
+            const s32 slot = (s32) strtoul(word + 7, NULL, 16);
+            const u8 *text = langGet(slot);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: langget 0x%X: %d characters", slot, text ? (s32) strlen((const char *) text) : -1);
+            continue;
+        }
+        /* "jumptrace": every AI list switch and return a list makes, in the log (chrai.c); "jumptrace0" off */
+        if (strncasecmp(word, "jumptrace", 9) == 0)
+        {
+            extern s32 g_gevrListTrace;
+            g_gevrListTrace = word[9] ? atoi(word + 9) : 1;
+            sysLogPrintf(LOG_NOTE, "cheathook: jumptrace %d", g_gevrListTrace);
+            continue;
+        }
         /* "cut<N>": CE skeleton part N (2 head, 3/4 upper arms, 5/6 forearms,
          * 9/10 thighs, 11/12 shins) off every body within 600 units of Bond,
          * as a shot's cut, for a test script */
@@ -1995,6 +2245,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: ammo type %d -> %d", id, check_cur_player_ammo_amount_in_inventory(id));
             continue;
         }
+        /* "rounds<T>": every round of ammo type T the player has, read only: the pool and the
+         * magazine of each hand whose gun takes T (a pickup may load its rounds straight in) */
+        if (strncasecmp(word, "rounds", 6) == 0 && word[6] >= '0' && word[6] <= '9')
+        {
+            s32 mag[2];
+
+            id = atoi(word + 6);
+            if (id <= 0 || id >= AMMOTYPE_MAX)
+            {
+                sysLogPrintf(LOG_ERROR, "cheathook: no ammo type %d", id);
+                continue;
+            }
+            for (s32 h = 0; h < 2; h++)
+                mag[h] = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(h)) == id ? get_ammo_in_hands_magazine(h) : 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: rounds type %d: %d (pool %d, magazines %d %d)", id,
+                         check_cur_player_ammo_amount_in_inventory(id) + mag[0] + mag[1],
+                         check_cur_player_ammo_amount_in_inventory(id), mag[0], mag[1]);
+            continue;
+        }
         /* "drymag": the gun hand's magazine empty and kept empty (its pool kept, no reload by
          * itself), so the gun stays in hand and its trigger only clicks, as a headset's does
          * under hand reload until the reload (test_net_dry_fire.py) */
@@ -2007,6 +2276,30 @@ static void gevrCheatProbe(s32 inlevel)
             g_CurrentPlayer->hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
             sysLogPrintf(LOG_NOTE, "cheathook: drymag: item %d, magazine %d, pool %d", getCurrentPlayerWeaponId(GUNRIGHT),
                          get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
+            continue;
+        }
+        /* "candrop": whether the gun hand's weapon could be dropped now, read only (a test waits
+         * for a weapon switch to finish before it presses Drop weapon) */
+        if (strcasecmp(word, "candrop") == 0)
+        {
+            extern s32 gevrCanDropWeapon(struct player *pl, s32 hand);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: candrop: player %d may drop %d (item %d)", get_cur_playernum(),
+                         gevrCanDropWeapon(g_CurrentPlayer, GUNRIGHT), getCurrentPlayerWeaponId(GUNRIGHT));
+            continue;
+        }
+        /* "dropgun": a press of Drop weapon (#409, input.c inputQueueDropWeapon): the gun hand's
+         * weapon goes through the game's own path next tick (gevr_weapondrop.c) */
+        if (strcasecmp(word, "dropgun") == 0)
+        {
+            extern s32 gevrCanDropWeapon(struct player *pl, s32 hand);
+            extern void inputQueueDropWeapon(s32 player);
+            const s32 type = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(GUNRIGHT));
+
+            sysLogPrintf(LOG_NOTE, "cheathook: dropgun: player %d may drop %d (item %d, magazine %d, pool %d)",
+                         get_cur_playernum(), gevrCanDropWeapon(g_CurrentPlayer, GUNRIGHT), getCurrentPlayerWeaponId(GUNRIGHT),
+                         get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
+            inputQueueDropWeapon(get_cur_playernum());
             continue;
         }
         /* "cycle" / "cycleback": the gun hand's cycle tap (input.c), without a controller */
@@ -2274,7 +2567,9 @@ void gevrLogListDrops(void)
                      cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
                      cmd == AI_Surrender || cmd == AI_DoorOpen ||
                      /* the cutscene cameras and their pads (co-op #83's camera switch) */
-                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch)
+                     cmd == AI_CameraLookAtBondFromPad || cmd == AI_CameraOrbitPad || cmd == AI_CameraSwitch ||
+                     /* a level's music slots (#90: a hack's ending plays its X track) */
+                     cmd == AI_MusicPlaySlot)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
                              g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
@@ -2687,6 +2982,34 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
+#ifdef GEVR_PC
+    if (strcmp(word, "eyes") == 0 || strcmp(word, "hands") == 0)
+    {
+        /* #423 tests: "eyes N" (-1: back), "hands off" / "hands on" (g_gevrTestEyes) */
+        extern s32 g_gevrTestEyes, g_gevrTestHandsOff, g_gevrTestHandsOnly;
+        char arg[16] = "";
+        const s32 got = fscanf(fp, "%15s", arg);
+
+        fclose(fp);
+        unlink(path);
+        if (word[0] == 'e')
+        {
+            g_gevrTestEyes = got == 1 ? atoi(arg) : -1;
+            sysLogPrintf(LOG_NOTE, "warphook: eyes %d (tick %d)", g_gevrTestEyes, g_GlobalTimer);
+        }
+        else if (got == 1 && (strcmp(arg, "only") == 0 || strcmp(arg, "world") == 0))
+        {
+            g_gevrTestHandsOnly = arg[0] == 'o';
+            sysLogPrintf(LOG_NOTE, "warphook: hands %s (tick %d)", arg, g_GlobalTimer);
+        }
+        else
+        {
+            g_gevrTestHandsOff = got == 1 && strcmp(arg, "off") == 0;
+            sysLogPrintf(LOG_NOTE, "warphook: hands %s (tick %d)", g_gevrTestHandsOff ? "off" : "on", g_GlobalTimer);
+        }
+        return;
+    }
+#endif
     fclose(fp);
     unlink(path);
     if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
@@ -3180,12 +3503,55 @@ static void gevrTwoHandAim(const f32 pos[3], f32 right[3], f32 up[3], f32 back[3
 static s32 gevrCoopTankTaken(struct PropRecord *prop);   /* a teammate drives this tank (co-op) */
 f32 gevrScopeMagnification(void);
 
+/*
+ * #423 Floating arms: another VR player's hands, drawn by this player's own
+ * first-person draw (gunfire.c gevrRemoteHandsRender), so they are the models,
+ * patches, sleeves and placement that player sees in the headset. Between
+ * gevrRemoteGripBegin and gevrRemoteGripEnd the controllers are theirs: the grip
+ * axes come from their tracked hands, put in this view's space
+ * (gevr_remote_arms.c), and none of this player's own doings with the hands (a
+ * two-handed hold, the watch grip, the rack, a magazine out, Gun fit's trims) is
+ * theirs.
+ */
+s32 g_gevrRemoteHands;
+#ifdef GEVR_PC
+#include "gevr_avatar_math.h"
+extern int netGetAvatarPose(int slot, GevrAvatarPose *pose, float weight[3]);   /* net_core.c */
+/* #423 tests (test_remote_hands_match_play.py, gevr_warp.txt "eyes N", "hands off"):
+ * this view's camera at player N's tracked head (-1 its own), and every
+ * first-person hand left out, this player's and the floating ones */
+s32 g_gevrTestEyes = -1;
+s32 g_gevrTestHandsOff;
+s32 g_gevrTestHandsOnly;   /* "hands only": the hands on black, nothing after them ("hands world" back) */
+#endif
+static struct
+{
+    s32 have[2];                        /* per controller, as gevrVrGripPoseCamera's: 0 the off hand, 1 the gun hand */
+    f32 pos[2][3];                      /* view units */
+    f32 right[2][3], up[2][3], back[2][3];
+} s_gevrRemoteGrip;
+
 static s32 gevrGripAxesRaw(s32 ctrl, f32 pos[3], f32 right[3], f32 up[3], f32 back[3])
 {
     f32 q[4];
     f32 x, y, z, w;
     s32 i;
 
+    if (g_gevrRemoteHands)
+    {
+        if (ctrl < 0 || ctrl > 1 || !s_gevrRemoteGrip.have[ctrl])
+        {
+            return FALSE;
+        }
+        for (i = 0; i < 3; i++)
+        {
+            pos[i] = s_gevrRemoteGrip.pos[ctrl][i];
+            right[i] = s_gevrRemoteGrip.right[ctrl][i];
+            up[i] = s_gevrRemoteGrip.up[ctrl][i];
+            back[i] = s_gevrRemoteGrip.back[ctrl][i];
+        }
+        return TRUE;
+    }
     if (!gevrVrGripPoseCamera(ctrl, pos, q))
     {
         return FALSE;
@@ -3775,7 +4141,14 @@ s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out)
         static s32 had[2] = { -1, -1 };
         s32 have = gevrGripAxes(ctrl, pos, right, up, back);
 
-        if (have != had[handnum])
+        if (g_gevrRemoteHands)
+        {
+            if (!have)
+            {
+                return FALSE;
+            }
+        }
+        else if (have != had[handnum])
         {
             sysLogPrintf(LOG_NOTE, "stereo: %s gun %s", handnum == GUNRIGHT ? "right" : "left",
                          have ? "on its controller" : "flat (no controller pose)");
@@ -3802,7 +4175,7 @@ s32 gevrStereoGunMatrix(s32 handnum, Mtxf *out)
         off[1] = s_gevrGunOffOverride[1];
         off[2] = s_gevrGunOffOverride[2];
     }
-    else if (handnum == GUNRIGHT || handnum == GUNLEFT)
+    else if ((handnum == GUNRIGHT || handnum == GUNLEFT) && !g_gevrRemoteHands)
     {
         off[2] += gevrRackNudge(&s_gevrRack[handnum]);   /* racked: it gives with the pull, and jumps as the bolt goes home */
     }
@@ -4635,7 +5008,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
         {
             d[i] = matrices[1].m[3][i] - want.m[3][i];
         }
-        if (unit > 1e-6f)
+        if (unit > 1e-6f && !g_gevrRemoteHands)   /* this player's watch (#423: not another's) */
         {
             s_gevrWatchFaceCm[0] = (d[0] * x[0] + d[1] * x[1] + d[2] * x[2]) / unit;
             s_gevrWatchFaceCm[1] = (d[0] * y[0] + d[1] * y[1] + d[2] * y[2]) / unit;
@@ -10606,7 +10979,12 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
 #endif
             }
 
+#ifdef GEVR
+            /* no second caption: v0.6.4's NULL, or a hack's empty stand-in (language.c) */
+            if (!langIsNone((u8 *) ptr_random06cam_entry->lang20.lang_ptr))
+#else
             if (ptr_random06cam_entry->lang20.lang_ptr != NULL)
+#endif
             {
                 if ((camera_transition_timer < 300.0f) && ((camera_transition_timer + g_GlobalTimerDelta) >= 300.0f))
                 {
@@ -13139,6 +13517,10 @@ void bondviewWatchAnimationTick(void)
                 g_CurrentPlayer->watch_pause_time = 1;
                 g_CurrentPlayer->timer_1C4 = 0;
                 g_CurrentPlayer->field_21C = 1;
+#ifdef GEVR
+                /* a test script waits for it (test_watch_bezel_play: the watch up, its pictures in) */
+                sysLogPrintf(LOG_NOTE, "watch: open, game paused");
+#endif
             }
         }
 
@@ -16135,6 +16517,29 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         {
             advance_through_inventory();
         }
+#ifdef GEVR
+        {
+            extern s32 inputConsumeDropWeapon(s32 player);
+            extern s32 inputConsumeVrDropWeapon(s32 player, s32 hand);
+            extern s32 gevrDropActiveWeapon(s32 playernum, s32 hand);
+            s32 pnum = get_cur_playernum();
+            if (!moveData.detonating && inputConsumeDropWeapon(pnum))
+            {
+                gevrDropActiveWeapon(pnum, GUNRIGHT);
+            }
+            if (!moveData.detonating && g_gevrStereo)
+            {
+                if (inputConsumeVrDropWeapon(pnum, GUNRIGHT))
+                {
+                    gevrDropActiveWeapon(pnum, GUNRIGHT);
+                }
+                if (inputConsumeVrDropWeapon(pnum, GUNLEFT))
+                {
+                    gevrDropActiveWeapon(pnum, GUNLEFT);
+                }
+            }
+        }
+#endif
     }
 
     if (moveData.canSwivelGun)
@@ -19357,6 +19762,28 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
         }
     }
+#ifdef GEVR_PC
+    if (g_gevrTestEyes >= 0 && g_gevrTestEyes < MAX_PLAYER_COUNT && !s_gevrCopyTrace && netIsActive()
+        && get_cur_playernum() == netGetLocalSlot() && g_playerPointers[g_gevrTestEyes] != NULL)
+    {
+        /* #423 tests: the camera at that player's tracked head, as gevr_remote_arms.c
+         * places its hands (the pose's head on its collision position), its view axes */
+        GevrAvatarPose pose;
+        f32 weight[3], m[3][3];
+        s32 k;
+
+        if (netGetAvatarPose(g_gevrTestEyes, &pose, weight) && (pose.flags & GEVR_POSE_HEAD))
+        {
+            gevrPoseQuatMatrix(pose.head.q, m);
+            for (k = 0; k < 3; k++)
+            {
+                cam_pos.f[k] = g_playerPointers[g_gevrTestEyes]->field_488.collision_position.f[k] + pose.head.pos[k];
+                cam_look.f[k] = -m[2][k];
+                cam_up.f[k] = m[1][k];
+            }
+        }
+    }
+#endif
     if (g_gevrStereo && !s_gevrCopyTrace &&
         (!netIsActive() || get_cur_playernum() == netGetLocalSlot()))
         gevrVrCameraWorld(cam_pos.f, cam_look.f, cam_up.f);
@@ -19454,7 +19881,8 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
  * Russian soldiers the jungle sleeve, Baron Samedi the snow one. The blue suit
  * is Bond's Formal Wear, as solo pairs them (gevrSoloBondBodyHead).
  */
-static s32 gevrBodyCuff(s32 body)
+/* also gevr_remote_arms.c: a remote VR player's floating hands wear it (#423) */
+s32 gevrBodyCuff(s32 body)
 {
     switch (body)
     {
@@ -22684,6 +23112,58 @@ static s32 s_gevrMagGrab;     /* 0 free, 1 holding the magazine, 2 reloaded unti
  */
 enum { GEVR_GEXMAG_IN, GEVR_GEXMAG_GRIPPED, GEVR_GEXMAG_INHAND, GEVR_GEXMAG_OUT };
 static s32 s_gevrGexMag[2];          /* per gun hand */
+
+/*
+ * #423: gunfire.c gevrRemoteHandsRender's begin and end (g_gevrRemoteHands,
+ * above gevrGripAxesRaw). The other player's tracked grips, in this view's space
+ * (view units, view axes; have[c] FALSE: that controller untracked), and for the
+ * draw this player's own two-handed hold, watch grip and magazines put aside: a
+ * remote hand holds its gun the plain way, its magazine in.
+ */
+static struct
+{
+    s32 twohand, watchgrip, gexmag[2];
+    f32 twohandamt;
+} s_gevrRemoteSaved;
+
+void gevrRemoteGripBegin(const s32 have[2], const f32 pos[2][3], const f32 right[2][3], const f32 up[2][3],
+                         const f32 back[2][3])
+{
+    s32 c, i;
+
+    for (c = 0; c < 2; c++)
+    {
+        s_gevrRemoteGrip.have[c] = have[c];
+        for (i = 0; i < 3; i++)
+        {
+            s_gevrRemoteGrip.pos[c][i] = pos[c][i];
+            s_gevrRemoteGrip.right[c][i] = right[c][i];
+            s_gevrRemoteGrip.up[c][i] = up[c][i];
+            s_gevrRemoteGrip.back[c][i] = back[c][i];
+        }
+    }
+    s_gevrRemoteSaved.twohand = s_gevrTwoHand;
+    s_gevrRemoteSaved.twohandamt = s_gevrTwoHandAmt;
+    s_gevrRemoteSaved.watchgrip = s_gevrWatchGrip;
+    s_gevrRemoteSaved.gexmag[0] = s_gevrGexMag[0];
+    s_gevrRemoteSaved.gexmag[1] = s_gevrGexMag[1];
+    s_gevrTwoHand = FALSE;
+    s_gevrTwoHandAmt = 0.0f;
+    s_gevrWatchGrip = FALSE;
+    s_gevrGexMag[0] = s_gevrGexMag[1] = GEVR_GEXMAG_IN;
+    g_gevrRemoteHands = TRUE;
+}
+
+void gevrRemoteGripEnd(void)
+{
+    g_gevrRemoteHands = FALSE;
+    s_gevrTwoHand = s_gevrRemoteSaved.twohand;
+    s_gevrTwoHandAmt = s_gevrRemoteSaved.twohandamt;
+    s_gevrWatchGrip = s_gevrRemoteSaved.watchgrip;
+    s_gevrGexMag[0] = s_gevrRemoteSaved.gexmag[0];
+    s_gevrGexMag[1] = s_gevrRemoteSaved.gexmag[1];
+    memset(&s_gevrRemoteGrip, 0, sizeof(s_gevrRemoteGrip));
+}
 static s32 s_gevrGexSeatArmed;       /* the magazine in the hand has been away from the well */
 static s32 s_gevrGexHeldRounds = -1; /* the rounds in the held magazine; -1 a fresh one */
 static s32 s_gevrGexHeldGun = GUNRIGHT;
@@ -23209,6 +23689,47 @@ s32 gevrReloadStow(s32 hand, s32 item)
     saved->ammoType = get_ptr_item_statistics(item)->AmmoType;
     g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine = 0;
     return TRUE;
+}
+
+/* gevr_weapondrop.c: collect loaded + pending racked/stowed rounds for (hand, item)
+ * and return any loose held mag to reserve so dropping never leaks or duplicates rounds. */
+s32 gevrReloadTakeDroppedRounds(s32 hand, s32 item)
+{
+    if (g_CurrentPlayer == NULL || hand < 0 || hand > 1) return 0;
+    if (gevrHandReloadBase() && gevrReloadItemByHand(item))
+    {
+        GevrStoredMagazine *saved = &s_gevrStoredMag[hand][item];
+        if (hand == s_gevrGexHeldGun && s_gevrGexMag[hand] == GEVR_GEXMAG_INHAND)
+        {
+            gevrGexHeldDropped();
+            s_gevrGexMag[hand] = GEVR_GEXMAG_OUT;
+        }
+        gevrRackGiveBack(&s_gevrRack[hand], &g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine);
+        memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
+        if (saved->valid)
+        {
+            g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine += saved->rounds;
+            saved->valid = FALSE;
+            saved->rounds = 0;
+        }
+    }
+    return g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
+}
+
+void gevrReloadClearDropped(s32 hand, s32 item)
+{
+    if (hand < 0 || hand > 1) return;
+    if (item >= ITEM_WPPK && item <= ITEM_ROCKETLAUNCH)
+    {
+        s_gevrStoredMag[hand][item].valid = FALSE;
+        s_gevrStoredMag[hand][item].rounds = 0;
+    }
+    memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
+    if (s_gevrGexMagItem[hand] == item)
+    {
+        s_gevrGexMag[hand] = GEVR_GEXMAG_IN;
+        s_gevrGexMagItem[hand] = -1;
+    }
 }
 
 s32 gevrReloadDraw(s32 hand)
@@ -25629,14 +26150,163 @@ Gfx *gevrDrawWeaponPanel(Gfx *gdl)
     }
     gdl = gevrDrawWeaponPanelModel(gdl, s_gevrWpShownItem,
                                    cx - GEVR_WP_MODEL_W / 2, cy - GEVR_WP_MODEL_H / 2, GEVR_WP_MODEL_W, GEVR_WP_MODEL_H);
+    {
+        extern s32 gevrCanDropWeapon(struct player *pl, s32 h);
+        extern int VrLeftHandedMode;
+        if (gevrCanDropWeapon(g_CurrentPlayer, hand))
+        {
+            const char *dropHint = ((hand == GUNLEFT) != (VrLeftHandedMode != 0)) ? "Y: DROP HELD" : "B: DROP HELD";
+            gdl = microcode_constructor(gdl);
+            gdl = gevrWpText(gdl, dropHint, cx, cy + GEVR_WP_MODEL_H / 2 + 2, 0xFFE65AFF, lh, GEVR_WP_MODEL_W + 24, NULL);
+        }
+    }
 
     gdl = combiner_bayer_lod_perspective(gdl);
     gDPNoOpTag(gdl++, 0x565C0001); /* VR_WEAPON_PANEL_CAPTURE_END */
     return gdl;
 }
 
+/*
+ * Test hook "texfmt<fmt>x<bits>[t]" (test_texture_formats_play.py): a 16x16
+ * rectangle drawn for 10 frames with a texture in that format and size (and
+ * the TLUT on with "t"), loaded and drawn as a level's display list would:
+ * the formats GoldenEye never draws reach gfx_pc.cpp's import as a hack's do
+ * (RickrollEye's RGBA at 4 bits).
+ */
+#define GEVR_TEXTESTS 16
+static struct { u8 fmt, siz, tlut, frames; } s_gevrTexTests[GEVR_TEXTESTS];
+static s32 s_gevrTexTestCount;
+static u64 s_gevrTexTestData[GEVR_TEXTESTS][16 * 16 * 4 / 8];   /* each test its own: no cached copy */
+static u16 s_gevrTexTestPal[256];
+static s32 s_gevrRdpPast;
+
+void gevrRdpPastTestQueue(void)
+{
+    s_gevrRdpPast = 1;
+}
+
+void gevrTexFormatTestQueue(s32 fmt, s32 bits, s32 tlut)
+{
+    s32 siz = bits == 4 ? G_IM_SIZ_4b : bits == 8 ? G_IM_SIZ_8b : bits == 16 ? G_IM_SIZ_16b : G_IM_SIZ_32b;
+    s32 i;
+
+    if (s_gevrTexTestCount >= GEVR_TEXTESTS)
+    {
+        return;
+    }
+    for (i = 0; i < (s32) sizeof(s_gevrTexTestData[0]); i++)
+    {
+        ((u8 *) s_gevrTexTestData[s_gevrTexTestCount])[i] = (u8) (i * 37 + s_gevrTexTestCount * 11);
+    }
+    for (i = 0; i < 256; i++)
+    {
+        s_gevrTexTestPal[i] = (u16) (i * 0x0101 | 1);
+    }
+    s_gevrTexTests[s_gevrTexTestCount].fmt = (u8) fmt;
+    s_gevrTexTests[s_gevrTexTestCount].siz = (u8) siz;
+    s_gevrTexTests[s_gevrTexTestCount].tlut = (u8) (tlut != 0);
+    s_gevrTexTests[s_gevrTexTestCount].frames = 10;
+    s_gevrTexTestCount++;
+}
+
+static Gfx *gevrDrawTexFormatTests(Gfx *gdl)
+{
+    s32 i, any = 0;
+
+    for (i = 0; i < s_gevrTexTestCount; i++)
+    {
+        const s32 fmt = s_gevrTexTests[i].fmt;
+        const s32 x = viGetViewLeft() + 8 + 20 * i, y = viGetViewTop() + 8;
+        void *data = s_gevrTexTestData[i];
+
+        if (!s_gevrTexTests[i].frames)
+        {
+            continue;
+        }
+        s_gevrTexTests[i].frames--;
+        any = 1;
+        gDPPipeSync(gdl++);
+        gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+        gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+        gDPSetCombineMode(gdl++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+        gDPSetTexturePersp(gdl++, G_TP_NONE);
+        gDPSetTextureFilter(gdl++, G_TF_POINT);
+        if (s_gevrTexTests[i].tlut)
+        {
+            gDPSetTextureLUT(gdl++, G_TT_RGBA16);
+            if (s_gevrTexTests[i].siz == G_IM_SIZ_4b)
+            {
+                gDPLoadTLUT_pal16(gdl++, 0, s_gevrTexTestPal);
+            }
+            else
+            {
+                gDPLoadTLUT_pal256(gdl++, s_gevrTexTestPal);
+            }
+        }
+        else
+        {
+            gDPSetTextureLUT(gdl++, G_TT_NONE);
+        }
+        switch (s_gevrTexTests[i].siz)
+        {
+            case G_IM_SIZ_4b:
+                gDPLoadTextureBlock_4b(gdl++, data, fmt, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                       G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            case G_IM_SIZ_8b:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            case G_IM_SIZ_16b:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_16b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+            default:
+                gDPLoadTextureBlock(gdl++, data, fmt, G_IM_SIZ_32b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                break;
+        }
+        gSPTextureRectangle(gdl++, x * 4, y * 4, (x + 16) * 4, (y + 16) * 4, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+    }
+    if (s_gevrRdpPast)
+    {
+        /* "rdppast": a TLUT load running past the palette half of TMEM, and a vertex load
+         * past the vertex buffer, as a hack's list may ask (gfx_pc.cpp load_tlut, gfx_sp_vertex) */
+        static Vtx verts[200];
+
+        s_gevrRdpPast = 0;
+        any = 1;
+        gDPPipeSync(gdl++);
+        gDPSetTextureLUT(gdl++, G_TT_RGBA16);
+        gDPLoadTLUT(gdl++, 256, 384, s_gevrTexTestPal);
+        gSPVertex(gdl++, verts, 200, 0);
+        /* ...and a rectangle drawn with a tile no list declared: tag 0x4754000t puts
+         * tile t back to its power-on descriptor, all zeros, RGBA at 4 bits
+         * (RickrollEye's "tile 0: 00"; GoldenEye's own mip chains declare all eight) */
+        gDPPipeSync(gdl++);
+        gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+        gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+        gDPSetCombineMode(gdl++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+        gDPSetTexturePersp(gdl++, G_TP_NONE);
+        gDPSetTextureFilter(gdl++, G_TF_POINT);
+        gDPSetTextureLUT(gdl++, G_TT_NONE);
+        gDPLoadTextureBlock(gdl++, s_gevrTexTestData[0], G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+        gDPNoOpTag(gdl++, 0x47540006);
+        gSPTextureRectangle(gdl++, (viGetViewLeft() + 8) * 4, (viGetViewTop() + 28) * 4, (viGetViewLeft() + 24) * 4,
+                            (viGetViewTop() + 44) * 4, 6, 0, 0, 1 << 10, 1 << 10);
+    }
+    if (any)
+    {
+        gDPPipeSync(gdl++);
+        gDPSetTextureLUT(gdl++, G_TT_NONE);
+    }
+    return gdl;
+}
+
 Gfx *gevrDrawReturnPrompt(Gfx *gdl)
 {
+    gdl = gevrDrawTexFormatTests(gdl);   /* test hook "texfmt" (above) */
     extern const char *gevrFriendsNotice(void);   /* vr_friends.cpp: a new invite */
     static char text[256];
     s32 x, y, w = 0, h = 0;
@@ -25738,6 +26408,55 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 #endif
     }
 
+#ifdef GEVR
+    /* #423 Floating arms: other VR players' hands, first person's own, drawn by
+     * this player's first-person draw as theirs; before this player's own are
+     * worked out, so nothing of theirs is left in what this player's use */
+    {
+        extern Gfx *gevrRemoteArmsHandsDraw(Gfx *gdl);   /* gevr_remote_arms.c */
+
+#ifdef GEVR_PC
+        if (g_gevrTestHandsOnly)
+        {
+            /* the world painted out, and its depth cleared: what is drawn now is the hands */
+            gDPPipeSync(gdl++);
+            gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+            gDPSetTexturePersp(gdl++, G_TP_NONE);
+            gDPSetAlphaCompare(gdl++, G_AC_NONE);
+            gDPSetRenderMode(gdl++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+            gDPSetCombineMode(gdl++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+            gDPSetPrimColor(gdl++, 0, 0, 0, 0, 0, 255);
+            gDPFillRectangle(gdl++, viGetViewLeft(), viGetViewTop(), viGetViewLeft() + viGetViewWidth(),
+                             viGetViewTop() + viGetViewHeight());
+            gDPPipeSync(gdl++);
+            gDPSetTexturePersp(gdl++, G_TP_PERSP);
+            gDPParam(gdl++, 0x7E /* G_CLEAR_DEPTH_EXT */, 0);
+        }
+        if (!g_gevrTestHandsOff)
+#endif
+        gdl = gevrRemoteArmsHandsDraw(gdl);
+    }
+#endif
+#ifdef GEVR_PC
+    /* #423 tests: a flat copy with test controllers (flat_headset.c
+     * GEVR_TEST_STEREO_HANDS) works out and draws its own hands in stereo, as a
+     * headset's are, for test_remote_hands_match_play.py to compare with what
+     * others draw of them */
+    extern s32 g_gevrExtraPass;   /* lv.c */
+    static s32 s_gevrTestStereoHands = -1;
+    const s32 gevrFlatStereo = g_gevrStereo;
+
+    if (s_gevrTestStereoHands < 0)
+    {
+        const char *env = getenv("GEVR_TEST_STEREO_HANDS");
+
+        s_gevrTestStereoHands = env != NULL && env[0] >= '1' && env[0] <= '9';
+    }
+    if (s_gevrTestStereoHands && !g_gevrExtraPass)
+    {
+        g_gevrStereo = TRUE;
+    }
+#endif
     gunUpdateAndFireBothHands();
     gunRenderCasings(&gdl);
 #ifdef GEVR
@@ -25790,6 +26509,9 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         /* Third person: the guns' matrices (muzzle, throw, casings) are still
          * worked out; only what they drew is dropped. */
         if (gevrTpHidesGun()) gdl = beforegun;
+#ifdef GEVR_PC
+        if (g_gevrTestHandsOff || g_gevrTestEyes >= 0) gdl = beforegun;   /* in someone's eyes: only theirs */
+#endif
     }
 #else
     if (!(netIsActive() && g_CurrentPlayer->mpmenuon)) gunRenderFirstPersonGunModels(&gdl);
@@ -25798,6 +26520,13 @@ Gfx *maybe_mp_interface(Gfx *gdl)
     if (g_gevrStereo)
     {
         gDPNoOpTag(gdl++, 0x565B0001);
+    }
+#endif
+#ifdef GEVR_PC
+    g_gevrStereo = gevrFlatStereo;
+    if (g_gevrTestHandsOnly)
+    {
+        return gdl;   /* no HUD over them */
     }
 #endif
 #ifdef GEVR
@@ -27049,8 +27778,9 @@ void hudmsgBottomShow(char *mess)
         assert(strlen(mess)<=MAXMESSAGELEN);
     #endif
 #ifdef GEVR
-    /* langGet() returns NULL for a bank or slot that is not loaded (logged there) */
-    if (mess == NULL)
+    /* langGet() returns NULL for a bank or slot that is not loaded (logged there), and
+     * a hack's run an empty stand-in (language.c langIsNone) */
+    if (langIsNone((const u8 *) mess))
     {
         return;
     }
@@ -27485,7 +28215,7 @@ void hudmsgTopShow(char* mess)
         assert(strlen(mess)<=MAXTALKMESSLEN);
     #endif
 #ifdef GEVR
-    if (mess == NULL) { return; }   /* langGet(): bank or slot not loaded */
+    if (langIsNone((const u8 *) mess)) { return; }   /* langGet(): bank or slot not loaded */
 #endif
     if (display_upper_text_window >= 2) { return; }
 
@@ -27929,6 +28659,68 @@ static s32 gevrPlayerModelTickOwner(void)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * Co-op third-person watch pause animation (#409): show a paused living
+ * teammate raising and holding GoldenEye's unused ANIM_bond_watch (frames
+ * 0..20), unless live VR avatar tracking owns their arms. Works for both
+ * local couch co-op seats and online remote players; ghosts (not in
+ * g_playerPointers) and downed players are excluded.
+ */
+static s32 gevrPlayerIndexOf(const struct player *pl)
+{
+    s32 i;
+    s32 n = getPlayerCount();
+
+    if (pl == NULL) return -1;
+    if (n > MAX_PLAYER_COUNT) n = MAX_PLAYER_COUNT;
+    for (i = 0; i < n; i++)
+    {
+        if (g_playerPointers[i] == pl) return i;
+    }
+    return -1;
+}
+
+static s32 gevrPlayerBodyWantsWatchAnim(const struct player *pl)
+{
+    extern int gevrAvatarTrackingActive(int slot);
+    s32 slot;
+
+    if (!gevrCoopActive() || pl == NULL || pl->bonddead != FALSE)
+    {
+        return FALSE;
+    }
+    slot = gevrPlayerIndexOf(pl);
+    if (slot < 0)
+    {
+        return FALSE;
+    }
+    if (gevrCoopDowned(slot) || gevrAvatarTrackingActive(slot))
+    {
+        return FALSE;
+    }
+    return gevrNetPlayerPaused(slot) ? TRUE : FALSE;
+}
+
+s32 gevrPlayerBodyWatchAnimActive(PropRecord *prop)
+{
+    s32 slot;
+    struct player *pl;
+
+    if (prop == NULL || prop->type != PROP_TYPE_VIEWER)
+    {
+        return FALSE;
+    }
+    slot = getPlayerPointerIndex(prop);
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT)
+    {
+        return FALSE;
+    }
+    pl = g_playerPointers[slot];
+    return pl != NULL && !pl->bonddead && pl->players_cur_animation == PTR_ANIM_bond_watch;
+}
+#endif
+
 /*
  * The multiplayer body's animation, chosen from a player's movement: the
  * chooser playerTick runs on another player's body, moved here unchanged
@@ -28023,6 +28815,45 @@ struct weapon_firing_animation_table *gevrPlayerBodyChooseAnim(struct player *pl
         local88 = 0.0f;
         goto join_768;
     }
+
+#ifdef GEVR
+    if (gevrPlayerBodyWantsWatchAnim(pl))
+    {
+        ModelAnimation *watchAnim = (ModelAnimation *) ((uintptr_t)ptr_animation_table + (u32)PTR_ANIM_bond_watch);
+        f32 hold = 20.0f;
+
+        if (!g_gevrExtraPass && 0.0f < pl->field_1280)
+        {
+            pl->field_1280 = pl->field_1280 - 15.0f;
+            if (pl->field_1280 < 0.0f) pl->field_1280 = 0.0f;
+        }
+        else if (!g_gevrExtraPass && pl->field_1280 < 0.0f)
+        {
+            pl->field_1280 = pl->field_1280 + 15.0f;
+            if (pl->field_1280 > 0.0f) pl->field_1280 = 0.0f;
+        }
+
+        anim = PTR_ANIM_bond_watch;
+        cur = pl->players_cur_animation;
+        /* Hold cleanly at frame 20 without wrapping: modelSetAnimEndFrame
+         * requires endframe < anim->unk04 - 1, and modelConstrainOrWrapAnimFrame
+         * clamps any frame > (s32)endframe to ceil(endframe). */
+        if (ptr_animation_table != NULL && watchAnim->unk04 > 1)
+        {
+            f32 maxf = (f32)(watchAnim->unk04 - 1);
+            if (hold > maxf) hold = maxf;
+            local90 = (hold >= maxf) ? (maxf - 0.5f) : hold;
+        }
+        else
+        {
+            local90 = 19.5f;
+        }
+        angle = (cur == PTR_ANIM_bond_watch && pl->bodyModel != NULL && pl->bodyModel->animframe1 >= hold) ? 0.0f : 0.5f;
+        local8c = 0.0f;
+        local88 = 0.0f;
+        goto join_768;
+    }
+#endif
  
     if ((leftprop != NULL) && (rightprop != NULL))
     {

@@ -495,13 +495,14 @@ def items_placement():
           < prop.index("weaponLoadProjectileModels(weapon->weaponnum);\n            domakedefaultobj(arg0")
           and "giveweapon = 0;" in prop[weapon:weapon + 200],
           "a weapon is asked after multiplayer's weapon set, before its models load and it's placed")
-    case = prop[prop.index("case PROPDEF_ARMOUR:"):prop.index("case PROPDEF_TINTED_GLASS:")]
+    placement = prop[loop:second]  # exclude the earlier ROM record validation switch
+    case = placement[placement.index("case PROPDEF_ARMOUR:"):placement.index("case PROPDEF_TINTED_GLASS:")]
     check(case.index("pdef_ba->amount = pdef_ba->initialamount;") < case.index("gevrModPickupSpawn(phead, pdefIndex)) break;")
           < case.index("domakedefaultobj"), "armour is asked with its amount read, before it's placed")
-    case = prop[prop.index("case PROPDEF_MAGAZINE:"):prop.index("case PROPDEF_AMMO:")]
+    case = placement[placement.index("case PROPDEF_MAGAZINE:"):placement.index("case PROPDEF_AMMO:")]
     check(case.index("phead->type == PROPDEF_MAGAZINE && gevrModPickupSpawn(phead, pdefIndex)) break;")
           < case.index("domakedefaultobj"), "an ammo box is asked before it's placed, nothing else in its case")
-    case = prop[prop.index("case PROPDEF_AMMO:"):prop.index("case PROPDEF_TANK:")]
+    case = placement[placement.index("case PROPDEF_AMMO:"):placement.index("case PROPDEF_TANK:")]
     check(case.index("ammoqty = mpweapon->ammoamount;") < case.index("gevrModPickupSpawn(phead, pdefIndex)) break;")
           < case.index("modelLoad("), "a crate is asked after multiplayer's, before its rounds' models load")
     fn = obj[obj.index("// Perfect Dark propobj.c: s32 propPickupByPlayer"):]
@@ -1127,7 +1128,7 @@ def guards2_placement():
     act = (ROOT / "src/game/chraction.c").read_bytes().decode().replace("\r\n", "\n")
     ai = (ROOT / "src/game/chrai.c").read_bytes().decode().replace("\r\n", "\n")
     game = (ROOT / "src/game/gevr_modgame.c").read_bytes().decode()
-    shot = function(act, "bool handles_shot_actors(")
+    shot = function(act, "s32 gevrHandleShotAt(")
     check(shot.index("gevrCoopGuardProvoked(self, get_cur_playernum());")
           < shot.index("gevrModGuardShotBy(self, isPlayer ? get_cur_playernum() : -1);")
           < shot.index("PropRecord *myprop = self->prop;"),
@@ -1291,7 +1292,7 @@ def damage_placement():
     act = (ROOT / "src/game/chraction.c").read_bytes().decode().replace("\r\n", "\n")
     view = (ROOT / "src/game/bondview2.c").read_bytes().decode()
     coop = (ROOT / "port/src/net/net_coop.c").read_bytes().decode()
-    shot = function(act, "bool handles_shot_actors(")
+    shot = function(act, "s32 gevrHandleShotAt(")
     check(shot.index("gevrHordeInstaKill(self)") < shot.index("gevrModGuardBeforeDamage(self, &damageToCause, GEVR_MODHOW_SHOT")
           < shot.index("self->damage += damageToCause;") < shot.index("gevrModGuardDamaged(self, damageToCause, GEVR_MODHOW_SHOT")
           < shot.index("play_sound_for_shot_actor(self);\n\n            if (chrlvAttackAnimationRelated7F026F30"),
@@ -1519,7 +1520,7 @@ mod.on("tick", function() print("tick") end)
 def ui_placement():
     """The panel takes a page's ask in both its input passes; both screens draw the pages; the clicks go at the frame"""
     inp = (ROOT / "port/src/input.c").read_bytes().decode()
-    check(inp.count("panelWas = s_gevrPanel;\n            gevrPanelTakeAsk(t, paused);") == 2,
+    check(inp.count("panelWas = s_gevrPanel;\n            panelReleaseBlock &= npad->button;\n            npad->button &= ~panelReleaseBlock;\n            gevrPanelTakeAsk(t, paused);") == 2,
           "mod.ui.open: the flat game's and the headset's panel passes both take the ask")
     take = function(inp, "static void gevrPanelTakeAsk(u32 t, int paused)")
     check(take.index("if (gevrIntroPlaying()) return;") < take.index("s_gevrPanelAsk = 0;") < take.index("s_gevrStartUntil"),

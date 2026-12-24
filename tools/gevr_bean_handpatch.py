@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Transfer the N64 gripping hand's sculpted fingers onto the Bean glove.
+"""Transfer the N64 gripping hand's sculpted fingers onto the Bean glove, and
+complete the watch items' pressing hand in Blender.
 
 Usage: python tools/gevr_bean_handpatch.py ROM.z64 XBLA_FILES
-Requires NumPy and a C compiler. Exports only added faces, references to
-Bean triangle corners, offsets from those corners, UVs, and fingerprints.
+Requires NumPy, a C compiler and Blender 5.3 (BLENDER or PATH). Exports
+corner references, relative offsets, added faces, UVs and fingerprints.
 The cartridge and decoded Bean geometry stay local.
 """
 import argparse
-from collections import defaultdict
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
-
 from gevr_model_export import Model, header_counts, probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,19 +32,48 @@ SKIN = {
     "palm": (34, 427, 128, 468),
     "arm": (353, 416, 414, 455),
 }
+# The pressing hand's file and atlas dimensions.
+PRESS = "trigger"
+PRESS_ATLAS = (512, 512)
 DUMP = r"""
 #include "gevr_bean_int.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef REVIEW_PATCH
+#include "gevr_bean_handpatch.inc.h"
+#endif
 void videoFreeCachedTexture(const void *p) { (void)p; }
 int main(int argc, char **argv)
 {
     struct gevrBeanMesh *mesh;
-    if (argc != 2 || !gevrBeanLoad(argv[1], 1, &mesh)) return 1;
+    int want = -2, finger = -1;
+    if (argc < 2 || !gevrBeanLoad(argv[1], 1, &mesh)) return 1;
+#ifdef REVIEW_PATCH
+    beanPatchGunHand(mesh);
+#endif
+    if (argc > 2) {
+        /* the pressing hand: the one picture skinned to SKEL_FINGER (pressHand()) */
+        for (int b = 0; b < mesh->nbones && b < 64; b++)
+            if (!strcmp(mesh->boneName[b], "SKEL_FINGER")) finger = b;
+        want = -1;
+        for (int i = 0; i < mesh->ntris && finger >= 0; i++)
+            for (int c = 0; c < 12; c++)
+                if (mesh->tris[i].bone[c] == finger && mesh->tris[i].weight[c] && mesh->tris[i].tex >= 0) {
+                    if (want >= 0 && want != mesh->tris[i].tex) return 2;
+                    want = mesh->tris[i].tex;
+                }
+        if (want < 0) return 3;
+    }
     for (int i = 0; i < mesh->ntris; i++) {
         const struct gevrBeanTri *t = &mesh->tris[i];
-        if (t->tex < 0 || mesh->texW[t->tex] != 512 || mesh->texH[t->tex] != 511) continue;
+        if (want == -2 ? t->tex < 0 || mesh->texW[t->tex] != 512 || mesh->texH[t->tex] != 511 : t->tex != want)
+            continue;
         for (int j = 0; j < 9; j++) printf("%.9g ", t->p[j]);
         for (int j = 0; j < 6; j++) printf("%.9g ", t->uv[j]);
+        if (want >= 0)
+            for (int j = 0; j < 3; j++) printf("%d ", t->rgba[j * 4]);
         puts("");
     }
     gevrBeanMeshFree(mesh);
@@ -53,20 +82,35 @@ int main(int argc, char **argv)
 """
 
 
+def dump_tool(temp, review=None):
+    src, exe = Path(temp) / "dump.c", Path(temp) / "dump.exe"
+    src.write_text(DUMP, encoding="utf8")
+    subprocess.run([os.environ.get("CC", "cc" if os.name != "nt" else "gcc"),
+                    "-std=c11", "-O2", "-include", "stdarg.h", "-Iport/include",
+                    *(["-DREVIEW_PATCH", "-I" + str(review)] if review else []),
+                    str(src), "port/src/gevr_bean_load.c", "port/src/gevr_bean_logic.c",
+                    "port/src/gevr_bean_tex.c", "port/src/gevr_fsreplace.c", "-lm", "-o", str(exe)],
+                   cwd=ROOT, check=True)
+    return exe
+
+
+def read_dump(exe, asset, *mode):
+    out = subprocess.check_output([str(exe), asset.as_posix(), *mode], text=True)
+    return np.array([list(map(float, line.split())) for line in out.splitlines()], dtype=np.float32)
+
+
 def read_gloves(files):
     with tempfile.TemporaryDirectory() as temp:
-        src, exe = Path(temp) / "dump.c", Path(temp) / "dump.exe"
-        src.write_text(DUMP, encoding="utf8")
-        subprocess.run([os.environ.get("CC", "cc" if os.name != "nt" else "gcc"),
-                        "-std=c11", "-O2", "-include", "stdarg.h", "-Iport/include",
-                        str(src), "port/src/gevr_bean_load.c", "port/src/gevr_bean_logic.c",
-                        "port/src/gevr_bean_tex.c", "-lm", "-o", str(exe)], cwd=ROOT, check=True)
+        exe = dump_tool(temp)
         for gun in GUNS:
-            asset = files / "new" / "gun" / gun / "default.bin"
-            out = subprocess.check_output([str(exe), asset.as_posix()], text=True)
-            data = np.array([list(map(float, line.split())) for line in out.splitlines()],
-                            dtype=np.float32)
+            data = read_dump(exe, files / "new" / "gun" / gun / "default.bin")
             yield gun, data[:, :9].reshape(-1, 3), data[:, 9:]
+
+
+def read_press(files):
+    with tempfile.TemporaryDirectory() as temp:
+        data = read_dump(dump_tool(temp), files / "new" / "gun" / PRESS / "default.bin", "press")
+    return data[:, :9].reshape(-1, 3), data[:, 9:15], data[:, 15:].ravel()
 
 
 def edges_of(xyz):
@@ -129,11 +173,11 @@ def authored_fingers(rom, name):
             if g["name"] in ("little_finger", "ring_finger")}
 
 
-def atlas_uv(coords, skin):
-    bounds = np.array(SKIN[skin]).reshape(2, 2)
+def atlas_uv(coords, skin, boxes=SKIN, atlas=(512, 511)):
+    bounds = np.array(boxes[skin]).reshape(2, 2)
     span = np.maximum(np.ptp(coords, axis=0), .01)
     pixels = (coords - coords.min(0)) / span * (bounds[1] - bounds[0]) + bounds[0]
-    return pixels / (512, 511)
+    return pixels / atlas
 
 
 def finger(sculpt, palm, tip, knuckle, skin):
@@ -259,7 +303,7 @@ def fingerprint(xyz, uv):
     return value
 
 
-def encode(xyz, groups):
+def encode(xyz, groups, red=None):
     # Share identical positions even when two groups use different UV islands.
     known = {tuple(p): ref for points, refs, *_ in groups for p, ref in zip(points, refs)
              if ref is not None}
@@ -278,6 +322,9 @@ def encode(xyz, groups):
                 assert all(-32768 <= v <= 32767 for v in offset)
                 point_ids[key] = len(points)
                 points.append((anchor, offset))
+            if red is not None and ref is None:
+                anchor = points[point_ids[key]][0]
+                shade = min(255, nearest_int(255 * shade / red[anchor]))
             vertices.append((point_ids[key], *(nearest_int(v * 32768) for v in st), shade))
         faces.extend(tuple(start + i for i in face) for face in indices)
     return tuple(points), tuple(vertices), tuple(faces)
@@ -299,32 +346,104 @@ def verify(xyz, patch):
                 assert edge[0][:2] == edge[1][:2][::-1]
 
 
-def write_data(models, templates):
-    out = ["/* Generated by tools/gevr_bean_handpatch.py. Contains added faces only. */",
-           f"#define BEAN_HAND_MAX_TRIS {max(count for _, count, _, _ in models)}", ""]
+def press_patch(xyz, uv, red):
+    """The release has three shells before skinning. Join them on their own
+    rims and export the fairing of the original edges as corner offsets."""
+    rings = boundary_rings(xyz)
+    assert [len(r) for r in rings] == [75, 22, 19]
+    pixels = (uv.reshape(-1, 2) * [1, -1] % 1) * PRESS_ATLAS
+    # The outer little-finger knuckle ends on a strip of gravel between
+    # islands. It occurs in a single release triangle. Move that corner and
+    # its new neighbours together, after fingerprinting the unmodified file.
+    knuckle = rings[1][4][1]
+    assert np.count_nonzero(np.all(xyz == xyz[knuckle], axis=1)) == 1
+    pixels[knuckle] = (296, 36)
+    repair = (knuckle, *np.rint(pixels[knuckle] * 32768 / PRESS_ATLAS).astype(int))
+    with tempfile.TemporaryDirectory() as temp:
+        src, out = Path(temp) / "shell.npz", Path(temp) / "patch.npz"
+        np.savez(src, xyz=xyz, uv=pixels, red=red,
+                 **{f"rim{i}": [k for _, k in r] for i, r in enumerate(rings)})
+        subprocess.run([os.environ.get("BLENDER", "blender"), "-b", "--factory-startup",
+                        "--python-exit-code", "1", "-P", str(ROOT / "tools/blender/gevr_bean_press.py"),
+                        "--", str(src), str(out)], check=True)
+        with np.load(out) as result:
+            delta = np.rint((result["moved"] - xyz) * 16).astype(int)
+            moved = xyz + delta / 16
+            points, refs, faces = result["points"], result["refs"], result["faces"]
+            shades = result["shade"]
+            patch_uv = result["uv"] / PRESS_ATLAS
+    offsets = [(i, tuple(d)) for i, d in enumerate(delta) if d.any()]
+    assert np.max(np.abs(delta)) <= 32767
+    # Use the same live corner on both sides of a stitch, even after rounding.
+    points[refs >= 0] = moved[refs[refs >= 0]]
+    group = points, [int(k) if k >= 0 else None for k in refs], faces, patch_uv, shades
+    patch = encode(moved, [group], red)
+    verify_closed(moved, patch, pixels)
+    return patch, offsets, repair
+
+
+def verify_closed(xyz, patch, pixels):
+    """The picture with the patch is closed: every edge two triangles', wound both ways."""
+    points, vertices, faces = patch
+    new = np.array([xyz[ref] + np.array(offset) / 16 for ref, offset in points])
+    corners = np.array(vertices)[np.array(faces)]
+    tris = new[corners[:, :, 0]]
+    st = corners[:, :, 1:3]
+    assert np.all(np.linalg.det(st[:, 1:] - st[:, :1]) != 0)
+    areas = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
+    assert np.min(areas) > .01
+    combined = np.vstack((xyz, tris.reshape(-1, 3)))
+    assert boundary_rings(combined) == []
+    _, edges = edges_of(combined)
+    # Every stitch, including both sides of a UV cut, must still meet
+    # the release's UVs and shade after fixed-point encoding.
+    original = np.rint(pixels * 32768 / PRESS_ATLAS).astype(int)
+    added = corners.reshape(-1, 4)[:, 1:]
+    for edge in edges.values():
+        assert len(edge) == 2 and edge[0][:2] == edge[1][:2][::-1], edge
+        i, j = edge[0][2], edge[1][2] - len(xyz)
+        if i < len(xyz) and j >= 0:
+            assert tuple(added[j]) == (*original[i - i % 3 + (i + 1) % 3], 255)
+            assert tuple(added[j - j % 3 + (j + 1) % 3]) == (*original[i], 255)
+
+
+def write_data(models, templates, offsets, repair):
+    out = ["/* Generated by tools/gevr_bean_handpatch.py. Relative edits and added faces. */",
+           f"#define BEAN_HAND_MAX_TRIS {max(count for _, count, _, _, _ in models)}", ""]
     point_sets, vertex_sets, face_sets = [list(dict.fromkeys(items)) for items in zip(*templates)]
+    def write_points(points):
+        for ref, (x, y, z) in points:
+            out.append(f"    {{ {ref}, {{ {x}, {y}, {z} }} }},")
+
     for i, points in enumerate(point_sets):
         out.append(f"static const struct beanHandPoint s_beanHandPoints{i}[] = {{")
-        out.extend("    { %d, { %d, %d, %d } }," % (ref, *delta) for ref, delta in points)
+        write_points(points)
         out.extend(("};", ""))
     for i, vertices in enumerate(vertex_sets):
         out.append(f"static const struct beanHandVertex s_beanHandVertices{i}[] = {{")
-        out.extend("    { %d, %d, %d, %d }," % v for v in vertices)
+        out.extend(f"    {{ {i}, {u}, {v}, {shade} }}," for i, u, v, shade in vertices)
         out.extend(("};", ""))
     for i, faces in enumerate(face_sets):
         out.append(f"static const uint16_t s_beanHandFaces{i}[][3] = {{")
-        for start in range(0, len(faces), 4):
-            out.append("    " + " ".join("{ %d, %d, %d }," % f for f in faces[start:start + 4]))
+        # Preserve the existing glove tables when regenerating the pressing hand.
+        step = 1 if faces == templates[-1][2] else 4
+        for start in range(0, len(faces), step):
+            out.append("    " + " ".join(f"{{ {a}, {b}, {c} }}," for a, b, c in faces[start:start + step]))
         out.extend(("};", ""))
+    corner, u, v = repair
+    out.append(f"static const struct beanPressUV s_beanPressKnuckle = {{ {corner}, {u}, {v} }};")
+    out.append("static const struct beanHandPoint s_beanPressOffsets[] = {")
+    write_points(offsets)
+    out.extend(("};", ""))
     out.append("static const struct beanHandPatch s_beanHandPatches[] = {")
     by_mesh = defaultdict(list)
-    for name, count, sig, i in models:
-        by_mesh[count, sig, i].append(name)
-    for (count, sig, i), names in by_mesh.items():
+    for name, count, sig, i, pressing in models:
+        by_mesh[count, sig, i, pressing].append(name)
+    for (count, sig, i, pressing), names in by_mesh.items():
         points, vertices, faces = templates[i]
         out.append(f"    {{ {count}, 0x{sig:08x}u, s_beanHandPoints{point_sets.index(points)}, "
                    f"s_beanHandVertices{vertex_sets.index(vertices)}, s_beanHandFaces{face_sets.index(faces)}, "
-                   f"{len(faces)} }}, /* {', '.join(names)} */")
+                   f"{len(faces)}, {pressing} }}, /* {', '.join(names)} */")
     out.extend(("};", ""))
     (ROOT / "port/src/gevr_bean_handpatch_data.inc.h").write_text("\n".join(out), encoding="utf8", newline="\n")
 
@@ -350,9 +469,16 @@ def main():
         if patch not in templates:
             templates.append(patch)
         sig = fingerprint(xyz, uv)
-        models.append((name, len(uv), sig, templates.index(patch)))
+        models.append((name, len(uv), sig, templates.index(patch), 0))
         print(f"{name}: {len(patch[2])} triangles, {sig:08x}")
-    write_data(models, templates)
+    xyz, uv, red = read_press(args.files.resolve())
+    patch, offsets, repair = press_patch(xyz, uv, red)
+    templates.append(patch)
+    sig = fingerprint(xyz, uv)
+    models.append((f"{PRESS} (the watch laser's and detonator's pressing hand)", len(uv), sig,
+                   len(templates) - 1, 1))
+    print(f"{PRESS}: {len(patch[2])} triangles, {sig:08x}")
+    write_data(models, templates, offsets, repair)
 
 
 if __name__ == "__main__":

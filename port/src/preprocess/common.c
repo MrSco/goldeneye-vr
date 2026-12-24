@@ -6,6 +6,9 @@ static int numPtrMarkers;
 void ptrAdd(u32 ptr_src, uintptr_t ptr_host)
 {
 	if (numPtrMarkers >= ARRAYCOUNT(ptrMarkers)) {
+		/* a hack's sound bank with more items than the converter tracks; without the
+		 * marks shared items would be converted again, past the bank's buffer */
+		sysLogHackData("a sound bank has more than %d items", (int)ARRAYCOUNT(ptrMarkers));
 		sysFatalError("ptrAdd(%p, %p): ptrmarker limit exceeded", (void *)(uintptr_t)ptr_src, (void *)ptr_host);
 	}
 

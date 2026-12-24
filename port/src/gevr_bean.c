@@ -70,6 +70,13 @@ void gevrBeanSetCuts(const GevrBeanCuts *cuts)
     else memset(&s_cuts, 0, sizeof(s_cuts));
 }
 
+static const void *(*s_armPalette)(const struct Model *model);
+
+void gevrBeanSetArmPalette(const void *(*palette)(const struct Model *model))
+{
+    s_armPalette = palette;
+}
+
 struct beanSkinVert {
 	float p[4][3], n[4][3];
 	uint8_t weight[4];
@@ -85,6 +92,7 @@ struct beanSkin {
 	Vtx *vtx;
 	Gfx *gdl;
 	int nverts, ncommands, anchor;
+	int pressing; /* gun preview also needs the index joint at rest */
 	int head;   /* a Bean head's (emitHead): wounds on the head box land on it */
 	GevrStaticMesh *mesh;
 	int16_t bones[GEVR_SKIN_BONES];
@@ -1092,7 +1100,7 @@ int gevrBeanEmitList(const struct gevrBeanMesh *mesh, const struct gevrEmitVert 
                             }
                         }
                         memcpy(skin->verts[vi].tint.rgba, src->rgba, 4);
-                        skin->verts[vi].tint.unlit = mesh->watchArm && tex == 9;
+                        skin->verts[vi].tint.unlit = mesh->triggerCuffs || (mesh->watchArm && tex == 9);
                     }
                     if (tints) {
                         memcpy(tints[vi].rgba, src->rgba, 4);
@@ -1146,6 +1154,7 @@ int gevrBeanEmitList(const struct gevrBeanMesh *mesh, const struct gevrEmitVert 
 	gSPEndDisplayList(g);
 	free(order);
 	if (skin) {
+		skin->pressing = mesh->triggerCuffs;
 		skin->gdl = gdl;
 		skin->vtx = vtx;
 		skin->nverts = vi;
@@ -2134,7 +2143,7 @@ static void gunParts(struct beanGunParts *parts, const ModelFileHeader *header, 
  */
 struct beanPress {
 	int8_t *of;
-	int palm, finger;
+	int palm, finger, bone;
 };
 
 static void pressHand(struct beanPress *press, const ModelFileHeader *header, const struct gevrBeanMesh *mesh,
@@ -2153,6 +2162,7 @@ static void pressHand(struct beanPress *press, const ModelFileHeader *header, co
 		for (int c = 0; c < 12; c++)
 			if (mesh->tris[t].bone[c] == fb && mesh->tris[t].weight[c] && mesh->tris[t].tex >= 0)
 				right[mesh->tris[t].tex & 255] = 1;
+	press->bone = fb;
 	const int fingerMatrix = nodeMatrix(header->Switches[6]);
 	for (int i = 0; i < nd; i++) {
 		if (i == best || dls[i].simple || cuffOf(header, dls[i].node, 29) >= 0)
@@ -2217,6 +2227,63 @@ static void pressHand(struct beanPress *press, const ModelFileHeader *header, co
 	for (int t = 0; t < mesh->ntris; t++)
 		if (press->of[t] == 1 && press->palm < 0)
 			press->of[t] = 0;
+}
+
+/* The two lists still control visibility. At the hinge a triangle can
+ * straddle them. Pose each corner with the release's weights so both
+ * copies of a shared edge follow exactly the same arc during a press. */
+static int emitPress(const struct gevrBeanMesh *mesh, const struct beanPress *press, const struct beanFit *fit,
+                     const struct beanDl *dl, const struct beanGrp *grp, void **gdl, void **vtx)
+{
+	const int list = s_pressWant == 1 ? press->palm : press->finger;
+	if (press->palm < 0 || press->finger < 0 || dl[press->finger].grp < 0 || dl[press->palm].grp < 0)
+		return 0;
+	const int mirror = fitMirrors(fit);
+	int n = 0;
+	for (int i = 0; i < mesh->ntris; i++)
+		if (press->of[i] == s_pressWant)
+			n += 3;
+	struct gevrEmitVert *ev = malloc((size_t)n * sizeof(*ev));
+	struct beanSkinVert *skin = calloc((size_t)n, sizeof(*skin));
+	int ok = 0;
+	if (ev && skin) {
+		n = 0;
+		for (int i = 0; i < mesh->ntris; i++) {
+			const struct gevrBeanTri *t = &mesh->tris[i];
+			if (press->of[i] != s_pressWant)
+				continue;
+			for (int c = 0; c < 3; c++) {
+				const int slot = n + (mirror && c ? 3 - c : c);
+				struct beanSkinVert *sv = &skin[slot];
+				float p[3], local[3], nr[3];
+				fitPoint(fit, t->p + 3 * c, p);
+				for (int k = 0; k < 3; k++) {
+					local[k] = p[k] - grp[dl[list].grp].o[k];
+					nr[k] = t->n[c * 3 + fit->perm[k]] * fit->sign[k];
+				}
+				fillEmit(t, mesh->texCut[t->tex], &ev[slot], local, nr, c);
+				for (int w = 0; w < 4; w++) {
+					const int at = c * 4 + w;
+					if (!t->weight[at])
+						continue;
+					const int joint = t->bone[at] == press->bone ? press->finger : press->palm;
+					sv->weight[w] = t->weight[at];
+					sv->matrix[w] = nodeMatrix(dl[joint].node);
+					for (int k = 0; k < 3; k++) {
+						sv->p[w][k] = p[k] - grp[dl[joint].grp].o[k];
+						sv->n[w][k] = nr[k];
+					}
+				}
+			}
+			n += 3;
+		}
+		s_emitSkin = skin;
+		ok = gevrBeanEmitList(mesh, ev, n, 1, 1, 0, 1, gdl, vtx);
+		s_emitSkin = NULL;
+	}
+	free(skin);
+	free(ev);
+	return ok;
 }
 
 /* An untoggled list on a matrix that took a part: its own geometry gives way to the part's. */
@@ -3644,7 +3711,7 @@ static void applyMesh(ModelFileHeader *header, const struct gevrBeanMesh *mesh, 
 			}
 			struct beanGunParts parts;
 			memset(&parts, 0, sizeof(parts));
-			struct beanPress press = { NULL, -1, -1 };
+			struct beanPress press = { NULL, -1, -1, -1 };
 			if (gun && mesh->triggerCuffs) {
 				pressHand(&press, header, mesh, fit, dls, nd, best);
 				if (press.of) {
@@ -3738,11 +3805,15 @@ static void applyMesh(ModelFileHeader *header, const struct gevrBeanMesh *mesh, 
 					if (list < 0 || dls[list].grp < 0)
 						continue;
 					s_pressWant = k;
-					if (emitRigid(mesh, kind, hasHead, dls[list].node, fit, NULL, -1, grp[dls[list].grp].o, -1,
-					              &handG, &handV)) {
+					if (emitPress(mesh, &press, fit, dls, grp, &handG, &handV)) {
 						keepAlloc(handG);
 						keepAlloc(handV);
 						registerPrimary(dls[list].node, handG, 0);
+						/* Share one draw space across the hinge. Two separately
+						 * rounded modelview matrices leave a hairline between lists. */
+						struct beanSwap *draw = swapOf(dls[list].node);
+						if (draw && draw->skin)
+							draw->skin->anchor = nodeMatrix(dls[press.palm].node);
 					}
 				}
 				s_pressOf = NULL;

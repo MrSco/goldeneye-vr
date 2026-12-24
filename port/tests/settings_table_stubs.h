@@ -39,13 +39,14 @@ int inputPadLookInverted(void) { return s_lookInvert; }
 void inputPadLookSet(float speed, float deadzone, int inverted) { s_lookSpeed = speed; s_lookDead = deadzone; s_lookInvert = inverted; }
 void inputRumbleTest(int cidx) { (void)cidx; }   /* input.c: the Vibration row's buzz */
 float VrGyroSpeed = 1.5f;
-int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrRagdolls, VrDismemberment, VrDismemberChance = 40;
+int VrMinesStickToGuards, VrBodiesStay, VrFastReinforcements, VrMpDropWeapon = 1, VrRagdolls, VrDismemberment, VrDismemberChance = 40;
 int VrGexGuns, VrBeanFillTextures, VrBloodPatch, VrOddjobHat, VrEyeMsaa = 1;
 float VrRenderScale;          /* Resolution: the config's scale */
 int VrTextureAniso;           /* anisotropic filtering: 0, Auto (the default) */
 int VrVolumetricExplosions = 0; /* volumetric smoke and explosions (#249), off by default */
 int VrDynamicLights = 0;        /* dynamic lights (#386), off by default */
 int VrFog = 1;                  /* the levels' own fog, on by default */
+int VrRemoteArms = 0;           /* remote VR players' arms (#423): 0 Character IK, 1 Floating */
 float s_liveRenderScale = 1.0f;
 unsigned int s_texFilter = 1;   /* video.c: Video.TextureFilter, FILTER_LINEAR */
 int s_configSaves;
