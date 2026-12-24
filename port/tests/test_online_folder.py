@@ -171,6 +171,9 @@ COUCH = TO_COOP + ['21000 pad start 100', '23000 pad b 100', '24500 pad b 100', 
 CLICKED = TO_COOP + ['21000 click 100', '22000 text Zed', '23000 key Return 100', '24500 quit']
 # Host Online, the row under it: Host Options, on Co-op; START (HOST): hosting co-op
 COOP_HOST = TO_COOP + ['20300 pad dpdown 100', '20800 pad a 100', on_page(21000, 'host'), '21500 pad start 100', '30000 quit']
+# Host Online, an option of its page stepped (saved), and B without hosting: Host a Game's own mode is kept
+COOP_BACK = TO_COOP + ['20300 pad dpdown 100', '20800 pad a 100', on_page(21000, 'host'), '21500 pad dpdown 100', '22000 pad dpright 100',
+                       '23000 pad b 100', '24500 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
@@ -554,6 +557,10 @@ def main():
     code, log = run(build, rom, temp / 'coophost', script(COOP_HOST))
     check('p. Coop Campaign, Host Online: Host Options on Co-op, HOST: hosting co-op',
           'folder: rows on page 1: Mode: Co-op;' in log and 'online: host (mode 1)' in log and 'Match launched' in log, f'exit {code}')
+    code, back = run(build, rom, temp / 'coopback', script(COOP_BACK), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpMode=2\n'})
+    kept = re.findall(r'^MpMode=(\d)', own(temp / 'coopback', 'goldeneye-vr.ini'), re.M)
+    check('p. Host Online left without hosting: Host a Game keeps its own mode', 'folder: rows on page 1: Mode: Co-op;' in back and kept == ['2'],
+          f'exit {code}; {kept}')
     rows = re.findall(r'folder: rows on page 8: (.*)', log)
     check('p. the Coop Campaign page: each row goes where it says, no switch between two pages (#443)',
           rows and re.match(r'On This Screen; Host Online; Open Games; Join with a Code; Your Name: [^;]*$', rows[0])

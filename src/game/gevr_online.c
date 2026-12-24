@@ -201,6 +201,7 @@ static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
 static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
+static s32 s_modeKept = -1;         /* Host a Game's own Mode, while Coop Campaign's Host Online shows the page on Co-op */
 static s32 s_pointerStill;          /* the pointer has not moved since the page came up under it (onlinePointerStill) */
 static f32 s_pointerAt[2];
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
@@ -2211,6 +2212,7 @@ static void onlineChoose(const OnlineRow *r)
             s_handoff = GEVR_MPFOLDER_COUCH;
             break;
         case ROW_COOP_HOST:
+            s_modeKept = VrMpMode;
             VrMpMode = NET_MODE_COOP;
             onlineOpenSheet(ONLINE_HOST);
             break;
@@ -2245,7 +2247,7 @@ static void onlineChoose(const OnlineRow *r)
             s_handoff = GEVR_MPFOLDER_LOCAL;
             break;
         case ROW_QUICKPLAY: gevrOnlineQuickPlay(); break;
-        case ROW_HOST: onlineOpenSheet(ONLINE_HOST); break;
+        case ROW_HOST: s_modeKept = -1; onlineOpenSheet(ONLINE_HOST); break;
         case ROW_FAVORITES: onlineOpenSheet(ONLINE_FAVORITES); break;
         case ROW_LIST: onlineOpenSheet(ONLINE_LIST); break;
         case ROW_CODE: onlineOpenSheet(ONLINE_CODE); break;
@@ -2394,6 +2396,7 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
     }
     if (s_sheet == ONLINE_HOST && !gevrOnlineJoining())
     {
+        s_modeKept = -1;
         frontPanelChosenSound();
         vr_log("online: host (mode %d)", VrMpMode);
         s_hostedCoop = VrMpMode == NET_MODE_COOP;
@@ -2477,6 +2480,16 @@ static s32 onlineBack(void)
     {
         s_faceDeleteArm = 0;   /* B after Delete face: kept */
         return 0;
+    }
+    if (s_sheet == ONLINE_HOST && s_modeKept >= 0)
+    {
+        /* not hosted: Online's Host a Game opens on its own mode, as it was */
+        if (VrMpMode == NET_MODE_COOP && VrMpMode != s_modeKept)
+        {
+            VrMpMode = s_modeKept;
+            vrSettingsSave();
+        }
+        s_modeKept = -1;
     }
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP || s_sheet == ONLINE_JOINING)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];

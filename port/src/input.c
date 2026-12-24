@@ -7780,16 +7780,24 @@ s32 inputTextPadDone(void)
     return pressed != 0;
 }
 
-/* the free mouse's left button is down: the press is where it points (Enter's and a pad's A is not) */
+/* a menu's press is where the pointer is: the free mouse's left button is down, a finger tapped, or
+ * a headset's laser (Enter's and a flat game's pad's A are not) */
 s32 inputMenuClickHeld(void)
 {
-    return !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
+#ifdef GEVR_FLAT
+    extern int flatTouchMenuPointer(float *fx, float *fy);
+    f32 x, y;
+
+    return (!mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0) || flatTouchMenuPointer(&x, &y);
+#else
+    return 1;
+#endif
 }
 
 s32 inputTextClick(void)
 {
     static s32 held;
-    const s32 now = inputMenuClickHeld();
+    const s32 now = !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
     const s32 pressed = now && !held;
 
     held = now;
