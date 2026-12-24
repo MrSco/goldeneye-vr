@@ -7,6 +7,7 @@
 #include "initguards.h"
 #ifdef GEVR
 #include "gevr_romlayout.h"
+#include "gevr_toys.h"
 #endif
 
 void init_guards(void) {
@@ -41,8 +42,15 @@ void alloc_init_GUARDdata_entries(s32 count)
     }
 #endif
 
+#ifdef GEVR
+    /* and past them the Diorama's copies' (gevr_toys.c), which the count leaves out */
+    gevrToysReset();
+    g_ChrSlots = mempAllocBytesInBank(align_addr_zero((g_NumChrSlots + GEVR_TOY_SLOTS) * sizeof(ChrRecord)), MEMPOOL_STAGE);
+    for(i = 0; g_NumChrSlots + GEVR_TOY_SLOTS > i; i++)
+#else
     g_ChrSlots = mempAllocBytesInBank(align_addr_zero(g_NumChrSlots * sizeof(ChrRecord)), MEMPOOL_STAGE);
     for(i = 0; g_NumChrSlots > i; i++)
+#endif
     {
         g_ChrSlots[i].model = 0;
     }

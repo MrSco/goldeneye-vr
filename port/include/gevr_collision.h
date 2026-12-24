@@ -30,4 +30,14 @@ static inline int gevrDoorEscape(const float *points, int count, float radius,
      * from outside still goes through the normal collision tests. */
     return before < -0.01f && after > before + 0.01f;
 }
+/* How deep a player and a guard are in each other (0 or less: not), dx, dz from the guard to the
+ * player. A walk tests the mover's circle against the other's diamond (its radius to each corner),
+ * so the two disagree on the diagonal: a guard who walked up to a standing player and stopped is
+ * already 2.9 units inside by the player's own test. Only what both tests call an overlap is one. */
+static inline float gevrGuardOverlap(float player_radius, float guard_radius, float dx, float dz) {
+    const float p=player_radius, g=guard_radius;
+    if (p <= 0 || g <= 0) return 0;
+    const float guard[8]={g,0, 0,g, -g,0, 0,-g}, player[8]={p,0, 0,p, -p,0, 0,-p};
+    return fminf(p-gevrPolygonClearance(guard,4,dx,dz), g-gevrPolygonClearance(player,4,-dx,-dz));
+}
 #endif

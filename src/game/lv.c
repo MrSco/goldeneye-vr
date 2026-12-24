@@ -1477,17 +1477,24 @@ Gfx* lvlRender(Gfx* DL)
                 extern Gfx *gevrHordeDrawPrompt(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
                 extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
-                extern Gfx *gevrSpecHeldRender(Gfx *gdl);
+                extern Gfx *gevrMrCopyHeldRender(Gfx *gdl);
                 extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
                 /* a house round: the marks on the real walls (gevrHouseOccludeDepth drew
                  * the walls before the level), before the names, the gun and the HUD */
                 DL = gevrHouseOccludeDraw(DL);
+#ifdef GEVR_FLAT
+                {
+                    extern Gfx *gevrFlatDioLineDraw(Gfx *gdl);   /* bondview2.c: the flat Diorama's aim line */
+
+                    DL = gevrFlatDioLineDraw(DL);
+                }
+#endif
                 DL = gevrDrawNameTags(DL);
                 DL = gevrHordeDrawPrompt(DL);   /* Horde: the station's prompt over the station */
                 DL = gevrMrRoomRender(DL);
                 DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
-                DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
+                DL = gevrMrCopyHeldRender(DL);   /* the figures out of the table standing: solo, online, a spectator's */
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)

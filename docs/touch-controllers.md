@@ -90,6 +90,18 @@ Budgets: the parts keep up to 120 triangles (trigger, stick), 90 (grip) or
 56 (buttons), and the body takes the rest of 1,600. Each controller is about
 55 of the page's 320 pixels wide.
 
+## The keyboard and mouse
+
+A flat-screen player whose last press was on the keyboard or mouse sees those instead (owner,
+2026-12-21), white with black legends, over lists from their own binds; what is held goes down
+and lights. A pad pressed last shows the 360 pad.
+- `src/game/gevr_touch.c` `gevrKbmRender`, `gevrKbmDrawLabels`; `port/src/input.c`
+  `inputWatchKeyboard`, `inputCkKeys`.
+- `port/src/gevr_kbm_model_data.c` is **generated**: `python tools/gevr_kbm_model_gen.py
+  keyboard_and_mouse.glb --preview build/kbm/preview`. The keys are remade as simple caps, their
+  legends traced from the model's texture into geometry.
+- The model is "Keyboard and Mouse" by Helindu, CC BY 4.0: `port/licenses/keyboard-and-mouse.txt`.
+
 ## Licence
 
 The attribution file in Meta's art zip allows using the images "solely for

@@ -984,6 +984,7 @@ s32 chrpropFindClosestBgHitRoom(s32 unused, coord3d *from, coord3d *to, coord3d 
  * position (a few centimetres off the gun's line in x/z) instead of giving up.
  */
 extern s32 g_gevrStereo;
+extern int vr_mr_diorama_playing(void);   /* vr_mr.cpp: a flat screen's too, its shots from the gun as a headset's */
 static f32 s_gevrWalkX, s_gevrWalkZ;
 
 static s32 gevrShotWalkToGun(StandTile **fromtile, PropRecord *playerprop, coord3d *gunpos)
@@ -994,7 +995,7 @@ static s32 gevrShotWalkToGun(StandTile **fromtile, PropRecord *playerprop, coord
     {
         return TRUE;
     }
-    if (!g_gevrStereo)
+    if (!g_gevrStereo && !vr_mr_diorama_playing())
     {
         return FALSE;
     }
@@ -1291,7 +1292,7 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
         distscale = get_room_data_float1();
         playerpos = bondviewGetCurrentPlayersPosition();
 #ifdef GEVR
-        if (g_gevrStereo)
+        if (g_gevrStereo || vr_mr_diorama_playing())
         {
             playerpos = &shotdata.gunpos;   /* trace from the muzzle, see gevrShotWalkToGun */
         }
@@ -1730,7 +1731,7 @@ void chraiDefaultWeaponFireHandler(s32 hand)
         distscale = get_room_data_float1();
         playerpos = bondviewGetCurrentPlayersPosition();
 #ifdef GEVR
-        if (g_gevrStereo)
+        if (g_gevrStereo || vr_mr_diorama_playing())
         {
             playerpos = &shotdata.gunpos;   /* trace from the muzzle, see gevrShotWalkToGun */
         }

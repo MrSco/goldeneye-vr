@@ -651,6 +651,10 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; the eye in world units (about cm): back, up, right shoulder (- = left).\n");
     iniPrintf(f, "ThirdPerson=%d\nThirdPersonDistance=%d\nThirdPersonHeight=%d\nThirdPersonSideways=%d\n",
             VrThirdPerson ? 1 : 0, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide);
+    iniPrintf(f, "; Flat screen: 1 = play in the Diorama (the level as a table seen from above), its\n");
+    iniPrintf(f, "; scale (1 to this) and how far down it looks, degrees.\n");
+    iniPrintf(f, "FlatDiorama=%d\nFlatDioramaZoom=%.1f\nFlatDioramaTilt=%.1f\n",
+            VrFlatDiorama ? 1 : 0, VrFlatDioramaZoom, VrFlatDioramaTilt);
 
     // --- VR hand placement (no menu UI; edit here) --------------------------------------------
     iniPrintf(f, "\n");
@@ -866,6 +870,7 @@ extern "C" void vrSettingsLoad(void)
     bool gunOffRead = false;
     // Bean's own fits (Bean*): until one is saved they are the player's GoldenEye ones
     bool beanFitsRead = false;
+    bool curveRead = false;             // ScreenCurve read: the older ScreenCurved says nothing
     while (fgets(line, sizeof(line), f)) {
         if (line[0] == '[' || line[0] == '\n' || line[0] == ';' || line[0] == '#') continue;
         if (strncmp(line, "TouchLayout=", 12) == 0) {   // a string: before the number parsers
@@ -1166,6 +1171,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "NoHitstun") == 0) VrNoHitstun = (ival != 0);
             else if (strcmp(key, "DamageFlash") == 0) VrDamageFlash = (ival != 0);
             else if (strcmp(key, "ThirdPerson") == 0) VrThirdPerson = (ival != 0);
+            else if (strcmp(key, "FlatDiorama") == 0) VrFlatDiorama = (ival != 0);
             else if (strcmp(key, "ThirdPersonDistance") == 0)
                 VrThirdPersonDist = ival < THIRDPERSON_DIST_MIN ? THIRDPERSON_DIST_MIN : ival > THIRDPERSON_DIST_MAX ? THIRDPERSON_DIST_MAX : ival;
             else if (strcmp(key, "ThirdPersonHeight") == 0)
@@ -1347,9 +1353,8 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }
             }
-            /* the old toggle: curved was the full curve. ScreenCurve, written after it, wins */
-            else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurve = ival != 0 ? 1.0f : 0.0f;
-            else if (strcmp(key, "ScreenCurve") == 0) VrScreenCurve = fval < 0.0f ? 0.0f : fval > 1.0f ? 1.0f : fval;
+            /* the old toggle: curved was the full curve. ScreenCurve wins, before it or after */
+            else if (strcmp(key, "ScreenCurved") == 0) { if (!curveRead) VrScreenCurve = ival != 0 ? 1.0f : 0.0f; }
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
@@ -1387,6 +1392,11 @@ extern "C" void vrSettingsLoad(void)
             // 2. OTHERWISE, is it a floating-point number (%f)?
         else if (sscanf(line, "%63[^=]=%f", key, &fval) == 2) {
             if (strcmp(key, "Vibration") == 0) inputRumbleSetStrength(0, fval);
+            /* (these three were read among the whole numbers, where fval holds nothing: a curved
+             * screen went flat at each launch, and the Diorama's view was as low as it goes) */
+            else if (strcmp(key, "ScreenCurve") == 0) { VrScreenCurve = fval < 0.0f ? 0.0f : fval > 1.0f ? 1.0f : fval; curveRead = true; }
+            else if (strcmp(key, "FlatDioramaZoom") == 0) VrFlatDioramaZoom = fmaxf(VR_MR_DIORAMA_SCALE_MIN, fminf(VR_MR_DIORAMA_SCALE_MAX, fval));
+            else if (strcmp(key, "FlatDioramaTilt") == 0) VrFlatDioramaTilt = fmaxf(FLAT_DIORAMA_TILT_MIN, fminf(FLAT_DIORAMA_TILT_MAX, fval));
             else if (strcmp(key, "PadLookSpeed") == 0) s_padLookSpeed = fval;
             else if (strcmp(key, "PadLookDeadzone") == 0) s_padLookDeadzone = fval;
             else if (strcmp(key, "StereoCrosshair") == 0) {

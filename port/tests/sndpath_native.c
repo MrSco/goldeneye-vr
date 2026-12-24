@@ -27,6 +27,15 @@ void gevrVoiceListenerBasis(float forward[3], float up[3]) { forward[0] = 0; for
 /* a spectator at the Diorama (gevr_spectator.c): 0 none, 1 following, 2 the whole arena */
 static int s_specMode;
 static float s_specAt[3], s_specFwd[3] = { 0, 0, -1 }, s_specUp[3] = { 0, 1, 0 }, s_specScale = 1.0f;
+/* the Diorama's figures' room (gevr_house_figures.c): a sound past x 100000 is in it, the head there */
+s32 gevrHouseFigureListener(const f32 pos[3], f32 at[3], f32 fwd[3], f32 up[3])
+{
+    if (pos[0] < 100000.0f) return 0;
+    at[0] = 100000; at[1] = 0; at[2] = 0;
+    fwd[0] = 1; fwd[1] = 0; fwd[2] = 0;
+    up[0] = 0; up[1] = 1; up[2] = 0;
+    return 1;
+}
 int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale)
 {
     if (s_specMode == 0) return 0;
@@ -118,6 +127,16 @@ EXPORT int test_sndpath(void)
         s_specFwd[0] = 1; s_specFwd[1] = 0; s_specFwd[2] = 0;
         gevrSndSpatialVoice(&shot.voice);
         CHECK(g_gevrSndSpatialPositioned && g_gevrSndSpatialDir[2] > 0.9f);
+        /* the Diorama's figures' room: whoever is watched, by the head there, straight; it looks
+         * down +x, so a sound to +z is on its right */
+        {
+            coord3d toy = { { 100000, 0, 700 } };
+            CHECK(gevrSndPathVolume(&toy, 9, 5000.0f, 6000.0f) == 700);
+            gevrSndSpatialPlace(&shot, &toy);
+            gevrSndSpatialVoice(&shot.voice);
+            CHECK(g_gevrSndSpatialPositioned && g_gevrSndSpatialDir[0] > 0.9f);
+            gevrSndSpatialPlace(&shot, &left);
+        }
         /* following a player: from where the body stands (here), turned with the camera */
         s_specMode = 1;
         CHECK(gevrSndPathVolume(&there, -1, 5000.0f, 6000.0f) == (s32)gevrSndPathDistance(1, &here, 3, &there));

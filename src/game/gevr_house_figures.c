@@ -15,6 +15,7 @@
 #include <bondtypes.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 #include "chr.h"
 #include "chrai.h"
@@ -29,11 +30,13 @@
 #include "propobj.h"
 #include "matrixmath.h"
 #include "dyn.h"
+#include "gevr_toys.h"
 #include "../../port/vr/vr_mr.h"
 
 extern ChrRecord *g_ChrSlots;
 extern s32 g_NumChrSlots;
 extern s32 g_gevrStereo;
+extern bool netIsActive(void);
 
 #define FIGURE_NONE (-1)
 
@@ -52,18 +55,13 @@ static Figure s_fig[VR_MR_ROOM_MAX_ACTORS] = {
     { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE },
 };
 
-static const char *figureName(s32 entity) { return entity == 0 ? "Bond" : "guard"; }
+static s32 figureIsCopy(s32 entity) { return entity >= VR_MR_TOY_ENTITY && entity < VR_MR_COPY_PLAYER; }
+static const char *figureName(s32 entity) { return entity == 0 ? "Bond" : figureIsCopy(entity) ? "copy" : "guard"; }
 
 extern s32 gevrTpPlayerHasBody(void);
 
-static ChrRecord *figureChr(s32 entity)
-{
-    ChrRecord *chr;
-    if (entity == 0) return g_CurrentPlayer && g_CurrentPlayer->prop ? g_CurrentPlayer->prop->chr : NULL;
-    if (entity < 1 || g_ChrSlots == NULL || entity > g_NumChrSlots) return NULL;
-    chr = &g_ChrSlots[entity - 1];
-    return chr->prop != NULL && chr->model != NULL ? chr : NULL;
-}
+extern ChrRecord *gevrMrEntityChr(s32 entity);   /* chr.c */
+static ChrRecord *figureChr(s32 entity) { return gevrMrEntityChr(entity); }
 
 static s32 figureDead(s32 entity, const ChrRecord *chr)
 {
@@ -159,6 +157,7 @@ static void figureHome(s32 slot)
 {
     Figure *f = &s_fig[slot];
     ChrRecord *chr = f->entity != FIGURE_NONE ? figureChr(f->entity) : NULL;
+    if (figureIsCopy(f->entity)) chr = NULL;   /* no home: he goes (gevr_toys.c gevrToysTick) */
     if (chr && !figureDead(f->entity, chr) && f->homeStan) {
         if (figureWarp(f->entity, chr, &f->home, f->homeStan, f->homeYaw))
             sysLogPrintf(LOG_NOTE, "figures: %s %d back on the table at %.0f %.0f %.0f", figureName(f->entity), f->entity,
@@ -169,7 +168,12 @@ static void figureHome(s32 slot)
     figureForget(f);
 }
 
-/* landed on the real floor: into the room's house there, or back to the table off it */
+#define FIGURE_ON_FURNITURE_M 0.05f   /* stood this far over the floor's tile: on furniture */
+
+/* landed on the real floor: into the room's house there, or back to the table off it. Stood on
+ * furniture (a shelf, a desk: no tiles, the AI's ground is the floor), he waits there still as on
+ * a palm until he is put on the floor (owner: "if placed on other hand or surface gently, they
+ * stand up"); never dropped to the floor under it. */
 static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
 {
     Figure *f = &s_fig[slot];
@@ -177,10 +181,12 @@ static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
     StandTile *tile;
     f32 world[3], yaw, y = 0.0f;
     figureToWorld(a->pos, a->yaw, world, &yaw);
-    /* the floor under him: a figure put down on a table drops to the floor below it (the
-     * house's tiles are its floors; its furniture is cover) */
+    /* the floor under him (the house's tiles are its floors; its furniture is cover) */
     probe.x = world[0]; probe.y = world[1] + 50.0f; probe.z = world[2];
     tile = stanFindTileBelowPos(&probe, NULL, &y);
+    if (tile && gevrHouseLevelIsRoom(tile->room) && world[1] - y > FIGURE_ON_FURNITURE_M * gevrHousePlaceCm(gevrHouseLevelPlace())) {
+        return;   /* on furniture: he stands where he was put */
+    }
     if (!tile || !gevrHouseLevelIsRoom(tile->room)) {
         sysLogPrintf(LOG_NOTE, "figures: %s %d landed off the scanned floor; back to the table", figureName(a->entityId), a->entityId);
         vr_mr_room_release(slot);
@@ -227,7 +233,9 @@ void gevrHouseFiguresForget(void)
 
 /* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z> [floor]"
  * (entity 0: the first living guard, -1: Bond; house metres on the ground floor) drops him
- * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z> [floor]" logs
+ * there once the level plays, as a hand would let go; more of them after a ';', each a guard of
+ * his own; "~<metres>" after the floor: let go that high, a ragdoll, who gets up; "@": x to the right and z ahead of the head, not the house's; with
+ * GEVR_FIGURE_COPY set or "copy" first, and online, a copy of him (gevr_toys.c; -2, -3...: player 0, 1...); GEVR_FIGURE_WATCH="<x> <z> [floor]" logs
  * a gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
  * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. The
  * headset has no environment: there files/gevr_figure.txt holds the drop line (read, then
@@ -236,13 +244,16 @@ static u32 s_dropLines;
 
 static const char *figureDropSpec(void)
 {
-    static char line[64];
+    static char line[256];
     static u32 tick;
     const char *e = getenv("GEVR_FIGURE_DROP");
     if (e) return e;
-#ifndef GEVR_PC
     if ((++tick % 30) == 0) {
+#ifdef GEVR_PC
+        static const char path[] = "gevr_figure.txt";   /* in the copy's folder, as gevr_cheat.txt */
+#else
         static const char path[] = "/sdcard/Android/data/com.gevr.port/files/gevr_figure.txt";
+#endif
         FILE *fp = fopen(path, "r");
         if (fp) {
             if (!fgets(line, sizeof(line), fp)) line[0] = '\0';
@@ -254,7 +265,6 @@ static const char *figureDropSpec(void)
             }
         }
     }
-#endif
     return line[0] ? line : NULL;
 }
 
@@ -274,8 +284,8 @@ static void figuresTest(f32 dt)
     static f32 since;
     static u32 lines;
     const char *e = figureDropSpec();
-    s32 entity = 0, floor = 0, i;
-    f32 x, z;
+    s32 entity = 0, floor = 0, i, taken = 0;
+    f32 x, z, high;
     if (lines != s_dropLines) {   /* another line from the file: another drop */
         lines = s_dropLines;
         dropped = backDone = 0;
@@ -283,27 +293,60 @@ static void figuresTest(f32 dt)
     }
     if (!e || backDone) return;
     if (!dropped) {
-        if (++waited < 120 || sscanf(e, "%d %f %f %d", &entity, &x, &z, &floor) < 3) return;
-        for (i = 0; entity == 0 && g_ChrSlots != NULL && i < g_NumChrSlots; i++) {
+        const s32 copy = strncmp(e, "copy ", 5) == 0 || getenv("GEVR_FIGURE_COPY") != NULL;
+        const s32 ahead = strchr(e, '@') != NULL;
+        f32 head[3];
+        if (strncmp(e, "copy ", 5) == 0) e += 5;
+        if (++waited < 120) return;
+        if (strstr(e, "-1") && (!figureChr(0) || (!netIsActive() && !gevrTpPlayerHasBody()))) return;   /* Bond's body comes after the intro */
+        for (; e != NULL; e = strchr(e, ';') ? strchr(e, ';') + 1 : NULL) {
+        const char *up = strchr(e, '~'), *next = strchr(e, ';');
+        s32 from = taken;
+        entity = floor = 0;
+        if (sscanf(e, "%d %f %f %d", &entity, &x, &z, &floor) < 3) return;
+        if (ahead && vr_mr_head_play(head)) {
+            const f32 at[3] = { head[0] + x, 0.0f, head[2] - z };
+            f32 house[3];
+            gevrHouseLevelFromPlay(at, house);
+            x = house[0];
+            z = house[2];
+        }
+        high = up != NULL && (next == NULL || up < next) ? (f32)atof(up + 1) : 0.0f;
+        for (i = from; entity == 0 && g_ChrSlots != NULL && i < g_NumChrSlots; i++) {
             ChrRecord *c = &g_ChrSlots[i];
             if (c->model && c->prop && c->prop != g_CurrentPlayer->prop && c->actiontype != ACT_DIE
                 && c->actiontype != ACT_DEAD && !(c->chrflags & CHRFLAG_HIDDEN) && !(c->hidden & CHRHIDDEN_REMOVE)
                 && (!getenv("GEVR_FIGURE_HAT") || figureHatOff(c)))
-                entity = i + 1;
+                entity = taken = i + 1;
         }
-        if (entity < 0) {
+        if (entity < -1) {
+            entity = VR_MR_COPY_PLAYER - entity - 2;
+        } else if (entity < 0) {
             entity = 0;   /* Bond: once he has his own body (third person builds it after the intro's goes) */
-            if (!figureChr(0) || !gevrTpPlayerHasBody()) return;
+            if (!figureChr(0) || (!netIsActive() && !gevrTpPlayerHasBody())) return;
         } else if (entity == 0) {
             entity = FIGURE_NONE;
         }
         dropped = 1;
+        if (entity != FIGURE_NONE && (netIsActive() || copy)) {
+            extern PropRecord *gevrMrCopyProp(s32 id, s32 *player);
+            s32 player;
+            PropRecord *prop = gevrMrCopyProp(entity, &player);
+            entity = gevrToyMake(entity, prop, player);
+        }
         if (entity != FIGURE_NONE) {
-            const f32 house[3] = { x, gevrHouseLevelFloorY(floor) + 0.2f, z };
+            /* stood on that floor, as a hand puts him down gently (figureLand: one set down
+             * over the floor, on furniture, stays there) */
+            const f32 house[3] = { x, gevrHouseLevelFloorY(floor) + 0.01f + high, z };
             f32 play[3];
             gevrHouseLevelToPlay(house, play);
+            if (high > 0.0f) {
+                sysLogPrintf(LOG_NOTE, "figures test: %s %d let go %.1f m over house %.2f %.2f (slot %d)", figureName(entity), entity,
+                             high, x, z, vr_mr_fig_test_let_go(entity, play));
+            } else
             sysLogPrintf(LOG_NOTE, "figures test: drop %s %d over house %.2f %.2f (slot %d)", figureName(entity), entity, x, z,
                          vr_mr_room_test_drop(entity, entity == 0, play, g_gevrStereo != 0));
+        }
         }
         return;
     }
@@ -407,6 +450,385 @@ void gevrHouseFiguresTick(f32 dt)
     }
 }
 
+/*
+ * The figures out of the table on the game's ragdoll (owner, 2026-12-21: "ragdoll while plucked
+ * with grip but if placed on other hand or surface gently, they stand up and play animations
+ * like normal. if they get dropped then they go ragdoll until they are placed up right nicely";
+ * "We need to be reusing all these systems and all this code"). Each of vr_mr.cpp's figure
+ * slots held or let go is one body of gevr_ragdoll.c in this house's world, made from his figure
+ * posed where the slot has him (chr.c gevrMrFigureBodyMake): held, its collar pulled to the
+ * pinch; let go, it falls on with the hand's speed onto the house's floors and furniture. Solo,
+ * online and a spectator's alike, one body per figure, kept as he goes from hand to toy to hand.
+ * Its pose goes back to vr_mr.cpp each tick (vr_mr_figure_body); standing (put down upright
+ * and gently) or gone, the body goes, and the live figure is drawn standing instead.
+ */
+#define FIGURE_BODIES VR_MR_COPY_SLOTS
+#define FIGURE_THROW_MPS 6.0f   /* the fastest a figure leaves the hand, in the room's metres a second */
+
+#define FIGURE_FADE_S 0.5f      /* one who gets up on the table's level goes back to it so */
+
+typedef struct FigureBody {
+    s32 entity;       /* vr_mr.cpp's entity id, valid with serial */
+    unsigned serial;  /* gevr_ragdoll.c's body, 0 none */
+    s32 held;         /* held last tick */
+    s32 rising;       /* getting up (gevr_ragdoll_rise.c) */
+    f32 going;        /* up, and fading back to where he came from: seconds of it */
+} FigureBody;
+
+static FigureBody s_body[FIGURE_BODIES];
+
+extern PropRecord *gevrMrFigureProp(s32 entity);   /* chr.c */
+extern unsigned gevrMrFigureBodyMake(PropRecord *prop, const f32 world[3], f32 worldYaw, s32 room, f32 gravity);
+extern int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt);
+extern void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
+extern int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
+extern void gevrRagdollFigureFade(unsigned serial, float solid);
+extern void gevrRagdollFigureRemove(unsigned serial);
+extern int gevrRagdollFigureRise(unsigned serial, const float at[3], float yaw);
+extern int gevrRagdollFigureRising(unsigned serial, const float at[3], float yaw, int ticks60, int centre, float feet[3], float *faces);
+extern int gevrRagdollFigureLies(unsigned serial, float hips[3], float *yaw);
+
+static FigureBody *figureBodyOf(s32 entity)
+{
+    s32 i;
+    for (i = 0; i < FIGURE_BODIES; i++)
+        if (s_body[i].serial && s_body[i].entity == entity) return &s_body[i];
+    return NULL;
+}
+
+static void figureBodyRemove(FigureBody *b)
+{
+    if (b->serial) gevrRagdollFigureRemove(b->serial);
+    memset(b, 0, sizeof(*b));
+}
+
+static void figurePlayToWorld(const f32 play[3], f32 world[3])
+{
+    f32 house[3];
+    gevrHouseLevelFromPlay(play, house);
+    gevrHouseToWorld(gevrHouseLevelPlace(), house, world);
+}
+
+static void figureWorldToPlay(const f32 world[3], f32 play[3])
+{
+    f32 house[3];
+    gevrHouseFromWorld(gevrHouseLevelPlace(), world, house);
+    gevrHouseLevelToPlay(house, play);
+}
+
+/*
+ * What the bodies land on besides the house's own floors, walls and furniture (owner,
+ * 2026-12-21: "fallback to table, floor and palms only but either way also the map itself
+ * should provide a surface for the ragdoll toy models to fall and be placed onto too", then:
+ * "All of its surfaces, all of its geometry should interact with the rag dolls, just like their
+ * level does in normal non diorama mode with ragdols on"): each open palm a thin box, and the
+ * level shown on the table: the level's own ragdoll collision (floors, walls, ceilings, terrain,
+ * its doors and objects), scaled and placed as the table shows it each tick, solid only where
+ * the table shows it (pdphysLevelViewSet).
+ */
+#define FIGURE_PALM_HALF_M   0.05f   /* a palm's square */
+#define FIGURE_PALM_THICK_M  0.005f
+
+extern int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
+                                const int *rooms, int numrooms, float dt);
+extern int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                                  const int *rooms, int numrooms, const float clip[10], float dt);
+extern f32 g_GlobalTimerDelta;
+extern s32 g_ClockTimer;
+
+static s32 figureRooms(const GevrHouseStanPlace *pl, int *rooms)
+{
+    s32 n = 0;
+    while (n < pl->rooms && pl->firstRoom + n < MAXROOMCOUNT && n < 64) { rooms[n] = pl->firstRoom + n; n++; }
+    return n;
+}
+
+/* a level spot in the house's world, through the table: 0 with no Diorama */
+static s32 figureLevelToWorld(const f32 level[3], f32 world[3])
+{
+    f32 play[3];
+    if (!vr_mr_world_to_play(level, play)) return 0;
+    figurePlayToWorld(play, world);
+    return 1;
+}
+
+/* the table's map from the level to the house's world at a level spot: where it lands, the
+ * level's axes there (unit columns, house world: row major) and the house units to a level unit */
+static s32 figureLevelMap(const f32 at[3], f32 origin[3], f32 basis[9], f32 *scale)
+{
+    const f32 d = 1000.0f;
+    s32 i, k;
+    f32 len[3];
+    if (!figureLevelToWorld(at, origin)) return 0;
+    for (i = 0; i < 3; i++) {
+        f32 p[3] = { at[0], at[1], at[2] }, w[3];
+        p[i] += d;
+        if (!figureLevelToWorld(p, w)) return 0;
+        len[i] = 0.0f;
+        for (k = 0; k < 3; k++) { basis[k * 3 + i] = (w[k] - origin[k]) / d; len[i] += basis[k * 3 + i] * basis[k * 3 + i]; }
+        len[i] = sqrtf(len[i]);
+        if (len[i] < 1e-6f) return 0;
+        for (k = 0; k < 3; k++) basis[k * 3 + i] /= len[i];
+    }
+    *scale = len[0];
+    return 1;
+}
+
+/* a rotation matrix (row major) to a quaternion (x, y, z, w) */
+static void figureQuat(const f32 m[9], f32 q[4])
+{
+    const f32 tr = m[0] + m[4] + m[8];
+    f32 s, l;
+    s32 i;
+    if (tr > 0.0f) {
+        s = sqrtf(tr + 1.0f) * 2.0f;
+        q[3] = 0.25f * s; q[0] = (m[7] - m[5]) / s; q[1] = (m[2] - m[6]) / s; q[2] = (m[3] - m[1]) / s;
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        s = sqrtf(1.0f + m[0] - m[4] - m[8]) * 2.0f;
+        q[3] = (m[7] - m[5]) / s; q[0] = 0.25f * s; q[1] = (m[1] + m[3]) / s; q[2] = (m[2] + m[6]) / s;
+    } else if (m[4] > m[8]) {
+        s = sqrtf(1.0f + m[4] - m[0] - m[8]) * 2.0f;
+        q[3] = (m[2] - m[6]) / s; q[0] = (m[1] + m[3]) / s; q[1] = 0.25f * s; q[2] = (m[5] + m[7]) / s;
+    } else {
+        s = sqrtf(1.0f + m[8] - m[0] - m[4]) * 2.0f;
+        q[3] = (m[3] - m[1]) / s; q[0] = (m[2] + m[6]) / s; q[1] = (m[5] + m[7]) / s; q[2] = 0.25f * s;
+    }
+    l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (i = 0; i < 4; i++) q[i] /= l;
+}
+
+/* the level shown on the table, placed as the table shows it now */
+static void figureLevel(const GevrHouseStanPlace *pl, f32 dt)
+{
+    f32 at[3], origin[3], basis[9], scale, q[4], clip[10], det;
+    int rooms[64];
+    /* solid where the renderer draws the level: the cutaway's square, bottom to top, the
+     * dollhouse cut */
+    if (!vr_mr_diorama_solid(clip)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
+    at[0] = clip[0]; at[1] = clip[7]; at[2] = clip[1];
+    if (!figureLevelMap(at, origin, basis, &scale)) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }
+    det = basis[0] * (basis[4] * basis[8] - basis[5] * basis[7]) - basis[1] * (basis[3] * basis[8] - basis[5] * basis[6])
+        + basis[2] * (basis[3] * basis[7] - basis[4] * basis[6]);
+    if (det < 0.5f) { gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f); return; }   /* not a turn */
+    figureQuat(basis, q);
+    gevrRagdollFigureLevel(at, origin, q, scale, rooms, figureRooms(pl, rooms), clip, dt);
+}
+
+/* each open palm a thin box under the hand, facing the palm */
+static void figurePalms(const GevrHouseStanPlace *pl, f32 dt)
+{
+    s32 h;
+    for (h = 0; h < 2; h++) {
+        f32 c[3], n[3], below[3], above[3], wc[3], wa[3], wn[3], q[4], len;
+        int rooms[64];
+        const f32 cm = gevrHousePlaceCm(pl);
+        const f32 half[3] = { FIGURE_PALM_HALF_M * cm, FIGURE_PALM_THICK_M * cm, FIGURE_PALM_HALF_M * cm };
+        s32 k;
+        if (!vr_mr_palm_pose(h, c, n)) { gevrRagdollFigureBox(h, NULL, NULL, NULL, NULL, 0, 0.0f); continue; }
+        for (k = 0; k < 3; k++) { below[k] = c[k] - n[k] * FIGURE_PALM_THICK_M; above[k] = c[k] + n[k] * 0.1f; }
+        figurePlayToWorld(below, wc);
+        figurePlayToWorld(above, wa);
+        for (k = 0; k < 3; k++) wn[k] = wa[k] - wc[k];
+        len = sqrtf(wn[0] * wn[0] + wn[1] * wn[1] + wn[2] * wn[2]);
+        if (len < 1e-6f) { gevrRagdollFigureBox(h, NULL, NULL, NULL, NULL, 0, 0.0f); continue; }
+        for (k = 0; k < 3; k++) wn[k] /= len;
+        /* the box's up (0, 1, 0) turned on to the palm's normal */
+        q[0] = wn[2]; q[1] = 0.0f; q[2] = -wn[0]; q[3] = 1.0f + wn[1];
+        len = sqrtf(q[0] * q[0] + q[2] * q[2] + q[3] * q[3]);
+        if (len < 1e-6f) { q[0] = 1.0f; q[1] = q[2] = q[3] = 0.0f; } else for (k = 0; k < 4; k++) q[k] /= len;
+        gevrRagdollFigureBox(h, wc, q, half, rooms, figureRooms(pl, rooms), dt);
+    }
+}
+
+/* the palms and the table's level while any body is about; none else */
+static void figureSurfaces(const GevrHouseStanPlace *pl, s32 any)
+{
+    f32 dt = g_GlobalTimerDelta / 60.0f;
+    if (!any || pl == NULL) {
+        gevrRagdollFigureBox(0, NULL, NULL, NULL, NULL, 0, 0.0f);
+        gevrRagdollFigureBox(1, NULL, NULL, NULL, NULL, 0, 0.0f);
+        gevrRagdollFigureLevel(NULL, NULL, NULL, 0.0f, NULL, 0, NULL, 0.0f);
+        return;
+    }
+    if (dt < 0.004f) dt = 0.004f;
+    if (dt > 0.05f) dt = 0.05f;
+    figurePalms(pl, dt);
+    figureLevel(pl, dt);
+}
+
+/* a stage's load (chr.c gevrMrStageReset): its ragdolls went with it */
+void gevrHouseFigureBodiesForget(void)
+{
+    memset(s_body, 0, sizeof(s_body));
+}
+
+/* he has lain long enough: he gets up where he is (vr_mr.cpp vr_mr_fig_rise says on what) */
+static void figureRise(FigureBody *b, s32 slot)
+{
+    f32 hips[3], play[3], at[3], yaw, pyaw, world[3], wyaw;
+    s32 entity;
+    if (!gevrRagdollFigureLies(b->serial, hips, &yaw)) return;
+    figureToPlay(hips, yaw, play, &pyaw);
+    slot = vr_mr_fig_rise(slot, play, pyaw);
+    if (vr_mr_figure_state(slot, &entity, NULL, at, &pyaw) != VR_MR_FIG_RISE || entity != b->entity) return;
+    figureToWorld(at, pyaw, world, &wyaw);
+    if (gevrRagdollFigureRise(b->serial, world, wyaw)) {
+        b->rising = 1;
+        b->going = 0.0f;
+    } else {
+        figureBodyRemove(b);   /* no such animation (a hack's table): he is on his feet at once */
+        if (!vr_mr_fig_risen(slot, at, pyaw)) vr_mr_copy_release(slot);
+    }
+}
+
+/* a tick of it. FALSE when his body is done with: he stands there himself, or has gone back */
+static s32 figureRising(FigureBody *b, s32 slot, const f32 feet[3], f32 yaw)
+{
+    f32 world[3], wyaw, up[3], upyaw, play[3], pyaw;
+    s32 done;
+    figureToWorld(feet, yaw, world, &wyaw);
+    done = gevrRagdollFigureRising(b->serial, world, wyaw, g_ClockTimer, slot < 2, up, &upyaw);
+    if (done == 0) return TRUE;
+    if (done > 0 && b->going <= 0.0f) {
+        figureToPlay(up, upyaw, play, &pyaw);
+        if (vr_mr_fig_risen(slot, play, pyaw)) return FALSE;
+    }
+    b->going += g_ClockTimer / 60.0f;
+    gevrRagdollFigureFade(b->serial, 1.0f - b->going / FIGURE_FADE_S);
+    if (done > 0 && b->going < FIGURE_FADE_S) return TRUE;
+    sysLogPrintf(LOG_NOTE, "figures: %s %d is up and goes back", figureName(b->entity), b->entity);
+    vr_mr_copy_release(slot);
+    return FALSE;
+}
+
+/* chr.c gevrMrRoomTick, each tick after the hands (and whenever the Diorama is off: then the
+ * slots are empty and the bodies go) */
+void gevrHouseFigureBodies(void)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    s32 keep[FIGURE_BODIES] = { 0 };
+    s32 slot, i;
+    if (!gevrHouseLevelFigures() || pl == NULL) {
+        /* no house to fall in: no toys (a held one hangs from the hand, vr_mr.cpp) */
+        for (slot = 0; slot < VR_MR_COPY_SLOTS; slot++)
+            if (vr_mr_figure_state(slot, NULL, NULL, NULL, NULL) == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+        for (i = 0; i < FIGURE_BODIES; i++) figureBodyRemove(&s_body[i]);
+        figureSurfaces(pl, 0);
+        return;
+    }
+    for (slot = 0; slot < VR_MR_COPY_SLOTS; slot++) {
+        s32 entity = -1, still = 0;
+        f32 collar[3], feet[3], yaw = 0.0f;
+        const s32 st = vr_mr_figure_state(slot, &entity, collar, feet, &yaw);
+        const s32 fresh = vr_mr_figure_take_fresh(slot);
+        FigureBody *b;
+        f32 wf[3], wh[3], wu[3], wyaw, tip[3], pf[3], ph[3], pt[3], pu[3], pyaw, len;
+        if (st != VR_MR_FIG_HELD && st != VR_MR_FIG_FREE && st != VR_MR_FIG_RISE) continue;
+        b = figureBodyOf(entity);
+        if (st == VR_MR_FIG_RISE) {
+            if (b == NULL || !b->rising) vr_mr_copy_release(slot);
+            else keep[b - s_body] = figureRising(b, slot, feet, yaw);
+            continue;
+        }
+        if (b != NULL && (fresh || b->rising)) {
+            figureBodyRemove(b);   /* plucked anew, or as he got up: his old body (a toy of him) goes */
+            b = NULL;
+        }
+        if (b == NULL) {
+            PropRecord *prop = gevrMrFigureProp(entity);
+            f32 world[3], worldYaw;
+            for (i = 0; i < FIGURE_BODIES && s_body[i].serial; i++) {}
+            if (prop == NULL || i == FIGURE_BODIES) {
+                if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+                continue;
+            }
+            figureToWorld(feet, yaw, world, &worldYaw);
+            s_body[i].serial = gevrMrFigureBodyMake(prop, world, worldYaw, pl->firstRoom, gevrHousePlaceCm(pl) / 100.0f);
+            if (!s_body[i].serial) {
+                if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+                continue;   /* held, he hangs from the hand as he is */
+            }
+            s_body[i].entity = entity;
+            s_body[i].held = 0;
+            b = &s_body[i];
+            gevrHouseFiguresUse();   /* the house's surfaces and the bodies' walls */
+        }
+        keep[b - s_body] = 1;
+        if (st == VR_MR_FIG_HELD) {
+            f32 w[3], at[3], heading;
+            figurePlayToWorld(collar, w);
+            figureToWorld(feet, yaw, at, &heading);   /* his heading, the hand's turn (vr_mr_figure_state) */
+            /* only while the physics steps: with the clock stopped each frame's pull would add up,
+             * and he would be flung as it runs again */
+            if (g_ClockTimer > 0) gevrRagdollFigureHold(b->serial, w, &heading, g_ClockTimer / 60.0f);
+            b->held = 1;
+        } else if (b->held) {
+            gevrRagdollFigureLetGo(b->serial, FIGURE_THROW_MPS * gevrHousePlaceCm(pl));
+            b->held = 0;
+        }
+        if (!gevrRagdollFigurePose(b->serial, wf, wh, &wyaw, wu, &still)) {
+            figureBodyRemove(b);
+            keep[b - s_body] = 0;
+            if (st == VR_MR_FIG_FREE) vr_mr_copy_release(slot);
+            continue;
+        }
+        figureToPlay(wf, wyaw, pf, &pyaw);
+        figureWorldToPlay(wh, ph);
+        for (i = 0; i < 3; i++) tip[i] = wf[i] + wu[i] * 100.0f;
+        figureWorldToPlay(tip, pt);
+        for (i = 0; i < 3; i++) pu[i] = pt[i] - pf[i];
+        len = sqrtf(pu[0] * pu[0] + pu[1] * pu[1] + pu[2] * pu[2]);
+        for (i = 0; i < 3; i++) pu[i] = len > 1e-6f ? pu[i] / len : (i == 1);
+        vr_mr_figure_body(slot, pf, ph, pu, pyaw, still);
+        /* lying still a while, he gets up again (vr_mr.cpp) */
+        if (st == VR_MR_FIG_FREE && vr_mr_toy_rested(slot, g_ClockTimer / 60.0f)) {
+            figureRise(b, slot);
+            if (!b->serial) keep[b - s_body] = 0;
+        }
+    }
+    for (i = 0; i < FIGURE_BODIES; i++)
+        if (s_body[i].serial && !keep[i]) figureBodyRemove(&s_body[i]);
+    {
+        s32 any = 0;
+        for (i = 0; i < FIGURE_BODIES; i++) any |= s_body[i].serial != 0;
+        figureSurfaces(pl, any);
+    }
+}
+
+/*
+ * A sound at pos in the figures' room is heard by the player, who stands there, not by Bond, whom
+ * the game listens with a level away (gevr_sndpath.c): where the player's head is in the room's
+ * world and which way it looks. 0 for any other sound, and with no Diorama.
+ */
+s32 gevrHouseFigureListener(const f32 pos[3], f32 at[3], f32 fwd[3], f32 up[3])
+{
+    const GevrHouse *h = gevrHouseLevelFigures() && gevrHouseLevelUsed() ? gevrHouseLevelHouse() : NULL;
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    f32 head[3], house[3], f[3], u[3], tip[3], x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+    s32 r, k;
+    if (h == NULL || pl == NULL || !vr_mr_diorama_active() || !vr_mr_head_play(head) || !vr_mr_head_play_basis(f, u)) return 0;
+    for (r = 0; r < h->roomCount; r++)
+        for (k = 0; k < h->rooms[r].polyCount; k++) {
+            const f32 *c = h->rooms[r].poly[k];
+            if (c[0] < x0) x0 = c[0];
+            if (c[0] > x1) x1 = c[0];
+            if (c[1] < z0) z0 = c[1];
+            if (c[1] > z1) z1 = c[1];
+        }
+    gevrHouseFromWorld(pl, pos, house);
+    if (house[0] < x0 - 1.0f || house[0] > x1 + 1.0f || house[2] < z0 - 1.0f || house[2] > z1 + 1.0f) return 0;
+    figurePlayToWorld(head, at);
+    for (k = 0; k < 3; k++) tip[k] = head[k] + f[k];
+    figurePlayToWorld(tip, fwd);
+    for (k = 0; k < 3; k++) tip[k] = head[k] + u[k];
+    figurePlayToWorld(tip, up);
+    for (k = 0; k < 3; k++) {
+        fwd[k] = (fwd[k] - at[k]) / gevrHousePlaceCm(pl);
+        up[k] = (up[k] - at[k]) / gevrHousePlaceCm(pl);
+    }
+    return 1;
+}
+
 /* world cm in the figures' house -> play-space metres (row vectors, v' = v * M): the house's
  * world (GEVR_HOUSE_FIGURE_CM to the metre) laid on the real room's floor as its scan is */
 static s32 figuresWorldToPlay(Mtxf *out)
@@ -502,8 +924,13 @@ static Gfx *figuresDrawObjects(Gfx *gdl, Mtxf *view, s32 log, s32 *drawn)
             rd.zbufferenabled = 1;
             rd.PropType = 9;
             rd.envcolour.word = 0;
-            rd.fogcolour.word = ((u32)obj->shadecol.rgba[0] << 24) | ((u32)obj->shadecol.rgba[1] << 16)
-                              | ((u32)obj->shadecol.rgba[2] << 8) | obj->shadecol.rgba[3];
+            {
+                /* #441: no floor shade on a model Bean draws (propobj.c gevrFloorShade) */
+                rgba_u8 shade = gevrFloorShade(&obj->shadecol, model->obj);
+
+                rd.fogcolour.word = ((u32)shade.rgba[0] << 24) | ((u32)shade.rgba[1] << 16)
+                                  | ((u32)shade.rgba[2] << 8) | shade.rgba[3];
+            }
             rd.gdl = gdl;
             sub_GAME_7F04AC20(prop, &rd, pass);   /* the second pass turns its matrices into the GPU's */
             gdl = rd.gdl;

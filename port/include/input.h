@@ -154,6 +154,8 @@ enum contkey {
 	CK_TALK,        // push to talk / toggle (default: T)
 	/* Co-op & Horde drop weapon (#409): default G on keyboard, R3 on gamepad */
 	CK_DROP_WEAPON,
+	/* the Diorama and back; a headset's keyboard: the next view (default: V; a pad holds the right stick's click a second) */
+	CK_VIEW,
 	CK_TOTAL_COUNT
 };
 
@@ -286,7 +288,7 @@ void inputMouseGetRawDelta(s32 *dx, s32 *dy);
 // returns changes in mouse position since last frame, scaled by sensitivity
 // returns 0, 0 when the mouse is not locked into the window
 void inputMouseGetScaledDelta(f32 *dx, f32 *dy);
-#ifdef GEVR_PC
+#if defined(GEVR_PC) || defined(GEVR_FLAT)
 void inputMouseGetLookDeg(f32 *dxdeg, f32 *dydeg);   // mouse look, degrees this poll (Project Midas)
 #endif
 #ifdef GEVR_PC_FLAT

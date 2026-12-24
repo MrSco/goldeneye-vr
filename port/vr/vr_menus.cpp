@@ -1,5 +1,9 @@
 #include "gevr_launcher_ui.h"
 #include "gevr_settings_ui.h"
+#include "gevr_file_list_ui.h"
+#if defined(ANDROID) || (defined(GEVR_PC) && !defined(GEVR_WEB) && !defined(GEVR_IOS))
+#define GEVR_FILE_LIST 1   // the game's own file list can stand in for the system's window here
+#endif
 #include "gevr_romcheck.h"
 #include "gevr_romlayout.h"
 #include "gevr_romimport.h"
@@ -93,6 +97,10 @@ int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 
 std::string pcServiceString(const char *method);
 void pcServiceCommand(const char *method, const char *arg);
 bool pcOpenPicker(const char *method);
+void pcUseFile(const char *utf8);
+std::string pcFilePlaces(std::vector<std::pair<std::string, std::string>> *places);
+extern "C" s32 pcPhotoPickOpen(void);
+extern "C" s32 pcPhotoPickPoll(char *path, s32 size);
 std::string pcTakePickResult(void);   // pc_launcher.cpp: what the last pick started
 void pcRestartSelf(void);
 void pcQuitApp(void);
@@ -124,6 +132,7 @@ void flatLauncherFeedInput(ImGuiIO &io);
 #include "vr_log.h"
 #include "vr_screen.h"
 #include "vr_settings.h"
+#include "vr_mr.h"
 #include "vr_haptics.h"
 #include "vr_friends.h"
 #include "gevr_add_friend_ui.h"                      // the roster's Add friend, as the ghost boards'
@@ -191,7 +200,10 @@ static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices 
 static void gevrHackStoppedAtBoot(void);                 // ... a community hack that stopped: GoldenEye again
 static void gevrHackStopTick(void);                      // ... and a running one's "hack data: " line ends it
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
-static void gevrHouseNoticeTick();                       // ... and Your House's, asked in a session
+static void gevrSessionNoticeTick();                     // ... and those a session asks too
+#ifdef GEVR_FILE_LIST
+static void gevrPhotoFilesAsk();                         // ... and the file list over the FACE page
+#endif
 extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
 
 namespace {
@@ -317,6 +329,7 @@ std::string activeRomPath()
 std::vector<RomInfo> findRoms(const std::string &active)
 {
     std::vector<RomInfo> out;
+    // the shared folders where the app may read them (gevr_file_list_ui.h)
     std::string dirs[] = {dataDir(), "/sdcard/GEVR", "/sdcard/Download"};
     for (const std::string &d : dirs) {
         DIR *dir = opendir(d.c_str());
@@ -636,7 +649,8 @@ static void gevrKleptonPickPoll()
 // MainActivity.openRomPicker / openGexPicker / openGoldfingerPicker /
 // openTndPicker: the system file picker, copying the pick to data/picked*.z64
 #ifdef ANDROID
-static bool gevrOpenPicker(const char *method)
+// file: the game's own list chose it, and the picker takes it in place of asking the system
+static bool gevrOpenSystemPicker(const char *method, const char *file)
 {
     if (!gevrAndroidJava) {   // no MainActivity (see gevrAndroidJava)
         bool ok = false;
@@ -652,7 +666,15 @@ static bool gevrOpenPicker(const char *method)
         return false;
     }
     jclass cls = env->GetObjectClass(activity);
-    jmethodID m = env->GetMethodID(cls, method, "()V");
+    if (file != nullptr) {
+        jmethodID use = env->GetMethodID(cls, "useFile", "(Ljava/lang/String;)V");
+        jstring path = use != nullptr ? env->NewStringUTF(file) : nullptr;
+        if (path != nullptr) {
+            env->CallVoidMethod(activity, use, path);
+            env->DeleteLocalRef(path);
+        }
+    }
+    jmethodID m = env->ExceptionCheck() ? nullptr : env->GetMethodID(cls, method, "()V");
     bool ok = false;
     if (m != nullptr) {
         env->CallVoidMethod(activity, m);
@@ -663,16 +685,155 @@ static bool gevrOpenPicker(const char *method)
     }
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
-    vr_log("launcher: file picker (%s) %s", method, ok ? "opened" : "failed");
+    vr_log("launcher: file picker (%s) %s%s", method, ok ? "opened" : "failed", file ? " with the list's file" : "");
     return ok;
 }
-#else
-static bool gevrOpenPicker(const char *method)
+
+// MainActivity's int sharedStorageAccess() / void askSharedStorage()
+static int gevrSharedStorage(bool ask)
 {
-    const bool ok = pcOpenPicker(method);   // Windows' Open dialog, copied in at once
+    JNIEnv *env = gevrAndroidJava ? (JNIEnv *)SDL_AndroidGetJNIEnv() : nullptr;
+    jobject activity = env != nullptr ? (jobject)SDL_AndroidGetActivity() : nullptr;
+    if (activity == nullptr) return GEVR_STORAGE_NONE;
+    jclass cls = env->GetObjectClass(activity);
+    int access = GEVR_STORAGE_NONE;
+    if (ask) {
+        jmethodID m = env->GetMethodID(cls, "askSharedStorage", "()V");
+        if (m != nullptr) env->CallVoidMethod(activity, m);
+    } else {
+        jmethodID m = env->GetMethodID(cls, "sharedStorageAccess", "()I");
+        if (m != nullptr) access = env->CallIntMethod(activity, m);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        access = GEVR_STORAGE_NONE;
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return access;
+}
+
+#else
+// the PC's own dialog, the browser's, the Apple builds' picker: answered at once
+static bool gevrOpenSystemPicker(const char *method, const char *file)
+{
+#ifdef GEVR_FILE_LIST
+    if (file != nullptr) pcUseFile(file);
+#endif
+    const bool ok = !strcmp(method, "openPhotoPicker") ? pcPhotoPickOpen() != 0 : pcOpenPicker(method);
+#ifdef GEVR_FILE_LIST
+    pcUseFile(nullptr);
+#endif
     vr_log("launcher: file picker (%s) %s", method, ok ? "picked" : "closed");
     return ok;
 }
+#endif
+
+#ifdef GEVR_FILE_LIST
+/*
+ * The game's own file list (gevr_file_list_ui.h): the Quest 1's build, where the shared storage
+ * can be read by path (issue #403: its system file window gave nothing back), and PC VR, where
+ * the system's dialog opens on the desktop. Every picker goes through gevrOpenPicker, so every
+ * one has it; gevrFileListDraw draws it over the page that asked. Test hook: gevr_filelist.txt
+ * beside the settings holds a folder, listed on any headset or PC ("places": the PC's own).
+ */
+static GevrFileList s_fileList;
+static std::string s_fileListResult;   // gevrTakePickResult's, for a cancel
+static bool s_fileListHook;
+
+static int gevrFileListAccess()
+{
+    if (s_fileListHook) return GEVR_STORAGE_READ;
+#ifdef ANDROID
+    return gevrSharedStorage(false);
+#elif defined(GEVR_PCVR)
+    return GEVR_STORAGE_READ;
+#else
+    return GEVR_STORAGE_NONE;   // a window's own dialog is where the player looks
+#endif
+}
+
+/* the list set up for that picker; false: the system's window it is */
+static bool gevrFileListBegin(const char *method)
+{
+    char hook[512] = "";
+#ifdef ANDROID
+    const char *hookPath = "/sdcard/Android/data/com.gevr.port/files/gevr_filelist.txt";
+#else
+    const std::string hookPath = fsFullPath("$S/gevr_filelist.txt");
+#endif
+    if (FILE *f = fopen(std::string(hookPath).c_str(), "r")) {
+        if (!fgets(hook, sizeof(hook), f)) hook[0] = '\0';
+        fclose(f);
+        hook[strcspn(hook, "\r\n")] = '\0';
+    }
+    s_fileListHook = hook[0] != '\0';
+    if (gevrFileListAccess() == GEVR_STORAGE_NONE) return false;
+    s_fileListResult.clear();
+#ifdef ANDROID
+    if (s_fileListHook) s_fileList.begin(method, hook, hook);
+    else s_fileList.begin(method, "/sdcard", "/sdcard/Download");
+#else
+    s_fileList.systemLabel = "Choose on the desktop";
+    s_fileList.places.clear();
+    const std::string downloads = pcFilePlaces(&s_fileList.places);
+    if (s_fileListHook && strcmp(hook, "places")) s_fileList.begin(method, hook, hook);
+    else s_fileList.begin(method, "", downloads);
+#endif
+    vr_log("launcher: file picker (%s): the game's own list", method);
+    return true;
+}
+
+static bool gevrOpenPicker(const char *method)
+{
+    return gevrFileListBegin(method) || gevrOpenSystemPicker(method, nullptr);
+}
+
+static int s_photoState;   // gevrPhotoPickPoll's, when the list ends it: -1
+static bool gevrFileListUp() { return s_fileList.up(); }
+
+static void gevrFileListDraw()
+{
+    if (!s_fileList.up()) return;
+    std::string file;
+    const char *method = s_fileList.method.c_str();
+    const bool photo = !strcmp(method, "openPhotoPicker");
+    switch (gevrFileListModal(s_fileList, gevrFileListAccess(), &file)) {
+    case GEVR_FILES_PICKED:
+        // the archive picker is openModPicker with another system window
+        if (!strcmp(method, "openHackArchivePicker")) method = "openModPicker";
+        if (gevrOpenSystemPicker(method, file.c_str())) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "Could not read that file.";
+        break;
+    case GEVR_FILES_SYSTEM:
+#ifdef ANDROID
+        if (gevrOpenSystemPicker(method, nullptr)) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "Could not open the file picker.";
+#else
+        if (gevrOpenSystemPicker(photo || strcmp(method, "openHackArchivePicker") ? method : "openModPicker", nullptr)) break;
+        if (photo) s_photoState = -1;
+        else s_fileListResult = "No file chosen.";
+#endif
+        break;
+    case GEVR_FILES_ALLOW:
+#ifdef ANDROID
+        gevrSharedStorage(true);
+#endif
+        break;
+    case GEVR_FILES_CANCELLED:
+        // as MainActivity.takePick: the Bean pickers' cancel says nothing
+        if (photo) s_photoState = -1;
+        else if (strcmp(method, "openXblaPicker") && strcmp(method, "openCePicker")) s_fileListResult = "No file chosen.";
+        break;
+    }
+}
+#else
+static bool gevrOpenPicker(const char *method) { return gevrOpenSystemPicker(method, nullptr); }
+static int gevrFileListAccess() { return GEVR_STORAGE_NONE; }
+static bool gevrFileListUp() { return false; }
+static void gevrFileListDraw() {}
 #endif
 
 bool gevrOpenRomPicker()
@@ -683,7 +844,8 @@ bool gevrOpenRomPicker()
 /*
  * A picture for the FACE page's photos (gevr_photo.h): the platform's picker,
  * polled. Android: MainActivity.openPhotoPicker copies the pick to
- * data/photo-pick and writes data/photo-pick.state ("1" or "-1"); without
+ * data/photo-pick and writes data/photo-pick.state ("1" or "-1"), a Quest 1's
+ * from the game's own list in the panel (gevrPhotoFilesAsk); without
  * MainActivity, Klepton's import does the same copy. Elsewhere the PC's
  * chooser (Windows, Linux, the Apple builds) or the browser's file input
  * (pc_launcher.cpp, web_launcher.cpp pcPhotoPick*).
@@ -710,27 +872,17 @@ extern "C" s32 gevrPhotoPickOpen(void)
         vr_log("face: photo picker not available");
         return 0;
     }
-    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
-    jobject activity = (jobject)SDL_AndroidGetActivity();
-    if (env == nullptr || activity == nullptr) return 0;
-    jclass cls = env->GetObjectClass(activity);
-    jmethodID m = env->GetMethodID(cls, "openPhotoPicker", "()V");
-    bool ok = false;
-    if (m != nullptr) {
-        env->CallVoidMethod(activity, m);
-        ok = !env->ExceptionCheck();
-    }
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    env->DeleteLocalRef(cls);
-    env->DeleteLocalRef(activity);
-    vr_log("face: photo picker %s", ok ? "opened" : "failed");
-    return ok;
+    s_photoState = 0;
+    if (!gevrFileListBegin("openPhotoPicker")) return gevrOpenSystemPicker("openPhotoPicker", nullptr);
+    gevrPhotoFilesAsk();
+    return 1;
 }
 
 extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
 {
     const std::string dir = dataDir();
-    int state = 0;
+    int state = s_photoState;
+    s_photoState = 0;
 #ifdef GEVR_NATIVE_SERVICES
     if (s_photoKlTicket > 0) {
         static int (*st)(int);
@@ -756,10 +908,27 @@ extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
     return state;
 }
 #else
-extern "C" s32 pcPhotoPickOpen(void);
-extern "C" s32 pcPhotoPickPoll(char *path, s32 size);
-extern "C" s32 gevrPhotoPickOpen(void) { return pcPhotoPickOpen(); }
-extern "C" s32 gevrPhotoPickPoll(char *path, s32 size) { return pcPhotoPickPoll(path, size); }
+extern "C" s32 gevrPhotoPickOpen(void)
+{
+#ifdef GEVR_FILE_LIST
+    s_photoState = 0;
+    if (gevrFileListBegin("openPhotoPicker")) {
+        gevrPhotoFilesAsk();
+        return 1;
+    }
+#endif
+    return pcPhotoPickOpen();
+}
+extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
+{
+#ifdef GEVR_FILE_LIST
+    if (s_photoState) {
+        s_photoState = 0;
+        return -1;
+    }
+#endif
+    return pcPhotoPickPoll(path, size);
+}
 #endif
 
 static bool hackHeaderOk(const std::string &path, const char *tag)
@@ -810,6 +979,10 @@ std::string gevrTakePickResult()
 #endif
         return out;
     }
+    if (!s_fileListResult.empty()) {
+        out.swap(s_fileListResult);
+        return out;
+    }
     JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
     jobject activity = (jobject)SDL_AndroidGetActivity();
     if (env == nullptr || activity == nullptr) {
@@ -839,6 +1012,13 @@ std::string gevrTakePickResult()
 #else
 std::string gevrTakePickResult()
 {
+#ifdef GEVR_FILE_LIST
+    if (!s_fileListResult.empty()) {
+        std::string out;
+        out.swap(s_fileListResult);
+        return out;
+    }
+#endif
     return pcTakePickResult();   // the PC's picker copied the file already; scan() adopts it
 }
 #endif
@@ -2443,14 +2623,6 @@ static void gevrLauncherModsTick()
         s_modsView.alternatePicker = false;
         s_modsView.message = s_modPicking ? (s_modsView.packPicker ? "Choose a mod ZIP." : "Choose a patch, hacked ROM, ZIP, RAR or 7z.") : "Could not open the file picker.";
         s_modsView.bad = !s_modPicking;
-#ifndef ANDROID
-        // PC and Apple: the picker has returned already; nothing handed over is a cancel
-        std::lock_guard<std::mutex> lock(s_modPickLock);
-        if (s_modPicking && !s_modPicked) {
-            s_modPicking = false;
-            s_modsView.message.clear();
-        }
-#endif
     }
     if (s_modPicking && !s_modInstall.running) {
         const std::string r = gevrTakePickResult();   // the Quest's or Klepton's cancel or failure
@@ -2459,6 +2631,15 @@ static void gevrLauncherModsTick()
             s_modsView.message = r;
             s_modsView.bad = r.find("ancel") == std::string::npos;
         }
+#ifndef ANDROID
+        // PC and Apple: the picker has returned already (the game's own list once it is down);
+        // nothing handed over is a cancel
+        std::lock_guard<std::mutex> lock(s_modPickLock);
+        if (s_modPicking && !gevrFileListUp() && !s_modPicked) {
+            s_modPicking = false;
+            s_modsView.message.clear();
+        }
+#endif
     }
     if (s_modsView.cancelChoice) {
         gevrHackClear(&s_modsView.archive);
@@ -3770,7 +3951,7 @@ extern "C" void gevrLobbyGameTick(void)
         gevrLauncherModsTick();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
     else {
-        gevrHouseNoticeTick();   // Your House's warning, asked in a session's lobby
+        gevrSessionNoticeTick();   // Your House's warning and a photo's file list, asked in a session too
         // a session (hosting, joined) or a mission lets the save check go; a join still
         // connecting keeps it: refused or timed out, it is back at the title to be answered
         if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
@@ -3944,6 +4125,11 @@ static std::string gevrUnrankedOn() {
     add(VrForcePull != 0, out.empty() ? "Force pull" : "force pull");
     add(VrAlly != 0, out.empty() ? "The AI ally" : "the AI ally");
     add(VrMovementSpeed != 0, out.empty() ? "A changed movement speed" : "a changed movement speed");
+#ifdef GEVR_FLAT
+    add(VrFlatDiorama != 0, out.empty() ? "The Diorama" : "the Diorama");
+#else
+    add(VrPlayMode != 0 && VrMixedReality == 2, out.empty() ? "The Diorama" : "the Diorama");
+#endif
     return out;
 }
 
@@ -4188,6 +4374,7 @@ static std::string gevrBeanImportLine(Uint32 now)
 struct GevrCampaigns {
     bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;
     std::string gfNote, tndNote, mirrorNote, marioNote;
+    std::string *picking = nullptr, pickSaid;   // the note of the pick under way, as it was opened with
     Uint32 checkMs = 0;
 };
 static GevrCampaigns s_campaigns;
@@ -4227,6 +4414,11 @@ static void gevrCampaignChoose(int campaign, const char *mod)
 static void gevrCampaignsTick(Uint32 nowMs)
 {
     GevrCampaigns &c = s_campaigns;
+    if (c.picking) {   // a pick cancelled or failed says so in place of "Pick the ... ROM"
+        const std::string r = gevrTakePickResult();
+        if (!r.empty()) *c.picking = r;
+        if (*c.picking != c.pickSaid) c.picking = nullptr;   // or its ROM came, or another campaign was chosen
+    }
     if (c.checkMs == 0 || nowMs - c.checkMs > 1000) {
         c.checkMs = nowMs ? nowMs : 1;
         if (adoptHackFile("picked-goldfinger.z64", GEVR_ROM_GF_FILE, "gf64",
@@ -4282,6 +4474,7 @@ static void gevrCampaignsTick(Uint32 nowMs)
 // mod ("" none), or a hack ROM to add.
 static void gevrCampaignAction(int action, int campaign, const char *mod)
 {
+    bool opened = false;
     GevrCampaigns &c = s_campaigns;
     switch (action) {
     case GEVR_START_ROW_CAMPAIGN:
@@ -4292,22 +4485,26 @@ static void gevrCampaignAction(int action, int campaign, const char *mod)
         c.marioNote.clear();
         break;
     case GEVR_START_ROW_PICK_GF:
-        c.gfNote = gevrOpenPicker("openGoldfingerPicker") ? "Pick the Goldfinger 64 ROM in the window that opened."
+        c.gfNote = (opened = gevrOpenPicker("openGoldfingerPicker")) ? "Pick the Goldfinger 64 ROM in the window that opened."
                                                           : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_TND:
-        c.tndNote = gevrOpenPicker("openTndPicker") ? "Pick the Tomorrow Never Dies ROM in the window that opened."
+        c.tndNote = (opened = gevrOpenPicker("openTndPicker")) ? "Pick the Tomorrow Never Dies ROM in the window that opened."
                                                     : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_MIRROR:
-        c.mirrorNote = gevrOpenPicker("openMirrorPicker") ? "Pick Wreck's Mirror Mode ROM in the window that opened."
+        c.mirrorNote = (opened = gevrOpenPicker("openMirrorPicker")) ? "Pick Wreck's Mirror Mode ROM in the window that opened."
                                                           : "Could not open the file picker.";
         break;
     case GEVR_START_ROW_PICK_MARIO:
-        c.marioNote = gevrOpenPicker("openMarioPicker") ? "Pick the Mario Characters ROM in the window that opened."
+        c.marioNote = (opened = gevrOpenPicker("openMarioPicker")) ? "Pick the Mario Characters ROM in the window that opened."
                                                         : "Could not open the file picker.";
         break;
     }
+    if (action == GEVR_START_ROW_CAMPAIGN) return;
+    c.picking = !opened ? nullptr : action == GEVR_START_ROW_PICK_GF ? &c.gfNote : action == GEVR_START_ROW_PICK_TND ? &c.tndNote
+              : action == GEVR_START_ROW_PICK_MIRROR ? &c.mirrorNote : action == GEVR_START_ROW_PICK_MARIO ? &c.marioNote : nullptr;
+    if (c.picking) c.pickSaid = *c.picking;
 }
 
 // Options > Mods: the campaign and its hack ROMs, as the launcher's START row has them
@@ -4630,7 +4827,7 @@ struct GevrLauncherRunState {
     bool footerBad = false;
     RomInfo activeInfo;
     std::vector<RomInfo> others;
-    bool pickerPending = false;
+    bool pickerPending = false, wasPlayable = false;
     bool romError = false;
     GevrLauncherSession launcherSession;
     std::future<ImportResult> importJob;
@@ -4675,6 +4872,7 @@ struct GevrLauncherRunState {
 
     void scan() {
         importSummaryShown = false;
+        const bool hadRom = activeInfo.good;
         if (importJob.valid()) {
             if (importJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
             const ImportResult r = importJob.get();
@@ -4758,6 +4956,13 @@ struct GevrLauncherRunState {
             }
         }
         activeInfo = active.empty() ? RomInfo() : probeRom(active);
+        if (pickerPending && !hadRom && activeInfo.good) {
+            // copied in by hand while a picker was still to answer (the Quest 1's never did):
+            // PLAY must not wait for it
+            launcherSession.romSelectionFinished();
+            pickerPending = false;
+            message.clear();
+        }
     }
 
     bool init() {
@@ -5005,14 +5210,18 @@ struct GevrLauncherRunState {
                     ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
                                        "Android/data/com.gevr.port/files/data (any name).");
                 }
+#elif defined(GEVR_WEB)
+                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM.");
 #else
-                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
-                                   "Android/data/com.gevr.port/files/data (any name).");
+                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or put it in %s (any name).", dataDir().c_str());
 #endif
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::TextWrapped("Several files at once, or one .zip of everything, works too: the other "
+                ImGui::TextWrapped("%s: the other "
                                    "campaigns' ROMs, GoldenEye X, your GoldenEye XBLA copy (Bean) and the "
-                                   "Community Edition updater each go where they belong.");
+                                   "Community Edition updater each go where they belong.",
+                                   gevrFileListAccess() != GEVR_STORAGE_NONE   // the game's own list takes one
+                                       ? "One .zip of everything works too"
+                                       : "Several files at once, or one .zip of everything, works too");
                 ImGui::PopStyleColor();
                 if (ImGui::Button("Choose ROM file...")) {
                     pickOutcome.clear();
@@ -5098,6 +5307,13 @@ struct GevrLauncherRunState {
             const ImVec2 size(-1, ImGui::GetFrameHeight() * 1.8f);
             ImGui::BeginDisabled(!romReady || pickerPending);
             if (ImGui::Button("PLAY", size) || (s_injectStart && romReady && !pickerPending)) start = true;
+            // a ROM just in: A plays (the button that brought it is gone, and the focus fell on Quit)
+            const bool playable = romReady && !pickerPending;
+            if (playable && !wasPlayable) {
+                ImGui::SetItemDefaultFocus();
+                ImGui::SetKeyboardFocusHere(-1);
+            }
+            wasPlayable = playable;
             ImGui::EndDisabled();
             s_injectStart = false;
         }
@@ -5142,6 +5358,7 @@ struct GevrLauncherRunState {
             ImGui::PopStyleColor();
             footerNote.clear();
         }
+        gevrFileListDraw();
         ImGui::End();
         ImGui::Render();
         showKeyboard(io);
@@ -5219,6 +5436,8 @@ enum {
     GEVR_NOTICE_UNRANKED = 1 << 3,   // a run that won't count (the briefing's START)
     GEVR_NOTICE_HOUSE = 1 << 4,      // Your House's safety warning, before it is first played
     GEVR_NOTICE_HACK = 1 << 5,       // a community ROM hack stopped: back to GoldenEye (gevrHackStoppedAtBoot)
+    GEVR_NOTICE_UPDATE = 1 << 6,     // the update check found a newer release (gevrUpdateOfferTick)
+    GEVR_NOTICE_FILES = 1 << 7,      // the game's own file list for a FACE photo (gevrPhotoPickOpen)
 };
 static unsigned s_notices;
 static bool s_houseButtonsLogged;     // the warning's buttons, said once (test_house_warning.py clicks them)
@@ -5238,6 +5457,8 @@ static void gevrNoticeRaise(unsigned which)
                          : which == GEVR_NOTICE_CAMPAIGN ? "the campaign failed"
                          : which == GEVR_NOTICE_HOUSE ? "your house's safety warning"
                          : which == GEVR_NOTICE_HACK ? "a community ROM hack stopped"
+                         : which == GEVR_NOTICE_UPDATE ? "an update to offer"
+                         : which == GEVR_NOTICE_FILES ? "a picture to choose"
                          : "this run won't count");
 }
 
@@ -5344,6 +5565,65 @@ extern "C" void gevrSaveCheckLetGo(void)
 }
 
 /*
+ * The update check's offer (owner, 2026-12-21: "pop a dialogue when the game first
+ * launches ... they can hit okay to update or cancel to not"): the check begun at boot
+ * (bootStraight, the launcher's init) answered "available" while the game is at the
+ * title, the notice asks once a run: OK is Options' Update, Cancel lets it be until the
+ * next start. A run Restart Game began (gevrResumeWhere) was asked already. Never in a
+ * mission or a session: gevrTitleNoticesTick is the title's alone. While an update
+ * waits the file select's Options has a dot (front.c, gevrUpdateWaiting). No updates
+ * in the app on iOS (gevrUpdateLine).
+ */
+static void gevrUpdateLine(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad, float right);
+static bool s_updateOffered;      // the notice was raised this run (once, whatever the answer)
+static bool s_updateStarted;      // its OK was pressed: the notice shows the update's progress
+static std::string s_updateOffer; // the version it offered
+
+/* the updater's status, polled at most twice a second (front.c asks every frame) */
+static const UpdateStatus &gevrUpdatePolled()
+{
+    static UpdateStatus st;
+    static Uint32 last;
+    static bool polled;
+    const Uint32 now = SDL_GetTicks();
+    if (!polled || now - last > 500) {
+        polled = true;
+        last = now;
+        st = gevrUpdaterStatus();
+    }
+    return st;
+}
+
+/* front.c's Options dot: a newer release offered, or on its way in */
+extern "C" int gevrUpdateWaiting(void)
+{
+#ifdef GEVR_IOS
+    return 0;
+#else
+    const std::string &s = gevrUpdatePolled().state;
+    return s == "available" || s == "downloading" || s == "permission" || s == "installing";
+#endif
+}
+
+/* the title's (gevrTitleNoticesTick): the check's "available", asked once a run */
+static void gevrUpdateOfferTick()
+{
+#ifndef GEVR_IOS
+    if (s_updateOffered) return;
+    const UpdateStatus &u = gevrUpdatePolled();
+    if (u.state != "available") return;
+    s_updateOffered = true;
+    if (gevrResumeWhere()[0]) {
+        vr_log("notice: update v%s not asked (a restarted run)", u.offered.c_str());
+        return;
+    }
+    s_updateOffer = u.offered;
+    s_updateStarted = false;
+    gevrNoticeRaise(GEVR_NOTICE_UPDATE);
+#endif
+}
+
+/*
  * What the game starts with (v0.5.34's START summary, the old first page's "Mods...
  * (Bean on)" and "Cheats... (3 on)" before it): the chosen campaign's, not the last
  * run's: a hack turns GoldenEye X off (gevr_romload.c), and Bean, HD packs and Oddjob's
@@ -5411,15 +5691,18 @@ static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks *
 static int gevrPanelIsOpen(void) { return 1; }
 #endif
 static void gevrHouseDecline(const char *how);
+static void gevrPhotoFilesClosed();
 extern "C" void gevrTitleNoticesTick(void)
 {
     gevrSaveCheckTick();
+    gevrUpdateOfferTick();
     const bool open = gevrNativePauseOpen() != 0;
     if (s_noticeOpened && !open) {   // closed without an answer
         s_noticeOpened = false;
         const unsigned first = gevrNoticeFirst();
         if (first == GEVR_NOTICE_SAVES) gevrSyncSaveCheckDone();   // Keep this one
         if (first == GEVR_NOTICE_HOUSE) gevrHouseDecline("closed unanswered");   // Not now
+        if (first == GEVR_NOTICE_FILES) gevrPhotoFilesClosed();   // no picture
         s_notices &= ~first;
         vr_log("notice: closed");
     }
@@ -5460,8 +5743,30 @@ extern "C" int gevrHouseWarnAsk(void)
     gevrNativePauseOpenPanel();
     return 1;
 }
-/* the online pause (vr_pause_menu.cpp): only this notice is asked in a lobby */
-extern "C" int gevrHouseNoticePending(void) { return (s_notices & GEVR_NOTICE_HOUSE) != 0; }
+/* the online pause (vr_pause_menu.cpp): only these notices are asked in a session */
+extern "C" int gevrSessionNoticePending(void) { return (s_notices & (GEVR_NOTICE_HOUSE | GEVR_NOTICE_FILES)) != 0; }
+
+/*
+ * A photo's picture on a Quest 1 or in PC VR (gevrPhotoPickOpen, gevr_file_list_ui.h): the game draws the
+ * FACE page itself, so the list comes up in the panel over it, as a notice does. The panel
+ * closed with the list still up (Menu) is a cancel.
+ */
+#ifdef GEVR_FILE_LIST
+static void gevrPhotoFilesAsk()
+{
+    gevrNoticeRaise(GEVR_NOTICE_FILES);
+    s_noticeOpened = true;
+    gevrNativePauseOpenPanel();
+}
+#endif
+static void gevrPhotoFilesClosed()
+{
+#ifdef GEVR_FILE_LIST
+    if (!s_fileList.up()) return;
+    s_fileList.wantOpen = s_fileList.shown = false;
+    s_photoState = -1;
+#endif
+}
 
 /* Not now: YOUR HOUSE stays off (it was never turned on before the answer) */
 static void gevrHouseDecline(const char *how)
@@ -5473,13 +5778,16 @@ static void gevrHouseDecline(const char *how)
 }
 
 /* In a session (the Horde lobby, gevrTitleNoticesTick being the title's alone): the panel
- * opened for the warning and closed without an answer (Resume, B, Menu) is its Not now.
+ * opened for the warning and closed without an answer (Resume, B, Menu) is its Not now
+ * (a photo's file list: no picture).
  * Left asked, the online pause showed the warning in place of itself every time it opened
  * (review, 2026-12-10). */
-static void gevrHouseNoticeTick()
+static void gevrSessionNoticeTick()
 {
     if (!s_noticeOpened || gevrPanelIsOpen()) return;
     s_noticeOpened = false;
+    if (s_notices & GEVR_NOTICE_FILES) gevrPhotoFilesClosed();
+    s_notices &= ~GEVR_NOTICE_FILES;
     if (!(s_notices & GEVR_NOTICE_HOUSE)) return;
     s_notices &= ~GEVR_NOTICE_HOUSE;
     gevrHouseDecline("closed unanswered");
@@ -5628,6 +5936,41 @@ extern "C" int gevrTitleNoticeDraw(void)
             s_hackSave = GevrHackSave();
             done = true;
         }
+    } else if (first == GEVR_NOTICE_FILES) {
+        ImGui::TextColored(gold, "YOUR FACE");
+        gevrFileListDraw();
+        done = !gevrFileListUp();
+    } else if (first == GEVR_NOTICE_UPDATE) {
+        /* the update check's offer (gevrUpdateOfferTick): OK is Options' Update, Cancel waits for the next start */
+        ImGui::TextColored(gold, "UPDATE AVAILABLE");
+        if (!s_updateStarted) {
+            const UpdateStatus &u = gevrUpdatePolled();
+            ImGui::TextWrapped("GoldenEye VR v%s is out (this is v%s). Update now?", s_updateOffer.c_str(),
+                               u.installed.c_str());
+            if (!u.message.empty()) ImGui::TextDisabled("%s", u.message.c_str());
+#ifdef ANDROID
+            ImGui::TextDisabled("OK downloads it, then asks you to confirm the install. "
+                                "Cancel asks again next start; Options updates any time.");
+#else
+            ImGui::TextDisabled("OK downloads and installs it, then the game restarts. "
+                                "Cancel asks again next start; Options updates any time.");
+#endif
+            if (ImGui::Button("OK", size)) {
+                gevrUpdaterCommand("update");
+                s_updateStarted = true;
+                vr_log("notice: update v%s accepted", s_updateOffer.c_str());
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", size)) {
+                vr_log("notice: update v%s declined", s_updateOffer.c_str());
+                done = true;
+            }
+        } else {
+            /* the update under way: the Options line (progress, Cancel, Retry), Close leaves it running */
+            gevrUpdateLine(gold, good, bad, ImGui::GetWindowContentRegionMax().x);
+            ImGui::TextDisabled("Close keeps it going; Options shows how it's doing.");
+            if (ImGui::Button("Close", size)) done = true;
+        }
     } else {
         done = true;
     }
@@ -5744,6 +6087,7 @@ void gevrOptionsDraw(float footerH)
         ImGui::SetCursorPos(ImVec2(debugX, y));
         if (ImGui::SmallButton("Send debug log")) gevrDebugLogAsk();
     }
+    gevrFileListDraw();
 }
 
 /*
@@ -5867,8 +6211,11 @@ extern "C" void gevrFeedPauseInput(int opening) {
     static bool waitRelease=false,waitBack=false,waitSelect=false;
     const bool trigger=get_button_state(1,"trigger") || get_button_state(0,"trigger");
     const bool grabbing=get_button_state(1,"grip") && get_button_state(0,"grip");
-    const bool backHeld=get_button_state(1,"b") || get_button_state(0,"y");
-    const bool selectHeld=get_button_state(1,"a") || get_button_state(0,"x");
+    unsigned injected=0;int injX=0,injY=0;
+    const bool injecting=gevrInjectedPad(&injected,&injX,&injY)!=0;
+    if(!injecting)injected=0;
+    const bool backHeld=get_button_state(1,"b") || get_button_state(0,"y") || (injected&0x4000);
+    const bool selectHeld=get_button_state(1,"a") || get_button_state(0,"x") || (injected&0x8000);
     /* A or B still held from what was in front (the game's Select Character or
      * Select Stage, mpmenu.c, which hands back here): not this window's press;
      * the B that left the screen closed the window, the A reopened the screen */
@@ -5879,10 +6226,9 @@ extern "C" void gevrFeedPauseInput(int opening) {
     ImGuiIO&io=ImGui::GetIO();XrVector2f l={0,0},r={0,0};
     get_2d_input(0,"thumbstick",&l);get_2d_input(1,"thumbstick",&r);
     XrVector2f stick=l.x*l.x+l.y*l.y>r.x*r.x+r.y*r.y?l:r;
-    unsigned injected=0;int injX=0,injY=0;
-    if(gevrInjectedPad(&injected,&injX,&injY) && (injX || injY))stick={injX/80.f,injY/80.f};
-    const bool back=(backHeld && !waitBack) || (injected&0x4000);
-    const bool select=(selectHeld && !waitSelect) || (injected&0x8000);
+    if(injecting && (injX || injY))stick={injX/80.f,injY/80.f};
+    const bool back=backHeld && !waitBack;
+    const bool select=selectHeld && !waitSelect;
     const bool nav=fabsf(stick.x)>.5f || fabsf(stick.y)>.5f || back || select;
     if(grabbing){stick={0,0};}
     const bool pointing=feedPointer(io,nav,waitRelease || grabbing);

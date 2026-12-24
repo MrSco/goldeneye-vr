@@ -21,6 +21,8 @@ float VrScreenDistance = 2, VrScreenFov = 70, VrScreenHeight = 0;
 float VrScreenCurve = 1.0f;
 int VrScreenPassthrough = 0;
 int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+int VrFlatDiorama = 0;   /* the Diorama on a flat screen (vr_mr.cpp) */
+float VrFlatDioramaZoom = 12.0f, VrFlatDioramaTilt = 58.0f;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrMrSpectatorBoardPlaced = 0;   /* the spectator's board where a grip put it (vr_mr.cpp) */
 float VrMrSpectatorBoard[3] = { 0.0f, 0.0f, 0.0f };

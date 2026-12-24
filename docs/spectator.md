@@ -155,7 +155,7 @@ show a pad's binds in its own names too.
   flat camera is the same Diorama camera as the headset's, at the world's own size,
   so the single-view shaders' cutaway box (`gfx_opengl_set_diorama_clip`) rebuilds
   each vertex's view position from the projection's scales; the level's fog is off
-  for those frames (`gfx_set_fog_suppressed`, `bgfog.c`) and the far plane past
+  in every Diorama, a headset's too, (`gfx_set_fog_suppressed`, `bgfog.c`) and the far plane past
   the arena (`lv.c`).
 - **Framing**: following a player, the table's middle moves to them
   (`vr_mr_diorama_spectator_pan_to`) and the view closes in (a headset's table
@@ -183,27 +183,26 @@ show a pad's binds in its own names too.
 - **Picking**: the Diorama camera is noted each frame (`gevrSpecNoteCamera`); a
   body is picked along its feet-to-head stretch on the picture, widened to a
   finger's reach. The scoreboard's rows pick too (`gevrSpecSetRowRects`).
-- **A headset's pointer** (owner, 2026-12-02: "laser point like i can with mouse on
-  web"): each hand points along its grip's -Y, as the gun's barrel and the menu laser
-  (`gevrSpecGripPointing`; until then it used -Z, up out of the fist, and never hit a
-  figure). A gold line runs to the figure it points at with a ring round it. Pointing at no one, only
-  the active hand shows a faint laser, to a dot where it meets the arena's floor: the
-  menu laser's hand, the controller pressed last (`gevrVrPointerHand`); lines out of
-  both hands all the time were too much, none at all made aiming hard (owner). The
-  trigger follows that player and the HUD shows their card (place,
-  points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
-  out to the arena, and there frames it afresh. The grip plucks the figure: a live copy
-  of that player is in the hand, moving as they move in the match, with a panel beside it
-  (place, points, kills, deaths); the one on the table plays on (owner, 2026-12-02: "leave
-  a copy playing as is but also show you a copy in your hand"). It is held as solo's
-  plucked characters are, the same code (vr_mr.cpp `mr_statue_grab`/`mr_statue_pose`,
-  `mr_figure_view_mtx`; owner, 2026-12-03: "an animated statue that I hold, so I should be
-  able to twist and turn it around"): 30 cm tall, taken upright facing the head, its waist
-  in the palm, turning with the hand 1:1. Until then it stood on the grip, on the back of
-  the hand, and only followed it about. The copy is their model drawn a second time in the
-  room pass (chr.c `gevrSpecHeldRender`), with this frame's pose and no animation of its
-  own. Pulled 15 cm toward the face, or up to it, the view goes into that player's eyes.
-- **A headset spectator's arms**: the hand that points (its laser or a line to a figure)
+- **A headset's hands** (owner, 2026-12-02: "laser point like i can with mouse on web... the
+  same pluck mechanic but with a trigger pull to get stats or follow... then grab mechanic to
+  jump to their view"; 2026-12-21: "everything's the same, except for slight variations"): the
+  Diorama's one pluck (`vr_mr.cpp` `vr_mr_pluck_input`, run by `chr.c` `gevrMrRoomTick` for a
+  spectator as for anyone; docs/mixed-reality.md). The pointing hand puts the pluck's ring on a
+  player; the grip takes a copy of them into the fist, as online does (the one on the table plays
+  on), the game's ragdoll by the collar, with the figures' panel (`gevrMrFigurePanels`); let go
+  gently over the other open palm they stand on it, a flick makes a toy. A spectator's own, in
+  `gevr_spectator.c` `gevrSpecVrHands`: the trigger follows the player the ring is on
+  (`vr_mr_pluck_pointed`) and the HUD shows their card (place, points, kills, deaths, device,
+  ping: `gevrSpecCardText`); at no player (a guard too) it backs out to the arena, and there
+  frames it afresh. The other hand's trigger makes that hand the pointing one and does the same. A player held and pulled 15 cm toward the face, or up to it, is their
+  eyes (the copy let go, `vr_mr_copy_release`). Pointing at no one, the pointing hand shows a
+  faint laser to a dot where it meets the arena's floor (lines out of both hands all the time
+  were too much, none at all made aiming hard: owner). A hand on the board beside the table
+  takes it with its grip and plucks no one (`vr_mr_pluck_hand_busy`); the board hides the figures
+  past it, not one before it (`vr_mr_pluck_hand_board`). All this in a "Your House" round too,
+  which has no figures' house: a copy hangs from the hand there, and let go in the air it goes. A spectator's sticks and
+  trigger are never "playing" (input.c `vr_mr_pluck_note_play`): they move the table and follow.
+- **A headset spectator's arms**: the hand that points (its laser or the ring on a figure)
   or holds a player shows its arm, as the off hand's watch arm shows over the table
   (vr_mr.cpp `vr_mr_hand_state`, gunfire.c `gevrMrRenderOffHand`). The off hand has the
   watch arm; the other hand the same arm mirrored, without the watch (owner, 2026-12-03:

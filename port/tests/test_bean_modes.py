@@ -41,13 +41,11 @@ update = function(bond[update_start:], "    if (g_CurrentPlayer->healthshowtime 
 hook_source = (ROOT / "src/game/objecthandler_2.c").read_text()
 hook = hook_source[hook_source.index("    if (!gevrGexPendingFile && !modModel && objheader != gevrModelKeepHeader) gevrBeanModelApply"):].split("\n", 1)[0]
 input_source = (ROOT / "port/src/input.c").read_text()
-shortcut_start = input_source.index("        {", input_source.index("/* One grip (not both:"))
-# This block shares the same state machine each tick; extract its balanced braces.
-end, depth = shortcut_start + 1 + input_source[shortcut_start:].index("{"), 1
-while depth:
-    depth += (input_source[end] == "{") - (input_source[end] == "}")
-    end += 1
-shortcut = input_source[shortcut_start:end]
+# the stick clicks' holds, one for a headset's controllers and a flat game's pad: the whole of it
+shortcut = (input_source[input_source.index("typedef struct { u32 at; bool fired; } GevrStickHold;"):
+                         input_source.index("static bool inputHeldASecond(")]
+            + function(input_source, "static bool inputHeldASecond(") + "\n"
+            + function(input_source, "static void inputStickHolds("))
 
 fixture = r'''
 #include <cassert>
@@ -74,6 +72,8 @@ fixture = r'''
 #define LOGI(...) ((void)0)
 /* bondview2.c: a hit's push limited to unit length (not what this checks) */
 static void gevrHitPushDir(float *, float *) {}
+/* bondview2.c: co-op's watch up, a hit does not push him (nor this) */
+static int gevrWatchHoldsStill() { return 0; }
 /* port/include/hudaspect.h on a 4:3 screen: PORT_HUD_ASPECT emits nothing */
 #define GE_HUD_ASPECT_NONE 0x00u
 #define GE_HUD_ASPECT_LEFT 0x10u
@@ -113,7 +113,11 @@ void apply(){void* objheader=nullptr;const char* name="Gak47Z";const int modMode
 static bool grips[2]; bool get_button_state(int hand,const char*){return grips[hand];}
 void vrSettingsSave(){}
 static int toasts=0; void gevrNotifyModeChange(const char*){toasts++;}
-void shortcutTick(unsigned now,bool rclick){ /* SHORTCUT */ }
+static int views,panels,restarts,s_gevrPanel; static bool lclick;
+static void inputViewNext(){views++;} static void inputPanelOpen(bool,u32){panels++;}
+static int gevrSpeedrunRestartRequest(){restarts++;return 1;} static int gevrCrouchToggle[4];
+/* SHORTCUT */
+void shortcutTick(unsigned now,bool rclick){ inputStickHolds(lclick,rclick,get_button_state(0,"grip"),get_button_state(1,"grip"),false,now); }
 struct Player {int healthshowtime,damageshowtime,healthdamagetype,bonddead,watch_animation_state,mpmenuon,healthdisplaytime;
     float bondhealth,bondarmour,oldhealth,oldarmour,apparenthealth,apparentarmour;struct {float x,z;} bondshotspeed;} player;
 static Player* g_CurrentPlayer=&player;
@@ -154,6 +158,13 @@ int main(int argc,char** argv){
     apply();assert(loads==1);gevrGexPendingFile=&player;apply();assert(loads==1);
     grips[0]=true;shortcutTick(100,true);shortcutTick(1099,true);assert(!enabled&&toasts==0);shortcutTick(1100,true);assert(enabled&&toasts==1);
     shortcutTick(4000,true);assert(enabled);shortcutTick(4001,false);grips[1]=true;shortcutTick(5000,true);shortcutTick(7000,true);assert(enabled);
+    /* the rest of the family: that same click with both grips is the panel; alone, the next view, once a
+     * hold, and never a click that had a grip with it; the left click with both grips a restart */
+    assert(panels==1&&views==0);shortcutTick(7001,false);grips[0]=grips[1]=false;
+    shortcutTick(8000,true);shortcutTick(8999,true);assert(views==0);shortcutTick(9000,true);shortcutTick(12000,true);assert(views==1);
+    shortcutTick(12001,false);grips[0]=true;shortcutTick(13000,true);grips[0]=false;shortcutTick(13100,true);shortcutTick(15000,true);assert(views==1);
+    shortcutTick(15001,false);grips[0]=grips[1]=lclick=true;shortcutTick(16000,false);shortcutTick(17000,false);shortcutTick(19000,false);
+    assert(restarts==1&&views==1&&panels==1);shortcutTick(19001,false);grips[0]=grips[1]=lclick=false;
     for(auto& d:g_HealthDisplayDurations)d={0,5,20};
     for(int bits=0;bits<8;bits++)for(int face=0;face<3;face++)for(int r=0;r<2;r++){
         VrNoKnockback=bits&1;VrNoHitstun=(bits>>1)&1;VrDamageFlash=(bits>>2)&1;

@@ -215,14 +215,41 @@ static void history(void) {
     gevrPosePush(&h,&p,anchor,1,1,1000000);
     p.hand[0].pos[0]=40;p.body_yaw=-179;p.hand_gesture[0]=gevrPosePackGesture(1.0f,1.0f);p.hand_gesture[1]=gevrPosePackGesture(0.0f,1.0f);
     gevrPosePush(&h,&p,anchor,1,1,1100000);
-    assert(gevrPoseSample(&h,1100000,&out,w));near(out.hand[0].pos[0],30);near(fabsf(out.body_yaw),180);
+    assert(gevrPoseSample(&h,1125000,&out,w));near(out.hand[0].pos[0],30);near(fabsf(out.body_yaw),180);
     assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[0])-0.5f)<0.08f && fabsf(gevrPoseGestureTrigger(out.hand_gesture[0])-0.5f)<0.08f);
     assert(fabsf(gevrPoseGestureGrip(out.hand_gesture[1])-0.5f)<0.08f && fabsf(gevrPoseGestureTrigger(out.hand_gesture[1])-0.5f)<0.08f);
     /* One lost controller fades independently while the other keeps tracking. */
     p.flags=GEVR_POSE_HEAD|GEVR_POSE_LEFT;
     gevrPosePush(&h,&p,anchor,1,1,1250000);
     assert(gevrPoseSample(&h,1300000,&out,w));near(w[1],.5f);near(w[2],1);
-    assert(!gevrPoseSample(&h,1600000,&out,w));
+    assert(!gevrPoseSample(&h,1750000,&out,w));
+    {
+        /* the connection pauses 200 ms: the tracked hand is held where it was; the next packet
+         * glides it to its new place, no more than a third of the way in any frame (it was
+         * three quarters in one, after sinking half way to the body's own animation) */
+        GevrPoseHistory s={0};GevrAvatarPose q=identity();float a2[3]={0},v[3],last=0;
+        q.flags=GEVR_POSE_HEAD|GEVR_POSE_LEFT|GEVR_POSE_RIGHT;
+        q.hand[0].pos[0]=10;
+        for(int i=0;i<4;i++)gevrPosePush(&s,&q,a2,1,1,1000000+i*16667);
+        const uint64_t stop=1000000+3*16667;
+        for(uint64_t at2=stop;at2<stop+200000;at2+=16667) {
+            assert(gevrPoseSample(&s,at2,&out,v));near(v[0],1);near(v[1],1);near(v[2],1);near(out.hand[0].pos[0],10);
+        }
+        last=10;q.hand[0].pos[0]=40;gevrPosePush(&s,&q,a2,1,1,stop+200000);
+        for(int i=0;i<=4;i++) {
+            assert(gevrPoseSample(&s,stop+200000+i*16667,&out,v));near(v[1],1);
+            assert(out.hand[0].pos[0]>=last-1e-3f && out.hand[0].pos[0]-last<=30.0f/3+.1f);last=out.hand[0].pos[0];
+        }
+        near(last,40);
+        /* 400 ms: let go of half way, and taken up again as gently, from there */
+        assert(gevrPoseSample(&s,stop+600000,&out,v));near(v[1],.5f);
+        gevrPosePush(&s,&q,a2,1,1,stop+600000);
+        assert(gevrPoseSample(&s,stop+600000,&out,v));near(v[1],.5f);
+        assert(gevrPoseSample(&s,stop+625000,&out,v));near(v[1],.75f);
+        assert(gevrPoseSample(&s,stop+650000,&out,v));near(v[1],1);
+        /* gone for good: the arm is the animation's */
+        assert(!gevrPoseSample(&s,stop+1100000,&out,v));
+    }
     /* Death/respawn/round/teleport don't interpolate through an old pose. */
     gevrPosePush(&h,&p,anchor,1,2,1650000);assert(h.count==1);
     gevrPosePush(&h,&p,anchor,2,2,1660000);assert(h.count==1);

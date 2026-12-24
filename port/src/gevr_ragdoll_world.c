@@ -51,25 +51,37 @@ void rdWorldStats(int room, int *walled, int *flooronly, int *tris, int *state)
     *state=room>0 && room<MAXROOMCOUNT ? (rdHouseRoomWalled(room) ? 1 : s_rooms[room]) : -1;
 }
 
+int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx)
+{
+    int count=0;
+    if(room<1 || room>=(int)(sizeof(firststaninroom)/sizeof(firststaninroom[0])))return 0;
+    StandTile *tile=firststaninroom[room];
+    for(int visited=0;tile && visited<32768;visited++) {
+        if(!*(u32 *)tile || tile->room!=room)break;
+        int n=(tile->tail.half>>12)&15;
+        if(n<3)break;
+        for(int i=1;i+1<n;i++) {
+            float v[3][3]; int indices[3]={0,i,i+1};
+            for(int k=0;k<3;k++) {
+                StandTilePoint *p=&tile->points[indices[k]];
+                v[k][0]=p->x*inv_level_scale; v[k][1]=p->y*inv_level_scale; v[k][2]=p->z*inv_level_scale;
+            }
+            emit(ctx,v[0],v[1],v[2]);
+            count++;
+        }
+        tile=(StandTile *)((u8 *)tile+8+n*8);
+    }
+    return count;
+}
+
+static void rdTriangleEmit(void *ctx,const float *a,const float *b,const float *c) { rdTriangle(ctx,a,b,c); }
+
 void rdWorldInit(void)
 {
     rdWorldReset();
     for(int room=1;room<(int)(sizeof(firststaninroom)/sizeof(firststaninroom[0]));room++) {
-        StandTile *tile=firststaninroom[room]; RdTriangles triangles={0};
-        for(int visited=0;tile && visited<32768;visited++) {
-            if(!*(u32 *)tile || tile->room!=room)break;
-            int n=(tile->tail.half>>12)&15;
-            if(n<3)break;
-            for(int i=1;i+1<n;i++) {
-                float v[3][3]; int indices[3]={0,i,i+1};
-                for(int k=0;k<3;k++) {
-                    StandTilePoint *p=&tile->points[indices[k]];
-                    v[k][0]=p->x*inv_level_scale; v[k][1]=p->y*inv_level_scale; v[k][2]=p->z*inv_level_scale;
-                }
-                rdTriangle(&triangles,v[0],v[1],v[2]);
-            }
-            tile=(StandTile *)((u8 *)tile+8+n*8);
-        }
+        RdTriangles triangles={0};
+        gevrRagdollStanRoomTriangles(room,rdTriangleEmit,&triangles);
         rdSubmit(&triangles,room,0);
     }
     pdphysLevelFinish(NULL);

@@ -6,6 +6,11 @@
  * and the path tables load: the house's pads and guard paths join the setup's, when the
  * house went into this level (gevr_house_level.h) */
 void gevrHouseSetupLevel(void);
+/* online the figures' room keeps its paths and furniture to itself (gevr_house_setup.c): made
+ * after the level's own objects; and in place of the level's setup while one of the Diorama's
+ * copies ticks (gevr_toys.c), on or off */
+void gevrHouseOwnFurniture(s32 stage);
+void gevrHouseOwnSetup(s32 on);
 /* the house's pads: the first pad id, how many (house pad i is pad first + i, its waypoint
  * gevrHouseSetupFirstWaypoint() + i); -1 and 0 with no house */
 s32 gevrHouseSetupFirstPad(void);

@@ -68,6 +68,10 @@ void rdHouseRooms(const unsigned char *include, unsigned char *nearby)
 /* the Diorama's figures' house: drawn by the room pass, not the level's */
 int rdHouseFigureRoom(int room) { return gevrHouseLevelFigures() && gevrHouseLevelIsRoom(room); }
 
+/* a figure may be plucked again any moment: the figures' house is there and the Diorama on */
+extern int vr_mr_diorama_active(void);
+int rdHouseFiguresLive(void) { return gevrHouseLevelFigures() && vr_mr_diorama_active(); }
+
 /* where a body in the house lay: come to rest, or fading before it did ("lies still", "fades"),
  * in house metres (the play tests read it) */
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how)
@@ -77,4 +81,34 @@ void rdHouseRestLog(unsigned serial, const float world[3], const char *how)
     if (!pl) return;
     gevrHouseFromWorld(pl, world, house);
     sysLogPrintf(LOG_NOTE, "ragdoll: body %u %s in the house at %.2f %.2f %.2f", serial, how, house[0], house[1], house[2]);
+}
+
+/* GEVR_RAGDOLL_PATH (a test's): each tick a body in the figures' house is awake, its pelvis in
+ * house metres, so a play test can tell the way it went (down the stairwell, through a door)
+ * from where it ended up */
+void rdHousePathLog(unsigned serial, float age, const float world[3])
+{
+    static int on = -1;
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    float house[3];
+    if (on < 0) on = getenv("GEVR_RAGDOLL_PATH") != NULL;
+    if (!on || !pl) return;
+    gevrHouseFromWorld(pl, world, house);
+    sysLogPrintf(LOG_NOTE, "ragdoll path: body %u t %.3f at %.3f %.3f %.3f", serial, age, house[0], house[1], house[2]);
+}
+
+/* GEVR_FIGURE_THROW "x y z" (a test's): a body dying in the figures' house thrown at this, in
+ * house metres a second, for the blast's own throw (which goes with the guard's last step) */
+int rdHouseTestThrow(float v[3])
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const char *e = getenv("GEVR_FIGURE_THROW");
+    const float zero[3] = { 0.0f, 0.0f, 0.0f };
+    float h[3], a[3], b[3];
+    if (!e || !pl || !gevrHouseLevelFigures() || sscanf(e, "%f %f %f", &h[0], &h[1], &h[2]) != 3) return 0;
+    gevrHouseToWorld(pl, zero, a);
+    gevrHouseToWorld(pl, h, b);
+    for (int k = 0; k < 3; k++) v[k] = b[k] - a[k];
+    sysLogPrintf(LOG_NOTE, "figures test: the body thrown at %.2f %.2f %.2f m/s in the house", h[0], h[1], h[2]);
+    return 1;
 }

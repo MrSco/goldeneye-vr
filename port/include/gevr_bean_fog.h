@@ -3,6 +3,11 @@
 #include <math.h>
 #include <stdint.h>
 
+/* An intro's cameras take the release's own rows for them, the level's number + 900 as in the
+ * N64's table (ENVIRONMENTDATA_CINEMA): Dam 75000 in the night's blue, Surface 2 40000 (its
+ * loader 0x82117c90, table 0x82858860; seen live in Xenia, 2026-12-21). It has no others. */
+#define GEVR_BEAN_FOG_CINEMA 900
+
 /* DAB retail/CE tables and transition rules, MIT (port/licenses/dabs-mod.txt).
  * Coordinates remain GoldenEye's: no Perfect Dark recentering offset.
  * "height" is Dab's name; the release's Dam rule reads the player prop's z in
@@ -14,13 +19,14 @@ static inline int gevrBeanFogRange(int stage, float height, int community, float
         {27,10000,0x100000},{28,15000,0},{29,7500,0x101820},{30,5000,0x000008},
         {31,5000,0x280000},{32,20000,0x103060},{33,15000,0x85adca},{34,5000,0x102010},
         {35,55000,0x85adca},{36,45000,0xa49682},{37,2500,0x182000},{38,6000,0x181828},
-        {39,6000,0x080008},{41,30000,0x6080a0},{43,10000,0x201010}
+        {39,6000,0x080008},{41,30000,0x6080a0},{43,10000,0x201010},
+        {33+GEVR_BEAN_FOG_CINEMA,75000,0x103060},{43+GEVR_BEAN_FOG_CINEMA,40000,0x201010}
     };
     if (!isfinite(height)) return 0;
     for (unsigned i=0;i<sizeof(rows)/sizeof(rows[0]);i++) if(rows[i].stage==stage) {
         *end=(float)rows[i].end;
         uint32_t c=rows[i].rgb;
-        if(stage==33) {
+        if(stage%GEVR_BEAN_FOG_CINEMA==33) {
             float t=(9161-height)/(9161-2782);
             *end+=65000*fminf(1,fmaxf(0,t));
         }
@@ -43,7 +49,8 @@ static inline int gevrBeanFogRange(int stage, float height, int community, float
         rgb[0]=(uint8_t)(c>>16);rgb[1]=(uint8_t)(c>>8);rgb[2]=(uint8_t)c;
         return 1;
     }
-    return 0;
+    /* an intro with no row of its own: the level's */
+    return stage>GEVR_BEAN_FOG_CINEMA && gevrBeanFogRange(stage-GEVR_BEAN_FOG_CINEMA,height,community,end,rgb);
 }
 static inline int gevrBeanFogLineTransition(int stage, float height, float depth, int community,
         float share, float fraction, const uint8_t target[3], float line[2], uint8_t rgb[3])

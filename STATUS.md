@@ -5,33 +5,40 @@ in docs/archive/ (0.6.0's batch log is
 [status-2026-12-10](docs/archive/status-2026-12-10.md)); features keep their own
 notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.6.5 (versionCode 153, protocol 36), 2026-12-21, tag on
-38e3fdea ([notes](docs/releases/v0.6.5.md)). Update all players and servers.
-- **In it:** drop weapon in Co-op/Horde (#409, host rule on by default, G / R3
-  flat / touch DROP / wheel B / Grip+B/Y); GEVR MENU watch row and paused
-  teammates' watch animation (#409); Character IK rework and the optional
-  Floating arms (RemoteVrArms, off), which draw another player's own
-  first-person hands (#423); teammates', bots' and co-op guards' tracers online;
-  Turok-style blood spurts and headshot neck pulses (host-confirmed in co-op);
-  Back on the co-op Hosting page stops hosting; hack campaigns offer only their
-  cartridge's maps (15 v0.6.4 Practice crashes); imported hacks quit to vanilla
-  with a GitHub-issue modal and send no crash report (built-in campaigns still
-  report); HD bezel painter's order (#440); Tower fixes (#439); file select
-  attract timeout; Windows safe saves; Linux texpack quit hang.
-- **Validation:** full suites on 3a0a9814 + 6383c418 (four tests the merges
-  left stale): Linux 373/373, Windows every test (the 2 h run stopped at the
-  r tests; the rest 97/97). Android unit tests (four flavors), server link
-  (x86-64 + ARM64), Vision Pro app link, 13 co-op scenarios; release server
-  gate (19 kills); Quest 3 smoke test of the tagged APK (Dam, 120 fps). Owner headset
-  rounds 2026-12-20: drop, IK, tracers, Floating arms, Hosting Back, blood all
-  OK; guard tracers on a Quest client not yet seen by the owner.
-- **TestFlight uploads:** iOS 163, visionOS 38, tvOS 25.
+**Release:** v0.6.6 (versionCode 154, protocol 37), 2026-12-23, tag on
+c351da79 ([notes](docs/releases/v0.6.6.md)). Update all players and servers.
+- **In it:** Diorama figures on the game's own ragdoll (held, thrown, stood,
+  they get up; the level on the table is solid); the Diorama in online co-op and
+  Horde, where a pluck is a copy that fights in the room and never touches the
+  match (gevr_toys.c), and on every flat build (V, or right stick click held);
+  Diorama missions earn no achievements, cheats or best times (gevr_diorama.c;
+  docs/mixed-reality.md); the watch's Controls page shows a 360 pad or the
+  keyboard and mouse; the XBLA watch's lit dial and floor shade (#441) and intro
+  fog as the release; co-op guests hear every guard shot, cry and fall
+  (docs/issue-94-coop.md); a dropped gun keeps its rounds; every shot shows to a
+  machine that draws slower than the shooter (net_fire_rule.h); update dialog and
+  Options dot; the game's own file list on the Quest 1 (#403) and in PC VR; the
+  updater's signer check on Android 9/10 (reports #95: those players install
+  0.6.6 by hand once).
+- **Validation:** full suites on a44eb43b, Windows 408 of 413, Linux 393 of 399:
+  two real faults fixed after (lost single shots online; the Apple Watch got no
+  controller with a gamepad connected), two stale tests updated, and three timing
+  misses (test_watch_bean_face_play, test_blood_spurts, test_spectate_out) passed
+  3 of 3 alone: the PC was in use, cause not proven. Then 89 of 89 online tests,
+  16 co-op play runs, server and Vision Pro links, the release server gate (22
+  kills). Quest 3 smoke test of the tagged APK: Dam at 120 fps in stereo, 106 to
+  113 in the Diorama by table size (as before the batch), Horde hosted with the
+  room scan loaded (the last build crashed there). Owner OK on the Quest
+  2026-12-23, before the final review's fixes.
+- **Not checked:** the PC build by the owner, a real gamepad, PC VR's file list in
+  a real headset, a real Quest 1.
+- **TestFlight uploads:** iOS 164, visionOS 39, tvOS 26.
 
-**Next numbers:** versionCode 154, TestFlight iOS 164 / visionOS 39 / tvOS 26.
+**Next numbers:** versionCode 155, TestFlight iOS 165 / visionOS 40 / tvOS 27.
 
-**Next batch:** t3/smooth-coop-guard-aim and t3/stairwell-ragdoll-collision
-(done, not merged, ~500 lines); the mod-system branch's NET_MSG 76/77 clash
-with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
+**Next batch:** the mod system (this branch; its NET_MSG are 78 and 79, clear of
+PLAYER_DROP / COOP_WOUND, and it needs a new protocol when it ships, 38 at the
+earliest); Floating follow-ups
 (left-hand gun first-person, GE-X side view, static hand pose); guards'
 bullet sparks and ricochets on co-op clients (host only); a bot's shot passed
 through the host player up close on the host in test_online_tracers_play

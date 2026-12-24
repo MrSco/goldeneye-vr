@@ -12,6 +12,9 @@
  *    a guard's feet on the floor are not cut; open where a stair comes up through
  *    them, as the walk tiles are, and the stair's walk itself (its tiles);
  *  - furniture: each box's top and sides (not a flat one, a rug);
+ *  - the thickness the scan has no face in: between two rooms' wall faces back to back (its
+ *    top, ends and each opening's sides, head and threshold) and between a ceiling and the
+ *    floor over it (along that floor's edge and its stairwell's sides);
  *  - the scanned mesh where there is one, without what lies on a scanned wall, floor
  *    or ceiling (the surfaces above stand in for it), merged down to a frame's budget.
  *

@@ -68,7 +68,16 @@ void end_of_mission_briefing(void)
         }
 #endif
         var1 = solo_target_time_array[mission_folder_setup_entries[briefingpage].mission_num][selected_difficulty];
+#ifdef GEVR
+        /* played in the Diorama (gevr_diorama.c): completed, with no best time (as the easier
+         * difficulties are marked) and no cheat for its time */
+        extern s32 gevrDioramaUsed(void);
+        const s32 diorama = gevrDioramaUsed();
+        fileUnlockStageInFolderAtDifficulty(selected_folder_num, mission_folder_setup_entries[briefingpage].mission_num, selected_difficulty,
+                                            diorama ? 99999999 : getMissiontimer() / 0x3c);
+#else
         fileUnlockStageInFolderAtDifficulty(selected_folder_num, mission_folder_setup_entries[briefingpage].mission_num, selected_difficulty, getMissiontimer() / 0x3c);
+#endif
 #ifdef GEVR
         {
             /* achievements (gevr_achievements_game.c): the mission, the story, the cheat its time earns */
@@ -77,7 +86,11 @@ void end_of_mission_briefing(void)
                                        var1 > 0 && (getMissiontimer() / GAME_TICKRATE) <= var1);
         }
 #endif
+#ifdef GEVR
+        if (!diorama && (getMissiontimer() / GAME_TICKRATE) <= var1)
+#else
         if ((getMissiontimer() / GAME_TICKRATE) <= var1)
+#endif
         {
             if (!fileGetIsCheatUnlocked(fileGetSaveForFoldernum(selected_folder_num), mission_folder_setup_entries[briefingpage].mission_num))
             {

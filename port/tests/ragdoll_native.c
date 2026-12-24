@@ -23,13 +23,23 @@ void setsuboffset(Model *objinst, coord3d *offset) { (void)objinst; (void)offset
 f32 getsubroty(Model *objinst) { (void)objinst; return 0; }
 void setsubroty(Model *model, f32 angle) { (void)model; (void)angle; }
 
+/* the figures' get-up is the game's own animation (gevr_ragdoll_rise.c): test_figure_copies_play.py plays it */
+int rdRisers(void) { return 0; }
+void rdRisersReset(void) {}
+Gfx *rdRisersDraw(Gfx *gdl, const Mtxf *view, int *drawn) { (void)view; (void)drawn; return gdl; }
+int gevrRagdollRiserFade(unsigned serial, float solid) { (void)serial; (void)solid; return 0; }
+int gevrRagdollRiserRemove(unsigned serial) { (void)serial; return 0; }
 /* no scanned home here (gevr_ragdoll_house.c), no Diorama */
 void rdHouseReset(void) {}
 void rdHouseUpdate(void) {}
 int rdHouseRoomWalled(int room) { (void)room; return 0; }
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby) { (void)include; (void)nearby; }
 int rdHouseFigureRoom(int room) { (void)room; return 0; }
+static int figuresLive;
+int rdHouseFiguresLive(void) { return figuresLive; }
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how) { (void)serial; (void)world; (void)how; }
+void rdHousePathLog(unsigned serial, float age, const float world[3]) { (void)serial; (void)age; (void)world; }
+int rdHouseTestThrow(float v[3]) { (void)v; return 0; }
 int vr_mr_active(void) { return 0; }
 
 int VrRagdolls, VrDismemberment, VrBodiesStay, VrDismemberChance=40;
@@ -99,6 +109,7 @@ void chrCreateBloodStain(Model *model,s32 part,ModelNode *node,coord3d *pos)
 { (void)model;(void)pos; stains++; stainedNode=node; stainedPart=part; g_randomSeed=99; }
 f32 getjointsize(Model *model,ModelNode *node) { (void)model;(void)node; return 10; }
 int gevrBeanDrawsModel(const void *header) { (void)header; return beanDraws; }
+rgba_u8 gevrFloorShade(const rgba_u8 *shade, const void *header) { rgba_u8 none={0}; (void)header; return beanDraws ? none : *shade; }
 void subcalcmatrices(ModelRenderData *pose,Model *model) { (void)pose; (void)model; assert(!"fixture must supply a pose"); }
 void sub_GAME_7F073FC8(s32 alpha) { (void)alpha; }
 /* gevrRagdollRender fogs a body as bgfog.c fogs a prop: no fog in these scenes */
@@ -238,6 +249,278 @@ static void capture(int viewer)
     sourceChr.actiontype=viewer?ACT_BONDMULTI:ACT_DIE;players[0].bonddead=viewer;
     gevrRagdollCapture(&sourceChr);
     assert(gevrRagdollSuppress(&sourceChr));
+}
+
+/* The Diorama's figures (gevrRagdollFigureMake): this ragdoll, Ragdolls on or off. Held by the
+ * collar he hangs under it; let go he falls and lies on the floor, and stays there: he never
+ * fades, and deaths never take his slot */
+static void figureChecks(void)
+{
+    float feet[3],head[3],up[3],yaw;int still,deaths=0;
+    VrRagdolls=0;VrBodiesStay=0;playerCount=1;
+    gevrRagdollReset();
+    for(int i=0;i<15;i++) { sourceMatrices[i+1].pos=identity();memcpy(sourceMatrices[i+1].pos.m[3],positions[i],3*sizeof(float)); }
+    sourceProp.pos.x=sourceProp.pos.z=0;sourceChr.actiontype=ACT_STAND;sourceProp.type=PROP_TYPE_CHR;
+    const unsigned s=gevrRagdollFigureMake(&sourceChr,1,6.0f);
+    assert(s && pdphysIsReady() && countBodies()==1);
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    assert(feet[1]<30 && head[1]>140 && up[1]>0.95f);   /* made as he stood */
+    const float collar[3]={0,400,0};
+    for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    printf("figure held: feet %.0f %.0f %.0f head %.0f %.0f %.0f up %.2f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2],up[1]);
+    assert(fabsf(head[0])<30 && fabsf(head[2])<30 && head[1]>380 && head[1]<460);   /* the head at the collar */
+    assert(feet[1]<300 && feet[1]>200 && up[1]>0.8f);   /* hanging under it */
+    gevrRagdollFigureLetGo(s,600);
+    for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+    printf("figure dropped: feet %.0f head %.0f up %.2f still %d\n",feet[1],head[1],up[1],still);
+    assert(head[1]<90 && feet[1]>-5);   /* down on the floor */
+    for(int t=0;t<900;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==1);   /* no fade at 5.5 s */
+    {
+        /* what he lands on besides the level: a palm's box 150 up, then the table's level (a
+         * mesh) 100 up; each taken away, he falls on to the floor (owner, 2026-12-21: "the map
+         * itself should provide a surface for the ragdoll toy models to fall and be placed onto") */
+        const int room=1;
+        const float half[3]={60,5,60},boxAt[3]={0,145,0},rot[4]={0,0,0,1};
+        assert(gevrRagdollFigureBox(0,boxAt,rot,half,&room,1,0));
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+        gevrRagdollFigureLetGo(s,600);
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        float low;
+        fprintf(stderr,"figure on the palm's box: feet %.0f %.0f %.0f head %.0f %.0f %.0f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2]);
+        /* a palm is narrower than he is tall: he lies across it, his head on its top (150) */
+        assert(head[1]>150 && head[1]<190 && fabsf(head[0])<60 && fabsf(head[2])<60);
+        assert(gevrRagdollFigureBox(0,NULL,NULL,NULL,NULL,0,0));
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<90);   /* the box gone: on the floor */
+        /* the table's level: the level's own collision (room 2's floor, 50 up), shown half size
+         * with that floor at 100 in his room ("All of its surfaces, all of its geometry should
+         * interact with the rag dolls, just like their level does") */
+        const float levelAt[3]={0,50,0},rot0[4]={0,0,0,1};
+        float houseAt[3]={0,100,0},clip[10]={0,0, 1,0, 0,1, 1000, 0,300,300};   /* vr_mr_diorama_solid's */
+        /* lifted first, then the view: what the table shows blocks him from below too */
+        #define DROP_ON() do { \
+            gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0); \
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); } \
+            for(int t=0;t<10;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); } \
+            gevrRagdollFigureLetGo(s,600); \
+            for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); } \
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still)); \
+            low=fminf(feet[1],head[1]); } while(0)
+        float scale=0.5f;
+        DROP_ON();
+        fprintf(stderr,"figure on the table's level: feet %.0f %.0f %.0f head %.0f %.0f %.0f\n",feet[0],feet[1],feet[2],head[0],head[1],head[2]);
+        assert(low>92 && low<135);   /* on room 2's floor, at 100 */
+        {   /* Bond walks: the table shows another level spot, the same map; the floor stays put */
+            float walkAt[3]={levelAt[0],levelAt[1]+100,levelAt[2]},walkTo[3]={houseAt[0],houseAt[1]+100*scale,houseAt[2]};
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureLevel(walkAt,walkTo,rot0,scale,&room,1,clip,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            low=fminf(feet[1],head[1]);
+            fprintf(stderr,"figure as Bond walks: feet %.0f head %.0f\n",feet[1],head[1]);
+            assert(low>92 && low<135);
+        }
+        for(int t=1;t<=60;t++) {   /* the table lifted 30 under him: he rides up with it */
+            houseAt[1]=100+t*0.5f;
+            assert(gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1);
+        }
+        for(int t=0;t<120;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure on the lifted level: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>122 && low<165);
+        /* made anew smaller and lower (the table resized): he wakes and falls on to it, at 60 */
+        scale=0.4f;houseAt[1]=60;
+        for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure on the resized level: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>52 && low<95);
+        /* a door or object of the level near him: its double on the table, 40 over the floor */
+        const int room2=2;
+        const float propHalf[3]={500,20,500},propAt[3]={0,150,0},propRot[4]={0,0,0,1};
+        const int prop=pdphysPropCreateBox(propHalf);
+        assert(prop>=0);pdphysPropMoveRot(prop,propAt,propRot,0);pdphysPropSetRooms(prop,&room2,1);pdphysPropSetOnTable(prop,1);
+        scale=0.5f;houseAt[1]=100;
+        DROP_ON();
+        fprintf(stderr,"figure on the level's object: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>(100+0.5f*120)-8 && low<(100+0.5f*120)+45);   /* its top: 170 in the level, 160 here */
+        pdphysPropDestroy(prop);   /* the object goes (a crate shot away): he wakes and falls to the floor */
+        for(int t=0;t<60;t++) { g_GlobalTimer++;gevrRagdollTick(1); }   /* its double went with it, the view not yet told */
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        fprintf(stderr,"figure as the object went: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(fminf(feet[1],head[1])<135);
+        for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        low=fminf(feet[1],head[1]);
+        fprintf(stderr,"figure after the object went: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>92 && low<135);
+        /* only where the table shows the level: its circle elsewhere, he falls past it */
+        clip[0]=4000;
+        DROP_ON();
+        assert(fmaxf(feet[1],head[1])<90);
+        clip[0]=0;
+        /* the dollhouse cut under room 2's floor (50): not drawn, so not solid; he falls past it */
+        clip[9]=40;
+        DROP_ON();
+        assert(fmaxf(feet[1],head[1])<90);
+        clip[9]=300;
+        /* another room's view: not his */
+        const int otherRoom=2;
+        for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+        gevrRagdollFigureLetGo(s,600);
+        for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&otherRoom,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<60);
+        /* the level shown lower than the room's own floor (a couch, a desk, the floor in the way
+         * of it): he goes on down to the level */
+        houseAt[1]=-60;
+        DROP_ON();
+        fprintf(stderr,"figure on the level under the room's floor: feet %.0f head %.0f\n",feet[1],head[1]);
+        assert(low>-68 && fmaxf(feet[1],head[1])<20);
+        /* outside its square the room's floor is there as ever */
+        clip[0]=4000;
+        DROP_ON();
+        assert(low>-8);
+        clip[0]=0;houseAt[1]=100;
+        {
+            /* held down in the level's floor as he is picked up: through it, whole, not hung up on
+             * it (owner: "they stretch and are stuck to the map before the pluck out"); clear of
+             * it he is solid; let go still in it, he is put on it, not left under it */
+            const float into[3]={0,200,0};   /* his feet near 40, the floor at 100 */
+            float at[3];
+            gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0);
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,into,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+            gevrRagdollFigureLetGo(s,600);   /* and picked up there, the level round him */
+            for(int t=0;t<90;t++) {
+                assert(gevrRagdollFigureHold(s,into,NULL,1.0f/60));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);
+                g_GlobalTimer++;gevrRagdollTick(1);
+            }
+            RdBody *b=rdFigure(s);
+            assert(pdphysRagdollIsGhost(b->handle));
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure held in the level: feet %.0f head %.0f up %.2f\n",feet[1],head[1],up[1]);
+            assert(up[1]>0.8f && feet[1]<70 && feet[1]>0 && head[1]-feet[1]>120);
+            float straight=head[1]-feet[1];
+            for(int t=0;t<60;t++) {   /* pulled out: as long as he was all the way */
+                const float out[3]={0,200+t*4.0f,0};
+                assert(gevrRagdollFigureHold(s,out,NULL,1.0f/60));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);
+                g_GlobalTimer++;gevrRagdollTick(1);
+                pdphysRagdollGetPartPos(b->handle,b->body[1],at);
+                assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+                assert(fabsf(at[1]-(out[1]-b->collardrop))<15 && fabsf(head[1]-feet[1]-straight)<25);   /* with the hand, unstretched */
+            }
+            for(int t=0;t<30;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(!pdphysRagdollIsGhost(b->handle));
+            gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0);
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,into,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+            gevrRagdollFigureLetGo(s,600);
+            for(int t=0;t<30;t++) { assert(gevrRagdollFigureHold(s,into,NULL,1.0f/60));gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            gevrRagdollFigureLetGo(s,600);
+            for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure let go in the level: feet %.0f head %.0f\n",feet[1],head[1]);
+            assert(fminf(feet[1],head[1])>90);
+            /* a toy thirty centimetres tall falls as one: half a real metre (300 here) in 0.32 s,
+             * not a giant's 0.78 s (owner: "the gravity and physics is way to floaty") */
+            const float high[3]={0,700,0};
+            for(int t=0;t<120;t++) { assert(gevrRagdollFigureHold(s,high,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+            gevrRagdollFigureLetGo(s,600);
+            pdphysRagdollGetPartPos(b->handle,b->body[1],at);
+            const float from=at[1];
+            for(int t=0;t<19;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+            pdphysRagdollGetPartPos(b->handle,b->body[1],at);
+            fprintf(stderr,"figure falling 0.32 s: %.0f units\n",from-at[1]);
+            assert(from-at[1]>250 && from-at[1]<340);
+        }
+        /* Bond walks up a slope, a stair: the map sinks under a toy lying on it, too slowly to wake
+         * him, and he was left lying in the air over it, up to 100 (17 cm of the room; owner,
+         * 2026-12-21: "they rest on an invisible level floor above where the level map floor is").
+         * He goes with it at any speed; sideways and turned too; and when it jumps */
+        houseAt[1]=200;
+        for(float sink=0.05f;sink<4;sink*=3) {
+            houseAt[0]=houseAt[2]=0;houseAt[1]=200;DROP_ON();
+            const float over=low-200,x0=feet[0];
+            assert(over>-5 && over<35 && still);
+            while(houseAt[1]>110) { houseAt[1]-=sink;houseAt[0]+=sink;gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            for(int t=0;t<120;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure as the map sinks %.2f a tick: %.0f over it before, %.0f after\n",sink,over,fminf(feet[1],head[1])-houseAt[1]);
+            assert(fabsf(fminf(feet[1],head[1])-houseAt[1]-over)<6);
+            if(sink<0.4f)assert(fabsf(feet[0]-x0-houseAt[0])<8);   /* and stays on his spot of it */
+        }
+        {
+            houseAt[0]=0;houseAt[1]=200;DROP_ON();
+            const float over=low-200;
+            houseAt[1]=350;   /* Bond taken elsewhere: all at once, up past him */
+            for(int t=0;t<120;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+            fprintf(stderr,"figure as the map jumps: %.0f over it, was %.0f\n",fminf(feet[1],head[1])-350,over);
+            assert(fabsf(fminf(feet[1],head[1])-350-over)<8);
+            clip[0]=4000;     /* his spot of it no longer shown: he falls */
+            for(int t=0;t<300;t++) { gevrRagdollFigureLevel(levelAt,houseAt,rot0,scale,&room,1,clip,1.0f/60);g_GlobalTimer++;gevrRagdollTick(1); }
+            assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<90);
+            clip[0]=0;houseAt[1]=100;
+        }
+        /* taken away under him: he falls */
+        DROP_ON();
+        assert(low>92);
+        assert(gevrRagdollFigureLevel(NULL,NULL,NULL,0,NULL,0,NULL,0));
+        for(int t=0;t<300;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && fmaxf(feet[1],head[1])<60);
+        #undef DROP_ON
+    }
+    {
+        /* the wrist twisted a quarter about the line he hangs on: he turns to it, still hanging
+         * (owner: "they should follow my wrist twist") */
+        for(int t=0;t<300;t++) { assert(gevrRagdollFigureHold(s,collar,NULL,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }   /* hung up again */
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        const float y0=yaw;
+        float to=y0+1.5707963f,err;
+        for(int t=0;t<180;t++) { assert(gevrRagdollFigureHold(s,collar,&to,1.0f/60));g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still));
+        err=fmodf(yaw-to+31.415927f,6.2831853f); if(err>3.1415927f)err-=6.2831853f;
+        fprintf(stderr,"figure twisted: yaw %.2f -> %.2f (to %.2f, off %.2f) up %.2f head %.0f\n",y0,yaw,to,err,up[1],head[1]);
+        assert(fabsf(err)<0.25f && up[1]>0.8f && head[1]>380);
+    }
+    /* deaths with Ragdolls on fill every other slot, never his */
+    VrRagdolls=1;VrBodiesStay=RD_BODIES;
+    for(int i=0;i<RD_BODIES+4;i++)capture(0);
+    for(int i=0;i<RD_BODIES;i++)deaths+=s_bodies[i].used && !s_bodies[i].figure;
+    assert(gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && deaths==RD_BODIES-1);
+    gevrRagdollFigureRemove(s);
+    assert(!gevrRagdollFigurePose(s,feet,head,&yaw,up,&still) && countBodies()==RD_BODIES-1);
+    gevrRagdollReset();assert(countBodies()==0);
+    {
+        /* Ragdolls off, the last figure put back: the world waits while another may be plucked
+         * (the figures' house there, the Diorama on), not every room's mesh made again on each
+         * pluck; with the Diorama off it goes, as before */
+        VrRagdolls=0;figuresLive=1;
+        const unsigned f=gevrRagdollFigureMake(&sourceChr,1,6.0f);
+        assert(f && pdphysIsReady());
+        gevrRagdollFigureRemove(f);
+        for(int t=0;t<3;t++) { g_GlobalTimer++;gevrRagdollTick(1); }
+        assert(pdphysIsReady() && countBodies()==0);
+        /* a guard's body lying there as Ragdolls go off: his own body is drawn again, so the
+         * ragdoll goes, whether a figure is out or not; the figure's stays */
+        for(int out=0;out<2;out++) {
+            VrRagdolls=1;capture(0);
+            assert(countBodies()==1 && gevrRagdollSuppress(&sourceChr));
+            const unsigned toy=out?gevrRagdollFigureMake(&sourceChr,1,6.0f):0;
+            assert(countBodies()==1+out);
+            VrRagdolls=0;g_GlobalTimer++;gevrRagdollTick(1);
+            assert(countBodies()==out && pdphysIsReady());
+            VrRagdolls=1;
+            assert(!gevrRagdollSuppress(&sourceChr));   /* on again: nobody hidden with no body */
+            VrRagdolls=0;
+            if(toy)gevrRagdollFigureRemove(toy);
+        }
+        figuresLive=0;
+        g_GlobalTimer++;gevrRagdollTick(1);
+        assert(!pdphysIsReady());
+        VrRagdolls=1;   /* as the checks after expect */
+    }
 }
 
 static void capture_nocheck(void)
@@ -387,9 +670,18 @@ static void portChecks(void)
         for(int i=0;i<2;i++)assert(body->caps[i].numedges==8);
         Gfx *gl=calloc(16384,sizeof(Gfx));drawn=0;gevrRagdollRender(gl);assert(drawn>=1);frameFree();free(gl);
         assert(rdCut(body,body->body[9]) && body->ncaps>=4);
+        const int n64caps=body->ncaps,n64discs=body->ndiscs;
+        assert(n64discs<n64caps && !body->capsbean);
         /* Bean draws its own skin: CE's discs, both sides of each cut */
         beanDraws=1;rdBuildCaps(body);beanDraws=0;
-        assert(body->ndiscs==4 && body->ncaps==4);
+        assert(body->ndiscs==4 && body->ncaps==4 && body->capsbean);
+        /* Cut under Bean, then drawn under the N64 art (a live art-set switch): its own caps
+         * again at the draw, not Bean's bare discs (owner's headset test, 2026-12-21) */
+        gl=calloc(16384,sizeof(Gfx));gevrRagdollRender(gl);frameFree();free(gl);
+        assert(body->ncaps==n64caps && body->ndiscs==n64discs && !body->capsbean);
+        /* and back under Bean: the discs its rims cover */
+        beanDraws=1;gl=calloc(16384,sizeof(Gfx));gevrRagdollRender(gl);frameFree();free(gl);beanDraws=0;
+        assert(body->ndiscs==4 && body->ncaps==4 && body->capsbean);
         /* Bean's rims: closed only within CE's reach of their cut, 1.6 cut
          * radii from the joint on that side - not a cuff down the arm */
         const int cut=body->body[3],m=body->primary[cut];
@@ -656,6 +948,7 @@ int main(void)
     playerCount=1;hordeOn=1;
     for(int i=0;i<20;i++) { capture(0);assert(countBodies()==(i<RD_HORDE_BODIES?i+1:RD_HORDE_BODIES)); }
     hordeOn=0;gevrRagdollReset();assert(countBodies()==0);
+    figureChecks();
     playerCount=1;capture(0);
     RdBody *b=newest();
     collisionChecks();

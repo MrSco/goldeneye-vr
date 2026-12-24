@@ -23,7 +23,8 @@
  *   first-person gun is drawn as always.
  * - Solo play builds Bond's body the multiplayer way (from the heap, not the
  *   gun buffers the solo intro borrows) and animates it with the multiplayer
- *   player animation (bondview2.c playerTick). Online is not handled yet.
+ *   player animation (bondview2.c playerTick). Online is not handled yet,
+ *   except the headset's Diorama (gevrTpDioramaMpBody).
  *
  * The shot still leaves the camera through the crosshair, so the crosshair is
  * honest at any offset (Dab's Mod, "The player's shot comes out of the
@@ -42,10 +43,13 @@
 #include "system.h"
 
 extern bool netIsActive(void);
+extern int netGetLocalSlot(void);
 extern s32 g_gevrStereo;
 extern int vr_mr_active(void);
 extern int vr_mr_wants_third_person(void);
 extern int vr_mr_diorama_active(void);
+extern int vr_mr_diorama_playing(void);   /* a headset's, or a flat screen's player's */
+extern int gevrSpectating(void);
 extern int VrThirdPerson, VrThirdPersonDist, VrThirdPersonHeight, VrThirdPersonSide;
 extern f32 room_data_float1;
 extern void gevrBgClampCameraCeiling(float position[3], float floorY, int room, int loadRooms);
@@ -79,7 +83,7 @@ static f32 s_ease;      /* 0..1, the offset's share let out */
 
 static s32 gevrTpSolo(void)
 {
-    const s32 want = g_gevrStereo ? (vr_mr_wants_third_person() != 0) : (VrThirdPerson != 0);
+    const s32 want = g_gevrStereo ? (vr_mr_wants_third_person() != 0) : (VrThirdPerson != 0 || vr_mr_diorama_playing());
     return want && !netIsActive() && getPlayerCount() == 1;
 }
 
@@ -99,7 +103,7 @@ static s32 gevrTpOnEye(void)
 {
     struct player *p = g_CurrentPlayer;
 
-    if (g_gevrStereo && vr_mr_active())
+    if (vr_mr_diorama_playing() || (g_gevrStereo && vr_mr_active()))
     {
         return p->pause_state != 0 || p->bonddead || g_PlayerIsInTank;
     }
@@ -115,11 +119,37 @@ s32 gevrTpOwnsBody(s32 playernum)
     return p != NULL && p->bodyModel == s_body && p->prop != NULL && p->prop->chr != NULL;
 }
 
+/*
+ * The headset's Diorama in a game with other players (online co-op, Horde):
+ * Bond on the table is the multiplayer body this player already has, the one
+ * the others see, so nothing is built. It is drawn in this player's own view
+ * and the first-person gun and arms stay away, as the solo Diorama's built
+ * body does. Third person stays solo (gevrTpSolo); without this the online
+ * Diorama showed no Bond and the first-person hands and gun floated off over
+ * the table (owner, 0.6.6 headset test).
+ */
+static s32 gevrTpDioramaMpBody(void)
+{
+    struct player *p = g_CurrentPlayer;
+
+    if (!vr_mr_diorama_playing() || p == NULL || p->prop == NULL) return FALSE;
+    /* this headset's own player: the others' passes run here too, and each drew its own player's
+     * body again, whose gun then stood for ours (the aim line left Bond's head: owner, 2026-12-21) */
+    if (netIsActive() && get_cur_playernum() != netGetLocalSlot()) return FALSE;
+    if (!netIsActive() && getPlayerCount() < 2) return FALSE;   /* solo: the built body */
+    if (s_body != NULL || gevrSpectating()) return FALSE;
+    if (p->bodyModel == NULL || p->prop->chr == NULL) return FALSE;
+    if (p->cameramode == 1) return FALSE;
+    if (g_CameraMode != CAMERAMODE_FP && g_CameraMode != CAMERAMODE_FP_NOINPUT) return FALSE;
+    return !gevrTpOnEye();
+}
+
 /* playerTick: animate and draw this player's own body in its own pass. */
 s32 gevrTpDrawsOwnBody(s32 playernum)
 {
-    return playernum == get_cur_playernum() && gevrTpOwnsBody(playernum)
-        && gevrTpWanted() && s_camValid && s_camDist >= TP_BODY_HIDE;
+    if (playernum != get_cur_playernum()) return FALSE;
+    return (gevrTpOwnsBody(playernum) && gevrTpWanted() && s_camValid && s_camDist >= TP_BODY_HIDE)
+        || gevrTpDioramaMpBody();
 }
 
 /* The held-gun updates the multiplayer body gets (gun.c, gunfire.c). */
@@ -379,7 +409,7 @@ void gevrTpCamera(coord3d *campos, const coord3d *look, const coord3d *up)
 
     /* Diorama mode uses its own tabletop miniature camera (bondview2.c);
      * keep Bond's third-person body drawn and hide first-person arms. */
-    if (g_gevrStereo && vr_mr_diorama_active())
+    if (vr_mr_diorama_playing())
     {
         s_camPos = eye;
         s_camDist = 1000.0f;
@@ -452,7 +482,7 @@ s32 gevrTpCameraPos(coord3d *out)
  * between the camera and Bond. 0 when the camera is the eye. */
 f32 gevrTpShotMinDepth(void)
 {
-    if (g_gevrStereo && vr_mr_diorama_active()) return 0.0f;
+    if (vr_mr_diorama_playing()) return 0.0f;
     if (!s_camValid || !gevrTpWanted() || s_camDist < TP_BODY_HIDE) return 0.0f;
     return s_camDist - 30.0f;
 }
@@ -460,5 +490,5 @@ f32 gevrTpShotMinDepth(void)
 /* The first-person gun and arms stay away while the camera is off the eye. */
 s32 gevrTpHidesGun(void)
 {
-    return s_camValid && gevrTpWanted() && s_camDist >= TP_BODY_HIDE;
+    return (s_camValid && gevrTpWanted() && s_camDist >= TP_BODY_HIDE) || gevrTpDioramaMpBody();
 }

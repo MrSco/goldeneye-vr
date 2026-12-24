@@ -1480,6 +1480,7 @@ void proplvreset2(enum LEVELID stageId)
     { extern void gevrLiveSplitStageReset(void); gevrLiveSplitStageReset(); }   /* gevr_livesplit.c */
     { extern void gevrSpeedrunStageReset(s32 stage); gevrSpeedrunStageReset(stageId); }   /* gevr_speedrun.c */
     { extern void gevrAchGameStageReset(s32 stage); gevrAchGameStageReset(stageId); }   /* gevr_achievements_game.c */
+    { extern void gevrDioramaStageReset(s32 stage); gevrDioramaStageReset(stageId); }   /* gevr_diorama.c */
 #endif
     ItemModelFileRecord *pitem;
     s32 withchrs;
@@ -2373,6 +2374,7 @@ void proplvreset2(enum LEVELID stageId)
             }
         }
 #ifdef GEVR
+        if (withobjs) gevrHouseOwnFurniture(stageId);
         gevrDamBoatPrepare(stageId);
 #endif
     }

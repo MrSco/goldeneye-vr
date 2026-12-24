@@ -627,7 +627,7 @@ extern f32 get_xrotation_solo_watch_menu_for_item(ITEM_IDS item);
 extern f32 get_yrotation_solo_watch_menu_for_item(ITEM_IDS item);
 extern s32 gevrGexPanelPrepare(s32 item, ModelFileHeader *hdr);
 extern void gevrGexPanelDone(s32 loaded);
-extern Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);   /* gevr_touch.c */
+extern Gfx *gevrTouchPairRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);   /* gevr_touch.c */
 extern coord3d g_ControllerPos;                                    /* options.c */
 extern void matrix_4x4_7F058C64(void);
 extern void matrix_4x4_7F058C88(void);
@@ -985,7 +985,7 @@ Gfx *gevrCompanionModelDraw(Gfx *gdl)
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         gSPMatrix(gdl++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
         gdl = sub_GAME_7F0A6EE8(gdl);
-        gdl = model != NULL ? companionJoypadDraw(gdl, model, &base) : gevrTouchRender(gdl, &base, 0xff);
+        gdl = model != NULL ? companionJoypadDraw(gdl, model, &base) : gevrTouchPairRender(gdl, &base, 0xff);
         gDPNoOpTag(gdl++, 0x57440000u);
         return gdl;
     }

@@ -155,7 +155,9 @@ const char *gevrCampaignTitle(int) { return "GoldenEye"; }
 int gevrCampaignChosen() { return 0; }
 const char *gevrCampaignModChosen() { return ""; }
 void gevrCampaignChoose(int) { assert(false); }
-bool gevrOpenPicker(const char *) { return false; }
+static bool opens, listUp;   /* the picker opens; the game's own file list is still up */
+bool gevrOpenPicker(const char *) { return opens; }
+bool gevrFileListUp() { return listUp; }
 std::string gevrTakePickResult() { return {}; }
 void gevrModStartup() {}
 unsigned gevrModSessionPlayMode() { return GEVR_MOD_PLAY_FLAT; }
@@ -225,6 +227,18 @@ int main() {
         do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
         assert(!s_modsView.choosing && !s_modsView.archive.count && installed == !cancel);
     }
+    /* the desktop's dialog has answered by the time it returns: nothing handed over is a cancel;
+     * the game's own list (PC VR) is up for as long as the player looks, and the pick waits */
+    opens = true;
+    s_modsView.wantPick = true;
+    gevrLauncherModsTick();
+    assert(!s_modPicking && s_modsView.message.empty());
+    listUp = s_modsView.wantPick = true;
+    for (int i = 0; i < 3; i++) gevrLauncherModsTick();
+    assert(s_modPicking && !s_modsView.message.empty());
+    listUp = false;
+    gevrLauncherModsTick();
+    assert(!s_modPicking && s_modsView.message.empty());
     FILE *f = tmpfile();
     assert(f);
     fputc('B', f);

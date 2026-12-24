@@ -21,6 +21,7 @@ int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
 int VrVoiceTalk, VrTalkGesture, VrMuteOthers;   /* Options > Voice, Talk; a headset's Talk gesture */
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
+int VrFlatDiorama; float VrFlatDioramaZoom = 12.0f, VrFlatDioramaTilt = 58.0f;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
 #ifdef GEVR_FLAT
@@ -112,6 +113,8 @@ void vrSettingsSave(void) { s_saves++; }
 bool netIsActive(void) { return s_net; }
 bool netIsHost(void) { return s_host; }
 bool netLocalIsPermanentSpectator(void) { return s_net && s_permSpec; }
+static int s_views = 1;
+int gevrLocalViewCount(void) { return s_views; }
 int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }

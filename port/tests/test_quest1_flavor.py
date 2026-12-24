@@ -11,9 +11,16 @@ asset, GoldenEyeVR-X.Y.Z-quest1.apk, which no Quest updater may take.
   b. the merged manifests (gradle's own merge): the Quest 1's device list holds only
      names its runtime knows; the Quest's still lists every newer headset; both keep
      one package, so the Quest 1's saves and settings sit where the Quest's do
+     (Android 10 lets the Quest 1's game list Download itself: requestLegacyExternalStorage,
+     read on a 10 emulator, in its APK alone, with the permission it goes with in both)
   c. the class: every flavor in build.gradle updates from its own release name,
      which an older Quest updater never prefers; every flavor on Meta's runtime
      packs Meta's OpenXR loader
+  d. the updater asks for a downloaded APK's signer in a way Android 9 and 10 answer (the Quest 1
+     runs 10): there getPackageArchiveInfo reads the certificates only for GET_SIGNATURES, and with
+     GET_SIGNING_CERTIFICATES alone signingInfo is null, so the right update was refused as
+     "signed with a different key" (report 215939e3; seen on an Android 10 emulator, 2026-12-22,
+     with the v0.6.5 file: null with the one flag, its signer with both)
 """
 from pathlib import Path
 import os
@@ -102,7 +109,9 @@ def merged(flavor):
     xml = path.read_text(encoding="utf-8")
     m = re.search(r'android:name="com\.oculus\.supportedDevices"\s+android:value="([^"]*)"', xml)
     pkg = re.search(r'\bpackage="([^"]+)"', xml)
-    return (set(m.group(1).split("|")) if m else None), (pkg.group(1) if pkg else None)
+    legacy = 'android:requestLegacyExternalStorage="true"' in xml
+    assert '"android.permission.READ_EXTERNAL_STORAGE"' in xml, flavor
+    return (set(m.group(1).split("|")) if m else None), (pkg.group(1) if pkg else None), legacy
 
 
 def check_manifests():
@@ -112,8 +121,9 @@ def check_manifests():
                     # the next APK build on this machine failed in mergeQuestReleaseJavaResource
                     "--no-daemon"],
                    cwd=ANDROID, env=gradle_env(), check=True)
-    q1, q1pkg = merged("quest1")
-    q, qpkg = merged("quest")
+    q1, q1pkg, q1files = merged("quest1")
+    q, qpkg, qfiles = merged("quest")
+    assert q1files and not qfiles, f"the game's own file list: Quest 1 {q1files}, Quest {qfiles}"
     print(f"  quest1: {sorted(q1 or [])}  quest: {sorted(q or [])}")
     assert q1 and q1 <= QUEST1_KNOWS, f"the Quest 1's list has names its runtime aborts on: {sorted((q1 or set()) - QUEST1_KNOWS)}"
     assert "quest" in q1, "the Quest 1 itself is missing from its own list"
@@ -143,7 +153,17 @@ def check_class(java, out, gradle, names):
     print("c. every flavor updates from its own release name, never a Quest's; Meta flavors pack Meta's loader")
 
 
+def check_signer_flags():
+    java = (ANDROID / "app/src/main/java/com/gevr/port/UpdateChecker.java").read_text(encoding="utf-8")
+    flags = re.search(r"int signingFlags\(\) \{\s*return ([^;]*);", java).group(1)
+    always = flags.split("|")[0]
+    assert "PackageManager.GET_SIGNATURES" in always and "?" not in always, f"GET_SIGNATURES is not always asked for: {flags}"
+    assert "SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : 0" in flags, flags
+    print("d. the updater reads a downloaded APK's signer on Android 9 and 10 too")
+
+
 def main():
+    check_signer_flags()
     gradle, names = flavors()
     with tempfile.TemporaryDirectory(prefix="quest1-flavor-") as d:
         out = Path(d)

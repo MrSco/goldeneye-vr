@@ -283,6 +283,10 @@ def test_env(build, problems):
     # 2026-12-10 release gate, and the first START, death or cheat of each went to the prompt
     # (test_pause_face, test_spectate_out, test_kill_feed_sync, test_bot_face_play, ...)
     env["GEVR_TEST_NO_PRESS_START"] = "1"
+    # no update check reaches GitHub: a newer release would raise the title's update
+    # notice (vr_menus.cpp gevrUpdateOfferTick) over the menus a play test drives. A test
+    # of the updater gives its own mock (GEVR_UPDATES_URL), as the playtest tools do
+    env.setdefault("GEVR_UPDATES_URL", "http://127.0.0.1:9/u")
     assets = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
     for var, name in ASSETS.items():
         if not env.get(var) and (assets / name).is_file():

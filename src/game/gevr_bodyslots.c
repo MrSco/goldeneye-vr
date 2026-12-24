@@ -77,6 +77,8 @@ extern void matrix_4x4_7F058C88(void);
 extern u16 viGetPerspNorm(void);
 /* gevr_heldgun.c, gunfire.c */
 extern Gfx *gevrHeldGunDrawPosed(s32 inst, s32 item, Mtxf *root, ModelRenderData *templ, Gfx *gdl);
+extern void *gevrHeldGunHeader(s32 item);   /* gevr_heldgun.c */
+extern u32 gevrPlayerFloorShade(const void *header);   /* propobj.c */
 extern s32 gevrHeldGunCentre(s32 item, f32 c[3]);
 extern Gfx *gevrDrawViewTagOverlay(Gfx *gdl, const char *name, const f32 at[3], f32 k, u32 panel);
 extern void gunRequestHandWeaponChange(enum GUNHAND hand, s32 nextWeapon, s32 cycleDirection);
@@ -1144,7 +1146,6 @@ Gfx *gevrBodySlotsDraw(Gfx *gdl)
 {
     static const s32 shown[] = { GEVR_BS_HIP_GUN, GEVR_BS_HIP_OFF, GEVR_BS_CHEST, GEVR_BS_BELT };
     ModelRenderData rd;
-    u32 tint;
     s32 i, inst = 0, set = FALSE;
 
     gdl = gevrReloadBeltDraw(gdl);
@@ -1164,8 +1165,6 @@ Gfx *gevrBodySlotsDraw(Gfx *gdl)
     rd.zbufferenabled = TRUE;
     rd.flags = 3;
     rd.PropType = 4;
-    tint = g_CurrentPlayer->tileColor.a | ((u32) g_CurrentPlayer->tileColor.r << 24)
-         | ((u32) g_CurrentPlayer->tileColor.g << 16) | ((u32) g_CurrentPlayer->tileColor.b << 8);
     for (i = 0; i < (s32) (sizeof(shown) / sizeof(shown[0])); i++)
     {
         s32 slot = shown[i], by;
@@ -1189,11 +1188,11 @@ Gfx *gevrBodySlotsDraw(Gfx *gdl)
         }
         if ((slot == GEVR_BS_HIP_GUN || slot == GEVR_BS_HIP_OFF)
             && gevrReloadBeltOffers(slot == GEVR_BS_HIP_GUN ? 1 : 0)) continue;
-        rd.envcolour.word = tint;
+        item = gevrBodySlotModel(item);
+        rd.envcolour.word = gevrPlayerFloorShade(gevrHeldGunHeader(item));   /* #441: none on a model Bean draws */
         if ((s_bodyHand[0].slot == slot && s_bodyHand[0].ms >= 150.0f)
             || (s_bodyHand[1].slot == slot && s_bodyHand[1].ms >= 150.0f))
             rd.envcolour.word = gevrBodyCategoryTint(gevrBodySlotCategory(slot)) | 0xff;
-        item = gevrBodySlotModel(item);
         gevrBodySlotRoot(slot, item, &root);
         if (gevrBodyItemPosed(item))
         {

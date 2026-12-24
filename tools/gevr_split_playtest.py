@@ -17,6 +17,8 @@ pads join, Dam on Agent, then each player opens the watch, and checks:
   e. no crash;
   f. radar: in each half view the health and armour arcs are as wide for their
      height as the ring the game logs (#393: a third wider, as on a single screen);
+     and its disc spans its picture evenly (it showed the whole left column and
+     none of the right: a flat cut down the right side);
   g. walls: player 1's watch leaves player 2's view as it was (#399: its dial turned
      the depth test off, and player 2's level drew through its walls);
   h. text: the watch's text is as tall for its view as on a single screen (#399:
@@ -375,6 +377,16 @@ def main():
             got = (max(xs) - min(xs) + 1) / (max(ys) - min(ys) + 1)
             check(f'f. the radar keeps its shape in a half view (player {which})', abs(got / want - 1.0) < 0.08,
                   f'arcs {got:.3f} wide for 1 high, the ring {want:.3f}')
+
+    # f. the radar's disc spans its picture evenly: as much of the left column as the right
+    # (it ran over texels 0..31 of 32, the right edge a flat cut down column 30)
+    disc = [m for m in (re.search(r'radar disc: texels (\S+)\.\.(\S+) across', l) for l in lines) if m]
+    if not disc:
+        check('f. the radar disc is centred on its picture', False, 'not logged')
+    else:
+        lo, hi = float(disc[-1].group(1)), float(disc[-1].group(2))
+        check('f. the radar disc is centred on its picture', abs(lo + hi - 32.0) < 0.1,
+              f'texels {lo:.2f}..{hi:.2f} of 32')
 
     # i. and k.: the game's players line (GEVR_TEST_TICKS, lv.c): music, then each player's
     # right hand, what its body holds, its watch state (0 closed, 5 open)

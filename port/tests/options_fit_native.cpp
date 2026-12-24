@@ -82,6 +82,7 @@ static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Opti
 static int VrUnlockAll = 1;
 static int customPages;
 static bool s_modPicking;
+static void gevrFileListDraw() {}   // the Quest 1's file list, over the page
 static struct { bool busy; } s_modsView;
 static void gevrHackLibrary(const ImVec4 &, const ImVec4 &, const ImVec4 &) {}
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
@@ -209,6 +210,9 @@ int main() {
     // diorama with dollhouse ceiling cutoff (all Diorama sub-rows visible)
     VrPlayMode = 0; VrThirdPerson = 1; VrMixedReality = 0;
     pages += sweep("flat, third person");
+    VrFlatDiorama = 1;
+    pages += sweep("flat, the Diorama");
+    VrFlatDiorama = 0;
     VrPlayMode = 1; VrMixedReality = 0;
     pages += sweep("stereo");
     VrPlayMode = 1; VrMixedReality = 2; VrMrDioramaRoofCut = 1;
@@ -226,7 +230,7 @@ int main() {
     pages += sweep("Apple, signing in to Google Drive");
     // 13 a state (Game > Cheats went, 2026-12-15): Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
     // Play > Sync (Google Drive) joined Play's sub-tabs, Controls > Spectating (docs/spectator.md)
-    check(pages == 7 * 13, "every settings page, Ghosts and Sync, in seven states");   // 13: Game > Cheats went (the game's Cheat Options)
+    check(pages == 8 * 13, "every settings page, Ghosts and Sync, in eight states");   // 13: Game > Cheats went (the game's Cheat Options)
     // the update line's other long states stop before Send debug log too
     for (const char *state : {"error", "installing", ""}) {
         upd.state = state;

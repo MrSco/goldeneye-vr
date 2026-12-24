@@ -87,6 +87,10 @@ are checked for every run): --level and --difficulty pick the mission.
               guard's fire, a client from the host's guard state), its view draws it and its
               pixels lie along the shot on its screen (up to six bursts of 96 frames); at the
               client, then at the host
+  toys        each in turn takes copies of two guards and of both players off the table into its
+              own room (the figures' house; gevr_toys.c): they fight to the death there, one let
+              go in the air gets up first, and nothing of it reaches either game: the same
+              guards, the same guns lying, no kill, no wound, nothing on the other's screen
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   hostleave   the host's game ends mid-mission (killed, as a crash): the client takes the
               match over and plays on 45 s against armed guards (reports #62/#63)
@@ -201,7 +205,8 @@ class Copy:
         out = open(self.dir / 'out.txt', 'wb')
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'] +
-                                     (['--blood-probe'] if blood else []),
+                                     (['--blood-probe'] if blood else []) +
+                                     (['--house', str(ROOT / 'port/tests/house_fixture.txt')] if 'GEVR_HOUSE_FIGURES' in env else []),
                                      cwd=self.dir, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
 
     def alive(self):
@@ -507,7 +512,8 @@ def main():
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
-                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood'),
+                             'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
+                             'toys'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -578,6 +584,8 @@ def main():
     # every socket on 127.0.0.1 (net_core.c netTestLoopback): Windows Firewall never filters
     # the loopback, so a run's new folders raise no firewall prompt and leave no rule
     env['GEVR_TEST_LOOPBACK'] = '1'
+    if args.scenario == 'toys':
+        env['GEVR_HOUSE_FIGURES'] = '1'   # the room a headset's figures are plucked into
 
     results = []   # (name, ok, detail)
 
@@ -1040,6 +1048,19 @@ def main():
         warp(host, hx, hy, hz, hang)
         again_and_again(host, client, 0, 'the host')
         again_and_again(client, host, 1, 'the client')
+        # 7. a pad's right stick click: held a second it is the view's and drops nothing, a tap drops
+        warp(host, hx, hy, hz, hang)
+        cheat(host, 'hold8 ammo3_40', r'cheathook: ammo type 3 -> \d+')
+        ready_to_drop(host, 0, 8)
+        mark = len(host.lines)
+        for view in ('Diorama', 'First person'):
+            host.script('0 pad rightstick 1300')
+            wait(f'the click held: {view}', lambda: host.find(rf'view -> View: {view}', mark), 20)
+            pause(1.0)
+        scheck('7. the right stick click held switches the view and drops nothing', not host.find(DROP_RX.format(p=0), mark))
+        host.script('0 pad rightstick 150')
+        pause(2.5)
+        scheck('7. a tap of it drops the gun', host.find(DROP_RX.format(p=0), mark) is not None)
 
     def carried_key():
         """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
@@ -1360,16 +1381,18 @@ def main():
             # swing in any watch still fails it
             n = samples = aiming = jumps = snaps = 0
             fastest = 0.0
+            deepest = -1500.0
             for attempt in range(3):
                 since = len(host.lines)
                 m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
-                          rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
+                          rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+) in a player (\S+)', 30)
                 n = max(n, int(m.group(1)))
                 samples += int(m.group(2))
                 aiming += int(m.group(3))
                 fastest = max(fastest, float(m.group(4)))
                 jumps += int(m.group(5))
                 snaps += int(m.group(6))
+                deepest = max(deepest, float(m.group(7)))
                 for line in host.lines[since:]:
                     if 'cheathook: aimwatch' in line:
                         log('  ' + line[line.index('cheathook'):])
@@ -1379,9 +1402,15 @@ def main():
             # slow frames hold more ticks, not faster turns; the aim frames' own snaps (the game
             # resets the twist outside them) are not turns
             detail = (f'{n} guards firing, {aiming} of {samples} samples aiming, fastest {fastest:.2f} deg a tick, '
-                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps')
+                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps; a guard {deepest:.1f} deep '
+                      f'in its body at most')
             scheck(f'13. {label}: guards fire at it', n >= 1 and aiming >= 60, detail)
             scheck(f'13. {label}: their torsos turn smoothly, no swing', aiming >= 60 and jumps == 0 and fastest < 20.0, detail)
+            # every player's body blocks a guard, as Bond's does (stan.c gevrNetInsidePlayerProp): on the
+            # host the guest's once did not, and a guard stood in the guest he fired at, his aim at a
+            # target in his own body swinging 40 degrees a tick (2026-12-20). One stopped against it
+            # touches it (0 deep); the bug's stood 3 to 40 deep
+            scheck(f'13. {label}: no guard stands in its body', deepest <= 1.0, detail)
 
         watch('the client, the host facing away', 1)
         warp(host, hx, hy, hz, (hang + 180.0) % 360.0)
@@ -1538,6 +1567,13 @@ def main():
             scheck(f'{shooter.name} hit seen once on both screens',
                    len(hits[0]) == 1 and hits[0] == hits[1] and events == [[('8', '1')]] * 2,
                    f'{hits}, bursts {events}')
+            # what the client hears of it (owner 2026-12-23: a guest heard its own shots alone): his
+            # cry when the host's shot hit him (its own shot's cry is its own), and his fall
+            cries = client.findall(r'guard \d+ cries out, hit on the host', marks[1])
+            falls = client.findall(r'guard \d+ falls as on the host: his body lands at frames (-?\d+) and', marks[1])
+            scheck(f"{shooter.name}'s hit: the client hears the guard cry out and fall",
+                   len(cries) == (shooter is host) and len(falls) == 1 and int(falls[0].group(1)) > 0,
+                   f'{[m.group(0) for m in cries + falls]}')
 
     def tracers():
         """a teammate's shots draw their tracer on the other screen, both ways (owner 2026-12-20:
@@ -1568,31 +1604,135 @@ def main():
             pause(0.8)
             # every frame shown for a while (the input script's burst: game frames and the
             # redraws between them), as a tracer lives a few game frames and a shot is one frame
-            name = f'tracers_{shooter.name}_fire'
-            at = len(watcher.lines)
-            watcher.script(f'0 burst {name} 96')
-            wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
-            fired = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
-            pause(1.0)
+            # (up to three, along each shot logged: a guard's hit moves the shooter's aim)
+            fired, seen, best, lines = [], [], [], []
+            for attempt in range(3):
+                name = f'tracers_{shooter.name}_fire{attempt}'
+                at = len(watcher.lines)
+                watcher.script(f'0 burst {name} 96')
+                wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
+                fired += sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+                pause(1.0)
+                drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
+                lines = list(dict.fromkeys(tuple(float(v) for v in m.groups()) for m in drawn))[-8:]
+                seen, best = tracer_seen(fired, lines, base)
+                if seen:
+                    break
             made = watcher.findall(TRACER_MADE.format(s=s, i=item), since[watcher.name])
-            drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
             impacts = watcher.findall(r'shot: ', since[watcher.name])
             scheck(f'{label}: the shooter\'s copy makes its body\'s tracer on the watcher', bool(made),
                    f'{len(made)} beam lines, {len(impacts)} shot lines')
             scheck(f'{label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
             if not drawn:
                 continue
-            line = tuple(float(v) for v in drawn[-1].groups())
-            streaks = [tracer_streak(p, line, base) for p in fired]
-            seen = [p.name for p, (n, along, across) in zip(fired, streaks)
-                    if n >= 12 and along >= 12 and across <= 1.5]
-            log(f'  {label}: line {line}, orange on it (pixels/length/spread) '
-                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in streaks if n))
+            log(f'  {label}: lines {lines}, best orange on each (pixels/length/spread) '
+                + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
             scheck(f'{label}: the tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
                    f'{len(seen)} of {len(fired)} frames: {", ".join(seen[:6]) or "none"} '
                    '(12 pixels or more, 12 long, 1.5 spread at most)')
             shooter.script('0 axis righttrigger 0 10')
             pause(1.0)
+
+    def diorama():
+        """both play in the Diorama on their flat screens (--ini FlatDiorama=1; docs/mixed-reality.md):
+        each has its own table and its own Bond on it, a rocket leaves his own gun and not the
+        camera, and the watch is the ordinary screen's"""
+        cheat(host, 'invincible', r'cheathook: invincible \(\d+\) on')
+        for c in copies:
+            wait(f'{c.name}: the Diorama', lambda: c.find(r'diorama: played on the flat screen'), 20)
+            scheck(f'{c.name} plays in the Diorama', c.find(r'diorama: played on the flat screen'))
+            scheck(f'{c.name}: no first-person gun or built body', not c.find(r'thirdperson: body built'))
+        # down, a player is told so for as long as it lasts (owner 2026-12-23: told once, a Quest
+        # player took the dead trigger and its silence for broken), until the other comes back
+        sx, sy, sz, sang = where(host)
+        warp(host, sx - math.sin(math.radians(sang)) * 1000, sy, sz + math.cos(math.radians(sang)) * 1000, sang)
+        since = len(client.lines)
+        cheat(client, 'hurt400', r'cheathook: hurt 400')
+        wait('client: down', lambda: client.find(r'coop: local slot 1 is down', since), 10)
+        wait('client: told again', lambda: client.find(r'coop: local slot 1 is told again it is down', since), 15)
+        pause(4.0)
+        shot(client, 'diorama_down')
+        warp(host, sx, sy, sz, sang)
+        wait('client: back up', lambda: client.find(r'coop: local slot 1 is up', since), 15)
+        scheck('the client is told it is down until the host revives it', True)
+        invincible()
+        for c, other in ((host, client), (client, host)):
+            since = len(c.lines)
+            cheat(c, 'hold25 ammo6_9', r'cheathook: ammo type 6 -> \d+')
+            pause(3.0)
+            c.script('0 axis righttrigger 1 200')
+            wait(f'{c.name}: a rocket', lambda: c.find(r'diorama: item 25 fires', since), 10)
+            m = c.find(r'diorama: item 25 fires (\d+) cm from Bond, its muzzle (\d+)', since)
+            scheck(f"{c.name}: the rocket leaves its Bond's gun", m and int(m.group(1)) < 200 and int(m.group(2)) < 200,
+                   m.group(0) if m else 'no rocket')
+            shot(c, f'diorama_{c.name}')
+            scheck(f'{other.name} is still in its own', not other.find(r'diorama: left on the flat screen'))
+        # his shots go up and down from his gun, his head level: the other is sent their line (it drew them level)
+        for k, c in enumerate(copies):
+            m = c.findall(r'net: pose local (barrel|head) .* aimdir (\S+?),(\S+?),(\S+)')
+            last = [float(v) for v in m[-1].groups()[1:]] if m else [0, 0, 0]
+            scheck(f"{c.name} sends its shots' own line", m and m[-1].group(1) == 'barrel' and abs(math.hypot(*last) - 1) < 0.02, str(last))
+            scheck(f'the other has it', copies[1 - k].find(rf'net: pose {k} barrel '))
+        # a guest on the keyboard: his watch's Controls page shows it (it showed the Touch controllers)
+        client.script('0 key Tab 120\n2500 key Right 120\n4000 key Right 120\n6500 key Tab 120')
+        wait("client: the watch's Controls page", lambda: client.find(r'watch controls: '), 12)
+        scheck("the guest's Controls page shows the keyboard and mouse", client.find(r'watch controls: the keyboard and mouse'),
+               '; '.join(m.group(0) for m in client.findall(r'watch controls: .*')))
+        pause(4.0)
+
+    def toys():
+        """the Diorama's copies online (gevr_toys.c; owner 2026-12-22: "little toy matches in the
+        diorama on the side that don't affect the main online game")"""
+        invincible()
+        cheat(host, 'spawn3 arm', r'cheathook: arm: [1-9]')
+        pause(4.0)
+
+        def guards(c):
+            since = len(c.lines)
+            m = cheat(c, 'chrs', r'cheathook: chrs: (\d+) \((\d+) slots free\)')
+            return (sorted((int(k.group(1)), k.group(2)) for k in c.findall(r'cheathook: chrs: chr (\d+) .*?, (alive|dead)', since)),
+                    m.group(0))
+
+        def tally(c):
+            since = len(c.lines)
+            cheat(c, 'tally', r'cheathook: tally: done')
+            return [m.group(1) for m in c.findall(r'cheathook: tally: (player .*)', since)]
+
+        for c, other in ((client, host), (host, client)):
+            who = 'client' if c is client else 'host'
+            before = {k.name: (guards(k), tally(k), guns(k)) for k in copies}
+            since = {k.name: len(k.lines) for k in copies}
+            # two guards, one of them let go half a metre up; himself and the other player
+            c.hook('gevr_figure.txt', '0 1.2 1.2;0 2.5 2.5 0 ~0.5;-1 6.2 2.6;%d 6.6 1.4' % (-3 if c is host else -2))
+            wait(f'{c.name}: four copies', lambda: len(c.findall(r"toys: figure \d+'s copy is \d+", since[c.name])) == 4, 20)
+            made = c.findall(r"toys: figure (\d+)'s copy is (\d+) \(body (\d+), head (\d+), (armed|unarmed), (.*?) side\)", since[c.name])
+            scheck(f"{who}: copies of two guards and both players", len(made) == 4 and
+                   sorted(m.group(6) for m in made) == ["Bond's", "Bond's", "the guards'", "the guards'"] and
+                   all(m.group(5) == 'armed' for m in made), '; '.join(m.group(0) for m in made))
+            scheck(f'{who}: the room has its furniture for them',
+                   c.find(r"house: [1-9]\d* of \d+ furniture boxes are solid objects")
+                   and c.find(r"house: online, the figures' room keeps its pads and furniture to itself"))
+            wait(f'{c.name}: he gets up', lambda: c.find(r'ragdoll: figure \d+ gets up from his (back|front)', since[c.name]), 20)
+            wait(f'{c.name}: a fight to the death', lambda: c.find(r'toys: copy \d+ is killed by \d+', since[c.name]), 90)
+            # two dead, or the players' copies on each other, which they are only with no guard left
+            wait(f'{c.name}: one side left', lambda: len(c.findall(r'toys: copy \d+ is killed by \d+', since[c.name])) >= 2
+                 or c.find(r'toys: copy 80[23] fights 80[23]', since[c.name]), 90)
+            up = c.find(r'toys: copy 801 plays in the room', since[c.name])
+            scheck(f'{who}: the one let go in the air got up and played', up is not None)
+            pause(3.0)
+            for k in copies:
+                g, t, n = before[k.name]
+                g2, t2, n2 = guards(k), tally(k), guns(k)
+                scheck(f"{who}'s toys: the {k.name} has the same guards", g2 == g, f'{g[1]} -> {g2[1]}')
+                scheck(f"{who}'s toys: the {k.name} counts no kill and no wound", t2 == t, f'{t} -> {t2}')
+                scheck(f"{who}'s toys: the {k.name} has the same guns lying", sorted(n2) == sorted(n), f'{len(n)} -> {len(n2)}')
+            scheck(f"{who}'s toys: nothing of them on the other's machine", not other.find(r'toys: figure', since[other.name]))
+            shot(c, f'toys_{c.name}')
+        # the game goes on in step: the host's next guards come to both
+        cheat(host, 'spawn2', r'cheathook: spawn 2: [1-9]')
+        pause(4.0)
+        a, b = guards(host)[0], guards(client)[0]
+        scheck('afterwards the same guards come to both', a == b and len(a) > len(before['host'][0][0]), f'{len(a)} and {len(b)}')
 
     def guardtracers():
         """guards the host runs fire at one player, the other looking on from beside it: each
@@ -1650,6 +1790,17 @@ def main():
                 + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
             scheck(f'{label}: a tracer\'s streak along a shot on the {watcher.name}\'s screen', bool(seen),
                    f'{len(seen)} of {len(frames)} frames: {", ".join(seen[:6]) or "none"}')
+            # their gunfire is heard on both (owner 2026-12-23: the guest heard none of it): the last
+            # count each machine logged of each guard's shots
+            heard = {}
+            for c in copies:
+                per = {}
+                for m in c.findall(r"gunshot: guard (\d+) hand (\d)'s shot (\d+) is heard here, volume (\d+)", since[c.name]):
+                    per[m.group(1), m.group(2)] = int(m.group(3))
+                heard[c.name] = per
+            most = {k: max(v.values(), default=0) for k, v in heard.items()}
+            scheck(f'{label}: the {watcher.name} hears the guards\' gunfire go on, not its first shot alone',
+                   most[watcher.name] >= 5 and most[watcher.name] * 2 >= most[target.name], f'shots heard a guard {heard}')
             if os.environ.get('GEVR_KEEP_SHOTS'):   # a passing run's folder is deleted
                 out = Path(os.environ['GEVR_KEEP_SHOTS'])
                 out.mkdir(parents=True, exist_ok=True)
@@ -2144,7 +2295,7 @@ def main():
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
-                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood}
+                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood, 'diorama': diorama, 'toys': toys}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

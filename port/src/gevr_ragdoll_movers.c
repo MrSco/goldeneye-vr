@@ -10,6 +10,7 @@ extern void door7F0526EC(DoorRecord *door, Mtxf *world);
 
 #define RD_MOVERS 256
 #define RD_PROPRANGE 250.0f /* CE props.c: how far around a body to look for props */
+#define RD_FIGURE_REACH 300.0f /* a Diorama figure's own reach in the house (he is ~180 tall there) */
 typedef struct RdMover {
     PropRecord *prop;
     ObjectRecord *object;
@@ -119,11 +120,11 @@ static int rdMoverGeometry(PropRecord *prop,Mtxf *pose,float half[3],float q[4])
     return rdBoxPose(&world,&bounds,pose,half,q);
 }
 
-static int rdMoverNear(const Mtxf *pose,const float half[3],const float positions[][3],int count)
+static int rdMoverNear(const Mtxf *pose,const float half[3],const float positions[][3],const float *extra,int count)
 {
-    float reach=sqrtf(half[0]*half[0]+half[1]*half[1]+half[2]*half[2])+600;
+    float size=sqrtf(half[0]*half[0]+half[1]*half[1]+half[2]*half[2])+600;
     for(int i=0;i<count;i++) {
-        float d=0;
+        float d=0,reach=size+extra[i];
         for(int k=0;k<3;k++)d+=(positions[i][k]-pose->m[3][k])*(positions[i][k]-pose->m[3][k]);
         if(d<reach*reach)return 1;
     }
@@ -161,10 +162,21 @@ void rdMoversUpdate(float dt,RdBody *bodies,int count)
     if(!pdphysIsReady() || dt<=0)return;
     /* CE ragdollUpdateNearbyProps (props.c:1084): the pelvis and each cut
      * piece, and props whose position is within reach of one of them */
-    float positions[RD_BODIES*RD_PARTS][3];int npositions=0;
+    float positions[RD_BODIES*RD_PARTS][3],extra[RD_BODIES*RD_PARTS];int npositions=0;
     for(int i=0;i<count;i++)if(bodies[i].used)for(int p=0;p<bodies[i].count;p++)
-        if((p==bodies[i].root || (bodies[i].cuts&(1u<<p))) && npositions<RD_BODIES*RD_PARTS)
-            pdphysRagdollGetPartPos(bodies[i].handle,p,positions[npositions++]);
+        if((p==bodies[i].root || (bodies[i].cuts&(1u<<p))) && npositions<RD_BODIES*RD_PARTS) {
+            pdphysRagdollGetPartPos(bodies[i].handle,p,positions[npositions]);
+            extra[npositions]=0;
+            /* a Diorama figure: the level spot the table shows under him, whose props the
+             * table's level shows too (pdphysLevelViewSet); he is many level units tall
+             * there, so props within his reach at the table's scale count */
+            if(bodies[i].figure) {
+                float levelPerHouse;
+                if(!pdphysLevelViewToLevel(positions[npositions],positions[npositions],&levelPerHouse))continue;
+                extra[npositions]=RD_FIGURE_REACH*levelPerHouse;
+            }
+            npositions++;
+        }
     for(int i=0;i<RD_MOVERS;i++)s_movers[i].seen=0;
     /* Only nearby solid props need Jolt bodies. Settled corpses and detached
      * pieces participate in selection too, so their supports persist. */
@@ -174,13 +186,13 @@ void rdMoversUpdate(float dt,RdBody *bodies,int count)
         if(!npositions)break;
         int close=0;
         for(int i=0;i<npositions && !close;i++) {
-            float d2=0;
+            float d2=0,range=RD_PROPRANGE+400+extra[i];
             for(int k=0;k<3;k++){float x=positions[i][k]-p->pos.f[k];d2+=x*x;}
-            close=d2<(RD_PROPRANGE+400)*(RD_PROPRANGE+400);
+            close=d2<range*range;
         }
         int tracked=0;
         for(int i=0;i<RD_MOVERS && !tracked;i++)tracked=s_movers[i].prop==p;
-        if((!close && !tracked) || !rdMoverGeometry(p,&pose,half,q) || !rdMoverNear(&pose,half,positions,npositions))continue;
+        if((!close && !tracked) || !rdMoverGeometry(p,&pose,half,q) || !rdMoverNear(&pose,half,positions,extra,npositions))continue;
         RdMover *m=NULL,*freeSlot=NULL;
         for(int i=0;i<RD_MOVERS;i++) {
             if(s_movers[i].prop==p)m=&s_movers[i];
@@ -194,6 +206,7 @@ void rdMoversUpdate(float dt,RdBody *bodies,int count)
             if(!freeSlot)continue;
             int handle=pdphysPropCreateBox(half);if(handle<0)continue;
             m=freeSlot;m->prop=p;m->object=p->obj;m->model=p->obj->model;m->handle=handle;
+            pdphysPropSetOnTable(handle,1);
             pdphysPropMoveRot(handle,pose.m[3],q,0);
             m->pose=pose;memcpy(m->half,half,sizeof(half));
         }

@@ -31,6 +31,28 @@ assert 'extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }' in 
 mods=launcher[launcher.index('    case GEVR_LTAB_MODS:'):]
 mods=mods[:mods.index('break;')]
 assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);' in mods, mods
+# every picker takes the game's own file list on the Quest 1 (#403) and in PC VR, whose system
+# windows are no use in the headset; both windows that hold pickers draw it; the chosen file goes
+# to that picker's own code; and PLAY never waits for a picker once a ROM is in
+assert launcher.count('gevrFileListDraw();\n') == 3 and 'gevrFileListDraw();' in function('void gevrOptionsDraw(float footerH)')
+assert 'return gevrFileListBegin(method) || gevrOpenSystemPicker(method, nullptr);' in launcher
+assert launcher.count('pcOpenPicker(method)') == 1 and launcher.count('pcPhotoPickOpen() != 0') == 1, 'a picker past gevrOpenPicker has no file list'
+access=function('static int gevrFileListAccess()\n')
+assert '#elif defined(GEVR_PCVR)\n    return GEVR_STORAGE_READ;' in access and access.rstrip('}\n ').splitlines()[-2].strip().startswith('return GEVR_STORAGE_NONE;')
+assert 'if (pickerPending && !hadRom && activeInfo.good) {' in function('    void scan() {')
+# the FACE page's photo too (drawn by the game: the list comes up in the panel, a notice), in a
+# session as at the title; closed with Menu it is a cancel
+photo=launcher[launcher.index('extern "C" s32 gevrPhotoPickOpen(void)'):]
+photo=photo[:photo.index('extern "C" s32 gevrPhotoPickPoll(')]
+assert 'if (!gevrFileListBegin("openPhotoPicker")) return gevrOpenSystemPicker("openPhotoPicker", nullptr);' in photo
+assert 'gevrPhotoFilesAsk();' in photo
+assert 'gevrPhotoFilesClosed();' in function('static void gevrSessionNoticeTick()\n')
+assert 'gevrPhotoFilesClosed();' in function('extern "C" void gevrTitleNoticesTick(void)\n')
+assert 'GEVR_NOTICE_HOUSE | GEVR_NOTICE_FILES' in function('extern "C" int gevrSessionNoticePending(void)')
+main_activity=(root/'android/app/src/main/java/com/gevr/port/MainActivity.java').read_text(encoding='utf-8')
+for method in ('useFile', 'askSharedStorage', 'sharedStorageAccess'):
+    assert 'public ' in main_activity[:main_activity.index(method+'(')].rsplit('\n',1)[1], method
+    assert f'"{method}"' in launcher, method
 assert 'if (gevrResumeIs(GEVR_RESUME_ROM)) return true;' in function('    bool launcherWanted() {'), 'the ROM screen is skipped'
 # the panel's B (Resume) goes by the frame before too: ImGui's own B has already closed a
 # popup or combo inside NewFrame (launcher_ui_native.cpp testCancelInsideNewFrame), and that

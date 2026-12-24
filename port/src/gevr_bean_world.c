@@ -1542,7 +1542,7 @@ int gevrBeanRoomFog(float line[2], uint8_t rgb[3])
      * 15000 there, read live in Xenia) at 80000, no fog to see (#433). */
     const PropRecord *prop = g_CurrentPlayer->prop;
     const float along = prop ? prop->pos.z : 0.0f;
-    return gevrBeanFogLineTransition(baseStage(s_stage), along,
+    return gevrBeanFogLineTransition(baseStage(s_stage) + (fogIsCinema() ? GEVR_BEAN_FOG_CINEMA : 0), along,
                            bgGetLevelVisibilityScale(), communityEdition(),share,fraction,target,line,rgb);
 }
 

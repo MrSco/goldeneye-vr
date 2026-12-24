@@ -51,6 +51,8 @@ extern int netGetLocalSlot(void);
 extern void sysLogPrintf(s32 level, const char *fmt, ...);
 extern void gevrVoiceListenerBasis(float forward[3], float up[3]);
 extern int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale);
+/* gevr_house_figures.c: a sound in the Diorama's figures' room, heard by the player's own head there */
+extern s32 gevrHouseFigureListener(const f32 pos[3], f32 at[3], f32 fwd[3], f32 up[3]);
 
 #define SP_MAX_PORTALS 1024
 #define SP_FAR 1.0e9f
@@ -357,6 +359,12 @@ s32 gevrSndPathVolume(coord3d *pos, s32 room, f32 low, f32 high)
     {
         float at[3], fwd[3], up[3], scale = 1.0f;
 
+        if (gevrHouseFigureListener(pos->f, at, fwd, up))
+        {
+            coord3d head = { { at[0], at[1], at[2] } };
+
+            return sub_GAME_7F0537B8(spDist(&head, pos), low, high);
+        }
         if (gevrSpecListener(at, fwd, up, &scale) == 2)
         {
             coord3d mid = { { at[0], at[1], at[2] } };
@@ -463,7 +471,8 @@ void gevrSndSpatialVoice(ALVoice *voice)
         float at[3] = { listener->pos.x, listener->pos.y, listener->pos.z };
         float mid[3];
         float scale = 1.0f;
-        const int spec = gevrSpecListener(mid, forward, up, &scale);
+        const int room = gevrHouseFigureListener(s_tags[i].pos.f, mid, forward, up);
+        const int spec = room ? 2 : gevrSpecListener(mid, forward, up, &scale);
 
         if (spec == 0)
         {

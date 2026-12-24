@@ -24,7 +24,7 @@ from gevr_sources import repo_files
 ROOT = Path(__file__).resolve().parents[2]
 
 REVIEWED = {
-    "port/src/input.c": 6,               # offline couch pads; the gun-fit chord; trigger feel (offline seats); MR offline (net-paired)
+    "port/src/input.c": 4,               # offline couch pads; the gun-fit chord; trigger feel (offline seats); the Diorama asks gevrLocalViewCount
     "port/src/gevr_house_level.c": 1,    # the Diorama's figures' room: solo only, by design
     "port/src/net/net_objects.c": 1,     # ammo crates are networked when the match has players
     "src/game/bondinv.c": 5,             # All Guns' doubling: multiplayer rules
@@ -44,9 +44,9 @@ REVIEWED = {
     "src/game/gevr_ghost.c": 1,
     "src/game/gevr_sndpath.c": 1,
     "src/game/gevr_speedrun.c": 2,       # solo only, by design
-    "src/game/gevr_thirdperson.c": 3,
+    "src/game/gevr_thirdperson.c": 4,    # third person solo; the online Diorama's body: players in the game
     "src/game/gun.c": 7,
-    "src/game/gunfire.c": 17,            # casings and the like: multiplayer effect cuts; the ammo counter uses views
+    "src/game/gunfire.c": 18,            # casings and the like: multiplayer effect cuts; the ammo counter uses views; the trigger log: this machine's one player
     "src/game/initBondDATA.c": 1,
     "src/game/initexplosioncasing.c": 1, # casings off in multiplayer; the debris pool uses views
     "src/game/lv.c": 3,

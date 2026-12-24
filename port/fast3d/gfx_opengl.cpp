@@ -402,6 +402,8 @@ struct ShaderProgram {
     GLint mrOccCamLocation;    // Mixed Reality Diorama sightline cutaway camera + Y ratio
     GLint mrOccBondLocation;   // Mixed Reality Diorama sightline cutaway Bond chest + cone radius
     GLint mrRoofHeightLocation;// Mixed Reality Diorama dollhouse ceiling cut height in game metres
+    unsigned dioramaGen;       // the clip box it last had (s_dioramaGen)
+    int dioramaClipNow;        // the uDioramaClip this program last had (gfx_opengl_diorama_room)
     GLint dioramaClipLocation; // Diorama clip-box + Dollhouse ceiling cutoff (flat/WebGL2 spectator)
     GLint dioramaMatLocation;
     GLint dioramaBoundsLocation;
@@ -1467,15 +1469,33 @@ static float s_dioramaMat[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static float s_dioramaBounds[4] = { 1e6f, 1e6f, 1e6f, -1e6f };
 static float s_dioramaHeadP[2] = { 1.0f, 1.0f };
 
+static unsigned s_dioramaGen = 1;   /* counts the boxes set: a mesh's program is not bound by gfx_opengl_load_shader */
 static void gfx_opengl_apply_diorama_uniforms(struct ShaderProgram *prg)
 {
     if (!prg || prg->dioramaClipLocation < 0) return;
-    glUniform1i(prg->dioramaClipLocation, s_dioramaClipEnabled ? 1 : 0);
+    prg->dioramaGen = s_dioramaGen;
+    prg->dioramaClipNow = s_dioramaClipEnabled ? 1 : 0;
+    glUniform1i(prg->dioramaClipLocation, prg->dioramaClipNow);
     if (s_dioramaClipEnabled) {
         if (prg->dioramaMatLocation >= 0) glUniformMatrix4fv(prg->dioramaMatLocation, 1, GL_FALSE, s_dioramaMat);
         if (prg->dioramaBoundsLocation >= 0) glUniform4fv(prg->dioramaBoundsLocation, 1, s_dioramaBounds);
         if (!use_multiview && prg->scopeHeadPLocation >= 0) glUniform2f(prg->scopeHeadPLocation, s_dioramaHeadP[0], s_dioramaHeadP[1]);
     }
+}
+
+/* The ceilings' cut (bounds.w) is the level's own geometry's alone, as a headset's Dollhouse
+ * (mrRoofH, below): before each draw, whether it is a room's. */
+static bool gfx_opengl_diorama_roof(void) { return s_dioramaClipEnabled && s_dioramaBounds[3] > -1e5f; }
+/* the roofs cut in a Diorama now, a headset's or a flat screen's: a room's draws and the rest are
+ * then drawn apart (gfx_pc.cpp VR_ROOM_DL_*) */
+bool gfx_opengl_rooms_apart(void) { return s_mrOccOn != 0 || gfx_opengl_diorama_roof(); }
+static void gfx_opengl_diorama_room(struct ShaderProgram *prg, bool room)
+{
+    if (!prg || prg->dioramaClipLocation < 0 || !gfx_opengl_diorama_roof()) return;
+    const int want = room ? 2 : 1;
+    if (prg->dioramaClipNow == want) return;
+    prg->dioramaClipNow = want;
+    glUniform1i(prg->dioramaClipLocation, want);
 }
 
 extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight,
@@ -1491,6 +1511,7 @@ extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[1
     s_dioramaBounds[1] = halfY;
     s_dioramaBounds[2] = halfZ;
     s_dioramaBounds[3] = roofHeight;
+    s_dioramaGen++;
     if (s_curPrg) gfx_opengl_apply_diorama_uniforms(s_curPrg);
 }
 
@@ -2214,7 +2235,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
          * above head height (~2.45m) across the whole diorama so every enemy inside tunnels
          * and indoor rooms is visible when zoomed out. */
         append_line(fs_buf, &fs_len, "            if (mrDollhouse) {");
-        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 1.8);");
+        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 0.5);");
         append_line(fs_buf, &fs_len, "                if (mrH > mrRoofH) mrFade = 0.0;");
         append_line(fs_buf, &fs_len, "                else if (mrH > mrRoofH - mrM * 0.30) mrFade = min(mrFade, clamp((mrRoofH - mrH) / (mrM * 0.30), 0.0, 1.0));");
         append_line(fs_buf, &fs_len, "            }");
@@ -2263,7 +2284,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (!use_multiview) {
         append_line(fs_buf, &fs_len, "    if (uDioramaClip != 0) {");
         append_line(fs_buf, &fs_len, "        if (abs(vDioramaPos.x) > uDioramaBounds.x || abs(vDioramaPos.y) > uDioramaBounds.y || abs(vDioramaPos.z) > uDioramaBounds.z) discard;");
-        append_line(fs_buf, &fs_len, "        if (uDioramaBounds.w > -1e5 && vDioramaPos.y > uDioramaBounds.w) discard;");
+        append_line(fs_buf, &fs_len, "        if (uDioramaClip == 2 && uDioramaBounds.w > -1e5 && vDioramaPos.y > uDioramaBounds.w) discard;");
         append_line(fs_buf, &fs_len, "    }");
     }
 
@@ -3900,6 +3921,7 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
     // this draw actually wants.
     /* Performance pass: these are written only when they change for the bound
      * program (s_uniCache*, reset on every program bind and after the decal band). */
+    gfx_opengl_diorama_room(s_curPrg, gevrRoomDl);   /* a flat screen's Diorama */
     if (use_multiview) {
         float eye[8];
         if (gForceFlatShaderForMenu) {
@@ -5262,6 +5284,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
                 lastMrOcc = wantOcc;
             }
         }
+        gfx_opengl_diorama_room(d.prg, d.isRoomGeom);
         for (int t = 0; t < 2; t++) {
             if (d.prg->used_textures[t]) {
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
@@ -6102,6 +6125,9 @@ static bool gfx_opengl_draw_mesh(void** gpu, const void* vertices, uint32_t num_
     }
     gevr_eye_present_draw();
     gevr_dl_apply_live(mp);   // #386
+    /* a flat screen's Diorama: the table's box round Bean's rooms and bodies too, and the rooms' roofs cut */
+    if (mp->dioramaGen != s_dioramaGen) gfx_opengl_apply_diorama_uniforms(mp);
+    gfx_opengl_diorama_room(mp, gevrRoomDl);
     {
         float envMargin = GEVR_ENVDEPTH_MARGIN;
         const int envPortal = gevrEnvDepthPortalRule(s_portalMode, &envMargin);

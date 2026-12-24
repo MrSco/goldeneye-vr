@@ -784,6 +784,46 @@ XrResult update_vr_controllers(XrTime predicted_time) {
 // the gevr_fakegrip.txt probe (vr_fake_grip below): pinned hands, grips held
 static bool s_fakeGripHave[2], s_fakeGripPress[2];
 
+#ifdef __ANDROID__
+// The gevr_vrpress.txt probe: a controller's buttons pressed from a file, so a headset lying on
+// the desk can be played by a script. A line each: hand (0 off, 1 gun), button (get_button_state's
+// name), when it goes down and for how long, in ms from the file's reading. Looked for twice a
+// second and taken away once read.
+struct VrFakePress { int hand; char button[20]; long long from, to; };
+static VrFakePress s_fakePresses[32];
+static int s_fakePressCount;
+static bool vr_fake_press(int hand, const char *button)
+{
+    using namespace std::chrono;
+    static long long next;
+    const long long now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    if (now >= next) {
+        static const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_vrpress.txt";
+        next = now + 500;
+        if (FILE *f = fopen(path, "r")) {
+            char line[128];
+            s_fakePressCount = 0;
+            while (s_fakePressCount < 32 && fgets(line, sizeof(line), f)) {
+                VrFakePress p;
+                long from, held;
+                if (sscanf(line, "%d %19s %ld %ld", &p.hand, p.button, &from, &held) != 4) continue;
+                p.from = now + from;
+                p.to = p.from + held;
+                s_fakePresses[s_fakePressCount++] = p;
+            }
+            fclose(f);
+            remove(path);
+            __android_log_print(ANDROID_LOG_INFO, "GoldenEye-VR", "vrpress: %d presses", s_fakePressCount);
+        }
+    }
+    for (int i = 0; i < s_fakePressCount; i++) {
+        const VrFakePress &p = s_fakePresses[i];
+        if (p.hand == hand && now >= p.from && now < p.to && strcmp(p.button, button) == 0) return true;
+    }
+    return false;
+}
+#endif
+
 // Get a button state
 extern "C" bool get_button_state(int hand_index, const char* button_name) {
     if (hand_index < 0 || hand_index > 1) return false;
@@ -794,6 +834,10 @@ extern "C" bool get_button_state(int hand_index, const char* button_name) {
         vr_log("[VR_INPUT] Invalid hand index: %d", hand_index);
         return false;
     }
+
+#ifdef __ANDROID__
+    if (vr_fake_press(hand_index, button_name)) return true;
+#endif
 
     // GoldenEye: on Quest the right controller's menu button is the system
     // (Meta) button and never reaches the app, so the game's menu / START is

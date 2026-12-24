@@ -103,10 +103,17 @@ typedef struct RdBody {
     int dk;           /* DK Mode at death: the head and arms as chr.c draws them (rdBuildParts) */
     u32 cutpaint[RD_PARTS]; /* Paintball Mode: each cut's paint, RGBA (rdPaintColour), 0 for blood */
     int doorhit;      /* a moving door touched it: it fades in RD_DOOR_FADE_S (gevrRagdollDoorFade) */
+    /* the Diorama's figure (gevrRagdollFigureMake): never ages out or turns solid, fades only
+     * by gevrRagdollFigureFade; held by the collar, collardrop below it is the chest's middle; up and fwd, the figure's own up and
+     * facing in the pelvis's frame */
+    int figure;
+    float holdat[3]; int holdset;   /* where his chest was held last tick (gevrRagdollFigureHold) */
+    float collardrop, figup[3], figfwd[3];
     float doorfade;   /* seconds since */
     u8 visrooms[16];
     RdCap caps[RD_MAXCAPS];
     int ncaps, ndiscs;
+    int capsbean;     /* the art set the caps were built for: Bean draws the body (rdBuildCaps) */
     /* Bean skin rims this view (gevr_bean_caps.inc.h), drawn as fans */
     /* hub: the fan's middle, the cut's joint in matrix's space (hashub), else the rim's centre */
     struct { int matrix, nedges, piece, other, cut, hashub; float hub[3]; const s16 (*rim)[2][3]; } bean[RD_MAXBEAN];
@@ -119,6 +126,7 @@ typedef struct RdBody {
     coord3d origin;
     u8 rooms[16];
     rgba_u8 shade;
+    const Mtxf *risen;   /* getting up (gevr_ragdoll_rise.c): his matrices in the world, off the physics */
 } RdBody;
 
 /* Row-vector affine convention used by GE and the CE C interface. */
@@ -160,6 +168,14 @@ static inline int rdPiece(const RdBody *rd, int part)
     return 0;
 }
 void *rdAlloc(RdBody *rd, size_t size);
+void rdRelease(RdBody *rd);
+RdBody *rdFigure(unsigned serial);
+Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room);
+void rdRisersReset(void);
+int rdRisers(void);   /* how many are getting up */
+Gfx *rdRisersDraw(Gfx *gdl, const Mtxf *worldToView, int *drawn);
+int gevrRagdollRiserFade(unsigned serial, float solid);
+int gevrRagdollRiserRemove(unsigned serial);
 ModelNode *rdNext(Model *model, ModelNode *node);
 void rdWorldInit(void);
 void rdWorldUpdate(void);
@@ -173,7 +189,10 @@ void rdHouseUpdate(void);
 int  rdHouseRoomWalled(int room);
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
 int  rdHouseFigureRoom(int room);
+int  rdHouseFiguresLive(void);   /* the figures' house there and the Diorama on */
 void rdHouseRestLog(unsigned serial, const float world[3], const char *how);
+void rdHousePathLog(unsigned serial, float age, const float world[3]);
+int  rdHouseTestThrow(float v[3]);
 int rdCopyMeshes(RdBody *rd);
 int rdCut(RdBody *rd, int part);
 u32 rdPaintColour(void);

@@ -123,6 +123,9 @@ float VrMrDioramaScale      = 30.0f;
 float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
+int   VrFlatDiorama         = 0;       /* play in the Diorama on a flat screen (bondview2.c) */
+float VrFlatDioramaZoom     = FLAT_DIORAMA_ZOOM_DEFAULT;   /* its scale, 1 to this */
+float VrFlatDioramaTilt     = FLAT_DIORAMA_TILT_DEFAULT;   /* how far down it looks, degrees */
 int   VrMrSpectatorCleanHud = 0;
 /* the spectator's board where they put it: its top middle from the table's middle, in the
  * table's own turn (metres); 0 placed = beside the table as the head sees it */
@@ -137,9 +140,10 @@ static float s_aimLine[2][3];
  * ============================================================================ */
 static int   s_alphaBlendSupported = 0;
 static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen multiplayer (non-spectator) */
-static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
+static int   s_mrReadOnly          = 0; /* 1 online: the level's own figures stay in the game, a pluck takes a copy */
 static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
 static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
+static int   s_flatPlay            = 0; /* a player's Diorama on a flat screen (vr_mr_flat_play) */
 static int   s_specEyes            = 0; /* a spectator in a player's eyes: no Diorama at all */
 /* A spectator's roofs (owner, 2026-12-02: the headset's spectator Diorama should look
  * like the browser's, "just cut off ceilings so it's easy to see everything"): every
@@ -156,12 +160,24 @@ static float s_specRoofHeight      = 2.5f;
 static int   s_specSession         = 0;
 static float s_specScale           = 30.0f;
 static float s_specRadius          = 1.15f;
-static inline int &mr_roof_cut(void) { return s_specSession ? s_specRoofCut : VrMrDioramaRoofCut; }
-static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHeight : VrMrDioramaRoofHeight; }
-static inline float &mr_scale(void) { return s_specSession ? s_specScale : VrMrDioramaScale; }
-static inline float &mr_radius(void) { return s_specSession ? s_specRadius : VrMrDioramaRadius; }
+/* A player's on a flat screen: its own zoom (VrFlatDioramaZoom), a table as wide as the picture
+ * seen from FLAT_PLAY_DIST_M, and the Dollhouse roofs (nobody leans round them here) */
+#define FLAT_PLAY_DIST_M 1.0f
+static int   s_flatRoofCut         = 1;
+static float s_flatRoofHeight      = 2.5f;
+static float s_flatRadius          = 2.0f;
+static inline int &mr_roof_cut(void) { return s_specSession ? s_specRoofCut : s_flatPlay ? s_flatRoofCut : VrMrDioramaRoofCut; }
+static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHeight : s_flatPlay ? s_flatRoofHeight : VrMrDioramaRoofHeight; }
+/* A ceiling low over Bond, metres over his floor (vr_mr_diorama_set_ceiling; none: high): the cut
+ * goes under it, or a vent's own roof hid him (Facility's start, 2026-12-22) */
+#define MR_NO_CEILING 99.0f
+static float s_dioCeiling          = MR_NO_CEILING;
+static int   s_dioSpecOverview     = 0;   /* the whole arena framed, not Bond */
+static inline float mr_roof_cut_height(void) { return std::fmin(mr_roof_height(), std::fmax(s_dioCeiling - 0.08f, 0.5f)); }
+static inline float &mr_scale(void) { return s_specSession ? s_specScale : s_flatPlay ? VrFlatDioramaZoom : VrMrDioramaScale; }
+static inline float &mr_radius(void) { return s_specSession ? s_specRadius : s_flatPlay ? s_flatRadius : VrMrDioramaRadius; }
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
- * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
+ * 1 pointing at nothing or the board, 4 at the arena's floor; from the hand to where it ends */
 static int   s_specPtrMode[2];
 /* the names over the figures (vr_mr_spectator_tag_add): this frame's, drawn in vr_mr_end_eye_pass */
 struct MrSpecTag {
@@ -182,13 +198,89 @@ static char  s_specBoardTitle[24], s_specBoardClock[16], s_specBoardFloor[16];
 /* the view's controls under the standings (vr_mr_spectator_board_tips): the table's one HUD */
 static char  s_specBoardTips[16][48];
 static int   s_specBoardTipCount;
-/* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
- * them in that hand, as they move in the match (chr.c gevrSpecHeldRender), held as a
- * statue (mr_statue_pose): its turn against the hand from the grab, its waist in the palm */
-static int   s_specHeldSlot = -1, s_specHeldHand = -1;
-static float s_specHeldRel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_specHeldQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_specHeldFeet[3];
+/*
+ * The figures out of the table (owner, 2026-12-21), one way for every player: a figure plucked
+ * solo, online or by a spectator is in one of these slots. Slots 0 and 1 are the hands': held
+ * at the pinch, or standing on that hand's open palm. Slots 2 on are let go (toys): free, or
+ * standing where he was put down. Held or free he is the game's own ragdoll (gevr_ragdoll.c,
+ * through gevr_house_figures.c), at life size in the figures' house: he hangs by his collar
+ * from the pinch, and let go he falls, tumbles and lies where he lands until a hand picks him
+ * up again or he gets up by himself (gevr_ragdoll_rise.c) (owner: "ragdoll while plucked with grip but if placed on other hand or surface
+ * gently, they stand up and play animations like normal. if they get dropped then they go
+ * ragdoll"). Standing on a palm he plays as the game plays him (chr.c gevrMrCopyHeldRender);
+ * on his feet in the room he is a room actor, his own chr on the game's AI there (step 7).
+ * Solo the figure is the level's own, out of it while he is here (vr_mr_room_is_plucked);
+ * online and spectating the pluck takes a copy with a character of his own on this machine
+ * alone (gevr_toys.c), and all the rest is the same (owner, 2026-12-22: "it should just work
+ * just like solo").
+ */
+static_assert(VR_MR_COPY_SLOTS == 6, "the slots' initialisers below");
+static int   s_copyEntity[VR_MR_COPY_SLOTS] = { -1, -1, -1, -1, -1, -1 };
+static float s_copyQuat[VR_MR_COPY_SLOTS][4];   /* standing: upright facing s_figYaw; else his body's */
+static float s_copyFeet[VR_MR_COPY_SLOTS][3];
+static float s_copyAge[VR_MR_COPY_SLOTS];
+static unsigned s_copySeq[VR_MR_COPY_SLOTS], s_copySeqNext;   /* when each toy was let go: the oldest goes first */
+static int   s_figStand[VR_MR_COPY_SLOTS];      /* standing: a hand's slot on its palm, a toy's where put down */
+/* getting up, and on what: his body's own animation, standing for everything else here */
+enum { MR_RISE_NONE = 0, MR_RISE_PALM, MR_RISE_ROOM, MR_RISE_LEVEL, MR_RISE_AWAY };
+static int   s_figRise[VR_MR_COPY_SLOTS];
+static float s_figYaw[VR_MR_COPY_SLOTS];        /* his heading (mr_quat_from_yaw's) */
+static float s_figPalmYawRel[2];                /* on a palm: his heading against the hand's */
+static float s_figHoldYawRel[2];                /* held: his heading against the hand's, from the hold's start */
+static int   s_figHoldEntity[2] = { -1, -1 };   /* whose hold that is: a new hold measures afresh */
+/* his body as the game's ragdoll last reported it (vr_mr_figure_body): his head and his up */
+static int   s_figBody[VR_MR_COPY_SLOTS];
+static float s_figHead[VR_MR_COPY_SLOTS][3];
+static float s_figUp[VR_MR_COPY_SLOTS][3];
+static int   s_figStill[VR_MR_COPY_SLOTS];
+static int   s_figFresh[VR_MR_COPY_SLOTS];   /* plucked anew: a new body, not the old one's */
+#define VR_MR_TOY_FIRST    2
+/* a toy lying still this long gets up again (owner, 2026-12-22: "unless they're dead, they will
+ * eventually get back up", after 2026-12-21's "have them fade out"). Still within VR_MR_TOY_STRAY_M of
+ * where he lay, in the room or on the table's map: a body asleep wakes and settles again each
+ * time the map moves or something steps by it (headset log, 2026-12-22: 17 times in three
+ * minutes, the same spot), and a map sliding with Bond carries him along */
+#define VR_MR_TOY_REST_S   1.5f
+#define VR_MR_TOY_STRAY_M  0.05f
+#define VR_MR_TOY_PALM_M   0.10f   /* this near an open palm he lies in the hand: he gets up on it */
+static float s_toyRest[VR_MR_COPY_SLOTS];        /* seconds he has lain still */
+static float s_toyRoomAt[VR_MR_COPY_SLOTS][6];   /* where: his feet and head in the room, */
+static float s_toyLevelAt[VR_MR_COPY_SLOTS][6];  /* and on the table, in the level */
+#define VR_MR_TOY_CATCH_M  0.10f   /* a closing hand's pinch this near his body catches him */
+#define VR_MR_TOY_CATCH_S  0.35f   /* ...this soon after the grip closed */
+#define VR_MR_PLACE_MPS    0.6f    /* put down: the hand slower than this as it lets go, */
+#define VR_MR_PLACE_UP     0.8f    /* him upright (his up within 37 degrees of the vertical), */
+#define VR_MR_PLACE_GAP_M  0.04f   /* and his feet this near what is under them */
+#define VR_MR_RISE_GAP_M   0.12f   /* a body lying: his lowest this near it (the scan's mesh and its boxes differ) */
+static float s_gripSqueezeAge[2] = { 1.0f, 1.0f };   /* seconds since each grip last closed */
+/* each plucked figure's drawn height against a 30 cm Bond's (1), by entity id: chr.c measures
+ * his posed model as it draws him (gevrMrLiveCopyRender). Jaws is taller, Oddjob shorter:
+ * their collars, the pinch, sit higher or lower on them. */
+static int   s_tallId[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static float s_tallVal[8];
+static int   s_tallNext;
+static float mr_copy_tall(int id) {
+    for (int i = 0; i < 8; i++) if (s_tallId[i] == id && id >= 0) return s_tallVal[i];
+    return 1.0f;
+}
+extern "C" void vr_mr_copy_set_tall(int entityId, float ratio) {
+    if (entityId < 0 || !(ratio > 0.5f && ratio < 1.8f)) return;
+    for (int i = 0; i < 8; i++) {
+        if (s_tallId[i] != entityId) continue;
+        /* his tallest pose at once, a crouch only slowly: the collar keeps its place */
+        s_tallVal[i] = ratio > s_tallVal[i] ? ratio : s_tallVal[i] + (ratio - s_tallVal[i]) * 0.01f;
+        return;
+    }
+    s_tallId[s_tallNext] = entityId;
+    s_tallVal[s_tallNext] = ratio;
+    MR_LOGI("mr_room: figure %d drawn %.2f of Bond's height: pinched at his collar", entityId, ratio);
+    s_tallNext = (s_tallNext + 1) % 8;
+}
+#define MR_COPY_H(slot) (VR_MR_HELD_FIGURE_M * mr_copy_tall(s_copyEntity[slot]))
+static bool mr_copy_any(void) {
+    for (int i = 0; i < VR_MR_COPY_SLOTS; i++) if (s_copyEntity[i] >= 0) return true;
+    return false;
+}
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -205,6 +297,14 @@ static float s_dioPos[3]      = { 0.0f, 1.05f, -0.75f };
 static float s_dioYaw         = 0.0f; /* tabletop yaw in play space (radians) */
 static float s_dioFocus[3]    = { 0.0f, 0.0f, 0.0f };
 static float s_dioLastBond[3] = { 0.0f, 0.0f, 0.0f };
+/* where the focus is from Bond, in metres on the table's axes: his place on the table
+ * (vr_mr_diorama_set_focus), and the zoom and radius it was last framed at */
+/* his usual place, this much of the radius behind the middle, and by a stage's edge no further
+ * than so much from it; a flat screen's picture is smaller than its table: always near its middle */
+static inline float mr_bias(void) { return s_flatPlay ? 0.06f : 0.35f; }
+static inline float mr_keep(void) { return s_flatPlay ? 0.06f : 0.72f; }
+static float s_dioPlaceR = 0.0f, s_dioPlaceB = 0.0f, s_dioPlaceScale = 1.0f, s_dioPlaceRad = 1.0f;
+static bool  s_dioPlaceSet    = false;
 static float s_dioFloorY      = 0.0f;
 static bool  s_dioFocusValid  = false;
 static int   s_dioIndoor      = 0;
@@ -214,7 +314,6 @@ static float s_dioUserYaw     = 0.0f; /* extra tabletop spin from grab */
 static bool  s_dioStageBoundsValid = false;
 static float s_dioStageMinX = 0.0f, s_dioStageMaxX = 0.0f;
 static float s_dioStageMinZ = 0.0f, s_dioStageMaxZ = 0.0f;
-static int   s_dioSpecOverview    = 0;
 static bool  s_dioSpecAutoFitDone = false;
 static float s_dioSpecPanX        = 0.0f;
 static float s_dioSpecPanZ        = 0.0f;
@@ -283,9 +382,11 @@ extern "C" int vr_mr_mode(void) {
     /* a spectator in a player's eyes sees what they see, never the viewer's own
      * Diorama round them (vr_mr_spectator_eyes) */
     if (s_specEyes) return GEVR_MR_OFF;
-    /* Never allow the Diorama in online or splitscreen multiplayer: prevents
-     * dollhouse ceiling X-ray / third-person wall peeking in PvP and keeps
-     * multiplayer cameras & bodies 100% synced. Saved preference stays intact for Solo. */
+    if (s_flatPlay) return GEVR_MR_DIORAMA;
+    /* Never where online players fight each other: the dollhouse's X-ray of
+     * ceilings and walls is an edge in PvP. Since 2026-12-21 online co-op and Horde have it
+     * (owner), as solo does; never a split screen (one table cannot stand for
+     * several views). input.c decides; the saved preference stays intact. */
     if (s_mrBlockedMp != 0) return GEVR_MR_OFF;
     if (VrPlayMode == 0) return GEVR_MR_OFF;
     /* the Diorama only: a saved Window (scrapped 2026-12-01) plays as Stereo VR */
@@ -293,7 +394,7 @@ extern "C" int vr_mr_mode(void) {
 }
 
 extern "C" int vr_mr_active(void) {
-    return ((g_gevrStereo != 0 || s_specFlat) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
+    return ((g_gevrStereo != 0 || s_specFlat || s_flatPlay) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
 }
 
 /* "Your House" (docs/house-mixed-reality.md): a Horde round in the scanned home is
@@ -315,7 +416,7 @@ extern "C" int vr_mr_wants_passthrough(void) {
     /* Respect the user's Passthrough toggle (VrScreenPassthrough): when on,
      * keep passthrough live in the Diorama and on pause panels; when off,
      * render over a clean black void. */
-    return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
+    return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && !s_flatPlay && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
 }
 
 extern "C" int vr_mr_house_round(void) { return mr_house_round(); }
@@ -339,6 +440,12 @@ extern "C" int vr_mr_house_holes(void) {
 
 extern "C" int vr_mr_diorama_active(void) {
     return (vr_mr_active() && vr_mr_mode() == GEVR_MR_DIORAMA) ? 1 : 0;
+}
+
+/* the Diorama a player plays in, a headset's or a flat screen's: Bond on the table steered by the
+ * twin stick, his shots from his gun. Not a flat screen's spectator's, who only looks on */
+extern "C" int vr_mr_diorama_playing(void) {
+    return (g_gevrStereo != 0 || s_flatPlay) && vr_mr_diorama_active() ? 1 : 0;
 }
 
 extern "C" int vr_mr_suppress_head_walk(void) {
@@ -376,6 +483,7 @@ static unsigned s_dioSceneVer   = 0u;
 static bool     s_dioSnapValid  = false;   /* while it moves: a table top close under it */
 static float    s_dioSnapY      = 0.0f;
 static bool     s_dioSliding    = false;   /* one hand on the base ring slides it along the table */
+static int      s_dioSlideHand  = 0;       /* the hand doing it */
 static float    s_dioSlideLast[3] = {};
 static constexpr float MR_DIO_SNAP_RANGE = 0.30f;   /* a table this close under (or over) it takes it */
 
@@ -522,10 +630,12 @@ extern "C" void vr_mr_spectator_session(int on) {
 extern "C" float *vr_mr_diorama_scale_ref(void) { return &mr_scale(); }
 extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 
+static void mr_copy_drop_all(void);
+static bool s_flatTable;   /* the table stands as a flat screen's player last had it (vr_mr_flat_play) */
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; s_specHeldSlot = s_specHeldHand = -1; }
+    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; mr_copy_drop_all(); }
     /* the headset's table and the flat one are placed differently: a switch between
      * them places and fits it again; a trip into a player's eyes (both off) and back
      * keeps the table as the spectator left it */
@@ -533,20 +643,57 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
         mr_spectator_replace();
     s_specStereo = st;
     s_specFlat = fl;
+    if (st || fl) s_flatTable = false, s_flatPlay = 0;
 }
 
-extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat; }
+/* A player's Diorama on a flat screen, on (1; 2 the first of a stage) or off (0) each frame (bondview2.c
+ * gevrFlatDioramaFrame): the spectator's flat view of the table (vr_mr_flat_view), framed on Bond
+ * as the headset's is */
+extern "C" void vr_mr_flat_play(int on) {
+    const bool anew = on > 1;
+    on = on && !s_specFlat && !g_gevrStereo ? 1 : 0;
+    s_flatPlay = on;
+    if (anew || (on && !s_flatTable)) mr_spectator_replace();   /* not back from the watch: as it was left */
+    if (on) s_flatTable = true;
+    if (on) {
+        VrFlatDioramaZoom = mr_clamp(VrFlatDioramaZoom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        VrFlatDioramaTilt = mr_clamp(VrFlatDioramaTilt, FLAT_DIORAMA_TILT_MIN, FLAT_DIORAMA_TILT_MAX);
+        vr_mr_flat_view(VrFlatDioramaTilt * (MR_PI / 180.0f), FLAT_PLAY_DIST_M);
+    }
+}
+
+/* its table as it first is (a pad's two grips and B, as the headset's) */
+extern "C" void vr_mr_flat_reset(void) {
+    if (!s_flatPlay) return;
+    vr_mr_reset_scene();
+    VrFlatDioramaZoom = FLAT_DIORAMA_ZOOM_DEFAULT;
+    VrFlatDioramaTilt = FLAT_DIORAMA_TILT_DEFAULT;
+    s_flatRoofCut = 1;
+    s_flatRoofHeight = 2.5f;
+    mr_spectator_replace();
+}
+
+extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat || s_flatPlay; }
 
 /* a permanent spectator in a player's eyes (gevr_spectator.c, each frame) */
 extern "C" void vr_mr_spectator_eyes(int on) { s_specEyes = on ? 1 : 0; }
 
 /* the Dollhouse cut's height in game metres, the spectator's own while watching
  * (bondview2.c hands it to the shaders) */
-extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_height(); }
+extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_cut_height(); }
+/* each frame before the camera (bondview2.c): the ceiling just over Bond, 0 for none so low; eased,
+ * so the walls' tops do not jump as he passes under one */
+extern "C" void vr_mr_diorama_set_ceiling(float metresOverFloor) {
+    const float want = metresOverFloor > 0.0f && s_dioSpecOverview == 0 ? metresOverFloor : MR_NO_CEILING;
+    const float now = std::fmin(s_dioCeiling, mr_roof_height() + 0.08f), to = std::fmin(want, mr_roof_height() + 0.08f);
+    s_dioCeiling = std::fabs(to - now) < 0.01f ? want : now + (to - now) * 0.2f;
+}
 
+/* a spectator's laser where no figure is pointed at (gevr_spectator.c): 1 to its board, 4 to the
+ * arena's floor with a dot. A figure pointed at has the one pluck's ring and ray, as anyone's. */
 extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]) {
     if (hand < 0 || hand > 1) return;
-    s_specPtrMode[hand] = (s_specStereo && mode > 0 && from && to) ? mode : 0;
+    s_specPtrMode[hand] = (s_specStereo && (mode == 1 || mode == 4) && from && to) ? mode : 0;
     if (!s_specPtrMode[hand]) return;
     for (int i = 0; i < 3; i++) { s_specPtrA[hand][i] = from[i]; s_specPtrB[hand][i] = to[i]; }
 }
@@ -556,10 +703,15 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
  * the player names all the time", as the browser's): each frame cleared, then one per
  * player, a dark panel facing the head, its foot at `at` (play space). The one pointed at
  * or followed carries their stats on a second line. */
-extern "C" void vr_mr_spectator_tags_clear(void) { s_specTagCount = 0; }
+extern "C" void vr_mr_spectator_tags_clear(void) {
+    /* a player's held copies keep their panels (vr_mr_copy_tags_begin): the spectator's hands
+     * run idle each input frame and cleared them between ticks, a flicker (owner, 2026-12-21) */
+    if (!s_specStereo && mr_copy_any()) return;
+    s_specTagCount = 0;
+}
 extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
                                         float health, float armour) {
-    if (!s_specStereo || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
+    if ((!s_specStereo && !mr_copy_any()) || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
     MrSpecTag &t = s_specTags[s_specTagCount++];
     for (int i = 0; i < 3; i++) t.at[i] = at[i];
     snprintf(t.name, sizeof(t.name), "%s", name);
@@ -771,30 +923,65 @@ extern "C" int vr_mr_spectator_board_held(void) { return s_specBoardRows >= 0 ? 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]);
 
 /*
- * A figure held like a statue (owner, 2026-12-03, of the spectator's plucked player: "it
- * should be like an animated statue that I hold, so I should be able to twist and turn it
- * around, just like we do in diorama mode in single player... the same system used
- * everywhere"): solo's plucked characters (vr_mr_pluck_input) and a spectator's plucked
- * player (vr_mr_spectator_held). At the grab, the figure's turn against the hand is kept
- * (mr_statue_grab); after it, the figure turns with the hand 1:1 and its waist stays at the
- * grip's centre (mr_statue_pose), where the arm's palm is pinned (bondview2.c
- * gevrMrRenderWatchArm): in the hand. Until then a spectator's copy stood upright on the
- * grip, so on the back of the hand, and only followed it about.
+ * The pinch (owner, 2026-12-21, after a mixed-reality pluck demo: "always pinch him... by the
+ * index and thumb of the hand model"; "it should dangle like you're picking them up by the
+ * collar, the character's collar"): a held figure's collar is at the drawn hand's thumb and
+ * index, the game's ragdoll hanging from it (gevr_ragdoll.c gevrRagdollFigureHold). Until his
+ * body reports he hangs straight down from it. The collar is his own: a figure's drawn height
+ * (a tall one's measured, vr_mr_copy_set_tall) puts it lower or higher on him (owner: "Jaws
+ * versus Oddjob versus Bond").
  */
-static void mr_statue_grab(const float gquat[4], const float figureQuat[4], float rel[4]) {
-    const float gInv[4] = { -gquat[0], -gquat[1], -gquat[2], gquat[3] };
-    mr_quat_mul(gInv, figureQuat, rel);
-    mr_quat_norm(rel);
+#define MR_COLLAR_FRAC 0.82f   /* the collar's height, of his height */
+
+/* the hand's heading about the vertical: its pointing axis, or its +Z when that points up or down */
+static bool mr_hand_heading(const float q[4], float &yaw) {
+    const float axes[2][3] = { { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    for (int k = 0; k < 2; k++) {
+        float v[3];
+        mr_quat_rotate(q, axes[k], v);
+        if (v[0] * v[0] + v[2] * v[2] > 0.09f) { yaw = mr_atan2(-v[0], v[2]); return true; }
+    }
+    return false;
 }
 
-static void mr_statue_pose(const float grip[3], const float gquat[4], const float rel[4], float heightM,
-                           float quat[4], float feet[3]) {
-    mr_quat_mul(gquat, rel, quat);
+/* the pinch: where the drawn hand's thumb meets its index, ahead of the palm (on the grip's
+ * centre) along the pointer; measured from the hand (bondview2.c gevrMrRenderWatchArm), 4 cm
+ * until then */
+static float s_pinchReachM = 0.04f;
+extern "C" void vr_mr_set_pinch_reach(float metres) {
+    if (metres > 0.01f && metres < 0.20f) s_pinchReachM = metres;
+}
+static void mr_pinch_point(const float grip[3], const float gquat[4], float out[3]) {
+    const float fwdLocal[3] = { 0.0f, -1.0f, 0.0f };
+    float fwd[3];
+    mr_quat_rotate(gquat, fwdLocal, fwd);
+    for (int k = 0; k < 3; k++) out[k] = grip[k] + fwd[k] * s_pinchReachM;
+}
+
+/* a held figure before his body reports: hanging straight down from the pinch by his collar */
+static void mr_fig_hang(int slot, const float pinch[3]) {
+    for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = pinch[k];
+    s_copyFeet[slot][1] -= MR_COPY_H(slot) * MR_COLLAR_FRAC;
+}
+
+/* a turn standing his up on up (the least turn from upright), facing yaw */
+static void mr_quat_up_yaw(const float upIn[3], float yaw, float quat[4]) {
+    float up[3] = { upIn[0], upIn[1], upIn[2] };
+    const float len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (len < 1e-5f) { up[0] = 0.0f; up[1] = 1.0f; up[2] = 0.0f; }
+    else for (int k = 0; k < 3; k++) up[k] /= len;
+    float yq[4];
+    mr_quat_from_yaw(yaw, yq);
+    const float ax[3] = { up[2], 0.0f, -up[0] };   /* (0, 1, 0) x up */
+    const float axl = std::sqrt(ax[0] * ax[0] + ax[2] * ax[2]);
+    float swing[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    if (axl > 1e-6f) {
+        const float ang = std::acos(mr_clamp(up[1], -1.0f, 1.0f));
+        const float s = std::sin(ang * 0.5f) / axl;
+        swing[0] = ax[0] * s; swing[2] = ax[2] * s; swing[3] = std::cos(ang * 0.5f);
+    }
+    mr_quat_mul(swing, yq, quat);
     mr_quat_norm(quat);
-    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
-    float up[3];
-    mr_quat_rotate(quat, upLocal, up);
-    for (int k = 0; k < 3; k++) feet[k] = grip[k] - up[k] * heightM * 0.5f;
 }
 
 /* a figure's model-to-view matrix (row-major, GoldenEye's: v' = v * M): its feet in the play
@@ -835,38 +1022,249 @@ static void mr_figure_view_mtx(const float feet[3], const float *quat, float yaw
     outMtx[15] = 1.0f;
 }
 
-/* A plucked player in the spectator's hand (owner, 2026-12-02: "it should just leave a
- * copy playing as is but also show you a copy in your hand that is just animating the
- * same way they are in the game at the time with their stats next to them on a panel"):
- * slot -1 none; else the hand holding them, each tick. A new grab (another player or
- * hand) takes them upright, facing the head, as a solo pluck does (mr_alloc_room_actor);
- * then they turn with the hand. */
-extern "C" void vr_mr_spectator_held(int slot, int hand) {
-    float gpos[3], gq[4];
-    if (!s_specStereo || slot < 0 || hand < 0 || hand > 1 || !gevrVrGripPosePlay(hand, gpos, gq)) {
-        s_specHeldSlot = s_specHeldHand = -1;
-        return;
+/* a figure slot emptied: gone, back on the table, or his figure gone from the game */
+static void mr_copy_drop(int slot) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS) return;
+    s_copyEntity[slot] = -1;
+    s_figStand[slot] = 0;
+    s_figRise[slot] = MR_RISE_NONE;
+    s_figBody[slot] = 0;
+    s_figFresh[slot] = 0;
+    s_toyRest[slot] = 0.0f;
+    if (!s_specStereo && !mr_copy_any()) s_specTagCount = 0;   /* their panels */
+}
+/* he is himself out of the table: solo's figures, and a copy with a character of his own
+ * (gevr_toys.c). Not a live figure of an online game: that one plays on in the game */
+static bool mr_fig_own(int entityId) {
+    return !s_mrReadOnly || (entityId >= VR_MR_TOY_ENTITY && entityId < VR_MR_COPY_PLAYER);
+}
+static void mr_copy_drop_all(void) { for (int i = 0; i < VR_MR_COPY_SLOTS; i++) mr_copy_drop(i); }
+
+/* a figure into another slot, all of him: his body goes on as it was */
+static void mr_fig_move(int from, int to) {
+    if (from == to || from < 0 || to < 0 || from >= VR_MR_COPY_SLOTS || to >= VR_MR_COPY_SLOTS) return;
+    s_copyEntity[to] = s_copyEntity[from];
+    s_copyAge[to] = s_copyAge[from];
+    s_copySeq[to] = s_copySeq[from];
+    s_figStand[to] = s_figStand[from];
+    s_figRise[to] = s_figRise[from] = MR_RISE_NONE;   /* taken as he got up: he hangs again */
+    s_figYaw[to] = s_figYaw[from];
+    s_figBody[to] = s_figBody[from];
+    s_figStill[to] = s_figStill[from];
+    s_figFresh[to] = s_figFresh[from];
+    s_figFresh[from] = 0;
+    s_toyRest[to] = s_toyRest[from] = 0.0f;   /* caught or let go: he lies anew */
+    for (int k = 0; k < 4; k++) s_copyQuat[to][k] = s_copyQuat[from][k];
+    for (int k = 0; k < 3; k++) {
+        s_copyFeet[to][k] = s_copyFeet[from][k];
+        s_figHead[to][k] = s_figHead[from][k];
+        s_figUp[to][k] = s_figUp[from][k];
     }
-    if (slot != s_specHeldSlot || hand != s_specHeldHand) {
-        float yaw = 0.0f, q[4];
-        if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - gpos[0]), s_headPos[2] - gpos[2]);
-        mr_quat_from_yaw(yaw, q);
-        mr_statue_grab(gq, q, s_specHeldRel);
-        s_specHeldSlot = slot;
-        s_specHeldHand = hand;
-    }
-    mr_statue_pose(gpos, gq, s_specHeldRel, VR_MR_HELD_FIGURE_M, s_specHeldQuat, s_specHeldFeet);
+    s_copyEntity[from] = -1;
+    s_figStand[from] = 0;
+    s_figBody[from] = 0;
 }
 
-/* the held copy's model-to-view matrix, as a room actor's (vr_mr_room_actor_view_mtx).
- * 0 with none held. */
-extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
-    if (s_specHeldSlot < 0 || !s_specStereo || !outMtx) return 0;
-    mr_figure_view_mtx(s_specHeldFeet, s_specHeldQuat, 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
-    if (slot) *slot = s_specHeldSlot;
+/* standing at feet facing yaw: no body, the live figure drawn there */
+static void mr_fig_stand(int slot, const float feet[3], float yaw) {
+    s_figStand[slot] = 1;
+    s_figBody[slot] = 0;
+    s_figYaw[slot] = yaw;
+    mr_quat_from_yaw(yaw, s_copyQuat[slot]);
+    for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = feet[k];
+}
+
+/* a toy's slot: an empty one, else the oldest toy's (he goes) */
+static int mr_toy_slot(void) {
+    int best = -1;
+    for (int i = VR_MR_TOY_FIRST; i < VR_MR_COPY_SLOTS; i++) {
+        if (s_copyEntity[i] < 0) return i;
+        if (best < 0 || s_copySeq[i] < s_copySeq[best]) best = i;
+    }
+    if (best >= 0) {
+        MR_LOGI("mr_room: the oldest toy (id=%d, slot %d) goes for a new one", s_copyEntity[best], best);
+        mr_copy_drop(best);
+    }
+    return best;
+}
+
+/* hand h's figure let go, not put down: free, his body falling on from the hand */
+static void mr_fig_let_go(int h) {
+    if (h < 0 || h > 1 || s_copyEntity[h] < 0) return;
+    const int t = mr_toy_slot();
+    if (t < 0) { mr_copy_drop(h); return; }
+    mr_fig_move(h, t);
+    s_figStand[t] = 0;
+    s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
+    MR_LOGI("mr_room: let go of figure %d (hand %d): free (slot %d), the game's ragdoll", s_copyEntity[t], h, t);
+}
+
+/* a fresh pluck into hand h: no other copy of him (owner, 2026-12-21: "don't make duplicate
+ * copies of the same character... If you pull out the same one and it's already out, just
+ * replace it with the new one"), hanging from the pinch facing the head */
+static void mr_fig_pluck(int h, int entityId, const float pinch[3]) {
+    for (int s = 0; s < VR_MR_COPY_SLOTS; s++) {
+        if (s != h && s_copyEntity[s] == entityId) {
+            MR_LOGI("mr_room: a new copy of figure %d replaces the one in slot %d", entityId, s);
+            mr_copy_drop(s);
+        }
+    }
+    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+    float yaw = 0.0f;
+    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - pinch[0]), s_headPos[2] - pinch[2]);
+    s_copyEntity[h] = entityId;
+    s_copyAge[h] = 0.0f;
+    s_figStand[h] = 0;
+    s_figBody[h] = 0;
+    s_figYaw[h] = yaw;
+    mr_quat_from_yaw(yaw, s_copyQuat[h]);
+    s_figFresh[h] = 1;
+    mr_fig_hang(h, pinch);
+}
+
+extern "C" void vr_mr_copy_become(int slot, int entityId) {
+    if (slot >= 0 && slot < VR_MR_COPY_SLOTS && s_copyEntity[slot] >= 0) s_copyEntity[slot] = entityId;
+}
+extern "C" void vr_mr_copy_release(int slot) { if (slot < 0) mr_copy_drop_all(); else mr_copy_drop(slot); }
+extern "C" int vr_mr_copy_held(int slot) { return slot >= 0 && slot < VR_MR_COPY_SLOTS ? s_copyEntity[slot] : -1; }
+/* a standing figure's model-to-view matrix (the live copy's); 0 for one that is a body. A hand's
+ * figure no body has reported for (none could be made: no figures' house, the bodies all taken)
+ * is drawn so too, hanging from the pinch (mr_fig_hang), never an empty hand */
+extern "C" int vr_mr_copy_held_view_mtx(int slot, int *entityId, float outMtx[16]) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !outMtx) return 0;
+    if (s_figRise[slot]) return 0;   /* his body getting up is drawn (gevr_ragdoll_rise.c) */
+    if (!s_figStand[slot] && (slot >= VR_MR_TOY_FIRST || s_figBody[slot])) return 0;
+    mr_figure_view_mtx(s_copyFeet[slot], nullptr, s_figYaw[slot], VR_MR_HELD_FIGURE_M, outMtx);
+    if (entityId) *entityId = s_copyEntity[slot];
+    return 1;
+}
+extern "C" int vr_mr_copy_pose(int slot, float feet[3], float quat[4]) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return 0;
+    if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
+    if (quat) for (int k = 0; k < 4; k++) quat[k] = s_copyQuat[slot][k];
+    return 1;
+}
+/* their panels, each tick: begun once, then one per figure (the name, a line of stats, health
+ * and armour 0..1), over his head, standing or a body */
+extern "C" void vr_mr_copy_tags_begin(void) { if (!s_specStereo) s_specTagCount = 0; }
+extern "C" void vr_mr_copy_tag(int slot, const char *name, const char *stats, float health, float armour) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return;
+    float at[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot) + 0.03f, s_copyFeet[slot][2] };
+    if (s_figBody[slot] && !s_figStand[slot]) {
+        for (int k = 0; k < 3; k++) at[k] = s_figHead[slot][k];
+        at[1] += 0.07f;
+    }
+    vr_mr_spectator_tag_add(at, name, stats, VR_MR_TAG_HELD, -1, health, armour);
+}
+
+/* For the game's ragdoll (gevr_house_figures.c), each tick: what each slot's figure is, his
+ * collar's place held (the pinch now), and where he stands or was last (play metres) */
+extern "C" int vr_mr_figure_state(int slot, int *entityId, float collar[3], float feet[3], float *yaw) {
+    if (slot >= 0 && slot < VR_MR_TOY_FIRST && (s_copyEntity[slot] < 0 || s_figStand[slot])) s_figHoldEntity[slot] = -1;
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0) return VR_MR_FIG_NONE;
+    if (entityId) *entityId = s_copyEntity[slot];
+    if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
+    if (yaw) *yaw = s_figYaw[slot];
+    if (s_figRise[slot] == MR_RISE_LEVEL) {   /* on the table's level: his spot there goes with the map */
+        float at[3];
+        if (vr_mr_world_to_play(s_toyLevelAt[slot], at)) for (int k = 0; k < 3; k++) s_copyFeet[slot][k] = at[k];
+        if (feet) for (int k = 0; k < 3; k++) feet[k] = s_copyFeet[slot][k];
+    }
+    if (s_figRise[slot]) return VR_MR_FIG_RISE;
+    if (s_figStand[slot]) return VR_MR_FIG_STAND;
+    if (slot >= VR_MR_TOY_FIRST) return VR_MR_FIG_FREE;
+    float gpos[3], gq[4], hy = 0.0f;
+    const bool pose = gevrVrGripPosePlay(slot, gpos, gq);
+    if (pose && mr_hand_heading(gq, hy)) {
+        /* his heading follows the hand's turn about the vertical (owner: "they should follow
+         * my wrist twist"), from where it was as the hold began; the ragdoll turns to it
+         * (gevr_ragdoll.c gevrRagdollFigureHold) */
+        if (s_figHoldEntity[slot] != s_copyEntity[slot]) {
+            s_figHoldEntity[slot] = s_copyEntity[slot];
+            s_figHoldYawRel[slot] = s_figYaw[slot] - hy;
+        }
+        if (yaw) *yaw = hy + s_figHoldYawRel[slot];
+    }
+    if (collar) {
+        if (pose) {
+            mr_pinch_point(gpos, gq, collar);
+        } else {
+            for (int k = 0; k < 3; k++) collar[k] = s_copyFeet[slot][k];
+            collar[1] += MR_COPY_H(slot) * MR_COLLAR_FRAC;
+        }
+    }
+    return VR_MR_FIG_HELD;
+}
+
+/* once, after a fresh pluck into the slot: his old body (a toy of him) goes, a new one is made */
+extern "C" int vr_mr_figure_take_fresh(int slot) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || !s_figFresh[slot]) return 0;
+    s_figFresh[slot] = 0;
     return 1;
 }
 
+/* ...and his body back (play metres): his feet, head and up, his facing, and whether he lies still */
+extern "C" void vr_mr_figure_body(int slot, const float feet[3], const float head[3], const float up[3], float yaw, int still) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !feet || !head || !up) return;
+    s_figBody[slot] = 1;
+    s_figStill[slot] = still ? 1 : 0;
+    s_figYaw[slot] = yaw;
+    for (int k = 0; k < 3; k++) {
+        s_copyFeet[slot][k] = feet[k];
+        s_figHead[slot][k] = head[k];
+        s_figUp[slot][k] = up[k];
+    }
+    mr_quat_up_yaw(up, yaw, s_copyQuat[slot]);
+}
+
+static float mr_fig_reach(int slot, const float p[3]);
+static bool mr_point_in_return_zone(const float p[3]);
+static void mr_fig_stand_room(int slot, const float at[3], float yaw);
+/* the open palm a let-go figure lies on, none on it already: the hand, or -1 */
+static int mr_fig_palm(int slot) {
+    for (int h = 0; h < 2; h++) {
+        float c[3], n[3];
+        if (s_copyEntity[h] < 0 && vr_mr_palm_pose(h, c, n) && mr_fig_reach(slot, c) < VR_MR_TOY_PALM_M) return h;
+    }
+    return -1;
+}
+static bool mr_play_to_world(const float play[3], float outWorld[3]);
+static float mr_dist3(const float a[3], const float b[3]) {
+    const float d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+/* a toy's rest, each tick after his body's report: dt the game's own time (none while it stands
+ * still: he may hang in the air). 1 once he has lain still long enough to get up */
+extern "C" int vr_mr_toy_rested(int slot, float dt) {
+    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || s_figStand[slot] || !s_figBody[slot]) return 0;
+    if (mr_fig_palm(slot) < 0) {   /* (on an open palm he lies as still as the hand can keep him) */
+        float now[6], room = 0.0f, level = 0.0f;
+        for (int k = 0; k < 3; k++) { now[k] = s_copyFeet[slot][k]; now[3 + k] = s_figHead[slot][k]; }
+        for (int e = 0; e < 6; e += 3) {
+            float at[3];
+            room = std::fmax(room, mr_dist3(now + e, s_toyRoomAt[slot] + e));
+            level = std::fmax(level, vr_mr_world_to_play(s_toyLevelAt[slot] + e, at) ? mr_dist3(now + e, at) : 1.0e6f);
+        }
+        const bool strayed = s_toyRest[slot] <= 0.0f || std::fmin(room, level) > VR_MR_TOY_STRAY_M;
+        if (strayed || s_figStill[slot]) {
+            for (int k = 0; k < 6; k++) s_toyRoomAt[slot][k] = now[k];
+            for (int e = 0; e < 6; e += 3) mr_play_to_world(now + e, s_toyLevelAt[slot] + e);
+        }
+        if (strayed && !s_figStill[slot]) s_toyRest[slot] = 0.0f;
+    }
+    s_toyRest[slot] += dt;
+    return s_toyRest[slot] > VR_MR_TOY_REST_S;
+}
+
+extern "C" int vr_mr_head_play_basis(float fwd[3], float up[3]) {
+    const float f[3] = { 0.0f, 0.0f, -1.0f }, u[3] = { 0.0f, 1.0f, 0.0f };
+    if (!s_headValid) return 0;
+    mr_quat_rotate(s_headQuat, f, fwd);
+    mr_quat_rotate(s_headQuat, u, up);
+    return 1;
+}
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
  * hand brings a figure to the face (gevr_spectator.c) */
 extern "C" int vr_mr_head_play(float out[3]) {
@@ -1020,8 +1418,9 @@ extern "C" float vr_mr_diorama_view_scale(void) {
 extern "C" int vr_mr_diorama_roof_cut(void) { return mr_roof_cut(); }
 
 extern "C" int vr_mr_cycle_roof_cut(void) {
-    /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1) */
-    if (mr_roof_cut() == 1) mr_roof_cut() = 2;
+    /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1); a flat screen's has no View, which
+     * cuts along a head's own line of sight */
+    if (mr_roof_cut() == 1) mr_roof_cut() = s_flatPlay ? 0 : 2;
     else if (mr_roof_cut() == 2) mr_roof_cut() = 0;
     else mr_roof_cut() = 1;
     mr_queue_haptic(0, 0.30f, 0.03f);
@@ -1029,7 +1428,7 @@ extern "C" int vr_mr_cycle_roof_cut(void) {
 }
 
 extern "C" void vr_mr_grab_roof_height(float stickY, float dt) {
-    if (!s_grabbing || !vr_mr_diorama_active() || dt <= 0.0f) return;
+    if ((!s_grabbing && !s_flatPlay) || !vr_mr_diorama_active() || dt <= 0.0f) return;
     if (std::fabs(stickY) <= 0.22f) return;
     if (mr_roof_cut() == 1) {
         /* Dollhouse mode: adjust global ceiling slice height (metres above Bond) */
@@ -1074,6 +1473,7 @@ extern "C" void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float min
             s_dioSpecPanX = 0.0f;
             s_dioSpecPanZ = 0.0f;
             s_dioSpecAutoFitDone = false;
+            s_dioPlaceSet = false;
         }
     } else {
         s_dioStageBoundsValid = false;
@@ -1184,6 +1584,7 @@ static bool mr_room_bond_live(void);
 extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
                                         int isIndoor, float worldYawDeg) {
     bool snapped = false;
+    float walked = 0.0f;
     /* Bond plays in the room (step 7): the table keeps showing where he was plucked from */
     if (mr_room_bond_live() && s_dioFocusValid) return;
     if (!s_dioFocusValid) {
@@ -1193,6 +1594,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float bdy = floorY     - s_dioLastBond[1];
         const float bdz = bondPos[2] - s_dioLastBond[2];
         snapped = (bdx * bdx + bdy * bdy + bdz * bdz > 600.0f * 600.0f);
+        walked = std::sqrt(bdx * bdx + bdz * bdz);
     }
     s_dioLastBond[0] = bondPos[0];
     s_dioLastBond[1] = floorY;
@@ -1201,13 +1603,15 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
     /* Keep the Diorama stage FIXED in space while playing twin-stick! Only capture
      * Bond's facing on initial entry, recenter, or stage spawn/teleport so pushing
      * the stick up starts pointing straight ahead down the level. */
-    if (!s_dioStageYawSet || snapped) {
+    /* (watching, the one followed is another player at any death or step: the arena stays put) */
+    if (!s_dioStageYawSet || !s_dioFocusValid || (snapped && s_dioSpecOverview == 0)) {
         s_dioWorldYaw = worldYawDeg * (MR_PI / 180.0f);
         s_dioStageYawSet = true;
     }
 
     float targetX = bondPos[0];
     float targetZ = bondPos[2];
+    if (s_dioSpecOverview != 0 || !s_dioStageBoundsValid) s_dioPlaceSet = false;
     if (s_dioSpecOverview != 0 && s_dioStageBoundsValid) {
         const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
         const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
@@ -1253,7 +1657,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float bondR = bondPos[0] * wRight[0] + bondPos[2] * wRight[2];
         const float bondB = bondPos[0] * wBack[0]  + bondPos[2] * wBack[2];
         const float padEdge  = halfXZ * 0.88f;
-        const float keepBond = halfXZ * 0.72f;
+        const float keepBond = halfXZ * mr_keep();
 
         /* Center smaller stages completely; on larger stages, bias forward into the
          * level (-wBack) and clamp against stage edges so empty void never wastes half
@@ -1266,13 +1670,41 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         }
         fR = mr_clamp(fR, bondR - keepBond, bondR + keepBond);
 
-        float fB = bondB - halfXZ * 0.35f;
+        float fB = bondB - halfXZ * mr_bias();
         if (sMaxB - sMinB <= 2.0f * padEdge) {
             fB = 0.5f * (sMinB + sMaxB);
         } else {
             fB = mr_clamp(fB, sMinB + padEdge, sMaxB - padEdge);
         }
         fB = mr_clamp(fB, bondB - keepBond, bondB + keepBond);
+
+        /* That framing changes as the table turns: zoomed far out by a stage's edge, turning it
+         * threw Bond up to 2.4 m across the table at 12 m/s (owner, 2026-12-22: "it would bump
+         * into invisible geometry... jut way out of whack"). So his place on the table only turns
+         * with it (vr_mr_diorama_orbit), and moves to the framing only as he walks or the table is
+         * resized, no faster than that (a clamp moves no faster than he does: walking without a
+         * turn frames as ever). */
+        const float units = scale * MR_UNITS_PER_METRE;
+        const float wantR = (fR - bondR) / units, wantB = (fB - bondB) / units;
+        if (snapped || !s_dioPlaceSet) {
+            s_dioPlaceR = wantR;
+            s_dioPlaceB = wantB;
+            s_dioPlaceSet = true;
+        } else {
+            const float dr = wantR - s_dioPlaceR, db = wantB - s_dioPlaceB;
+            const float left = std::sqrt(dr * dr + db * db);
+            const float step = 1.5f * walked / units + 2.5f * radM * std::fabs(std::log(scale / s_dioPlaceScale))
+                             + 3.0f * std::fabs(radM - s_dioPlaceRad);
+            const float f = left > step ? step / left : 1.0f;
+            s_dioPlaceR += dr * f;
+            s_dioPlaceB += db * f;
+        }
+        s_dioPlaceR = mr_clamp(s_dioPlaceR, -0.95f * radM, 0.95f * radM);
+        s_dioPlaceB = mr_clamp(s_dioPlaceB, -0.95f * radM, 0.95f * radM);
+        s_dioPlaceScale = scale;
+        s_dioPlaceRad = radM;
+        fR = bondR + s_dioPlaceR * units;
+        fB = bondB + s_dioPlaceB * units;
 
         targetX = fR * wRight[0] + fB * wBack[0];
         targetZ = fR * wRight[2] + fB * wBack[2];
@@ -1362,6 +1794,35 @@ extern "C" void vr_mr_diorama_orbit(float deltaRad) {
     s_dioUserYaw += deltaRad;
     while (s_dioUserYaw >  MR_PI) s_dioUserYaw -= 2.0f * MR_PI;
     while (s_dioUserYaw < -MR_PI) s_dioUserYaw += 2.0f * MR_PI;
+    if (!s_dioFocusValid || s_dioSpecOverview != 0 || !s_dioPlaceSet) return;
+    /* About Bond where he has his usual place on the table, a little behind its middle: he stays
+     * there. Where a stage's edge has him elsewhere (zoomed far out), about the table's middle,
+     * a turntable: the map shown stays on the table, which turned about him swung off it. */
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
+    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float off   = std::hypot(s_dioPlaceR, s_dioPlaceB + mr_bias() * radM);
+    const float t     = mr_clamp(off / (mr_bias() * radM), 0.0f, 1.0f);
+    const float c = std::cos(deltaRad), s = std::sin(deltaRad);
+    /* the focus about the pivot, t of the way from him to it */
+    const float x = (s_dioFocus[0] - s_dioLastBond[0]) * (1.0f - t), z = (s_dioFocus[2] - s_dioLastBond[2]) * (1.0f - t);
+    s_dioFocus[0] += x * c - z * s - x;
+    s_dioFocus[2] += x * s + z * c - z;
+    /* and his place on the table with it (its axes turned by as much: about its middle the place
+     * turns the other way), drawn in from a corner, which would turn out past the table's side */
+    const float r = s_dioPlaceR * t, b = s_dioPlaceB * t;
+    s_dioPlaceR += r * c + b * s - r;
+    s_dioPlaceB += b * c - r * s - b;
+    const float len = std::hypot(s_dioPlaceR, s_dioPlaceB), most = mr_keep() * radM;
+    if (len > most) {
+        const float in = std::max(most, len - 0.5f * radM * std::fabs(deltaRad)) / len;
+        const float dr = s_dioPlaceR * (in - 1.0f) * scale, db = s_dioPlaceB * (in - 1.0f) * scale;
+        float wRight[3], wBack[3];
+        mr_diorama_world_basis(wRight, wBack);
+        s_dioPlaceR *= in;
+        s_dioPlaceB *= in;
+        s_dioFocus[0] += dr * wRight[0] + db * wBack[0];
+        s_dioFocus[2] += dr * wRight[2] + db * wBack[2];
+    }
 }
 
 extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3],
@@ -1421,27 +1882,56 @@ extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float cam
     return 1;
 }
 
+/* the cutaway the table shows, in level units: the square's half width about the focus (on
+ * mr_diorama_world_basis's axes) and its bottom and top; one place for the renderer's clip
+ * (vr_mr_clip_matrix, vr_mr_diorama_occlusion), the rooms drawn (vr_mr_diorama_bounds) and the
+ * figures' ragdolls (vr_mr_diorama_solid) */
+static void mr_dio_region(float *halfXZ, float *yMin, float *yMax) {
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float roofTopU = std::min(std::max(MR_INDOOR_ROOF_SLICE_UNITS,
+                                             mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f),
+                                    std::max(s_dioCeiling - 0.08f, 0.5f) * MR_UNITS_PER_METRE);
+    *halfXZ = radM * scale * MR_UNITS_PER_METRE;
+    *yMin = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
+    *yMax = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
+}
+
 extern "C" int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]) {
     if (!vr_mr_diorama_active() || !s_dioFocusValid) {
         return 0;
     }
-    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    /* Rotated square half-extent expanded by sqrt(2) for conservative world AABB */
-    const float halfXZ = radM * scale * MR_UNITS_PER_METRE * 1.42f;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float topY   = (s_dioIndoor && mr_roof_cut() == 1)
-        ? roofTopU
-        : MR_OUTDOOR_TOP_UNITS;
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
+    halfXZ *= 1.42f;   /* the turned square's half width, by sqrt(2): a world box round it */
 
     minWorld[0] = s_dioFocus[0] - halfXZ;
-    minWorld[1] = s_dioFloorY   - MR_DIORAMA_BELOW_FLOOR;
+    minWorld[1] = yMin;
     minWorld[2] = s_dioFocus[2] - halfXZ;
 
     maxWorld[0] = s_dioFocus[0] + halfXZ;
-    maxWorld[1] = s_dioFloorY   + topY;
+    maxWorld[1] = yMax;
     maxWorld[2] = s_dioFocus[2] + halfXZ;
+    return 1;
+}
+
+extern "C" int vr_mr_diorama_solid(float out[10]) {
+    if (!vr_mr_diorama_active() || !s_dioFocusValid || !out) {
+        return 0;
+    }
+    float halfXZ, yMin, yMax, wRight[3], wBack[3];
+    mr_dio_region(&halfXZ, &yMin, &yMax);
+    mr_diorama_world_basis(wRight, wBack);
+    out[0] = s_dioFocus[0]; out[1] = s_dioFocus[2];
+    out[2] = wRight[0];     out[3] = wRight[2];
+    out[4] = wBack[0];      out[5] = wBack[2];
+    out[6] = halfXZ;
+    out[7] = yMin;          out[8] = yMax;
+    /* the dollhouse cut (gfx_opengl.cpp, roof cut 1): room geometry over the floor's roof
+     * height (at least 1.8 m) is not drawn */
+    out[9] = mr_roof_cut() == 1
+        ? s_dioFloorY + MR_UNITS_PER_METRE * std::min(std::max(mr_roof_height(), 1.8f), mr_roof_cut_height())
+        : yMax;
     return 1;
 }
 
@@ -1479,15 +1969,8 @@ extern "C" int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], 
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale   = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM    = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float halfXZ  = radM * scale * MR_UNITS_PER_METRE;
-    const float yMin    = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax    = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1)
-        ? roofTopU
-        : MR_OUTDOOR_TOP_UNITS);
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
     const float yMid    = 0.5f * (yMin + yMax);
     const float yHalf   = 0.5f * (yMax - yMin);
     if (halfXZ < 1.0f || yHalf < 1.0f) return 0;
@@ -1539,13 +2022,8 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale  = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM   = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float halfXZ = radM * scale * MR_UNITS_PER_METRE;
-    const float yMin   = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
-    const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax   = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
+    float halfXZ, yMin, yMax;
+    mr_dio_region(&halfXZ, &yMin, &yMax);
     const float yMid   = 0.5f * (yMin + yMax);
     const float yHalf  = 0.5f * (yMax - yMin);
     if (halfXZ < 1.0f || yHalf < 1.0f) return 0;
@@ -2059,8 +2537,17 @@ static int              s_candCount = 0;
 static float s_prevTip[2][3];
 static bool  s_prevTipValid[2] = { false, false };
 static float s_handVel[2][3]   = {};
+/* a hand's speed (play metres a second), smoothed: a put-down is gentle under VR_MR_PLACE_MPS */
+static void mr_hand_track(int h, const float at[3], float dt) {
+    if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
+    for (int k = 0; k < 3; k++) {
+        s_handVel[h][k] = s_prevTipValid[h] ? s_handVel[h][k] * 0.55f + (at[k] - s_prevTip[h][k]) / dt * 0.45f : 0.0f;
+        s_prevTip[h][k] = at[k];
+    }
+    s_prevTipValid[h] = true;
+}
 static int   s_prevGrip[2]     = { 0, 0 };
-static int   s_hoverKind[2]    = { 0, 0 }; /* 0 none, 1 candidate, 2 room actor */
+static int   s_hoverKind[2]    = { 0, 0 }; /* 0 none, 1 candidate, 2 room actor, 3 a toy, 4 the copy on the other palm */
 static int   s_hoverIdx[2]     = { -1, -1 };
 static float s_hoverPos[2][3]  = {};
 static float s_hoverRayA[2][3] = {};
@@ -2072,19 +2559,44 @@ static float s_hapticDur[2]    = { 0.0f, 0.0f };
 static bool  s_heldOverReturn[2] = { false, false };
 static float s_gripHoldTime[2]   = { 0.0f, 0.0f };
 static bool  s_gripPluckDone[2]  = { false, false };
-static float s_actorHoldAge[VR_MR_ROOM_MAX_ACTORS] = {};
-static float s_actorHoldQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
-static float s_actorGrabRelQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
-static bool  s_actorUseQuat[VR_MR_ROOM_MAX_ACTORS] = {};
 static unsigned int s_roomClearCount = 0u;
-static float s_offHandCurl       = 0.0f; /* 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
+static float s_handCurl[2]       = { 0.0f, 0.0f }; /* each hand: 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
+/* playing (input.c: a stick pushed or a trigger held), and how long since: the hands point and
+ * pluck only after a quiet moment (owner, 2026-12-21: pointing at characters "seems to interfere
+ * and distract while you're trying to actually play the game in diorama mode") */
+#define VR_MR_PLUCK_QUIET_S 0.75f
+static int   s_playBusy  = 0;
+static float s_playQuiet = VR_MR_PLUCK_QUIET_S;
+extern "C" void vr_mr_pluck_note_play(int busy) { s_playBusy = busy ? 1 : 0; }
+/* the one hand that points (owner, 2026-12-21: "we only have one laser pointer in the menus,
+ * the active one... maybe it's based on motion and button presses"): the hand whose grip was
+ * last squeezed, or the one moving while the other is still. The other hand neither points
+ * nor plucks; squeezing its grip makes it the pointing one at once. */
+static int   s_activeHand = 0;
+#define VR_MR_ACTIVE_MOVE_MPS 0.45f
+/* a hand points at a figure now (its ring and ray drawn) */
+extern "C" int vr_mr_pluck_hovering(void) { return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0; }
+extern "C" int vr_mr_pluck_pointing(int hand) { return hand >= 0 && hand <= 1 && s_hoverKind[hand] != 0 ? 1 : 0; }
+extern "C" int vr_mr_pluck_active_hand(void) { return s_activeHand; }
+/* A spectator's variation on the one pluck (gevr_spectator.c): its trigger makes a hand the
+ * pointing one, as a squeeze does; a hand holding its board beside the table neither points nor
+ * plucks nor catches; and the board a hand's pointer meets hides the figures past it */
+extern "C" void vr_mr_pluck_point(int hand) { if (hand >= 0 && hand <= 1) s_activeHand = hand; }
+static int s_handBusy[2];
+static float s_handBoard[2];   /* metres along the pointer, 0 not on the board */
+extern "C" void vr_mr_pluck_hand_board(int hand, float metres) { if (hand >= 0 && hand <= 1) s_handBoard[hand] = metres > 0.0f ? metres : 0.0f; }
+extern "C" void vr_mr_pluck_hand_busy(int hand, int busy) { if (hand >= 0 && hand <= 1) s_handBusy[hand] = busy ? 1 : 0; }
+static bool mr_hand_busy(int h) { return s_specStereo && s_handBusy[h]; }
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]) {
     const float qi[4] = { -q[0], -q[1], -q[2], q[3] };
     mr_quat_rotate(qi, v, out);
 }
 
-static int s_actorOnPalm[VR_MR_ROOM_MAX_ACTORS] = {};   /* 0 none, else the hand + 1 */
+/* a hand closed on a figure (not one standing on its palm) */
+static bool mr_hand_fist(int h) {
+    return h >= 0 && h <= 1 && s_copyEntity[h] >= 0 && !s_figStand[h];
+}
 
 /* each frame: where the palms are, and which can carry a figure */
 static void mr_update_palms(const int grips[2], float dt) {
@@ -2112,52 +2624,17 @@ static void mr_update_palms(const int grips[2], float dt) {
         }
         for (int k = 0; k < 4; k++) p.q[k] = gq[k];
         p.has = true;
-        bool holding = false;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) holding = true;
-        }
-        p.valid = !grips[h] && !holding && !s_grabbing && p.n[1] >= MR_PALM_LEVEL_NY;
+        p.valid = !grips[h] && !mr_hand_fist(h) && !s_grabbing && p.n[1] >= MR_PALM_LEVEL_NY;
     }
 }
 
-/* a figure on a palm moves and turns with the hand */
-static void mr_carry_on_palm(int i, GevrMrRoomActor &a) {
-    const int h = s_actorOnPalm[i] - 1;
-    if (h < 0 || h > 1) return;
-    const MrPalm &p = s_palm[h];
-    if (!p.has || !p.prevHas) return;
-    const float rel[3] = { a.pos[0] - p.prevC[0], a.pos[1] - p.prevC[1], a.pos[2] - p.prevC[2] };
-    float loc[3], now[3];
-    mr_quat_inv_rotate(p.prevQ, rel, loc);
-    mr_quat_rotate(p.q, loc, now);
-    a.pos[0] = p.c[0] + now[0];
-    a.pos[1] = p.c[1] + now[1];
-    a.pos[2] = p.c[2] + now[2];
-    /* the turn about the vertical: the controller's pointing axis, or its +Z when that
-     * points up or down */
-    auto heading = [](const float q[4], float &yaw) -> bool {
-        const float axes[2][3] = { { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
-        for (int k = 0; k < 2; k++) {
-            float v[3];
-            mr_quat_rotate(q, axes[k], v);
-            if (v[0] * v[0] + v[2] * v[2] > 0.09f) { yaw = mr_atan2(-v[0], v[2]); return true; }
-        }
-        return false;
-    };
-    float y0, y1;
-    if (heading(p.prevQ, y0) && heading(p.q, y1)) {
-        float d = y1 - y0;
-        while (d >  MR_PI) d -= 2.0f * MR_PI;
-        while (d < -MR_PI) d += 2.0f * MR_PI;
-        a.yaw += d;
-    }
-}
-
-/* after a figure settles: is it standing on a palm? */
-static void mr_note_palm(int i, const GevrMrRoomActor &a, float stepUp) {
-    float py = 0.0f;
-    const int ph = mr_palm_support(a.pos[0], a.pos[2], a.pos[1], stepUp, py);
-    s_actorOnPalm[i] = (ph >= 0 && std::fabs(py - a.pos[1]) < 0.01f) ? ph + 1 : 0;
+/* the palms for the game's ragdoll to land on (gevr_house_figures.c): hand h's open palm, its
+ * middle and turn (play space), when it can carry a figure */
+extern "C" int vr_mr_palm_pose(int hand, float c[3], float n[3]) {
+    if (hand < 0 || hand > 1 || !s_palm[hand].has || !s_palm[hand].valid) return 0;
+    for (int k = 0; k < 3; k++) c[k] = s_palm[hand].c[k];
+    for (int k = 0; k < 3; k++) n[k] = s_palm[hand].n[k];
+    return 1;
 }
 
 static void mr_queue_haptic(int hand, float amp, float dur) {
@@ -2166,6 +2643,132 @@ static void mr_queue_haptic(int hand, float amp, float dur) {
         s_hapticAmp[hand] = amp;
         s_hapticDur[hand] = dur;
     }
+}
+
+/* a figure between a hand's pinch and his body, feet to head (or his height up, standing) */
+static float mr_fig_reach(int slot, const float p[3]) {
+    float top[3] = { s_copyFeet[slot][0], s_copyFeet[slot][1] + MR_COPY_H(slot), s_copyFeet[slot][2] };
+    if (s_figBody[slot] && !s_figStand[slot]) for (int k = 0; k < 3; k++) top[k] = s_figHead[slot][k];
+    const float *a = s_copyFeet[slot];
+    const float ab[3] = { top[0] - a[0], top[1] - a[1], top[2] - a[2] };
+    const float abab = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const float s = abab > 1e-9f ? mr_clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / abab, 0.0f, 1.0f) : 0.0f;
+    const float d[3] = { p[0] - a[0] - ab[0] * s, p[1] - a[1] - ab[1] * s, p[2] - a[2] - ab[2] * s };
+    return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+/* a toy, or the figure standing on the other hand's palm, into hand h: pinched as any grab,
+ * his body going on from where it is (a standing one's made where he stands) */
+static void mr_fig_take(int h, int from) {
+    if (h < 0 || h > 1 || from < 0 || from >= VR_MR_COPY_SLOTS || from == h || s_copyEntity[from] < 0) return;
+    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+    mr_fig_move(from, h);
+    s_figStand[h] = 0;
+    s_copyAge[h] = 0.0f;
+    mr_queue_haptic(h, 0.55f, 0.05f);
+    MR_LOGI("mr_room: hand %d took figure %d from %s %d", h, s_copyEntity[h], from < 2 ? "the palm of hand" : "toy slot", from);
+}
+
+static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], float yaw);
+
+/* a slot's figure on his feet in the room at at facing yaw, put down or got up: his own chr on
+ * the game's AI in the room's house (gevr_house_figures.c), solo's or a copy (gevr_toys.c); a
+ * live figure the copies had no room for stands as he is in the game */
+static void mr_fig_stand_room(int slot, const float at[3], float yaw) {
+    const int id = s_copyEntity[slot];
+    if (mr_fig_own(id) && mr_alloc_room_actor(id, id == 0, at, yaw) >= 0) {
+        MR_LOGI("mr_room: figure %d on his feet in the room: his own chr there", id);
+        mr_copy_drop(slot);
+        return;
+    }
+    const int t = slot >= VR_MR_TOY_FIRST ? slot : mr_toy_slot();
+    if (t < 0) { mr_copy_drop(slot); return; }
+    mr_fig_move(slot, t);
+    mr_fig_stand(t, at, yaw);
+    s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
+    MR_LOGI("mr_room: figure %d stands where he was put down (slot %d)", id, t);
+}
+
+/* he gets up where he lay (vr_mr.h): his spot is under his hips, on what holds him there. He
+ * stands for all the rest of this file (a hand takes him as one standing) and his body draws */
+extern "C" int vr_mr_fig_rise(int slot, const float hips[3], float yaw) {
+    if (slot < VR_MR_TOY_FIRST || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !hips) return slot;
+    const int palm = mr_fig_palm(slot);
+    if (palm >= 0) {
+        float py = 0.0f;
+        mr_fig_move(slot, palm);
+        mr_fig_stand(palm, s_palm[palm].c, yaw);
+        s_figPalmYawRel[palm] = mr_hand_heading(s_palm[palm].q, py) ? yaw - py : 0.0f;
+        s_figRise[palm] = MR_RISE_PALM;
+        MR_LOGI("mr_room: figure %d gets up on hand %d", s_copyEntity[palm], palm);
+        return palm;
+    }
+    float at[3] = { hips[0], hips[1], hips[2] };
+    const float low = std::fmin(hips[1], std::fmin(s_copyFeet[slot][1], s_figHead[slot][1]));
+    const float sup = mr_scene_support_room(hips[0], hips[2], hips[1], 0.0f);
+    int on = MR_RISE_AWAY;
+    if (mr_point_in_return_zone(hips) && low - sup > VR_MR_PLACE_GAP_M) on = MR_RISE_LEVEL;   /* on the map, over the table */
+    else if (low - sup < VR_MR_RISE_GAP_M) on = MR_RISE_ROOM;
+    at[1] = on == MR_RISE_ROOM ? sup : low;
+    mr_fig_stand(slot, at, yaw);
+    s_figRise[slot] = on;
+    if (on == MR_RISE_LEVEL) mr_play_to_world(at, s_toyLevelAt[slot]);
+    MR_LOGI("mr_room: figure %d gets up %s (slot %d)", s_copyEntity[slot],
+            on == MR_RISE_ROOM ? "in the room" : on == MR_RISE_LEVEL ? "on the table's level" : "where he lay", slot);
+    return slot;
+}
+
+extern "C" int vr_mr_fig_risen(int slot, const float feet[3], float yaw) {
+    if (slot < 0 || slot >= VR_MR_COPY_SLOTS || s_copyEntity[slot] < 0 || !s_figRise[slot] || !feet) return 1;
+    const int on = s_figRise[slot];
+    if (on == MR_RISE_LEVEL || on == MR_RISE_AWAY) return 0;
+    s_figRise[slot] = MR_RISE_NONE;
+    if (on == MR_RISE_PALM) return 1;   /* he stands in the palm's middle, as one put there */
+    const float at[3] = { feet[0], s_copyFeet[slot][1], feet[2] };
+    mr_fig_stand_room(slot, at, yaw);
+    return 1;
+}
+
+/* hand h lets go of its figure, his feet where they are: put down gently and upright on the
+ * other hand's open palm or on something in the room, he stands there (solo on the room's
+ * floor: his own chr on the game's AI); over the table, back on it; else he falls, a body */
+static void mr_fig_put_down(int h, const float holdTip[3]) {
+    const float *v = s_handVel[h];
+    const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    const bool upright = !s_figBody[h] || s_figUp[h][1] > VR_MR_PLACE_UP;
+    const bool gentle = upright && speed < VR_MR_PLACE_MPS;
+    const float *feet = s_copyFeet[h];
+    const int o = 1 - h;
+    const MrPalm &pm = s_palm[o];
+    const float fx = feet[0] - pm.c[0], fz = feet[2] - pm.c[2], fy = feet[1] - pm.c[1];
+    if (gentle && pm.has && pm.valid && s_copyEntity[o] < 0
+        && fx * fx + fz * fz < (MR_PALM_RADIUS + 0.03f) * (MR_PALM_RADIUS + 0.03f) && fy > -VR_MR_PLACE_GAP_M && fy < VR_MR_PLACE_GAP_M) {
+        float py = 0.0f;
+        const float yaw = s_figYaw[h];
+        mr_fig_move(h, o);
+        mr_fig_stand(o, pm.c, yaw);
+        s_figPalmYawRel[o] = mr_hand_heading(pm.q, py) ? yaw - py : 0.0f;
+        mr_queue_haptic(o, 0.35f, 0.04f);
+        MR_LOGI("mr_room: figure %d stands on hand %d", s_copyEntity[o], o);
+        return;
+    }
+    if (gentle && mr_point_in_return_zone(holdTip)) {
+        MR_LOGI("mr_room: figure %d put back on the table", s_copyEntity[h]);
+        mr_copy_drop(h);
+        mr_queue_haptic(h, 0.35f, 0.04f);
+        return;
+    }
+    const float sup = mr_scene_support_room(feet[0], feet[2], feet[1], VR_MR_PLACE_GAP_M);   /* within 4 cm over his feet */
+    if (gentle && feet[1] - sup < VR_MR_PLACE_GAP_M) {
+        const float at[3] = { feet[0], sup, feet[2] };
+        const float yaw = s_figYaw[h];
+        mr_fig_stand_room(h, at, yaw);
+        mr_queue_haptic(h, 0.30f, 0.04f);
+        return;
+    }
+    mr_fig_let_go(h);
+    mr_queue_haptic(h, 0.25f, 0.03f);
 }
 
 extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
@@ -2178,6 +2781,7 @@ extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
 }
 
 extern "C" void vr_mr_room_clear(void) {
+    mr_copy_drop_all();
     std::memset(s_roomActors, 0, sizeof(s_roomActors));
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) s_roomActors[i].heldHand = -1;
     s_candCount = 0;
@@ -2187,16 +2791,7 @@ extern "C" void vr_mr_room_clear(void) {
     s_heldOverReturn[0] = s_heldOverReturn[1] = false;
     s_gripHoldTime[0] = s_gripHoldTime[1] = 0.0f;
     s_gripPluckDone[0] = s_gripPluckDone[1] = false;
-    std::memset(s_actorHoldAge, 0, sizeof(s_actorHoldAge));
-    std::memset(s_actorUseQuat, 0, sizeof(s_actorUseQuat));
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        s_actorHoldQuat[i][0] = s_actorHoldQuat[i][1] = s_actorHoldQuat[i][2] = 0.0f;
-        s_actorHoldQuat[i][3] = 1.0f;
-        s_actorGrabRelQuat[i][0] = s_actorGrabRelQuat[i][1] = s_actorGrabRelQuat[i][2] = 0.0f;
-        s_actorGrabRelQuat[i][3] = 1.0f;
-    }
-    s_offHandCurl = 0.0f;
-    std::memset(s_actorOnPalm, 0, sizeof(s_actorOnPalm));
+    s_handCurl[0] = s_handCurl[1] = 0.0f;
     s_palm[0].has = s_palm[0].prevHas = s_palm[0].valid = false;
     s_palm[1].has = s_palm[1].prevHas = s_palm[1].valid = false;
     s_dioSliding = false;
@@ -2209,6 +2804,7 @@ extern "C" unsigned int vr_mr_room_clear_count(void) {
 
 extern "C" void vr_mr_reset_scene(void) {
     vr_mr_room_clear();
+    s_dioPlaceSet = false;
     s_dioUserYaw = 0.0f;
     s_dioStageYawSet = false;
     s_dioSpecPanX = 0.0f;
@@ -2244,6 +2840,21 @@ extern "C" int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) {
     return 1;
 }
 
+/* ...and back: the level's spot shown at a play-space point */
+static bool mr_play_to_world(const float play[3], float outWorld[3]) {
+    if (!vr_mr_diorama_active() || !s_dioPlaced || !s_dioFocusValid) return false;
+    const float units = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
+    float wRight[3], wBack[3];
+    mr_diorama_world_basis(wRight, wBack);
+    const float cd = std::cos(s_dioYaw), sd = std::sin(s_dioYaw);
+    const float px = play[0] - s_dioPos[0], pz = play[2] - s_dioPos[2];
+    const float tx = (px * cd - pz * sd) * units, tz = (px * sd + pz * cd) * units;
+    outWorld[0] = s_dioFocus[0] + tx * wRight[0] + tz * wBack[0];
+    outWorld[1] = s_dioFloorY + (play[1] - s_dioPos[1]) * units;
+    outWorld[2] = s_dioFocus[2] + tx * wRight[2] + tz * wBack[2];
+    return true;
+}
+
 static bool mr_point_in_return_zone(const float p[3]) {
     const int m = vr_mr_mode();
     if (m == GEVR_MR_DIORAMA && s_dioPlaced) {
@@ -2267,7 +2878,8 @@ extern "C" void vr_mr_pluck_begin_frame(void) {
 extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                           const float worldPos[3], const float viewPos[3],
                                           float visScale) {
-    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
+    /* online (read-only) too: there a pluck takes a copy (s_copyEntity), chr.c gevrMrRoomTick */
+    if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
     if (vr_mr_room_is_plucked(entityId)) return;
 
     MrPluckCandidate &c = s_cands[s_candCount];
@@ -2297,7 +2909,9 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
     (void)visScale;
 }
 
-static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float pos[3]) {
+/* a figure put down on the room's floor, solo: a room actor there, his own chr on the game's
+ * AI once gevr_house_figures.c has him in the room's house */
+static int mr_alloc_room_actor(int entityId, int isBond, const float pos[3], float yaw) {
     int slot = -1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].entityId == entityId) {
@@ -2307,7 +2921,7 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
         if (!s_roomActors[i].active && slot < 0) slot = i;
     }
     if (slot < 0) {
-        /* Evict oldest dead guard if full */
+        /* the oldest dead guard's place, if they are all out */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
             if (!s_roomActors[i].isBond && s_roomActors[i].state == VR_MR_ROOM_ACTOR_DEAD) {
                 slot = i;
@@ -2322,46 +2936,156 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
     a.active = 1;
     a.isBond = isBond ? 1 : 0;
     a.entityId = entityId;
-    a.state = VR_MR_ROOM_ACTOR_HELD;
-    a.heldHand = hand;
+    a.state = VR_MR_ROOM_ACTOR_GROUND;
+    a.heldHand = -1;
     a.heightM = VR_MR_HELD_FIGURE_M; /* 30 cm action-figure height in real room */
-    a.pos[0] = pos[0];
-    a.pos[1] = pos[1] - a.heightM * 0.65f;
-    a.pos[2] = pos[2];
+    a.pos[0] = pos[0]; a.pos[1] = pos[1]; a.pos[2] = pos[2];
     a.hp = 100.0f;
-    /* Face viewer when plucked */
-    if (s_headValid) {
-        const float dx = s_headPos[0] - a.pos[0];
-        const float dz = s_headPos[2] - a.pos[2];
-        a.yaw = mr_atan2(-dx, dz);
-    }
-    MR_LOGI("mr_room: plucked %s (id=%d) into hand %d", a.isBond ? "Bond" : "guard", entityId, hand);
+    a.yaw = yaw;
     return slot;
+}
+
+/* the hands off the table: their grips, speeds and palms forgotten */
+static void mr_hands_forget(void) {
+    for (int h = 0; h < 2; h++) {
+        s_prevGrip[h] = 0;
+        s_hoverKind[h] = 0;
+        s_prevTipValid[h] = false;
+        s_palm[h].valid = s_palm[h].has = false;
+    }
+}
+
+/* seconds since hand h's grip last closed (a toy is caught only by a fresh squeeze) */
+static void mr_grip_squeeze_age(int h, const int grips[2], float dt) {
+    s_gripSqueezeAge[h] = (grips[h] && !s_prevGrip[h]) ? 0.0f : std::min(s_gripSqueezeAge[h] + dt, 10.0f);
+}
+
+/* Hand h's figure, the same for a player's hands and a spectator's (owner, 2026-12-21:
+ * "consistency, polish, no duplication of code"): one standing on its open palm, one held, or a
+ * toy caught by the empty hand closing on him. True when that was the hand's frame. */
+static bool mr_hand_figure(int h, const int grips[2], bool bothGrips, float dt, const float holdTip[3], const float pinch[3]) {
+    if (s_copyEntity[h] >= 0 && s_figStand[h]) {
+        /* standing on this open hand: closed on him, he is pinched up again; the palm
+         * tilted or gone, he falls off it (owner, 2026-12-21: "there's snap out of
+         * existence instantly"); else he rides it, turning with it (mr_hands_finish) */
+        s_copyAge[h] += dt;
+        const MrPalm &pm = s_palm[h];
+        if (grips[h] && !s_prevGrip[h]) {
+            s_figStand[h] = 0;
+            s_figRise[h] = MR_RISE_NONE;
+            s_gripPluckDone[h] = true;
+            mr_queue_haptic(h, 0.55f, 0.05f);
+        } else if (!pm.has || !pm.valid) {
+            MR_LOGI("mr_room: figure %d slid off the palm of hand %d", s_copyEntity[h], h);
+            s_figStand[h] = 0;
+            s_figRise[h] = MR_RISE_NONE;
+            mr_fig_let_go(h);
+        }
+        return true;
+    }
+    if (s_copyEntity[h] >= 0) {
+        /* held: the game's ragdoll hangs from the pinch (vr_mr_figure_state) */
+        s_copyAge[h] += dt;
+        s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
+        if (!grips[h] || bothGrips) {
+            /* both grips right after a pluck: the two-hand grab of the table, and he goes
+             * back; later, let go of as he is */
+            if (bothGrips && s_copyAge[h] < 0.22f) mr_copy_drop(h);
+            else if (bothGrips) mr_fig_let_go(h);
+            else mr_fig_put_down(h, holdTip);
+            s_gripHoldTime[h] = 0.0f;
+            s_gripPluckDone[h] = bothGrips;   /* an open grip may pluck again at once */
+        } else if (!s_figBody[h]) {
+            mr_fig_hang(h, pinch);
+        }
+        return true;
+    }
+    /* a toy caught: this empty hand closing on him, in the air or lying, the other hand not
+     * closed on a figure */
+    if (grips[h] && !s_gripPluckDone[h] && s_gripSqueezeAge[h] < VR_MR_TOY_CATCH_S && !bothGrips && !mr_hand_fist(1 - h)) {
+        int best = -1;
+        float bestD = VR_MR_TOY_CATCH_M;
+        for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
+            if (s_copyEntity[t] < 0) continue;
+            const float dist = mr_fig_reach(t, pinch);
+            if (dist < bestD) { bestD = dist; best = t; }
+        }
+        if (best >= 0) {
+            mr_fig_take(h, best);
+            s_gripPluckDone[h] = true;
+            s_lastHoverId[h] = -1;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* after the hands' figures, each frame: each glove's curl, the palms, and a figure standing on
+ * an open palm riding it, turning with it */
+static void mr_hands_finish(const int grips[2], float dt) {
+    /* Smoothly animate each gloved hand's curl (open -> hover pinch -> closed fist) */
+    for (int h = 0; h < 2; h++) {
+        const float targetCurl = (mr_hand_fist(h) || grips[h] || s_grabbing) ? 1.0f : (s_hoverKind[h] != 0 ? 0.42f : 0.0f);
+        const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
+        s_handCurl[h] += (targetCurl - s_handCurl[h]) * rate;
+    }
+    mr_update_palms(grips, dt);
+    for (int h = 0; h < 2; h++) {
+        const MrPalm &pm = s_palm[h];
+        if (s_copyEntity[h] < 0 || !s_figStand[h] || !pm.has || !pm.valid) continue;
+        float py, yaw = s_figYaw[h];
+        if (mr_hand_heading(pm.q, py)) yaw = py + s_figPalmYawRel[h];
+        mr_fig_stand(h, pm.c, yaw);
+    }
+}
+
+/* what hand h points at (the figure its ring is on): his entity (vr_mr.h vr_mr_copy_held's), and
+ * where its ring is; -1 at nothing. A spectator's trigger follows the player pointed at. */
+extern "C" int vr_mr_pluck_pointed(int hand, float at[3]) {
+    if (hand < 0 || hand > 1 || s_hoverKind[hand] == 0) return -1;
+    const int i = s_hoverIdx[hand];
+    int id = -1;
+    if (s_hoverKind[hand] == 1 && i >= 0 && i < s_candCount) id = s_cands[i].entityId;
+    else if (s_hoverKind[hand] == 2 && i >= 0 && i < VR_MR_ROOM_MAX_ACTORS) id = s_roomActors[i].entityId;
+    else if ((s_hoverKind[hand] == 3 || s_hoverKind[hand] == 4) && i >= 0 && i < VR_MR_COPY_SLOTS) id = s_copyEntity[i];
+    if (id >= 0 && at) for (int k = 0; k < 3; k++) at[k] = s_hoverPos[hand][k];
+    return id;
 }
 
 extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
 
 
-    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
-        s_prevGrip[0] = s_prevGrip[1] = 0;
-        s_hoverKind[0] = s_hoverKind[1] = 0;
-        s_palm[0].valid = s_palm[1].valid = false;
-        s_palm[0].has = s_palm[1].has = false;
+    if (!vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
+        mr_copy_drop_all();
+        mr_hands_forget();
         s_dioSliding = false;
         return;
     }
 
     const int grips[2] = { leftGrip ? 1 : 0, rightGrip ? 1 : 0 };
-    const bool bothGrips = (grips[0] && grips[1]) || vr_mr_is_grabbing();
+    s_playQuiet = s_playBusy ? 0.0f : std::min(s_playQuiet + dt, 10.0f);
+    {
+        float sp[2];
+        for (int h = 0; h < 2; h++)
+            sp[h] = std::sqrt(s_handVel[h][0] * s_handVel[h][0] + s_handVel[h][1] * s_handVel[h][1] + s_handVel[h][2] * s_handVel[h][2]);
+        for (int h = 0; h < 2; h++) {
+            /* motion picks the hand only while no grip is squeezed: a squeezed one keeps it */
+            if (!grips[0] && !grips[1] && sp[h] > VR_MR_ACTIVE_MOVE_MPS && sp[h] > 2.5f * sp[1 - h]) s_activeHand = h;
+        }
+        for (int h = 0; h < 2; h++) {
+            if (grips[h] && !s_prevGrip[h]) s_activeHand = h;   /* a squeeze wins over motion */
+            mr_grip_squeeze_age(h, grips, dt);
+        }
+    }
+    /* both grips move the table, unless a hand already holds a figure (owner, 2026-12-21:
+     * "we should be able to pluck with both hands"): a figure in each hand is two plucks */
+    const bool bothGrips = (grips[0] && grips[1] && !vr_mr_hand_holding(0) && !vr_mr_hand_holding(1))
+                           || vr_mr_is_grabbing();
 
-    /* 1. Off-hand (hand 0: left by default, right in left-handed mode) plucks/grabs;
-     *    main hand (hand 1) stays 100% free for aiming / crosshairs (R_TRIG). */
-    s_hoverKind[1] = 0;
-    s_hoverIdx[1] = -1;
-    s_hoverDrawRay[1] = false;
-    s_heldOverReturn[1] = false;
-    for (int h = 0; h < 1; h++) {
+    /* 1. Either hand plucks (owner, 2026-12-21: both hands drawn, both pluck). The main
+     *    hand's trigger still aims and fires; its grip takes a figure only when it is on one. */
+    for (int h = 0; h < 2; h++) {
         s_hoverKind[h] = 0;
         s_hoverIdx[h] = -1;
         s_hoverDrawRay[h] = false;
@@ -2383,82 +3107,21 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             gpos[1] + fwd[1] * 0.04f,
             gpos[2] + fwd[2] * 0.04f
         };
-        /* Sit held characters dead-center at gpos, matching gevrMrRenderOffHand's
-         * anchored 3D palm centre ({1.0, 79.5, 57.5}) 1:1 with zero offset! */
-        const float holdTip[3] = {
-            gpos[0],
-            gpos[1],
-            gpos[2]
-        };
+        /* the grip's centre, where the drawn hand's palm is (gevrMrRenderOffHand) */
+        const float holdTip[3] = { gpos[0], gpos[1], gpos[2] };
+        float pinch[3];
+        mr_pinch_point(holdTip, gquat, pinch);
 
-        if (s_prevTipValid[h]) {
-            const float vx = (holdTip[0] - s_prevTip[h][0]) / dt;
-            const float vy = (holdTip[1] - s_prevTip[h][1]) / dt;
-            const float vz = (holdTip[2] - s_prevTip[h][2]) / dt;
-            s_handVel[h][0] = s_handVel[h][0] * 0.55f + vx * 0.45f;
-            s_handVel[h][1] = s_handVel[h][1] * 0.55f + vy * 0.45f;
-            s_handVel[h][2] = s_handVel[h][2] * 0.55f + vz * 0.45f;
-        }
-        s_prevTip[h][0] = holdTip[0]; s_prevTip[h][1] = holdTip[1]; s_prevTip[h][2] = holdTip[2];
-        s_prevTipValid[h] = true;
+        mr_hand_track(h, holdTip, dt);
+        if (mr_hand_busy(h) && grips[h]) s_gripPluckDone[h] = true;   /* its grip is the board's */
 
-        /* Check if this hand is currently holding an actor */
-        int heldSlot = -1;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) {
-                heldSlot = i;
-                break;
-            }
-        }
-
-        if (heldSlot >= 0) {
-            GevrMrRoomActor &a = s_roomActors[heldSlot];
-            s_actorHoldAge[heldSlot] += dt;
-            /* Rotate held figurine 1:1 with the player's hand around his waist inside the palm */
-            mr_statue_pose(holdTip, gquat, s_actorGrabRelQuat[heldSlot], a.heightM, s_actorHoldQuat[heldSlot], a.pos);
-            s_actorUseQuat[heldSlot] = true;
-
-            const float fwdLocalZ[3] = { 0.0f, 0.0f, 1.0f };
-            float fwdPlay[3];
-            mr_quat_rotate(s_actorHoldQuat[heldSlot], fwdLocalZ, fwdPlay);
-            if (fwdPlay[0] * fwdPlay[0] + fwdPlay[2] * fwdPlay[2] > 0.04f) {
-                a.yaw = mr_atan2(-fwdPlay[0], fwdPlay[2]);
-            }
-            a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-            s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
-
-            if (!grips[h] || bothGrips) {
-                /* Release! If both grips closed right after a pluck, treat it as a two-hand
-                 * Window/Diorama grab and silently return the actor to the level. */
-                if ((bothGrips && s_actorHoldAge[heldSlot] < 0.22f) || (!bothGrips && s_heldOverReturn[h])) {
-                    MR_LOGI("mr_room: returned %s (id=%d) to level", a.isBond ? "Bond" : "guard", a.entityId);
-                    a.active = 0;
-                    a.heldHand = -1;
-                    s_actorUseQuat[heldSlot] = false;
-                    if (!bothGrips) mr_queue_haptic(h, 0.35f, 0.04f);
-                } else {
-                    a.state = (a.hp <= 0.0f) ? VR_MR_ROOM_ACTOR_DEAD : VR_MR_ROOM_ACTOR_FALLING;
-                    a.heldHand = -1;
-                    float vx = s_handVel[h][0];
-                    float vy = s_handVel[h][1];
-                    float vz = s_handVel[h][2];
-                    const float sp = std::sqrt(vx * vx + vy * vy + vz * vz);
-                    if (sp > 4.2f) {
-                        const float k = 4.2f / sp;
-                        vx *= k; vy *= k; vz *= k;
-                    }
-                    a.vel[0] = vx; a.vel[1] = vy; a.vel[2] = vz;
-                    mr_queue_haptic(h, 0.25f, 0.03f);
-                }
-                s_gripHoldTime[h] = 0.0f;
-                s_gripPluckDone[h] = true;
-            }
+        if (mr_hand_figure(h, grips, bothGrips, dt, holdTip, pinch)) {
             s_prevGrip[h] = grips[h];
             continue;
         }
 
-        /* one hand on the base ring slides the Diorama along the table */
-        if (s_dioSliding) {
+        /* one hand on the base ring slides the Diorama along the table (that hand's alone) */
+        if (s_dioSliding && s_dioSlideHand == h) {
             if (bothGrips) {
                 s_dioSliding = false;   /* the two-grip grab takes over */
             } else if (!grips[h]) {
@@ -2489,6 +3152,17 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             s_gripHoldTime[h] += dt;
         }
 
+        /* one pluck at a time (owner, 2026-12-21: "you should only be able to grab with one
+         * hand at a time... You can pluck the same character with both hands and have a copy
+         * in each hand"): while the other hand holds a figure, this one neither points nor
+         * plucks. Nor while playing: a grip squeezed then plucks nothing until it opens again. */
+        if (mr_hand_fist(1 - h) || s_playQuiet < VR_MR_PLUCK_QUIET_S || h != s_activeHand || mr_hand_busy(h)) {
+            if (grips[h]) s_gripPluckDone[h] = true;
+            s_lastHoverId[h] = -1;
+            s_prevGrip[h] = grips[h];
+            continue;
+        }
+
         /* Find best hoverable target: already-plucked room actors OR un-plucked Diorama/Window candidates.
          * Test against each character's FULL vertical body capsule (boots to head) with a generous
          * grab/pointer cone + sticky hysteresis so aiming anywhere on their body locks on effortlessly! */
@@ -2497,11 +3171,20 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         int bestIdx = -1;
         float bestPt[3] = {};
         bool bestUsedRay = false;
+        const float boardM = s_specStereo ? s_handBoard[h] : 0.0f;
 
         auto scoreCapsule = [&](const float pBot[3], float heightM, const float centerPt[3],
                                 float directRad, float rayRad, float maxRayDist,
                                 int kind, int idx, int uniqueId) {
             const float L = std::max(0.04f, heightM);
+            if (boardM > 0.0f) {
+                /* the pointer is on a spectator's board: only a figure before it (measured as
+                 * gevr_spectator.c does, hand to ring), and one the pointer really meets */
+                const float bx = centerPt[0] - gpos[0], by = centerPt[1] - gpos[1], bz = centerPt[2] - gpos[2];
+                if (std::sqrt(bx * bx + by * by + bz * bz) >= boardM) return;
+                directRad = std::min(directRad, 0.05f);
+                rayRad = 0.015f;
+            }
             const float stickyMul = (uniqueId == s_lastHoverId[h]) ? 1.25f : 1.0f;
             const float stickyBias = (uniqueId == s_lastHoverId[h]) ? -0.03f : 0.0f;
 
@@ -2543,7 +3226,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             const float ry = (tip[1] + fwd[1] * t) - (pBot[1] + s);
             const float rz = (tip[2] + fwd[2] * t) - pBot[2];
             const float perp = std::sqrt(rx * rx + ry * ry + rz * rz);
-            const float coneR = (rayRad + t * 0.085f) * stickyMul;
+            const float coneR = (rayRad + t * (boardM > 0.0f ? 0.035f : 0.085f)) * stickyMul;
             if (perp <= coneR) {
                 const float sc = 0.30f + perp + t * 0.04f + stickyBias;
                 if (sc < bestScore) {
@@ -2554,9 +3237,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             }
         };
 
-        /* Already-plucked actors in the room (full standing/crouching figurine capsule) */
+        /* Figures standing in the room on the game's AI (solo's room actors) */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (!s_roomActors[i].active || s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) continue;
+            if (!s_roomActors[i].active || s_roomActors[i].state != VR_MR_ROOM_ACTOR_GROUND) continue;
             const float mid[3] = {
                 s_roomActors[i].pos[0],
                 s_roomActors[i].pos[1] + s_roomActors[i].heightM * 0.5f,
@@ -2579,6 +3262,22 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             scoreCapsule(bot, hM, s_cands[i].playPos, directR, rayR, 3.8f, 1, i, 1000 + s_cands[i].entityId);
         }
 
+        /* the toys, lying, standing or flying (3), and the figure standing on the other hand's
+         * palm (4) (owner, 2026-12-21: "once I put a character on my hand... I can't pluck him
+         * from my hand") */
+        for (int t = VR_MR_TOY_FIRST; t < VR_MR_COPY_SLOTS; t++) {
+            if (s_copyEntity[t] < 0) continue;
+            const float *f = s_copyFeet[t];
+            const float top = (s_figBody[t] && !s_figStand[t]) ? std::max(s_figHead[t][1], f[1] + 0.06f) : f[1] + MR_COPY_H(t);
+            const float mid[3] = { f[0], 0.5f * (f[1] + top), f[2] };
+            scoreCapsule(f, top - f[1], mid, 0.20f, 0.14f, 3.5f, 3, t, 3000 + t);
+        }
+        if (s_copyEntity[1 - h] >= 0 && s_figStand[1 - h]) {
+            const int o = 1 - h;
+            const float mid[3] = { s_copyFeet[o][0], s_copyFeet[o][1] + MR_COPY_H(o) * 0.5f, s_copyFeet[o][2] };
+            scoreCapsule(s_copyFeet[o], MR_COPY_H(o), mid, 0.20f, 0.14f, 3.5f, 4, o, 4000 + o);
+        }
+
         /* a fresh grip on the base ring, nothing under the hand itself: slide it */
         if (grips[h] && !s_prevGrip[h] && s_dioOnTable && s_dioPlaced && (bestKind == 0 || bestUsedRay)) {
             const float rx = holdTip[0] - s_dioPos[0], rz = holdTip[2] - s_dioPos[2];
@@ -2586,6 +3285,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             const float dy = holdTip[1] - s_dioPos[1];
             if (std::fabs(rdist - mr_base_ring_radius()) < 0.08f && dy > -0.06f && dy < 0.12f) {
                 s_dioSliding = true;
+                s_dioSlideHand = h;
                 s_dioAutoPlaced = false;
                 for (int k = 0; k < 3; k++) s_dioSlideLast[k] = holdTip[k];
                 s_gripPluckDone[h] = true;
@@ -2604,7 +3304,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
             s_hoverRayB[h][0] = bestPt[0]; s_hoverRayB[h][1] = bestPt[1]; s_hoverRayB[h][2] = bestPt[2];
             s_hoverDrawRay[h] = bestUsedRay;
 
-            const int hoverUnique = (bestKind == 1) ? (1000 + s_cands[bestIdx].entityId) : (2000 + bestIdx);
+            const int hoverUnique = (bestKind == 1) ? (1000 + s_cands[bestIdx].entityId) : (bestKind * 1000 + bestIdx);
             if (hoverUnique != s_lastHoverId[h]) {
                 s_lastHoverId[h] = hoverUnique;
                 mr_queue_haptic(h, 0.15f, 0.02f);
@@ -2614,39 +3314,30 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
              * for Window/Diorama move+resize never accidentally plucks a character. */
             if (grips[h] && !s_gripPluckDone[h] && s_gripHoldTime[h] >= 0.065f) {
                 s_gripPluckDone[h] = true;
-                int grabbedSlot = -1;
                 if (bestKind == 2) {
+                    /* off the game's AI and out of the room's house (gevr_house_figures.c sends
+                     * his chr home): his body made where he stood, pinched up */
                     GevrMrRoomActor &a = s_roomActors[bestIdx];
-                    a.state = VR_MR_ROOM_ACTOR_HELD;
-                    /* off the game's AI until he lands in the house again (gevr_house_figures.c
-                     * sets it back): put on a palm, he stands still there, not walking and
-                     * firing from the floor he left (review, 2026-12-05) */
-                    a.real = 0;
-                    a.heldHand = h;
-                    s_actorHoldAge[bestIdx] = 0.0f;
-                    grabbedSlot = bestIdx;
+                    if (s_copyEntity[h] >= 0) mr_fig_let_go(h);
+                    s_copyEntity[h] = a.entityId;
+                    s_copyAge[h] = 0.0f;
+                    s_figStand[h] = 0;
+                    s_figBody[h] = 0;
+                    s_figYaw[h] = a.yaw;
+                    mr_quat_from_yaw(a.yaw, s_copyQuat[h]);
+                    for (int k = 0; k < 3; k++) s_copyFeet[h][k] = a.pos[k];
+                    s_figFresh[h] = 1;
+                    a.active = 0;
                     mr_queue_haptic(h, 0.55f, 0.05f);
+                    MR_LOGI("mr_room: hand %d picked figure %d up off the room's floor", h, s_copyEntity[h]);
+                } else if (bestKind == 3 || bestKind == 4) {
+                    mr_fig_take(h, bestIdx);   /* a toy, or the figure on the other palm */
                 } else if (bestKind == 1) {
                     const MrPluckCandidate &c = s_cands[bestIdx];
-                    const int slot = mr_alloc_room_actor(c.entityId, c.isBond, h, holdTip);
-                    if (slot >= 0) {
-                        s_actorHoldAge[slot] = 0.0f;
-                        grabbedSlot = slot;
-                        mr_queue_haptic(h, 0.65f, 0.06f);
-                    }
-                }
-                if (grabbedSlot >= 0) {
-                    /* Lock figurine orientation rigidly relative to the grabbing hand so
-                     * tilting/twisting/flipping your hand rotates him 1:1 like a statue. */
-                    float actorQ[4];
-                    if (s_actorUseQuat[grabbedSlot]) {
-                        for (int k = 0; k < 4; k++) actorQ[k] = s_actorHoldQuat[grabbedSlot][k];
-                    } else {
-                        mr_quat_from_yaw(s_roomActors[grabbedSlot].yaw, actorQ);
-                    }
-                    mr_statue_grab(gquat, actorQ, s_actorGrabRelQuat[grabbedSlot]);
-                    for (int k = 0; k < 4; k++) s_actorHoldQuat[grabbedSlot][k] = actorQ[k];
-                    s_actorUseQuat[grabbedSlot] = true;
+                    mr_fig_pluck(h, c.entityId, pinch);
+                    mr_queue_haptic(h, 0.65f, 0.06f);
+                    MR_LOGI("mr_room: plucked %s (id=%d) into hand %d%s", c.isBond ? "Bond" : "a figure", c.entityId, h,
+                            s_mrReadOnly ? ", a copy: the game keeps him" : "");
                 }
             }
         } else {
@@ -2655,118 +3346,15 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
         s_prevGrip[h] = grips[h];
     }
 
-    /* Smoothly animate the 3D gloved off-hand curl (open -> hover pinch -> closed fist) */
-    {
-        bool offHolding = false;
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == 0) {
-                offHolding = true;
-                break;
-            }
-        }
-        const float targetCurl = (offHolding || grips[0] || s_grabbing) ? 1.0f : (s_hoverKind[0] != 0 ? 0.42f : 0.0f);
-        const float rate = mr_clamp(dt * 14.0f, 0.0f, 1.0f);
-        s_offHandCurl += (targetCurl - s_offHandCurl) * rate;
-    }
+    mr_hands_finish(grips, dt);
 
-    mr_update_palms(grips, dt);
-
-    /* 2. Plucked figures in the room: held, thrown, falling, on a palm. Landed on the floor,
-     * a figure is the game's own: gevr_house_figures.c puts his level chr in the room's house
-     * and his AI plays him there (step 7); none is played here. */
+    /* 2. Room actors: figures put down on the room's floor, the game's own there (step 7).
+     * A dead one the house never took goes after a while. */
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         GevrMrRoomActor &a = s_roomActors[i];
-        if (!a.active) continue;
-
-        if (a.state == VR_MR_ROOM_ACTOR_HELD) {
-            s_actorOnPalm[i] = 0;
-            continue;
-        }
-
-        if (a.state == VR_MR_ROOM_ACTOR_DEAD) {
-            a.deadTimer += dt;
-            /* Settle body on floor/furniture, or on the palm carrying it */
-            mr_carry_on_palm(i, a);
-            const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], 0.04f);
-            if (a.pos[1] > supY) {
-                a.vel[1] -= 9.8f * dt;
-                a.pos[0] += a.vel[0] * dt;
-                a.pos[1] += a.vel[1] * dt;
-                a.pos[2] += a.vel[2] * dt;
-                if (a.pos[1] <= supY) {
-                    a.pos[1] = supY;
-                    a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-                }
-            } else if (s_actorOnPalm[i]) {
-                a.pos[1] = supY;
-            }
-            mr_note_palm(i, a, 0.04f);
-            if (a.deadTimer > 10.0f && !a.real) {
-                a.active = 0;
-            }
-            continue;
-        }
-
-        const float stepUp = 0.08f;
-        const float actorRad = a.heightM * 0.22f;
-
-        if (a.state == VR_MR_ROOM_ACTOR_FALLING) {
-            /* Smoothly right the figurine upright in mid-air if tossed tilted/upside-down */
-            if (s_actorUseQuat[i]) {
-                float uprightQ[4];
-                mr_quat_from_yaw(a.yaw, uprightQ);
-                float dot = s_actorHoldQuat[i][0] * uprightQ[0] + s_actorHoldQuat[i][1] * uprightQ[1] +
-                            s_actorHoldQuat[i][2] * uprightQ[2] + s_actorHoldQuat[i][3] * uprightQ[3];
-                const float sgn = dot < 0.0f ? -1.0f : 1.0f;
-                const float k = mr_clamp(dt * 9.0f, 0.0f, 1.0f);
-                for (int q = 0; q < 4; q++) {
-                    s_actorHoldQuat[i][q] += (uprightQ[q] * sgn - s_actorHoldQuat[i][q]) * k;
-                }
-                mr_quat_norm(s_actorHoldQuat[i]);
-            }
-            a.vel[1] -= 9.8f * dt;
-            a.pos[0] += a.vel[0] * dt;
-            a.pos[1] += a.vel[1] * dt;
-            a.pos[2] += a.vel[2] * dt;
-            vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
-            const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1] + 0.05f, stepUp);
-            if (a.pos[1] <= supY && a.vel[1] <= 0.0f) {
-                a.pos[1] = supY;
-                a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-                a.state = VR_MR_ROOM_ACTOR_GROUND;
-                s_actorUseQuat[i] = false;
-                mr_note_palm(i, a, stepUp);
-            }
-            continue;
-        }
-        s_actorUseQuat[i] = false;
-
-        /* a figure on the game's own AI: its level chr walks, aims and fires (step 7) */
-        if (a.real) continue;
-
-        /* Not landed in the house yet (on a palm, or the frame he lands): he stands still. On a
-         * palm, the hand carries him; a palm tilted past 35 degrees, or closed, holds nothing,
-         * and he slides off downhill. */
-        mr_carry_on_palm(i, a);
-        vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
-        const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], stepUp);
-        if (a.pos[1] > supY + 0.06f) {
-            a.state = VR_MR_ROOM_ACTOR_FALLING;
-            a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-            const int ph = s_actorOnPalm[i] - 1;
-            if (ph >= 0 && s_palm[ph].has) {
-                const MrPalm &p = s_palm[ph];
-                const float hl = std::sqrt(p.n[0] * p.n[0] + p.n[2] * p.n[2]);
-                const float slide = hl > 1e-3f ? 0.6f / hl : 0.0f;
-                a.vel[0] = p.vel[0] + p.n[0] * slide;
-                a.vel[1] = std::max(0.0f, p.vel[1]);
-                a.vel[2] = p.vel[2] + p.n[2] * slide;
-            }
-            s_actorOnPalm[i] = 0;
-        } else {
-            a.pos[1] = supY;
-            mr_note_palm(i, a, stepUp);
-        }
+        if (!a.active || a.real || a.state != VR_MR_ROOM_ACTOR_DEAD) continue;
+        a.deadTimer += dt;
+        if (a.deadTimer > 10.0f) a.active = 0;
     }
 }
 
@@ -2790,6 +3378,9 @@ static bool mr_room_bond_live(void) {
 }
 
 extern "C" int vr_mr_room_bond_active(void) {
+    if (!s_mrReadOnly) {   /* solo Bond in a hand, on a palm or a toy */
+        for (int s = 0; s < VR_MR_COPY_SLOTS; s++) if (s_copyEntity[s] == 0) return 1;
+    }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].isBond) return mr_room_bond_live() ? 0 : 1;
     }
@@ -2797,7 +3388,7 @@ extern "C" int vr_mr_room_bond_active(void) {
 }
 
 extern "C" int vr_mr_diorama_chosen(void) {
-    return !s_specStereo && !s_specFlat && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
+    return !s_specStereo && !s_specFlat && !s_flatPlay && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
 }
 
 /* a solo player can switch to the Diorama mid-mission: in a headset (the Play mode row and the
@@ -2845,16 +3436,31 @@ extern "C" int vr_mr_room_actor_live(int entityId) {
 
 extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling) {
     if (!play) return -1;
-    const int slot = mr_alloc_room_actor(entityId, isBond, -1, play);
-    if (slot < 0) return -1;
-    GevrMrRoomActor &a = s_roomActors[slot];
-    a.state = falling ? VR_MR_ROOM_ACTOR_FALLING : VR_MR_ROOM_ACTOR_GROUND;
-    a.heldHand = -1;
-    a.pos[0] = play[0]; a.pos[1] = play[1]; a.pos[2] = play[2];
-    return slot;
+    (void)falling;   /* a figure lands on his feet in the room: a fall is the ragdoll's (gevr_house_figures.c) */
+    float yaw = 0.0f;
+    if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - play[0]), s_headPos[2] - play[2]);   /* facing you, as a pluck */
+    return mr_alloc_room_actor(entityId, isBond, play, yaw);
+}
+
+extern "C" int vr_mr_fig_test_let_go(int entityId, const float play[3]) {
+    const int t = play ? mr_toy_slot() : -1;
+    if (t < 0) return -1;
+    s_copyEntity[t] = entityId;
+    s_copyAge[t] = 0.0f;
+    s_copySeq[t] = ++s_copySeqNext;
+    s_figStand[t] = s_figBody[t] = 0;
+    s_figFresh[t] = 1;
+    s_figYaw[t] = 0.0f;
+    s_toyRest[t] = 0.0f;
+    mr_quat_from_yaw(0.0f, s_copyQuat[t]);
+    for (int k = 0; k < 3; k++) s_copyFeet[t][k] = play[k];
+    return t;
 }
 
 extern "C" int vr_mr_room_is_plucked(int entityId) {
+    if (mr_fig_own(entityId)) {   /* a figure in a hand or a toy left the game; online the game keeps the live one */
+        for (int s = 0; s < VR_MR_COPY_SLOTS; s++) if (s_copyEntity[s] == entityId) return 1;
+    }
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].entityId == entityId) return 1;
     }
@@ -2864,7 +3470,7 @@ extern "C" int vr_mr_room_is_plucked(int entityId) {
 extern "C" int vr_mr_room_get_actor(int slot, GevrMrRoomActor *out) {
     if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !out) return 0;
     *out = s_roomActors[slot];
-    out->onPalm = s_actorOnPalm[slot] != 0;
+    out->onPalm = 0;
     return 1;
 }
 
@@ -2875,11 +3481,13 @@ extern "C" int vr_mr_diorama_base(float pos[3], int *onTable) {
     return 1;
 }
 
+/* a hand holding a figure (solo, online or spectating: one slot each hand) */
+extern "C" int vr_mr_hand_holding(int hand) {
+    return hand >= 0 && hand <= 1 && s_copyEntity[hand] >= 0 ? 1 : 0;
+}
+
 extern "C" int vr_mr_pluck_grip_busy(void) {
-    if (s_dioSliding) return 1;
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) return 1;
-    }
+    if (s_dioSliding || s_copyEntity[0] >= 0 || s_copyEntity[1] >= 0) return 1;   /* a hand's figure; a toy leaves the grips free */
     return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0;
 }
 
@@ -2890,7 +3498,8 @@ extern "C" int vr_mr_pluck_grip_busy(void) {
  * spectator plucks with either hand (owner, 2026-12-03: "whichever hand I have it activated
  * on, that one should have the arm model showing the gripping... the same R model, just
  * flipped and mirrored without the watch"): each of its hands also while it points (its
- * laser) or holds a player. Solo's main hand holds the gun: no arm of this kind.
+ * laser) or holds a player. A player's two hands both, over the table or holding a figure
+ * (owner, 2026-12-21: "we should probably draw both hands"; Bond on the table holds the gun).
  */
 extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!vr_mr_active() || hand < 0 || hand > 1) {
@@ -2900,10 +3509,8 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
     if (!gevrVrGripPosePlay(hand, gpos, gquat)) {
         return 0;
     }
-    const bool working = s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand);
-    if (hand == 1 && !s_specStereo) {
-        return 0;
-    }
+    const bool working = (s_specStereo && (s_specPtrMode[hand] != 0 || s_hoverKind[hand] != 0))
+                         || vr_mr_hand_holding(hand);   /* a figure or a copy, wherever the hand is */
     if (!working && !mr_point_in_return_zone(gpos)) {
         return 0;
     }
@@ -2913,8 +3520,7 @@ extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
             : 1.0f;
     }
     if (grippingOut) {
-        *grippingOut = (s_specStereo && s_specHeldSlot >= 0 && s_specHeldHand == hand)
-                    || (hand == 0 && s_offHandCurl > 0.55f) ? 1 : 0;
+        *grippingOut = (vr_mr_hand_holding(hand) && !s_figStand[hand]) || s_handCurl[hand] > 0.55f ? 1 : 0;
     }
     return 1;
 }
@@ -2928,7 +3534,7 @@ extern "C" int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
         return 0;
     }
     const GevrMrRoomActor &a = s_roomActors[slot];
-    mr_figure_view_mtx(a.pos, s_actorUseQuat[slot] ? s_actorHoldQuat[slot] : nullptr, a.yaw, a.heightM, outMtx);
+    mr_figure_view_mtx(a.pos, nullptr, a.yaw, a.heightM, outMtx);
     return 1;
 }
 
@@ -3515,26 +4121,13 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             mr_draw_tris(vp0, vp1, v, SEG * 6, r * a, g * a, b * a, a);
         };
 
-        /* Return-to-map indicator when holding a character back over the Diorama/Window.
-         * Use the held actor's rotated up axis (matching ac.pos = holdTip - upPlay * pivotH)
-         * so the ring stays rock-solid centered on Bond's waist when twisting your wrist. */
-        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-            const GevrMrRoomActor &ac = s_roomActors[i];
-            if (!ac.active) continue;
-            if (ac.state == VR_MR_ROOM_ACTOR_HELD && ac.heldHand >= 0 && ac.heldHand <= 1 && s_heldOverReturn[ac.heldHand]) {
-                float upPlay[3] = { 0.0f, 1.0f, 0.0f };
-                if (s_actorUseQuat[i]) {
-                    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
-                    mr_quat_rotate(s_actorHoldQuat[i], upLocal, upPlay);
-                }
-                const float pivotH = ac.heightM * 0.50f;
-                const float mid[3] = {
-                    ac.pos[0] + upPlay[0] * pivotH,
-                    ac.pos[1] + upPlay[1] * pivotH,
-                    ac.pos[2] + upPlay[2] * pivotH
-                };
-                drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
-            }
+        /* Return-to-map indicator: a figure held back over the Diorama, ringed at his middle
+         * (between his body's feet and head; hanging from the pinch before it reports) */
+        for (int h = 0; h < 2; h++) {
+            if (s_copyEntity[h] < 0 || s_figStand[h] || !s_heldOverReturn[h]) continue;
+            float mid[3] = { s_copyFeet[h][0], s_copyFeet[h][1] + MR_COPY_H(h) * 0.5f, s_copyFeet[h][2] };
+            if (s_figBody[h]) for (int k = 0; k < 3; k++) mid[k] = 0.5f * (s_copyFeet[h][k] + s_figHead[h][k]);
+            drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
         }
 
         /* The Diorama on a table: a glowing ring on the top under it while it moves; the
@@ -3582,28 +4175,24 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
          * is rendered in gevrMrRenderOffHand via Fast3D in gunfire.c — no custom box hand).
          * Gunfire muzzle flashes use GoldenEye's real 3D barrel flash (gevr_heldgun.c)
          * rather than fake GL circles or laser lines! */
-        /* A spectator's pointer, a mouse pointer for each hand: a gold line to the
-         * figure it points at with a ring round its chest, brighter held; pointing at no
-         * one, a faint laser from the active hand only, with a dot where it meets the
-         * arena's floor (owner, 2026-12-02; gevr_spectator.c: modes 1 and 4) */
+        /* A spectator's laser pointing at no figure: from the pointing hand to its board,
+         * or to the arena's floor with a dot (owner, 2026-12-02; gevr_spectator.c). A figure
+         * pointed at has the pluck's ring and ray below, a spectator's as anyone's. */
         for (int h = 0; h < 2; h++) {
             const int pm = s_specPtrMode[h];
             if (pm == 1 || pm == 4) {
                 drawBeam(s_specPtrA[h], s_specPtrB[h], 0.0014f, 0.75f, 0.92f, 1.00f, 0.50f);
                 if (pm == 4) drawRingFace(s_specPtrB[h], 0.0f, 0.007f, 0.80f, 0.94f, 1.00f, 0.90f);
-            } else if (pm == 2 || pm == 3) {
-                const bool held = pm == 3;
-                drawBeam(s_specPtrA[h], s_specPtrB[h], held ? 0.0022f : 0.0016f, 0.98f, 0.82f, 0.25f, held ? 0.75f : 0.55f);
-                drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);
             }
         }
         mr_draw_spectator_tags(vp0, vp1);
         mr_draw_spectator_board(vp0, vp1);
 
-        if (s_hoverKind[0] != 0) {
-            drawRingFace(s_hoverPos[0], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);
-            if (s_hoverDrawRay[0]) {
-                drawBeam(s_hoverRayA[0], s_hoverPos[0], 0.0018f, 0.98f, 0.82f, 0.25f, 0.48f);
+        for (int h = 0; h < 2; h++) {
+            if (s_hoverKind[h] == 0) continue;
+            drawRingFace(s_hoverPos[h], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);
+            if (s_hoverDrawRay[h]) {
+                drawBeam(s_hoverRayA[h], s_hoverPos[h], 0.0018f, 0.98f, 0.82f, 0.25f, 0.48f);
             }
         }
     }

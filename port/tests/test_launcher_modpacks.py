@@ -105,6 +105,8 @@ static std::string gevrTakePickResult() { std::string r; r.swap(pickResult); ret
 /* the PC's picker (pc_launcher.cpp): returns with the file handed over, or nothing for a cancel */
 static std::string nextPick;
 static bool nextPickIsCopy;
+static bool listUp;   /* the game's own file list (vr_menus.cpp s_fileList), still up when the picker returns */
+static bool gevrFileListUp() { return listUp; }
 static bool gevrOpenPicker(const char *method)
 {
     assert(!strcmp(method, "openModPicker"));
@@ -161,6 +163,15 @@ int main(int argc, char **argv)
     /* a cancelled pick: no note left behind */
     pick(nullptr);
     CHECK(s_modsView.message.empty() && !s_modsView.busy);
+
+    /* the game's own file list: up with nothing handed over yet is no cancel; down with nothing is */
+    listUp = true;
+    s_modsView.packPicker = true; s_modsView.wantPick = true;
+    for (int i = 0; i < 3; i++) gevrLauncherModsTick();
+    CHECK(s_modPicking && s_modsView.message == "Choose a mod ZIP." && s_modsView.packPicker);
+    listUp = false;
+    settle();
+    CHECK(!s_modPicking && s_modsView.message.empty());
 
     /* a campaign mod installs and is listed under CAMPAIGN */
     pick(good);

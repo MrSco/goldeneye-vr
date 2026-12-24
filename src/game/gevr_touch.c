@@ -14,6 +14,23 @@
  * here, per vertex, each frame (the generator's previews light them the
  * same way: keep the two in step), and drawn through display lists built
  * once: GoldenEye's 16-vertex G_VTX loads and G_TRI4s, one list a side.
+ *
+ * While a gamepad is connected the page shows it instead (the owner's call,
+ * 2026-12-21): an Xbox 360 pad from the STL the owner supplied
+ * (port/src/gevr_pad360_model_data.c, tools/gevr_pad360_model_gen.py), drawn
+ * and lit the same way, its sticks, triggers, bumpers, d-pad and buttons
+ * moving and lighting as they are held. Its lists say what each control
+ * does: on the flat screen from the player's binds, in the words of the N64
+ * page for the control style (GoldenEye's game_control_styles); in the
+ * headset, where the pad plays as a Touch pair (vr_input.cpp gevrPadAsTouch),
+ * the Touch lists' words under the pad's names.
+ *
+ * On a flat screen, a player on the keyboard and mouse sees those (owner,
+ * 2026-12-21: "we should probably show a keyboard and mouse if that's the
+ * control scheme being used"; port/src/gevr_kbm_model_data.c,
+ * tools/gevr_kbm_model_gen.py): each key and mouse button goes down and
+ * lights as it is held, over lists from the player's binds. The device in
+ * hand last (input.c inputLastDevice) decides between them and a pad.
  */
 
 #include <ultra64.h>
@@ -26,6 +43,11 @@
 #include "gun.h"
 #include "system.h"
 #include "gevr_touch_model.h"
+#include "gevr_pad360_model.h"
+#include "gevr_kbm_model.h"
+#include "input.h"
+#include "options.h"
+#include "language.h"
 #include "gevr_touch.h"
 #ifdef ANDROID
 #include <sys/system_properties.h>
@@ -35,7 +57,7 @@
 #define G_TRI4 0xB1   /* Rare's four-triangle command (fast3d gfx_sp_tri4) */
 #endif
 
-#define GEVR_TOUCH_MAXVERTS 2048
+#define GEVR_TOUCH_MAXVERTS 12288   /* the keyboard and mouse's 12098, the 360 pad's 6457 */
 
 /* the label lists under the controllers, in the page's 320 x 240 */
 #define GEVR_TOUCH_ROW_Y      133
@@ -49,6 +71,8 @@
 
 extern int VrTouchModel, VrLeftHandedMode, VrSwapJoysticks, VrPlayMode, VrMotionThrowing;
 extern int VrGestureGripUse;
+extern s32 g_gevrStereo;                           /* bondview2.c: this frame is stereo */
+extern u16 game_control_styles[];                  /* options.c: each style's ten words */
 extern s32 gevrHandReloadGripUse(void);   /* bondview2.c: hand reload forces grip use */
 extern s32 gevrIsThrowable(s32 item);              /* port/src/input.c */
 extern const char *gevrHmdName(void);              /* vr_openxr.cpp */
@@ -70,6 +94,12 @@ typedef struct {
     f32 t[3];
     s32 lit;
 } GevrTouchPose;
+
+typedef struct {
+    f32 sticks[4];     /* left x, y, right x, y; up positive */
+    f32 triggers[2];   /* left, right */
+    u32 buttons;       /* a bit each, SDL_CONTROLLER_BUTTON_* */
+} GevrPadState;
 
 static Vtx *s_vtx[GEVR_TOUCH_KINDS][2];
 static Gfx *s_dl[GEVR_TOUCH_KINDS][2];
@@ -165,9 +195,12 @@ static void gevrTouchReadPads(GevrTouchPad pads[2])
 {
     s32 p;
 
+    /* a build with no Touch pair to read (the flat games) says nothing: at rest, not what the
+     * stack held (owner, 2026-12-21: "they kind of glitch out") */
+    memset(pads, 0, 2 * sizeof(pads[0]));
     for (p = 0; p < 2; p++)
     {
-        int buttons;
+        int buttons = 0;
 
         gevrTouchPadState(p, &pads[p].trigger, &pads[p].grip, &pads[p].stickx, &pads[p].sticky, &buttons);
         pads[p].buttons = buttons;
@@ -272,38 +305,38 @@ static void gevrTouchPoses(const GevrTouchMesh *m, const GevrTouchPad *pad, Gevr
 
 /* ------------------------------------------------------------ drawing */
 
-/* the display list for one side: its loads in order, then the end */
-static void gevrTouchBuild(const GevrTouchMesh *m, s32 kind, s32 side)
+/* a mesh's display list: its loads in order, then the end (*vtx: the loads'
+ * vertices, filled each frame); NULL out of memory */
+static Gfx *gevrMeshBuild(const u16 *batches, s32 nbatches, s32 nstream, Vtx **vtx, const char *name)
 {
-    const u16 *b = m->batches;
+    const u16 *b = batches;
     s32 cmds = 1;
     s32 first = 0;
     s32 i, t, k;
-    Gfx *g;
+    Gfx *g, *dl;
 
-    for (i = 0; i < m->nbatches; i++)
+    for (i = 0; i < nbatches; i++)
     {
         cmds += 1 + (b[1] + 3) / 4;
         b += 2 + b[0] + b[1];
     }
-    s_vtx[kind][side] = calloc(m->nstream, sizeof(Vtx));
-    s_dl[kind][side] = g = calloc(cmds, sizeof(Gfx));
-    if (!s_vtx[kind][side] || !g)
+    *vtx = calloc(nstream, sizeof(Vtx));
+    dl = g = calloc(cmds, sizeof(Gfx));
+    if (!*vtx || !g)
     {
-        sysLogPrintf(LOG_ERROR, "touch: out of memory for the %s controllers", gevrTouchModels[kind].name);
-        free(s_vtx[kind][side]);
+        sysLogPrintf(LOG_ERROR, "touch: out of memory for the %s", name);
+        free(*vtx);
         free(g);
-        s_vtx[kind][side] = NULL;
-        s_dl[kind][side] = NULL;
-        return;
+        *vtx = NULL;
+        return NULL;
     }
-    b = m->batches;
-    for (i = 0; i < m->nbatches; i++)
+    b = batches;
+    for (i = 0; i < nbatches; i++)
     {
         s32 nv = b[0], nt = b[1];
         const u16 *tris = b + 2 + nv;
 
-        gSPVertex(g++, osVirtualToPhysical(&s_vtx[kind][side][first]), nv, 0);
+        gSPVertex(g++, osVirtualToPhysical(&(*vtx)[first]), nv, 0);
         for (t = 0; t < nt; t += 4)
         {
             u32 w0 = (u32) (G_TRI4 & 0xff) << 24, w1 = 0;
@@ -323,19 +356,26 @@ static void gevrTouchBuild(const GevrTouchMesh *m, s32 kind, s32 side)
         b += 2 + nv + nt;
     }
     gSPEndDisplayList(g++);
+    return dl;
+}
+
+static void gevrTouchBuild(const GevrTouchMesh *m, s32 kind, s32 side)
+{
+    s_dl[kind][side] = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_vtx[kind][side], gevrTouchModels[kind].name);
 }
 
 /*
- * One side's vertices for this frame: each part where the hand has it, lit
+ * A mesh's vertices for this frame (a Touch side, the 360 pad): each part
+ * where its pose has it, lit
  * in the page's eye space (base: the page's model view). Keep in step with
  * tools/gevr_touch_model_gen.py light().
  */
-static void gevrTouchLightSide(const GevrTouchMesh *m, const GevrTouchPose *pose, Mtxf *base, s32 kind, s32 side, s32 alpha)
+static void gevrMeshLight(const GevrTouchVert *verts, s32 nverts, const u16 *batches, s32 nbatches,
+                          const GevrTouchPose *pose, s32 nposes, Mtxf *base, Vtx *o, s32 alpha)
 {
     static const f32 L[3] = { -0.34727f, 0.54571f, 0.76264f };   /* normalised (-0.35, 0.55, 0.76) */
     f32 H[3];
     const u16 *b;
-    Vtx *o = s_vtx[kind][side];
     f32 hl;
     s32 i, j;
 
@@ -347,10 +387,10 @@ static void gevrTouchLightSide(const GevrTouchMesh *m, const GevrTouchPose *pose
     H[1] *= hl;
     H[2] *= hl;
 
-    for (i = 0; i < m->nverts; i++)
+    for (i = 0; i < nverts; i++)
     {
-        const GevrTouchVert *v = &m->verts[i];
-        const GevrTouchPose *pp = &pose[v->part < GEVR_TOUCH_PARTS ? v->part : 0];
+        const GevrTouchVert *v = &verts[i];
+        const GevrTouchPose *pp = &pose[v->part < nposes ? v->part : 0];
         f32 p[3], n[3], q[3], e[3], len, d, h, rim, c[3];
 
         p[0] = v->x - pp->piv[0];
@@ -407,8 +447,8 @@ static void gevrTouchLightSide(const GevrTouchMesh *m, const GevrTouchPose *pose
         }
     }
 
-    b = m->batches;
-    for (i = 0; i < m->nbatches; i++)
+    b = batches;
+    for (i = 0; i < nbatches; i++)
     {
         s32 nv = b[0], nt = b[1];
 
@@ -430,19 +470,11 @@ static void gevrTouchLightSide(const GevrTouchMesh *m, const GevrTouchPose *pose
     }
 }
 
-Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+/* the page's model view and the vertex-coloured, z-buffered state */
+static Gfx *gevrMeshBegin(Gfx *gdl, Mtxf *basemtx, s32 alpha)
 {
-    const s32 kind = gevrTouchKind();
-    const GevrTouchModel *model = &gevrTouchModels[kind];
-    GevrTouchPad pads[2];
-    GevrTouchPose pose[GEVR_TOUCH_PARTS];
-    Mtx *mv;
-    s32 side;
+    Mtx *mv = dynAllocateMatrix();
 
-    alpha = alpha < 0 ? 0 : alpha > 0xff ? 0xff : alpha;
-    gevrTouchReadPads(pads);
-
-    mv = dynAllocateMatrix();
     guMtxF2L(basemtx->m, mv);
     gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gDPPipeSync(gdl++);
@@ -459,6 +491,49 @@ Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
     {
         gDPSetRenderMode(gdl++, G_RM_AA_ZB_XLU_SURF, G_RM_AA_ZB_XLU_SURF2);
     }
+    return gdl;
+}
+
+static Gfx *gevrPadRender(Gfx *gdl, Mtxf *basemtx, s32 alpha, const GevrPadState *st);
+static s32 gevrPadShown(GevrPadState *st);
+#ifdef GEVR_FLAT
+static s32 gevrKbmShown(void);
+static Gfx *gevrKbmRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);
+static Gfx *gevrKbmDrawLabels(Gfx *gdl);
+#endif
+
+Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+{
+    GevrPadState pad;
+
+    alpha = alpha < 0 ? 0 : alpha > 0xff ? 0xff : alpha;
+#ifdef GEVR_FLAT
+    if (gevrKbmShown())
+    {
+        return gevrKbmRender(gdl, basemtx, alpha);
+    }
+#endif
+    if (gevrPadShown(&pad))
+    {
+        return gevrPadRender(gdl, basemtx, alpha, &pad);
+    }
+    return gevrTouchPairRender(gdl, basemtx, alpha);
+}
+
+/* The Touch pair itself, whatever the player holds: the Apple Watch's Controls page asks for it by
+ * name (GEVR_COMP_MODEL_TOUCH), and the pad's mesh is past what the watch takes. */
+Gfx *gevrTouchPairRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+{
+    s32 kind;
+    const GevrTouchModel *model;
+    GevrTouchPad pads[2];
+    GevrTouchPose pose[GEVR_TOUCH_PARTS];
+    s32 side;
+
+    kind = gevrTouchKind();
+    model = &gevrTouchModels[kind];
+    gevrTouchReadPads(pads);
+    gdl = gevrMeshBegin(gdl, basemtx, alpha);
 
     for (side = 0; side < 2; side++)
     {
@@ -478,7 +553,7 @@ Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
             }
         }
         gevrTouchPoses(m, &pads[side], pose);
-        gevrTouchLightSide(m, pose, basemtx, kind, side, alpha);
+        gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_TOUCH_PARTS, basemtx, s_vtx[kind][side], alpha);
         gSPDisplayList(gdl++, osVirtualToPhysical(s_dl[kind][side]));
     }
     gDPPipeSync(gdl++);
@@ -575,27 +650,15 @@ static s32 gevrTouchTextWidth(const char *text)
     return width;
 }
 
-Gfx *gevrTouchDrawLabels(Gfx *gdl)
+/* a list of rows under the left (phys 0) or right half of the page */
+static Gfx *gevrTouchDrawList(Gfx *gdl, s32 phys, const GevrTouchRow *rows, s32 n, s32 actionw)
 {
-    GevrTouchPad pads[2];
-    GevrTouchRow rows[6];
-    s32 actionw = 0;
-    s32 phys, i, n;
+    s32 namew = 0;
+    s32 i;
 
-    gevrTouchReadPads(pads);
-    gdl = microcode_constructor(gdl);
-    for (i = 0; i < (s32) ARRAYCOUNT(s_gevrTouchActions); i++)
     {
-        s32 w = gevrTouchTextWidth(s_gevrTouchActions[i]);
-
-        actionw = w > actionw ? w : actionw;
-    }
-    for (phys = 0; phys < 2; phys++)
-    {
-        s32 namew = 0;
         s32 x, width;
 
-        n = gevrTouchRows(phys, &pads[phys], rows);
         for (i = 0; i < n; i++)
         {
             s32 w = gevrTouchTextWidth(rows[i].name);
@@ -634,3 +697,715 @@ Gfx *gevrTouchDrawLabels(Gfx *gdl)
     }
     return gdl;
 }
+
+static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st);
+
+Gfx *gevrTouchDrawLabels(Gfx *gdl)
+{
+    GevrTouchPad pads[2];
+    GevrTouchRow rows[6];
+    GevrPadState pad;
+    s32 actionw = 0;
+    s32 phys, i;
+
+#ifdef GEVR_FLAT
+    if (gevrKbmShown())
+    {
+        return gevrKbmDrawLabels(gdl);
+    }
+#endif
+    if (gevrPadShown(&pad))
+    {
+        return gevrPadDrawLabels(gdl, &pad);
+    }
+    gevrTouchReadPads(pads);
+    gdl = microcode_constructor(gdl);
+    for (i = 0; i < (s32) ARRAYCOUNT(s_gevrTouchActions); i++)
+    {
+        s32 w = gevrTouchTextWidth(s_gevrTouchActions[i]);
+
+        actionw = w > actionw ? w : actionw;
+    }
+    for (phys = 0; phys < 2; phys++)
+    {
+        gdl = gevrTouchDrawList(gdl, phys, rows, gevrTouchRows(phys, &pads[phys], rows), actionw);
+    }
+    return gdl;
+}
+
+/* ------------------------------------------------------------ the 360 pad */
+
+/* SDL_GameControllerButton's numbers (inputWatchPadState's bits) */
+enum {
+    PAD_A, PAD_B, PAD_X, PAD_Y, PAD_BACK, PAD_GUIDE, PAD_START, PAD_LSTICK, PAD_RSTICK,
+    PAD_LSHOULDER, PAD_RSHOULDER, PAD_DUP, PAD_DDOWN, PAD_DLEFT, PAD_DRIGHT,
+    PAD_LTRIGGER = 30, PAD_RTRIGGER = 31   /* the binds' numbers for the triggers (VK_JOY1_LTRIG) */
+};
+#define PADBIT(b) (1u << (b))
+
+static Vtx *s_padVtx[MAX_PLAYER_COUNT];
+static Gfx *s_padDl[MAX_PLAYER_COUNT];
+
+/* The pad in place of the Touch controllers: while the player has one connected. */
+static s32 gevrPadShown(GevrPadState *st)
+{
+    static s32 logged = -1;
+    const s32 player = g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
+    unsigned int buttons = 0;
+    const s32 on = inputWatchPadState(player, st->sticks, st->triggers, &buttons) != 0;
+
+    st->buttons = buttons;
+    if (on != logged)
+    {
+        sysLogPrintf(LOG_NOTE, "watch controls: %s", on ? "the 360 pad (a gamepad is connected)" : "the Touch controllers");
+        logged = on;
+    }
+    return on;
+}
+
+/* a stick's or the d-pad's tilt about its foot (the Touch stick's), pushed in by in */
+static void gevrPadTilt(GevrTouchPose *pp, const GevrTouchPart *part, f32 x, f32 y, f32 angle, f32 in)
+{
+    const f32 *r = part->axis, *f = part->axis2;
+    f32 a[3][3], b[3][3], up[3];
+    s32 j;
+
+    up[0] = r[1] * f[2] - r[2] * f[1];
+    up[1] = r[2] * f[0] - r[0] * f[2];
+    up[2] = r[0] * f[1] - r[1] * f[0];
+    gevrTouchRot(a, f, x * angle);
+    gevrTouchRot(b, r, -y * angle);
+    gevrTouchMul(pp->r, a, b);
+    for (j = 0; j < 3; j++)
+    {
+        pp->t[j] = -up[j] * in;
+    }
+}
+
+static void gevrPadPoses(const GevrPadMesh *m, const GevrPadState *st, GevrTouchPose pose[GEVR_PAD_PARTS])
+{
+    static const f32 none[3] = { 0.0f, 0.0f, 0.0f };
+    static const s8 buttonOf[GEVR_PAD_PARTS] = {
+        -1, -1, -1, PAD_LSHOULDER, PAD_RSHOULDER, -1, -1, -1,
+        PAD_A, PAD_B, PAD_X, PAD_Y, PAD_BACK, PAD_START, PAD_GUIDE,
+    };
+    const u32 bt = st->buttons;
+    s32 i, j;
+
+    for (i = 0; i < GEVR_PAD_PARTS; i++)
+    {
+        const GevrTouchPart *part = &m->parts[i];
+        GevrTouchPose *pp = &pose[i];
+
+        gevrTouchRot(pp->r, none, 0.0f);
+        for (j = 0; j < 3; j++)
+        {
+            pp->piv[j] = part->pivot[j];
+            pp->t[j] = 0.0f;
+        }
+        pp->lit = 0;
+        switch (i)
+        {
+            case GEVR_PAD_BODY:
+                break;
+            case GEVR_PAD_LT:
+            case GEVR_PAD_RT:   /* the tip swings back toward the player */
+            {
+                const f32 pull = st->triggers[i == GEVR_PAD_RT];
+
+                gevrTouchRot(pp->r, part->axis, -pull * gevrPadTriggerAngle);
+                pp->lit = pull >= 0.5f;
+                break;
+            }
+            case GEVR_PAD_LSTICK:
+            case GEVR_PAD_RSTICK:
+            {
+                const s32 k = i == GEVR_PAD_RSTICK;
+                const f32 x = st->sticks[k * 2], y = st->sticks[k * 2 + 1];
+                const s32 click = (bt & PADBIT(PAD_LSTICK + k)) != 0;
+
+                gevrPadTilt(pp, part, x, y, gevrPadStickAngle, click ? gevrPadStickTravel : 0.0f);
+                pp->lit = click || x * x + y * y > 0.09f;
+                break;
+            }
+            case GEVR_PAD_DPAD:
+            {
+                const f32 x = (f32) (((bt & PADBIT(PAD_DRIGHT)) != 0) - ((bt & PADBIT(PAD_DLEFT)) != 0));
+                const f32 y = (f32) (((bt & PADBIT(PAD_DUP)) != 0) - ((bt & PADBIT(PAD_DDOWN)) != 0));
+
+                gevrPadTilt(pp, part, x, y, gevrPadDpadAngle, 0.0f);
+                pp->lit = x != 0.0f || y != 0.0f;
+                break;
+            }
+            default:
+                if (buttonOf[i] >= 0 && (bt & PADBIT(buttonOf[i])))
+                {
+                    const f32 travel = (i == GEVR_PAD_LB || i == GEVR_PAD_RB) ? gevrPadBumperTravel : gevrPadButtonTravel;
+
+                    for (j = 0; j < 3; j++)
+                    {
+                        pp->t[j] = part->axis[j] * travel;
+                    }
+                    pp->lit = 1;
+                }
+                break;
+        }
+    }
+}
+
+static Gfx *gevrPadRender(Gfx *gdl, Mtxf *basemtx, s32 alpha, const GevrPadState *st)
+{
+    const GevrPadMesh *m = &gevrPad360Mesh;
+    GevrTouchPose pose[GEVR_PAD_PARTS];
+    /* each player's own: the lists run after every view is built, so in split screen two
+     * watches on this page would both show the last one's sticks and buttons */
+    const s32 who = g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
+
+    if (m->nverts > GEVR_TOUCH_MAXVERTS)
+    {
+        sysLogPrintf(LOG_ERROR, "touch: the 360 pad has %d vertices, room for %d", m->nverts, GEVR_TOUCH_MAXVERTS);
+        return gdl;
+    }
+    if (!s_padDl[who])
+    {
+        s_padDl[who] = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_padVtx[who], "360 pad");
+        if (!s_padDl[who])
+        {
+            return gdl;
+        }
+    }
+    gdl = gevrMeshBegin(gdl, basemtx, alpha);
+    gevrPadPoses(m, st, pose);
+    gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_PAD_PARTS, basemtx, s_padVtx[who], alpha);
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_padDl[who]));
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
+/* ------------------------------------------------------------ the pad's lists */
+
+typedef struct {
+    char name[16];
+    char action[32];
+    s32 lit;
+} GevrPadRow;
+
+/* word, Title-cased, from GoldenEye's text (the N64 page's "FIRE\n" or "fire") */
+static void gevrPadCopyWord(char *out, s32 size, const char *text)
+{
+    s32 n = 0;
+
+    for (; text && *text && *text != '\n' && n < size - 1; text++)
+    {
+        char c = *text;
+
+        if (c >= 'A' && c <= 'Z' && n > 0 && out[n - 1] != ' ' && out[n - 1] != '/')
+        {
+            c += 'a' - 'A';
+        }
+        else if (c >= 'a' && c <= 'z' && (n == 0 || out[n - 1] == ' ' || out[n - 1] == '/'))
+        {
+            c -= 'a' - 'A';
+        }
+        out[n++] = c;
+    }
+    while (n > 0 && out[n - 1] == ' ')
+    {
+        n--;
+    }
+    out[n] = '\0';
+}
+
+/* the N64 page's word for its slot (game_control_styles: 1 A, 2 B, 3 Z, 4 R,
+ * 5 L, 6 C up/down, 7 C left/right, 8 START, 9 the stick) in the player's style */
+static void gevrPadStyleWord(char *out, s32 size, s32 slot)
+{
+    s32 style = g_CurrentPlayer != NULL ? cur_player_get_control_type() : 0;
+
+    style = style < 0 || style > 7 ? 0 : style;
+    gevrPadCopyWord(out, size, (const char *) langGet(game_control_styles[style * 10 + slot]));
+}
+
+/* what a control does in play, in the N64 page's words where it is an N64
+ * button; 0 for one play never reads (the menus', a spectator's) */
+static s32 gevrPadCkWord(u32 ck, char *out, s32 size)
+{
+    s32 slot;
+
+    switch (ck)
+    {
+        case CK_A: case CK_PREV_WEAPON: slot = 1; break;
+        case CK_B: slot = 2; break;
+        case CK_ZTRIG: slot = 3; break;
+        case CK_RTRIG: slot = 4; break;
+        case CK_LTRIG: slot = 5; break;
+        case CK_C_U: case CK_C_D: slot = 6; break;
+        case CK_C_L: case CK_C_R: slot = 7; break;
+        case CK_START: slot = 8; break;
+        case CK_STICK_XNEG: case CK_STICK_XPOS: case CK_STICK_YNEG: case CK_STICK_YPOS: slot = 9; break;
+        case CK_CROUCH: gevrPadCopyWord(out, size, "Crouch"); return 1;
+        case CK_TALK: gevrPadCopyWord(out, size, "Talk"); return 1;
+        case CK_DROP_WEAPON: gevrPadCopyWord(out, size, "Drop"); return 1;
+        case CK_VIEW: gevrPadCopyWord(out, size, "View"); return 1;
+        case CK_RESTART: gevrPadCopyWord(out, size, "Restart"); return 1;
+        default: return 0;
+    }
+    gevrPadStyleWord(out, size, slot);
+    return 1;
+}
+
+/* add word to a " / " list of words, once */
+static void gevrPadAddWord(char *list, s32 size, const char *word)
+{
+    const s32 len = (s32) strlen(list);
+
+    if (!word[0] || strstr(list, word))
+    {
+        return;
+    }
+    if (len == 0)
+    {
+        strncpy(list, word, size - 1);
+        list[size - 1] = '\0';
+        return;
+    }
+    if (len + 3 + (s32) strlen(word) < size)
+    {
+        strcat(list, " / ");
+        strcat(list, word);
+    }
+}
+
+/* the flat screen: what the player's binds put on these pad buttons */
+static void gevrPadBindWords(s32 player, const s32 *buttons, s32 nbuttons, char *out, s32 size)
+{
+    s32 b, i;
+
+    out[0] = '\0';
+    for (b = 0; b < nbuttons; b++)
+    {
+        unsigned int cks[8];
+        const s32 n = inputPadButtonCks(player, buttons[b], cks, 8);
+
+        for (i = 0; i < n; i++)
+        {
+            char word[24];
+
+            if (gevrPadCkWord(cks[i], word, sizeof(word)))
+            {
+                gevrPadAddWord(out, size, word);
+            }
+        }
+    }
+}
+
+static void gevrPadRow(GevrPadRow *rows, s32 *n, s32 max, const char *name, const char *action, s32 lit)
+{
+    s32 i;
+
+    if (!action[0])
+    {
+        return;   /* nothing on it: no row */
+    }
+    for (i = 0; i < *n; i++)
+    {
+        /* a button doing what one already listed shares its row (A / X) */
+        if (!strcmp(rows[i].action, action) && strlen(rows[i].name) == 1 && strlen(name) == 1)
+        {
+            gevrPadAddWord(rows[i].name, sizeof(rows[i].name), name);
+            rows[i].lit |= lit;
+            return;
+        }
+    }
+    if (*n >= max)
+    {
+        return;
+    }
+    strncpy(rows[*n].name, name, sizeof(rows[*n].name) - 1);
+    rows[*n].name[sizeof(rows[*n].name) - 1] = '\0';
+    strncpy(rows[*n].action, action, sizeof(rows[*n].action) - 1);
+    rows[*n].action[sizeof(rows[*n].action) - 1] = '\0';
+    rows[*n].lit = lit;
+    (*n)++;
+}
+
+/*
+ * The flat screen's lists, from the player's binds (input.c's defaults or
+ * their own): the left half's controls on the left, the right's on the right.
+ * The sticks are input.c inputFlatPadSticks's: the move stick walks and
+ * strafes on the C buttons, the other is the game's stick.
+ */
+static void gevrPadFlatRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2])
+{
+    const s32 player = g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
+    const u32 bt = st->buttons;
+    const s32 moveLeft = inputControllerGetSticksSwapped(inputPlayerSlot(player)) != 0;
+    char word[32], c6[24], c7[24], stick[24];
+    s32 k;
+    static const s32 lt[] = { PAD_LTRIGGER }, rt[] = { PAD_RTRIGGER }, lb[] = { PAD_LSHOULDER }, rb[] = { PAD_RSHOULDER };
+    static const s32 ls[] = { PAD_LSTICK }, rs[] = { PAD_RSTICK }, dpad[] = { PAD_DUP, PAD_DDOWN, PAD_DLEFT, PAD_DRIGHT };
+    static const s32 start[] = { PAD_START }, back[] = { PAD_BACK };
+    static const struct { const char *name; s32 button; } face[] = {
+        { "A", PAD_A }, { "X", PAD_X }, { "B", PAD_B }, { "Y", PAD_Y },
+    };
+
+    n[0] = n[1] = 0;
+    gevrPadStyleWord(c6, sizeof(c6), 6);
+    gevrPadStyleWord(c7, sizeof(c7), 7);
+    gevrPadStyleWord(stick, sizeof(stick), 9);
+    word[0] = '\0';
+    gevrPadAddWord(word, sizeof(word), c6);
+    gevrPadAddWord(word, sizeof(word), c7);
+
+    for (k = 0; k < 2; k++)
+    {
+        const f32 x = st->sticks[k * 2], y = st->sticks[k * 2 + 1];
+        GevrPadRow *r = rows[k];
+        char act[32];
+
+        gevrPadBindWords(player, k ? rt : lt, 1, act, sizeof(act));
+        gevrPadRow(r, &n[k], 6, k ? "RT" : "LT", act, st->triggers[k] >= 0.5f);
+        gevrPadBindWords(player, k ? rb : lb, 1, act, sizeof(act));
+        gevrPadRow(r, &n[k], 6, k ? "RB" : "LB", act, (bt & PADBIT(k ? PAD_RSHOULDER : PAD_LSHOULDER)) != 0);
+        gevrPadRow(r, &n[k], 6, k ? "R stick" : "L stick", (k == 0) == moveLeft ? word : stick, x * x + y * y > 0.09f);
+        gevrPadBindWords(player, k ? rs : ls, 1, act, sizeof(act));
+        gevrPadRow(r, &n[k], 6, k ? "R click" : "L click", act, (bt & PADBIT(k ? PAD_RSTICK : PAD_LSTICK)) != 0);
+    }
+    {
+        char act[32];
+
+        gevrPadBindWords(player, dpad, 4, act, sizeof(act));
+        gevrPadRow(rows[0], &n[0], 6, "D-pad", act, (bt & (PADBIT(PAD_DUP) | PADBIT(PAD_DDOWN) | PADBIT(PAD_DLEFT) | PADBIT(PAD_DRIGHT))) != 0);
+        gevrPadBindWords(player, start, 1, act, sizeof(act));
+        gevrPadRow(rows[0], &n[0], 6, "Start", act, (bt & PADBIT(PAD_START)) != 0);
+        gevrPadBindWords(player, back, 1, act, sizeof(act));
+        gevrPadRow(rows[0], &n[0], 6, "Back", act, (bt & PADBIT(PAD_BACK)) != 0);
+    }
+    for (k = 0; k < (s32) ARRAYCOUNT(face); k++)
+    {
+        char act[32];
+
+        gevrPadBindWords(player, &face[k].button, 1, act, sizeof(act));
+        gevrPadRow(rows[1], &n[1], 6, face[k].name, act, (bt & PADBIT(face[k].button)) != 0);
+    }
+}
+
+/*
+ * In the headset the pad plays as a Touch pair (vr_input.cpp gevrPadAsTouch):
+ * the triggers are the triggers, the bumpers the grips, X and Y the left
+ * controller's, A and B the right's, Start and Back its Menu. The Touch
+ * lists' words, under the pad's names.
+ */
+static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2])
+{
+    s32 phys, i;
+
+    for (phys = 0; phys < 2; phys++)
+    {
+        GevrTouchPad tp;
+        GevrTouchRow tr[6];
+        s32 tn;
+        const u32 bt = st->buttons;
+
+        tp.trigger = st->triggers[phys];
+        tp.grip = (bt & PADBIT(phys ? PAD_RSHOULDER : PAD_LSHOULDER)) ? 1.0f : 0.0f;
+        tp.stickx = st->sticks[phys * 2];
+        tp.sticky = st->sticks[phys * 2 + 1];
+        tp.buttons = phys ? (((bt & PADBIT(PAD_A)) ? 1 : 0) | ((bt & PADBIT(PAD_B)) ? 2 : 0) | ((bt & PADBIT(PAD_RSTICK)) ? 8 : 0))
+                          : (((bt & PADBIT(PAD_X)) ? 1 : 0) | ((bt & PADBIT(PAD_Y)) ? 2 : 0)
+                             | ((bt & (PADBIT(PAD_START) | PADBIT(PAD_BACK))) ? 4 : 0) | ((bt & PADBIT(PAD_LSTICK)) ? 8 : 0));
+        tn = gevrTouchRows(phys, &tp, tr);
+        n[phys] = 0;
+        for (i = 0; i < tn; i++)
+        {
+            const char *name = tr[i].name;
+
+            if (!strcmp(name, "Trigger"))
+            {
+                name = phys ? "RT" : "LT";
+            }
+            else if (!strcmp(name, "Grip"))
+            {
+                name = phys ? "RB" : "LB";
+            }
+            else if (!strcmp(name, "Stick"))
+            {
+                name = phys ? "R stick" : "L stick";
+            }
+            else if (!strcmp(name, "Menu"))
+            {
+                name = "Start";
+            }
+            gevrPadRow(rows[phys], &n[phys], 6, name, tr[i].action, tr[i].lit);
+        }
+    }
+}
+
+/* two lists under the page's drawing, their columns shared */
+static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][6], const s32 n[2])
+{
+    GevrTouchRow tr[6];
+    s32 actionw = 0;
+    s32 phys, i;
+
+    gdl = microcode_constructor(gdl);
+    for (phys = 0; phys < 2; phys++)
+    {
+        for (i = 0; i < n[phys]; i++)
+        {
+            const s32 w = gevrTouchTextWidth(rows[phys][i].action);
+
+            actionw = w > actionw ? w : actionw;
+        }
+    }
+    for (phys = 0; phys < 2; phys++)
+    {
+        for (i = 0; i < n[phys]; i++)
+        {
+            tr[i].name = rows[phys][i].name;
+            tr[i].action = rows[phys][i].action;
+            tr[i].lit = rows[phys][i].lit;
+        }
+        gdl = gevrTouchDrawList(gdl, phys, tr, n[phys], actionw);
+    }
+    return gdl;
+}
+
+static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st)
+{
+    GevrPadRow rows[2][6];
+    s32 n[2];
+#ifdef GEVR_FLAT
+    const s32 vr = g_gevrStereo != 0;
+#else
+    const s32 vr = 1;
+#endif
+
+    memset(rows, 0, sizeof(rows));
+    if (vr)
+    {
+        gevrPadVrRows(st, rows, n);
+    }
+    else
+    {
+        gevrPadFlatRows(st, rows, n);
+    }
+    return gevrPadDrawLists(gdl, rows, n);
+}
+
+#ifdef GEVR_FLAT
+/* ------------------------------------------------------------ the keyboard and mouse */
+
+static Vtx *s_kbmVtx[MAX_PLAYER_COUNT];
+static Gfx *s_kbmDl[MAX_PLAYER_COUNT];
+
+static s32 gevrKbmPlayer(void)
+{
+    return g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
+}
+
+/* The keyboard and mouse: while their player pressed something on them last. */
+static s32 gevrKbmShown(void)
+{
+    static s32 logged = -1;
+    const s32 on = !g_gevrStereo && inputWatchKeyboard(gevrKbmPlayer());
+
+    if (on != logged)
+    {
+        if (on)
+        {
+            sysLogPrintf(LOG_NOTE, "watch controls: the keyboard and mouse");
+        }
+        logged = on;
+    }
+    return on;
+}
+
+static Gfx *gevrKbmRender(Gfx *gdl, Mtxf *basemtx, s32 alpha)
+{
+    static const f32 none[3] = { 0.0f, 0.0f, 0.0f };
+    const GevrKbmMesh *m = &gevrKbmMesh;
+    GevrTouchPose pose[GEVR_KBM_PARTS];
+    const s32 who = gevrKbmPlayer();   /* each player's own buffer, as the pad's */
+    Mtxf base = *basemtx;
+    s32 i, j;
+
+    if (m->nverts > GEVR_TOUCH_MAXVERTS)
+    {
+        sysLogPrintf(LOG_ERROR, "touch: the keyboard has %d vertices, room for %d", m->nverts, GEVR_TOUCH_MAXVERTS);
+        return gdl;
+    }
+    if (!s_kbmDl[who])
+    {
+        s_kbmDl[who] = gevrMeshBuild(m->batches, m->nbatches, m->nstream, &s_kbmVtx[who], "keyboard and mouse");
+        if (!s_kbmDl[who])
+        {
+            return gdl;
+        }
+    }
+    for (i = 0; i < GEVR_KBM_PARTS; i++)
+    {
+        GevrTouchPose *pp = &pose[i];
+        const s32 key = i - GEVR_KBM_KEYS;
+        const f32 travel = key >= 0 ? gevrKbmKeyTravel : i == GEVR_KBM_WHEEL ? 0.0f : gevrKbmMouseTravel;
+
+        switch (i)
+        {
+            case GEVR_KBM_BODY: pp->lit = 0; break;
+            case GEVR_KBM_LMB: pp->lit = inputWatchKeyHeld(VK_MOUSE_LEFT); break;
+            case GEVR_KBM_RMB: pp->lit = inputWatchKeyHeld(VK_MOUSE_RIGHT); break;
+            case GEVR_KBM_WHEEL:
+                pp->lit = inputWatchKeyHeld(VK_MOUSE_MIDDLE) || inputWatchKeyHeld(VK_MOUSE_WHEEL_UP)
+                    || inputWatchKeyHeld(VK_MOUSE_WHEEL_DN);
+                break;
+            default:
+                pp->lit = inputWatchKeyHeld(gevrKbmKeyCodes[key][0]) || inputWatchKeyHeld(gevrKbmKeyCodes[key][1]);
+                break;
+        }
+        gevrTouchRot(pp->r, none, 0.0f);
+        for (j = 0; j < 3; j++)
+        {
+            pp->piv[j] = 0.0f;
+            pp->t[j] = pp->lit ? m->down[j] * travel : 0.0f;
+        }
+    }
+    /* the model's units are finer than the page's (its letters are small) */
+    for (i = 0; i < 3; i++)
+    {
+        for (j = 0; j < 3; j++)
+        {
+            base.m[i][j] /= gevrKbmFine;
+        }
+    }
+    gdl = gevrMeshBegin(gdl, &base, alpha);
+    gevrMeshLight(m->verts, m->nverts, m->batches, m->nbatches, pose, GEVR_KBM_PARTS, &base, s_kbmVtx[who], alpha);
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_kbmDl[who]));
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
+/* a key or mouse button's short name: the settings' (input.c), less the side of a
+ * modifier the board has two of */
+static const char *gevrKbmKeyName(u32 vk)
+{
+    const char *name = inputGetKeyDisplayName(vk);
+
+    switch (vk)
+    {
+        case VK_LSHIFT: case VK_RSHIFT: return "Shift";
+        case VK_LCTRL: case VK_RCTRL: return "Ctrl";
+        case VK_LALT: return "Alt";
+        case VK_MOUSE_WHEEL_UP: case VK_MOUSE_WHEEL_DN: return "Wheel";
+        default: return name;
+    }
+}
+
+/* the keys (mouse 0) or the mouse's buttons (1) the player's binds give these controls,
+ * "E / R"; four single letters or the arrows by their usual names. lit: one is held */
+static void gevrKbmNames(s32 player, const u32 *cks, s32 ncks, s32 mouse, char *out, s32 size, s32 *lit)
+{
+    s32 c, i, letters = 0, arrows = 0, count = 0;
+    char word[8];
+
+    out[0] = '\0';
+    *lit = 0;
+    for (c = 0; c < ncks; c++)
+    {
+        unsigned int vks[8];
+        const s32 n = inputCkKeys(player, cks[c], vks, 8);
+        s32 first = 1;
+
+        for (i = 0; i < n; i++)
+        {
+            const char *name = gevrKbmKeyName(vks[i]);
+
+            if ((vks[i] >= VK_MOUSE_BEGIN) != mouse)
+            {
+                continue;
+            }
+            *lit |= inputWatchKeyHeld(vks[i]);
+            if (first && ncks == 4)
+            {
+                letters += strlen(name) == 1;
+                arrows += !strcmp(name, "Up") || !strcmp(name, "Down") || !strcmp(name, "Left") || !strcmp(name, "Right");
+                word[c] = name[0];
+            }
+            first = 0;
+            count++;
+            gevrPadAddWord(out, size, name);
+        }
+    }
+    if (ncks == 4 && count >= 4 && letters == 4)
+    {
+        word[4] = '\0';
+        strcpy(out, word);
+    }
+    else if (ncks == 4 && count >= 4 && arrows == 4)
+    {
+        strcpy(out, "Arrows");
+    }
+}
+
+/* the lists, from the player's binds: the keyboard's on the left, the mouse's on the right
+ * and under them what more the keyboard does */
+static Gfx *gevrKbmDrawLabels(Gfx *gdl)
+{
+    /* the usual hand's order: WASD reads forward, left, back, right */
+    static const struct { u32 cks[4]; s32 n; } keys[] = {
+        { { CK_C_U, CK_C_L, CK_C_D, CK_C_R }, 4 },
+        { { CK_STICK_YPOS, CK_STICK_XNEG, CK_STICK_YNEG, CK_STICK_XPOS }, 4 },
+        { { CK_A, CK_PREV_WEAPON }, 2 },
+        { { CK_B }, 1 },
+        { { CK_CROUCH }, 1 },
+        { { CK_START }, 1 },
+        { { CK_TALK }, 1 },
+        { { CK_DROP_WEAPON }, 1 },
+        { { CK_VIEW }, 1 },
+    };
+    static const struct { u32 cks[4]; s32 n; } buttons[] = {
+        { { CK_ZTRIG }, 1 }, { { CK_RTRIG }, 1 }, { { CK_A, CK_PREV_WEAPON }, 2 }, { { CK_B }, 1 },
+        { { CK_LTRIG }, 1 }, { { CK_CROUCH }, 1 },
+    };
+    const s32 player = gevrKbmPlayer();
+    GevrPadRow rows[2][6];
+    s32 n[2] = { 0, 0 };
+    char name[16], act[32];
+    s32 i, lit;
+
+    memset(rows, 0, sizeof(rows));
+    gevrPadRow(rows[1], &n[1], 6, "Mouse", "Look", 0);
+    for (i = 0; i < (s32) ARRAYCOUNT(buttons); i++)
+    {
+        gevrKbmNames(player, buttons[i].cks, buttons[i].n, 1, name, sizeof(name), &lit);
+        if (name[0] && gevrPadCkWord(buttons[i].cks[0], act, sizeof(act)))
+        {
+            gevrPadRow(rows[1], &n[1], 6, name, act, lit);
+        }
+    }
+    for (i = 0; i < (s32) ARRAYCOUNT(keys); i++)
+    {
+        const s32 side = n[0] < 6 ? 0 : 1;   /* past six, under the mouse's */
+
+        gevrKbmNames(player, keys[i].cks, keys[i].n, 0, name, sizeof(name), &lit);
+        if (!name[0])
+        {
+            continue;
+        }
+        act[0] = '\0';
+        if (i == 0)
+        {
+            char c7[24];
+
+            gevrPadStyleWord(act, sizeof(act), 6);
+            gevrPadStyleWord(c7, sizeof(c7), 7);
+            gevrPadAddWord(act, sizeof(act), c7);
+        }
+        else
+        {
+            gevrPadCkWord(keys[i].cks[0], act, sizeof(act));
+        }
+        gevrPadRow(rows[side], &n[side], 6, name, act, lit);
+    }
+    return gevrPadDrawLists(gdl, rows, n);
+}
+#endif

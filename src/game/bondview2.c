@@ -4,6 +4,7 @@
 #include "net_horde.h"
 static int s_gevrHordeBHeld;
 #include "gevr_hud_geometry.h"
+#include "gevr_collision.h"   /* gevrChrBumpOut: the overlap with a guard's diamond */
 #include "gevr_reload_input.h"
 #include "gevr_hand_reload.h"
 #include "gevr_bodyslots.h"
@@ -47,6 +48,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
 #include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
 #include "gevr_house_eye.h"   /* Your House: the eye is the real head while paused */
+#include "gevr_toys.h"   /* the Diorama's copies count for nothing */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -287,6 +289,14 @@ extern void gevrTpCameraModeChanging(s32 mode);
 extern s32 gevrTpDrawsOwnBody(s32 playernum);
 extern s32 gevrTpPlayerHasBody(void);
 extern s32 gevrTpHidesGun(void);
+
+/* Co-op's watch is up and the mission goes on: this player stands, whatever hits him. A hit's push
+ * walked him (his bob, with the watch on it) and a blast shook the view, page and all (owner,
+ * 2026-12-21: "getting shot while watch pause is up in coop shakes the whole watch pause menu") */
+static s32 gevrWatchHoldsStill(void)
+{
+    return gevrCoopActive() && g_CurrentPlayer->watch_animation_state != 0;
+}
 extern s32 g_gevrTpBodyBuild;
 extern void gevrVrHeadPosCm(float out[3]);   /* vr_openxr.cpp */
 extern int gevrVrGripPose(int hand, float pos[3], float quat[4]); /* vr_input.cpp */
@@ -397,6 +407,77 @@ void gevrMrDioramaSetMuzzle(const coord3d *world)
 {
     s_gevrDioMuzzle = *world;
     s_gevrDioMuzzleFrames = 0;
+}
+
+/*
+ * Where his aim and shots start in the Diorama: the tip of his gun's barrel, read as his body is
+ * posed each tick (chr.c poses him wherever the viewer looks; propobj.c reads it). For the frame
+ * or two before he is first posed there, where he last held it aiming, by his facing now, never
+ * his head (owner, 2026-12-21: "coming from player head instead of gun barrel"). 1: read now.
+ */
+static s32 gevrDioMuzzleAt(const struct player *pl, coord3d *out)
+{
+    static f32 s_held[3] = { 55.0f, 12.0f, -25.0f };   /* ahead, right and up of the eye: a gun aimed */
+    const coord3d *eye = &pl->field_488.pos;
+    const f32 rad = pl->vv_theta * (M_PI_F / 180.0f);
+    const f32 s = sinf(rad), c = cosf(rad);   /* he faces (-s, 0, c), his right (-c, 0, -s) */
+    const f32 dx = s_gevrDioMuzzle.x - eye->x, dy = s_gevrDioMuzzle.y - eye->y, dz = s_gevrDioMuzzle.z - eye->z;
+
+    if (s_gevrDioMuzzleFrames <= 2 && dx * dx + dy * dy + dz * dz < 150.0f * 150.0f)
+    {
+        if (s_gevrMrSightTimer > 0.0f)
+        {
+            s_held[0] = dz * c - dx * s;
+            s_held[1] = -dx * c - dz * s;
+            s_held[2] = dy;
+        }
+        *out = s_gevrDioMuzzle;
+        return TRUE;
+    }
+    out->x = eye->x - s * s_held[0] - c * s_held[1];
+    out->y = eye->y + s_held[2];
+    out->z = eye->z + c * s_held[0] - s * s_held[1];
+    return FALSE;
+}
+
+extern int vr_mr_diorama_playing(void);   /* vr_mr.cpp: a headset's Diorama, or a flat screen's player's */
+
+/*
+ * What leaves this player's hand in the Diorama (a grenade, a mine, a knife, a rocket, a tracer, a
+ * shell, the flash's light) leaves the tip of the gun Bond holds on the table, turned as he faces:
+ * the first-person gun it is placed by is the viewer's, out over the table by the camera or in the
+ * giant's own hand. m: the throw matrix to place (NULL: none), at: the muzzle point (NULL: none).
+ * FALSE where no Diorama is played in, or for another player's gun (gunfire.c).
+ */
+s32 gevrDioHandPlace(Mtxf *m, coord3d *at)
+{
+    coord3d tip;
+    f32 rad, s, c;
+
+    if (!vr_mr_diorama_playing() || g_CurrentPlayer == NULL
+        || (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
+    {
+        return FALSE;
+    }
+    gevrDioMuzzleAt(g_CurrentPlayer, &tip);
+    if (at != NULL)
+    {
+        *at = tip;
+    }
+    if (m != NULL)
+    {
+        rad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+        s = sinf(rad);
+        c = cosf(rad);
+        /* the gun's left, up and ahead (gevrGripAxes); he faces (-s, 0, c) */
+        matrix_4x4_set_identity(m);
+        m->m[0][0] = c;    m->m[0][2] = s;
+        m->m[2][0] = -s;   m->m[2][2] = c;
+        m->m[3][0] = tip.x;
+        m->m[3][1] = tip.y;
+        m->m[3][2] = tip.z;
+    }
+    return TRUE;
 }
 
 /* Perfect Dark's vr_rotate_vector_by_quaternion (bondwalk.c): q * v * q^-1. */
@@ -766,6 +847,125 @@ static void gevrSoftPlayerCollision(struct coord3d *move_offset)
 }
 
 /*
+ * A guard is solid, as on the cartridge (owner, 2026-12-21): a player never
+ * walks into one, and a guard never walks into a player (stan.c). But a
+ * player put inside one - a spawn, a teleport, a co-op guest's copy of a
+ * guard corrected onto him (net_coop.c) - was stuck there for good: from
+ * inside every move crosses the guard's edge. He is pushed out as players
+ * push out of each other (gevrSoftPlayerCollision), and stan.c lets his own
+ * moves out of the overlap through (gevrInsideObjProp); once clear, the
+ * guard blocks him again. Only a real overlap: standing flush against a
+ * guard's diamond (CHRs' collision bounds, chr.c) leaves him alone. Solo
+ * too; online only the players this headset owns.
+ */
+static void gevrChrBumpOut(struct coord3d *move_offset)
+{
+    extern int gevrNetOwnsSlot(int slot);
+    PropRecord *self = g_CurrentPlayer != NULL ? g_CurrentPlayer->prop : NULL;
+    s32 me = get_cur_playernum();
+    f32 px = 0.0f;
+    f32 pz = 0.0f;
+    f32 len;
+    f32 cap;
+    s32 overlap = FALSE;
+    s32 i;
+    static s32 s_inside[MAX_PLAYER_COUNT];   /* was inside a guard: one line when out again */
+
+    if (self == NULL || g_CurrentPlayer->bonddead || (netIsActive() && (!gevrNetOwnsSlot(me) || netPlayerIsSpectator(me))))
+    {
+        return;
+    }
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx;
+        f32 dz;
+        f32 reach;
+        f32 dist;
+
+        if (chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DIE
+            || chr->actiontype == ACT_DEAD || (chr->chrflags & (CHRFLAG_00010000 | CHRFLAG_HIDDEN)) != 0)
+        {
+            continue;   /* what chr.c leaves out of the collision too */
+        }
+        if (fabsf(self->pos.y - chr->prop->pos.y) >= chr->chrheight)
+        {
+            continue;   /* a floor above or below */
+        }
+        dx = g_CurrentPlayer->field_488.collision_position.x - chr->prop->pos.x;
+        dz = g_CurrentPlayer->field_488.collision_position.z - chr->prop->pos.z;
+        {
+            /* as the walks' own tests measure it, his and the guard's both: a player only touching
+             * a guard, whichever of the two walked up to the other, is not inside */
+            const f32 depth = gevrGuardOverlap(g_CurrentPlayer->field_488.collision_radius, chr->chrwidth, dx, dz);
+
+            if (depth <= 0.5f)
+            {
+                continue;
+            }
+            /* past the edge by a unit: a push that shrinks with the overlap never quite ends it */
+            reach = depth + 1.0f;
+        }
+        overlap = TRUE;
+        dist = sqrtf(dx * dx + dz * dz);
+        if (dist < 1.0f)
+        {
+            /* on his centre: out the way the player faces away from */
+            dx = -g_CurrentPlayer->field_488.theta_transform.f[0];
+            dz = -g_CurrentPlayer->field_488.theta_transform.f[2];
+            dist = sqrtf(dx * dx + dz * dz);
+            if (dist < 0.001f)
+            {
+                dx = 1.0f;
+                dz = 0.0f;
+                dist = 1.0f;
+            }
+        }
+        px += dx / dist * reach * GEVR_SOFT_PUSH;
+        pz += dz / dist * reach * GEVR_SOFT_PUSH;
+    }
+    if (!overlap)
+    {
+        if (me >= 0 && me < MAX_PLAYER_COUNT && s_inside[me])
+        {
+            s_inside[me] = FALSE;
+            sysLogPrintf(LOG_NOTE, "move: player %d out of the guard at %.0f,%.0f (tick %d)", me,
+                         g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z,
+                         g_GlobalTimer);
+        }
+        return;
+    }
+    if (me >= 0 && me < MAX_PLAYER_COUNT)
+    {
+        s_inside[me] = TRUE;
+    }
+    {
+        static u64 s_next_log_us;
+        const u64 now = sysGetMicroseconds();
+
+        if (now >= s_next_log_us)
+        {
+            s_next_log_us = now + 1000000;
+            sysLogPrintf(LOG_NOTE, "move: player %d inside a guard at %.0f,%.0f, pushed out", me,
+                         g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z);
+        }
+    }
+    move_offset->x *= GEVR_SOFT_SLOW;
+    move_offset->z *= GEVR_SOFT_SLOW;
+    px *= g_GlobalTimerDelta;
+    pz *= g_GlobalTimerDelta;
+    len = sqrtf(px * px + pz * pz);
+    cap = GEVR_SOFT_MAX * g_GlobalTimerDelta;
+    if (len > cap)
+    {
+        px *= cap / len;
+        pz *= cap / len;
+    }
+    move_offset->x += px;
+    move_offset->z += pz;
+}
+
+/*
  * "Your House" (docs/house-mixed-reality.md): Bond is the head. In a house round in
  * the headset he stands where the player's head is in the scanned home
  * (gevr_house_setup.c), placed each tick with no collision to push him, no stick
@@ -1081,7 +1281,13 @@ s32 get_ammo_type_for_weapon(ITEM_IDS weapon);                       /* gunfire.
  * animation's aim frames the game sets the twist to nothing
  * (chraction.c chrlvResetAimend) and back to the aim inside them, at once
  * (the drawn twist eases there over ten ticks, chr.c): those snaps are
- * counted apart, not as turns.
+ * counted apart, not as turns. It also keeps how deep each one's body (a
+ * circle his width wide, as his move tests it: chr.c sub_GAME_7F01F614)
+ * reaches into player N's collision shape (collision_bounds): every
+ * player's body blocks a guard, a guest's on the host too (stan.c
+ * gevrNetInsidePlayerProp), so one stopped against it touches, 0 deep.
+ * Inside one, his aim at a target in his own body swung to the aim limit
+ * and back (2026-12-20).
  */
 #define GEVR_AIMWATCH_GUARDS 16
 #define GEVR_AIMWATCH_FAST (20.0f / 57.29578f)   /* a tick: the sway turns under 1, a body or target 7 at most seen */
@@ -1096,9 +1302,37 @@ static struct
     {
         ChrRecord *chr;
         s32 entity, samples, aiming, jumps, snaps, lastframe, lasttimer, lastaiming;
-        f32 last, lo, hi, rate;
+        f32 last, lo, hi, rate, deepest;
     } g[GEVR_AIMWATCH_GUARDS];
 } s_gevrAimWatch;
+
+/* how deep a circle at x, z, this wide, reaches into a player's collision shape
+ * (bondviewUpdatePlayerCollisionBounds' four corners); below 0: that far clear */
+static f32 gevrAimWatchDepth(const struct rect4f *shape, f32 x, f32 z, f32 width)
+{
+    f32 nearest = 3.4e38f;
+    s32 i, outside = 0;
+
+    for (i = 0; i < 4; i++)
+    {
+        const struct coord2d *a = &shape->points[i];
+        const struct coord2d *b = &shape->points[(i + 1) % 4];
+        f32 ex = b->x - a->x, ez = b->y - a->y;   /* a corner's y is its z */
+        f32 len = ex * ex + ez * ez;
+        f32 t = len > 0.0f ? ((x - a->x) * ex + (z - a->y) * ez) / len : 0.0f;
+        f32 cx, cz, d;
+
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        cx = a->x + ex * t - x;
+        cz = a->y + ez * t - z;
+        d = sqrtf(cx * cx + cz * cz);
+        if (d < nearest) nearest = d;
+        if (ex * (z - a->y) - ez * (x - a->x) > 0.0f) outside |= 1;   /* left of this edge */
+        else outside |= 2;
+    }
+    /* inside a convex shape: on the same side of every edge */
+    return outside == 3 ? width - nearest : width + nearest;
+}
 
 static void gevrAimWatchTick(s32 inlevel)
 {
@@ -1139,6 +1373,13 @@ static void gevrAimWatchTick(s32 inlevel)
             memset(&s_gevrAimWatch.g[k], 0, sizeof(s_gevrAimWatch.g[k]));
             s_gevrAimWatch.g[k].chr = chr;
             s_gevrAimWatch.g[k].entity = -1;
+            s_gevrAimWatch.g[k].deepest = -1500.0f;
+        }
+        {
+            f32 depth = gevrAimWatchDepth(&g_playerPointers[s_gevrAimWatch.slot]->collision_bounds,
+                                          chr->prop->pos.x, chr->prop->pos.z, chr->chrwidth);
+
+            if (depth > s_gevrAimWatch.g[k].deepest) s_gevrAimWatch.g[k].deepest = depth;
         }
         a = chr->aimendsideback;
         /* chrlvResetAimend leaves all four at nothing; an aim's own are never all exactly that */
@@ -1189,26 +1430,33 @@ static void gevrAimWatchTick(s32 inlevel)
     {
         s32 samples = 0, aiming = 0, jumps = 0, snaps = 0;
         f32 worst = 0.0f;
+        f32 deepest = -1500.0f;
 
         for (k = 0; k < s_gevrAimWatch.n; k++)
         {
             sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d aiming %d range %.1f..%.1f deg "
-                         "fastest %.2f deg/tick jumps %d snaps %d",
+                         "fastest %.2f deg/tick jumps %d snaps %d in a player %.1f",
                          s_gevrAimWatch.slot, (s32) (s_gevrAimWatch.g[k].chr - g_ChrSlots), s_gevrAimWatch.g[k].samples,
                          s_gevrAimWatch.g[k].aiming, (double) (s_gevrAimWatch.g[k].lo * 57.29578f),
                          (double) (s_gevrAimWatch.g[k].hi * 57.29578f), (double) (s_gevrAimWatch.g[k].rate * 57.29578f),
-                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps);
+                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps, (double) s_gevrAimWatch.g[k].deepest);
             samples += s_gevrAimWatch.g[k].samples;
             aiming += s_gevrAimWatch.g[k].aiming;
             jumps += s_gevrAimWatch.g[k].jumps;
             snaps += s_gevrAimWatch.g[k].snaps;
             if (s_gevrAimWatch.g[k].rate > worst) worst = s_gevrAimWatch.g[k].rate;
+            if (s_gevrAimWatch.g[k].deepest > deepest) deepest = s_gevrAimWatch.g[k].deepest;
         }
-        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d",
-                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps);
+        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d "
+                     "in a player %.1f",
+                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps,
+                     (double) deepest);
     }
 }
 
+#ifdef GEVR_FLAT
+static s32 g_gevrDioAimFrames;   /* "dioaim<N>": frames left (gevrFlatDioramaFrame) */
+#endif
 /* gevr_cheat.txt "hitch<ms>x<frames>": slow frames still to come, and how much slower */
 s32 g_gevrHitchMs, g_gevrHitchFrames;
 
@@ -1805,6 +2053,32 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: players listed");
             continue;
         }
+        /* "tally": what this machine's game has counted, the players' kills and the mission's
+         * (the Diorama's copies count for nothing: gevr_toys.c) */
+        if (strcasecmp(word, "tally") == 0)
+        {
+            s32 i;
+
+            for (i = 0; i < 4 && i < getPlayerCount(); i++)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: tally: player %d kills %d, this life %d, health %.3f", i,
+                             g_playerPlayerData[i].kill_count, g_playerPointers[i] != NULL ? g_playerPointers[i]->kills_this_life : -1,
+                             g_playerPointers[i] != NULL ? (double) g_playerPointers[i]->bondhealth : -1.0);
+            }
+            {
+                s32 theirs = 0;
+
+                for (i = 0; i < MAX_WEAPON_SLOTS + MAX_HAT_SLOTS; i++)
+                {
+                    PropRecord *prop = i < MAX_WEAPON_SLOTS ? g_WeaponSlots[i].prop : g_HatSlots[i - MAX_WEAPON_SLOTS].prop;
+
+                    theirs += prop != NULL && prop->parent != NULL && prop->parent->type == PROP_TYPE_CHR && gevrToyIs(prop->parent->chr);
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: tally: %d of the game's own guns and hats are a copy's", theirs);
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: tally: done");
+            continue;
+        }
         /* "chasenear<N>": the guards within 30 m of player N take a gun and the
          * persistent chase (global list 0x000D), so they run at the nearest player */
         if (strncasecmp(word, "chasenear", 9) == 0)
@@ -1882,6 +2156,16 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogList((s32) strtol(word + 4, NULL, 0));
             continue;
         }
+#ifdef GEVR_FLAT
+        /* "dioaim<N>": in a flat screen's Diorama, the crosshair kept on the nearest guard in sight
+         * for N frames, as a player follows him with the mouse (test_flat_diorama_play.py) */
+        if (strncasecmp(word, "dioaim", 6) == 0)
+        {
+            g_gevrDioAimFrames = atoi(word + 6);
+            sysLogPrintf(LOG_NOTE, "cheathook: dioaim %d", g_gevrDioAimFrames);
+            continue;
+        }
+#endif
         /* "chrs": every character, its number, body, list, place, state and the players it could see; "chrlist<chrnum>x<list>"
          * (list in hex): that character starts the list, as a level's AI_SetChrAiList starts it
          * (#428's play test: Control's Boris to the armory, Natalya's first sight of Bond) */
@@ -3012,6 +3296,57 @@ static void gevrWarpProbe(s32 inlevel)
 #endif
     fclose(fp);
     unlink(path);
+    if (strcmp(word, "inguard") == 0)
+    {
+        /* "inguard": Bond put inside the nearest live guard on his floor, a few units off the
+         * guard's centre and with no spawn test to move him clear (test_guard_bump_out_play.py:
+         * he is pushed out, then the guard blocks him; gevrChrBumpOut) */
+        ChrRecord *best = NULL;
+        f32 bestd = 1e30f;
+        s32 i;
+
+        for (i = 0; i < g_NumChrSlots; i++)
+        {
+            ChrRecord *chr = &g_ChrSlots[i];
+            f32 dx, dz;
+
+            if (chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR || chr->prop->stan == NULL
+                || chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD
+                || (chr->chrflags & (CHRFLAG_00010000 | CHRFLAG_HIDDEN)) != 0
+                || fabsf(chr->prop->pos.y - g_CurrentPlayer->prop->pos.y) > 300.0f)
+            {
+                continue;
+            }
+            dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+            dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+            if (dx * dx + dz * dz < bestd)
+            {
+                bestd = dx * dx + dz * dz;
+                best = chr;
+            }
+        }
+        if (best == NULL)
+        {
+            sysLogPrintf(LOG_WARNING, "warphook: no guard to stand in");
+            return;
+        }
+        pr = g_CurrentPlayer->prop;
+        sub_GAME_7F03D058(pr, FALSE);
+        pos = best->prop->pos;
+        pos.x += 4.0f;
+        stan = best->prop->stan;
+        pr->pos.x = pos.x;
+        pr->pos.z = pos.z;
+        pr->stan = stan;
+        g_CurrentPlayer->field_488.collision_position.x = pos.x;
+        g_CurrentPlayer->field_488.collision_position.z = pos.z;
+        g_CurrentPlayer->field_488.current_tile_ptr = stan;
+        bondviewUpdatePlayerRoom(g_CurrentPlayer);
+        gevrNotifyTeleport();
+        sysLogPrintf(LOG_NOTE, "warphook: inguard chr %d at %.0f %.0f, Bond %.0f %.0f (tick %d)", best->chrnum,
+                     best->prop->pos.x, best->prop->pos.z, pos.x, pos.z, g_GlobalTimer);
+        return;
+    }
     if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
     {
         /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py);
@@ -3126,13 +3461,13 @@ static void gevrWarpProbe(s32 inlevel)
  */
 extern s32 gevrTexpackToggleMsg;
 extern s32 gevrMicToggleMsg;   /* input.c: the Menu + B chord, 1 muted, 2 on */
-extern char gevrModeToastText[48];
+extern char gevrModeToastText[128];
 extern s32 gevrModeToastPending;
 extern void gevrHudmsgBottomLive(char *mess);
 extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
 static void gevrTexpackMessage(s32 inlevel)
 {
-    static char msg[64];
+    static char msg[128];
     s32 m = gevrTexpackToggleMsg;
     s32 mic = gevrMicToggleMsg;
     s32 toast = gevrModeToastPending;
@@ -3170,6 +3505,444 @@ static void gevrTexpackMessage(s32 inlevel)
         sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, OPTION_CLICK2_SFX, NULL);
     }
 }
+
+/*
+ * The Diorama's twin stick, once a frame, the same in a headset and on a flat screen: the move
+ * stick turns Bond to run its way, the aim stick (or a flat screen's mouse, s_gevrDioAimAt) turns
+ * him to aim, the turn hold turns the table; and the aim line. bondviewProcessInput walks him.
+ */
+static f32 s_gevrDioAimAt;
+static s32 s_gevrDioAimAtValid;
+static coord3d s_gevrDioLine[2];   /* the aim line's ends in the level, for a flat screen's own drawing of it */
+static s32 s_gevrDioLineOn;
+
+static void gevrDioTwinStick(struct player *pl)
+{
+    extern int vr_mr_diorama_viewer_yaw(float *yawDegOut);
+    extern void vr_mr_diorama_orbit(float deltaRad);
+    extern int vr_mr_room_bond_active(void);
+    extern f32 gevrMoveStickX, gevrMoveStickY;
+    extern f32 gevrMrAimStickX, gevrMrAimStickY;
+    extern int gevrMrDioramaPitchHold;
+    f32 viewYawDeg = s_gevrBaseYaw;
+    f32 dt = g_GlobalTimerDelta / 60.0f;
+    if (dt < 0.004f) dt = 0.004f;
+    if (dt > 0.05f)  dt = 0.05f;
+    if (s_gevrMrSightTimer > 0.0f)
+    {
+        s_gevrMrSightTimer -= dt;
+        if (s_gevrMrSightTimer < 0.0f) s_gevrMrSightTimer = 0.0f;
+    }
+    {
+        /* The aim line (vr_mr_set_aim_line) is part of the crosshair (owner,
+         * 2026-12-01): it shows only while the sight does (the right stick aiming,
+         * or firing: gevrMrDioramaShowSight, gunfire.c), from Bond's gun to the
+         * sight's point, where the shot lands. The sight's cache is view space:
+         * its world copy is the one that goes into the room. */
+        extern void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
+        extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
+        extern s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out);
+        extern int VrAimSight;
+        coord3d aimAt;
+        float from[3], to[3];
+        const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
+        coord3d start;
+        const s32 drawn = gevrDioMuzzleAt(pl, &start);
+        const int line = armed && VrAimSight && gevrMrDioramaShowSight() && !vr_mr_room_bond_active()
+            && pl->watch_animation_state == 0 && !pl->mpmenuon && !pl->bonddead
+            && gevrStereoAimCachedWorld(GUNRIGHT, &aimAt)
+            && vr_mr_world_to_play(start.f, from) && vr_mr_world_to_play(aimAt.f, to);
+        if (line)
+        {
+            static s32 lastDrawn = -1;   /* for a headset log */
+            if (drawn != lastDrawn)
+            {
+                lastDrawn = drawn;
+                sysLogPrintf(LOG_NOTE, "diorama: the aim line leaves %s (item %d, %.0f %.0f %.0f from the eye)",
+                             drawn ? "the gun" : "where the gun was held (not drawn now)", pl->hands[GUNRIGHT].weaponnum,
+                             start.x - pl->field_488.pos.x, start.y - pl->field_488.pos.y, start.z - pl->field_488.pos.z);
+            }
+        }
+        if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
+        vr_mr_set_aim_line(line, from, to);
+        s_gevrDioLineOn = line;
+        if (line)
+        {
+            s_gevrDioLine[0] = start;
+            s_gevrDioLine[1] = aimAt;
+        }
+    }
+    if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)
+    {
+        f32 rx = gevrMrAimStickX, ry = gevrMrAimStickY;
+        f32 lx = gevrMoveStickX,  ly = gevrMoveStickY;
+        f32 rMag = sqrtf(rx * rx + ry * ry);
+        f32 lMag = sqrtf(lx * lx + ly * ly);
+        vr_mr_diorama_viewer_yaw(&viewYawDeg);
+
+        if (gevrMrDioramaPitchHold)
+        {
+            /* Right Grip held: Right Stick Left/Right cleanly orbits the Diorama
+             * stage around Bond (never leaves stray pitch drift); clean vertical
+             * push (|ry| > 0.40, |rx| < 0.25) tilts manual aim pitch up/down. */
+            if (fabsf(rx) > 0.16f)
+            {
+                vr_mr_diorama_orbit(rx * 2.2f * dt);
+                s_gevrMrDioramaPitch *= 0.78f;
+                if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
+            }
+            else if (fabsf(ry) > 0.40f)
+            {
+                s_gevrMrDioramaPitch += ry * 1.45f * dt;
+                if (s_gevrMrDioramaPitch >  1.05f) s_gevrMrDioramaPitch =  1.05f;
+                if (s_gevrMrDioramaPitch < -1.05f) s_gevrMrDioramaPitch = -1.05f;
+                s_gevrMrSightTimer = 0.45f;
+            }
+            if (lMag > 0.20f)
+            {
+                vr_mr_diorama_viewer_yaw(&viewYawDeg);
+                f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
+                f32 diff = moveYaw - s_gevrBaseYaw;
+                while (diff >  180.0f) diff -= 360.0f;
+                while (diff < -180.0f) diff += 360.0f;
+                f32 alpha = 0.22f * g_GlobalTimerDelta;
+                if (alpha > 1.0f) alpha = 1.0f;
+                s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+            }
+        }
+        else
+        {
+            s_gevrMrDioramaPitch *= 0.78f;
+            if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
+            if (s_gevrDioAimAtValid)
+            {
+                /* a flat screen's mouse: he faces what it points at (gevrFlatDioramaFrame) */
+                f32 diff = s_gevrDioAimAt - s_gevrBaseYaw;
+                while (diff >  180.0f) diff -= 360.0f;
+                while (diff < -180.0f) diff += 360.0f;
+                f32 alpha = 0.70f * g_GlobalTimerDelta;
+                if (alpha > 1.0f) alpha = 1.0f;
+                s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+                s_gevrMrSightTimer = 0.45f;
+            }
+            else if (rMag > 0.20f)
+            {
+                f32 targetYaw = gevrWrapDegrees(viewYawDeg + atan2f(rx, ry) * (180.0f / M_PI_F));
+                f32 diff = targetYaw - s_gevrBaseYaw;
+                while (diff >  180.0f) diff -= 360.0f;
+                while (diff < -180.0f) diff += 360.0f;
+                f32 alpha = 0.42f * g_GlobalTimerDelta;
+                if (alpha > 1.0f) alpha = 1.0f;
+                s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+                s_gevrMrSightTimer = 0.45f;
+            }
+            else if (lMag > 0.20f)
+            {
+                f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
+                f32 diff = moveYaw - s_gevrBaseYaw;
+                while (diff >  180.0f) diff -= 360.0f;
+                while (diff < -180.0f) diff += 360.0f;
+                f32 alpha = 0.22f * g_GlobalTimerDelta;
+                if (alpha > 1.0f) alpha = 1.0f;
+                s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+            }
+        }
+        if (pl->hands[GUNRIGHT].field_87D || pl->hands[GUNLEFT].field_87D)
+        {
+            s_gevrMrSightTimer = 0.45f;
+        }
+    }
+}
+
+#ifdef GEVR_FLAT
+#include "gevr_flat_diorama.h"
+#include "input.h"
+extern void gevrNotifyModeChange(const char *label);   /* input.c */
+/*
+ * Playing in the Diorama on a flat screen (docs/mixed-reality.md, "On a flat screen"; owner,
+ * 2026-12-22: "played as a twin-stick shooter... you'd use the mouse to aim around and point the
+ * crosshair, and then you just have to hold down a key like shift or something to move... the map
+ * around or resize with control"). The headset's Diorama whole: this only sees it with the
+ * spectator's virtual head, and gives the twin stick a mouse, a pad or a finger.
+ */
+int g_gevrFlatDiorama;
+static f32 s_gevrDioCursor[2] = { 0.0f, 0.35f };   /* ahead of him at first: the mouse's crosshair, -1..1 across and up the picture */
+static s32 s_gevrDioMouse = TRUE;   /* the mouse (or a finger) aimed last, not a stick */
+static GevrDioCam s_gevrDioCam;
+static s32 s_gevrDioCamOk;
+
+/* what the crosshair is on: a guard or a foe there, else the floor plane at the gun's height */
+static s32 gevrFlatDioTarget(struct player *pl, f32 out[3])
+{
+    extern ChrRecord *g_ChrSlots;
+    extern s32 g_NumChrSlots;
+    f32 best = 1e9f;
+    s32 i;
+    coord3d muzzle;
+
+    for (i = 0; g_ChrSlots != NULL && i < g_NumChrSlots; i++)
+    {
+        const ChrRecord *c = &g_ChrSlots[i];
+        f32 at[3], d;
+        if (c->model == NULL || c->prop == NULL || c->prop->type != PROP_TYPE_CHR || !(c->prop->flags & PROPFLAG_ONSCREEN)
+            || c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD || (c->chrflags & (CHRFLAG_HIDDEN | CHRFLAG_NO_AUTOAIM)))
+        {
+            continue;
+        }
+        at[0] = c->prop->pos.x;
+        at[1] = c->ground + 95.0f;
+        at[2] = c->prop->pos.z;
+        d = gevrDioPick(&s_gevrDioCam, s_gevrDioCursor, at);
+        if (d >= 0.0f && d < best)
+        {
+            best = d;
+            out[0] = at[0]; out[1] = at[1]; out[2] = at[2];
+        }
+    }
+    if (best < 1e9f)
+    {
+        return TRUE;
+    }
+    gevrDioMuzzleAt(pl, &muzzle);
+    return gevrDioToPlane(&s_gevrDioCam, s_gevrDioCursor, muzzle.y, out);
+}
+
+/* the test hook "dioaim": the crosshair on the nearest living guard on the picture */
+static void gevrFlatDioPointAtGuard(struct player *pl)
+{
+    extern ChrRecord *g_ChrSlots;
+    extern s32 g_NumChrSlots;
+    f32 best = 1e12f;
+    s32 i;
+
+    for (i = 0; g_ChrSlots != NULL && i < g_NumChrSlots; i++)
+    {
+        const ChrRecord *c = &g_ChrSlots[i];
+        f32 dx, dz, at[3], xy[2];
+        if (c->model == NULL || c->prop == NULL || c->prop->type != PROP_TYPE_CHR || !(c->prop->flags & PROPFLAG_ONSCREEN)
+            || c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD)
+        {
+            continue;
+        }
+        dx = c->prop->pos.x - pl->field_488.pos.x;
+        dz = c->prop->pos.z - pl->field_488.pos.z;
+        at[0] = c->prop->pos.x; at[1] = c->ground + 95.0f; at[2] = c->prop->pos.z;
+        if (dx * dx + dz * dz < best && gevrDioToScreen(&s_gevrDioCam, at, xy) > 0.0f && fabsf(xy[0]) < 0.98f && fabsf(xy[1]) < 0.98f)
+        {
+            best = dx * dx + dz * dz;
+            s_gevrDioCursor[0] = xy[0];
+            s_gevrDioCursor[1] = xy[1];
+            s_gevrDioMouse = TRUE;
+        }
+    }
+}
+
+/* gevrStereoFrame, each frame after the stereo decision (never on with it) */
+static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
+{
+    extern int VrFlatDiorama;
+    extern float VrFlatDioramaZoom, VrFlatDioramaTilt;
+    extern void vr_mr_flat_play(int on);
+    extern void vr_mr_flat_reset(void);
+    extern int vr_mr_cycle_roof_cut(void);
+    extern void vr_mr_grab_roof_height(float stickY, float dt);
+    extern int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut);
+    extern void vr_mr_diorama_orbit(float deltaRad);
+    extern void vrSettingsSave(void);
+    extern int gevrNetConfigPve(void);
+    extern int gevrNativePauseOpen(void);
+    extern f32 gevrMrAimStickX, gevrMrAimStickY;
+    extern int gevrMrDioramaPitchHold;
+    extern f32 g_viProjectionMatrixF[4][4];
+    static s32 s_moved;   /* the zoom or tilt changed under this hold: saved as it ends */
+    GevrDioInput in;
+    f32 camAt[3], camLook[3], camUp[3], target[3], dt = g_GlobalTimerDelta / 60.0f;
+    /* where the headset has it: solo, online co-op and Horde; never where players fight each
+     * other, nor in a split screen. The watch, a death, a cutscene and the tank's own view are
+     * the ordinary screen's */
+    const s32 want = inlevel && VrFlatDiorama && !g_gevrStereo && pl != NULL && pl->prop != NULL
+        && gevrLocalViewCount() == 1 && !gevrSpectating() && get_is_ramrom_flag() == 0
+        && (!netIsActive() || gevrNetConfigPve())
+        && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
+        && pl->cameramode != 1 && pl->pause_state == 0 && pl->watch_animation_state == 0
+        && !pl->bonddead && g_PlayerIsInTank != 1;
+
+    if (dt < 0.004f) dt = 0.004f;
+    if (dt > 0.05f)  dt = 0.05f;
+    if (want != g_gevrFlatDiorama)
+    {
+        g_gevrFlatDiorama = want;
+        sysLogPrintf(LOG_NOTE, "diorama: %s on the flat screen", want ? "played" : "left");
+        s_gevrBaseYaw = s_gevrLastTheta = pl != NULL ? pl->vv_theta : 0.0f;
+        s_gevrMrDioramaPitch = 0.0f;
+        s_gevrDioCamOk = FALSE;
+        s_gevrDioLineOn = FALSE;
+    }
+    {
+        static s32 s_stage = -1;   /* another level: the table placed anew, behind him */
+        const s32 anew = want && s_stage != bossGetStageNum();
+        if (anew)
+        {
+            s_stage = bossGetStageNum();
+            gevrNotifyModeChange(inputFlatDioHint());   /* once a mission */
+        }
+        vr_mr_flat_play(anew ? 2 : want);
+    }
+    s_gevrDioAimAtValid = FALSE;
+    if (!want)
+    {
+        return;
+    }
+    s_gevrDioCamOk = vr_mr_diorama_camera(camAt, camLook, camUp, NULL)
+        && gevrDioCamSet(&s_gevrDioCam, camAt, camLook, camUp, g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1]);
+
+    inputFlatDioRead(&in);
+    if (gevrNativePauseOpen() || pl->mpmenuon)
+    {
+        memset(&in, 0, sizeof(in));
+    }
+    gevrMrDioramaPitchHold = 0;
+    gevrMrAimStickX = gevrMrAimStickY = 0.0f;
+    if (in.turn || in.zoom)
+    {
+        /* the table: across turns it, as the headset's grip and stick; up and down raises or lowers the
+         * view over it, or zooms it with Ctrl or a pad's two grips (as the headset's two) */
+        f32 zoom = in.wheel * -0.14f + (in.zoom ? in.look[1] * 0.05f : 0.0f);
+        if (!in.zoom && in.look[0] != 0.0f) vr_mr_diorama_orbit(in.look[0] * 0.065f);
+        if (!in.zoom && in.look[1] != 0.0f) { VrFlatDioramaTilt += in.look[1] * 2.6f; s_moved = TRUE; }
+        if (fabsf(in.stick[0]) > 0.16f) vr_mr_diorama_orbit(in.stick[0] * 2.2f * dt);
+        if (fabsf(in.stick[1]) > 0.30f)
+        {
+            if (in.zoom) zoom -= in.stick[1] * 1.2f * dt;
+            else { VrFlatDioramaTilt -= in.stick[1] * 45.0f * dt; s_moved = TRUE; }
+        }
+        vr_mr_grab_roof_height(in.roof, dt);
+        if (in.roofs)
+        {
+            const s32 roofs = vr_mr_cycle_roof_cut();
+            gevrNotifyModeChange(roofs == 1 ? "Diorama roofs: Dollhouse" : roofs == 2 ? "Diorama roofs: View" : "Diorama roofs: Off");
+        }
+        if (in.reset)
+        {
+            vr_mr_flat_reset();
+            s_moved = TRUE;
+            gevrNotifyModeChange("Diorama reset");
+        }
+        if (zoom != 0.0f)
+        {
+            VrFlatDioramaZoom *= expf(zoom);   /* clamped by vr_mr_flat_play */
+            s_moved = TRUE;
+        }
+    }
+    else
+    {
+        const f32 aspect = s_gevrDioCam.p00 > 1e-4f ? s_gevrDioCam.p11 / s_gevrDioCam.p00 : 1.333f;
+        if (s_moved)
+        {
+            s_moved = FALSE;
+            vrSettingsSave();
+            sysLogPrintf(LOG_NOTE, "diorama: the table at 1:%.1f, seen %.0f degrees down", VrFlatDioramaZoom, VrFlatDioramaTilt);
+        }
+        if (in.look[0] != 0.0f || in.look[1] != 0.0f)
+        {
+            gevrDioCursorMove(s_gevrDioCursor, in.look, aspect);
+            s_gevrDioMouse = TRUE;
+        }
+        else if (in.pointer == 2)
+        {
+            s_gevrDioCursor[0] = in.at[0] * 2.0f - 1.0f;
+            s_gevrDioCursor[1] = 1.0f - in.at[1] * 2.0f;
+            s_gevrDioMouse = TRUE;
+        }
+        else if (in.pad || in.stick[0] * in.stick[0] + in.stick[1] * in.stick[1] > 0.04f)
+        {
+            s_gevrDioMouse = FALSE;
+        }
+        gevrMrAimStickX = in.stick[0];
+        gevrMrAimStickY = in.stick[1];
+        if (g_gevrDioAimFrames > 0 && s_gevrDioCamOk)
+        {
+            g_gevrDioAimFrames--;
+            gevrFlatDioPointAtGuard(pl);   /* a test's mouse */
+        }
+        if (s_gevrDioMouse && s_gevrDioCamOk && gevrFlatDioTarget(pl, target))
+        {
+            const f32 dx = target[0] - pl->field_488.pos.x, dz = target[2] - pl->field_488.pos.z;
+            if (dx * dx + dz * dz > 15.0f * 15.0f)
+            {
+                s_gevrDioAimAt = gevrWrapDegrees(atan2f(-dx, dz) * (180.0f / M_PI_F));
+                s_gevrDioAimAtValid = TRUE;
+            }
+        }
+    }
+    gevrDioTwinStick(pl);
+}
+
+/* gunfire.c's flat crosshair: 1 it goes at xy (the viewport's pixels), 0 none now, -1 not this view */
+s32 gevrFlatDioSight(f32 xy[2])
+{
+    extern int VrAimSight;
+    extern s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out);
+    f32 at[2];
+    coord3d aim;
+
+    if (!g_gevrFlatDiorama)
+    {
+        return -1;
+    }
+    if (!VrAimSight || !s_gevrDioCamOk || g_CurrentPlayer->mpmenuon || get_cur_playernum() != (netIsActive() ? netGetLocalSlot() : 0))
+    {
+        return 0;
+    }
+    if (s_gevrDioMouse)
+    {
+        at[0] = s_gevrDioCursor[0];
+        at[1] = s_gevrDioCursor[1];
+    }
+    else if (s_gevrMrSightTimer <= 0.0f || g_CurrentPlayer->hands[GUNRIGHT].weaponnum <= ITEM_FIST
+        || !gevrStereoAimCachedWorld(GUNRIGHT, &aim) || gevrDioToScreen(&s_gevrDioCam, aim.f, at) <= 0.0f)
+    {
+        return 0;
+    }
+    xy[0] = getPlayer_c_screenleft() + getPlayer_c_screenwidth() * (at[0] * 0.5f + 0.5f);
+    xy[1] = getPlayer_c_screentop() + getPlayer_c_screenheight() * (0.5f - at[1] * 0.5f);
+    return 1;
+}
+
+/*
+ * The aim line, from Bond's gun to where the shot lands (lv.c, after the level and its
+ * characters). The headset's is drawn over its eyes in the room (vr_mr.cpp vr_mr_end_eye_pass),
+ * which a flat screen has none of, so it had no line (owner, 2026-12-23: "missing the red laser
+ * sight from the gun barrel"). Its colour, on the table; firmer and half as wide again, as one picture
+ * has no depth to lift a faint line off the ground.
+ */
+Gfx *gevrFlatDioLineDraw(Gfx *gdl)
+{
+    extern int VrMrDioramaAimLine;
+    extern float VrFlatDioramaZoom;
+    extern Gfx *gevrDrawViewLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb, f32 halfA, f32 halfB, u32 alphaA, u32 alphaB);
+    coord3d at[2];
+    s32 i;
+
+    if (!g_gevrFlatDiorama || !s_gevrDioLineOn || !VrMrDioramaAimLine
+        || get_cur_playernum() != (netIsActive() ? netGetLocalSlot() : 0))
+    {
+        return gdl;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        at[i] = s_gevrDioLine[i];
+        mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &at[i]);
+        at[i].x *= D_800364CC;
+        at[i].y *= D_800364CC;
+        at[i].z *= D_800364CC;
+    }
+    gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN: past the table's edge too, as the sight */
+    gdl = gevrDrawViewLine(gdl, at[0].f, at[1].f, 0xFF4D3800, 2.0f * VrFlatDioramaZoom, 2.0f * VrFlatDioramaZoom, 0x80, 0x80);
+    gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
+    return gdl;
+}
+#endif
 
 void gevrStereoFrame(s32 inlevel)
 {
@@ -3259,116 +4032,7 @@ void gevrStereoFrame(s32 inlevel)
              *     Left/Right orbits/rotates the entire Diorama stage around Bond!
              *     Up/Down tilts manual vertical aim pitch up/down.
              * - Holding Both Grips: move, twist-rotate, and resize the Diorama board. */
-            extern int vr_mr_diorama_viewer_yaw(float *yawDegOut);
-            extern void vr_mr_diorama_orbit(float deltaRad);
-            extern int vr_mr_room_bond_active(void);
-            extern f32 gevrMoveStickX, gevrMoveStickY;
-            extern f32 gevrMrAimStickX, gevrMrAimStickY;
-            extern int gevrMrDioramaPitchHold;
-            f32 viewYawDeg = s_gevrBaseYaw;
-            f32 dt = g_GlobalTimerDelta / 60.0f;
-            if (dt < 0.004f) dt = 0.004f;
-            if (dt > 0.05f)  dt = 0.05f;
-            if (s_gevrMrSightTimer > 0.0f)
-            {
-                s_gevrMrSightTimer -= dt;
-                if (s_gevrMrSightTimer < 0.0f) s_gevrMrSightTimer = 0.0f;
-            }
-            {
-                /* The aim line (vr_mr_set_aim_line) is part of the crosshair (owner,
-                 * 2026-12-01): it shows only while the sight does (the right stick aiming,
-                 * or firing: gevrMrDioramaShowSight, gunfire.c), from Bond's gun to the
-                 * sight's point, where the shot lands. The sight's cache is view space:
-                 * its world copy is the one that goes into the room. */
-                extern void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
-                extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
-                extern s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out);
-                extern int VrAimSight;
-                coord3d aimAt;
-                float from[3], to[3];
-                const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
-                const f32 mdx = s_gevrDioMuzzle.x - pl->field_488.pos.x;
-                const f32 mdy = s_gevrDioMuzzle.y - pl->field_488.pos.y;
-                const f32 mdz = s_gevrDioMuzzle.z - pl->field_488.pos.z;
-                /* (a gun more than 1.5 m from his eye is no reading of it: the eye then) */
-                const coord3d *start = (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
-                    ? &s_gevrDioMuzzle : &pl->field_488.pos;
-                const int line = armed && VrAimSight && gevrMrDioramaShowSight() && !vr_mr_room_bond_active()
-                    && pl->watch_animation_state == 0 && !pl->mpmenuon && !pl->bonddead
-                    && gevrStereoAimCachedWorld(GUNRIGHT, &aimAt)
-                    && vr_mr_world_to_play(start->f, from) && vr_mr_world_to_play(aimAt.f, to);
-                if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
-                vr_mr_set_aim_line(line, from, to);
-            }
-            if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)
-            {
-                f32 rx = gevrMrAimStickX, ry = gevrMrAimStickY;
-                f32 lx = gevrMoveStickX,  ly = gevrMoveStickY;
-                f32 rMag = sqrtf(rx * rx + ry * ry);
-                f32 lMag = sqrtf(lx * lx + ly * ly);
-                vr_mr_diorama_viewer_yaw(&viewYawDeg);
-
-                if (gevrMrDioramaPitchHold)
-                {
-                    /* Right Grip held: Right Stick Left/Right cleanly orbits the Diorama
-                     * stage around Bond (never leaves stray pitch drift); clean vertical
-                     * push (|ry| > 0.40, |rx| < 0.25) tilts manual aim pitch up/down. */
-                    if (fabsf(rx) > 0.16f)
-                    {
-                        vr_mr_diorama_orbit(rx * 2.2f * dt);
-                        s_gevrMrDioramaPitch *= 0.78f;
-                        if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
-                    }
-                    else if (fabsf(ry) > 0.40f)
-                    {
-                        s_gevrMrDioramaPitch += ry * 1.45f * dt;
-                        if (s_gevrMrDioramaPitch >  1.05f) s_gevrMrDioramaPitch =  1.05f;
-                        if (s_gevrMrDioramaPitch < -1.05f) s_gevrMrDioramaPitch = -1.05f;
-                        s_gevrMrSightTimer = 0.45f;
-                    }
-                    if (lMag > 0.20f)
-                    {
-                        vr_mr_diorama_viewer_yaw(&viewYawDeg);
-                        f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
-                        f32 diff = moveYaw - s_gevrBaseYaw;
-                        while (diff >  180.0f) diff -= 360.0f;
-                        while (diff < -180.0f) diff += 360.0f;
-                        f32 alpha = 0.22f * g_GlobalTimerDelta;
-                        if (alpha > 1.0f) alpha = 1.0f;
-                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
-                    }
-                }
-                else
-                {
-                    s_gevrMrDioramaPitch *= 0.78f;
-                    if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
-                    if (rMag > 0.20f)
-                    {
-                        f32 targetYaw = gevrWrapDegrees(viewYawDeg + atan2f(rx, ry) * (180.0f / M_PI_F));
-                        f32 diff = targetYaw - s_gevrBaseYaw;
-                        while (diff >  180.0f) diff -= 360.0f;
-                        while (diff < -180.0f) diff += 360.0f;
-                        f32 alpha = 0.42f * g_GlobalTimerDelta;
-                        if (alpha > 1.0f) alpha = 1.0f;
-                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
-                        s_gevrMrSightTimer = 0.45f;
-                    }
-                    else if (lMag > 0.20f)
-                    {
-                        f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
-                        f32 diff = moveYaw - s_gevrBaseYaw;
-                        while (diff >  180.0f) diff -= 360.0f;
-                        while (diff < -180.0f) diff += 360.0f;
-                        f32 alpha = 0.22f * g_GlobalTimerDelta;
-                        if (alpha > 1.0f) alpha = 1.0f;
-                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
-                    }
-                }
-                if (pl->hands[GUNRIGHT].field_87D || pl->hands[GUNLEFT].field_87D)
-                {
-                    s_gevrMrSightTimer = 0.45f;
-                }
-            }
+            gevrDioTwinStick(pl);
             s_gevrSnapArmed = TRUE;
         }
         else if (VrUseSnapTurn != 0.0f)
@@ -3462,6 +4126,14 @@ extern int vr_mr_room_bond_active(void);
     g_gevrStereo = want;
     g_gevrFlatScreen = !(VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1);
     gevrVrScreenMode = !want;
+#ifdef GEVR_FLAT
+    gevrFlatDioramaFrame(inlevel, pl);
+#endif
+    if (inlevel)
+    {
+        extern void gevrDioramaWatch(void);   /* gevr_diorama.c: what the mission counts for */
+        gevrDioramaWatch();
+    }
 }
 
 /*
@@ -4622,6 +5294,70 @@ static s32 gevrWatchArmPalm(const Mtxf *matrices, f32 palm[3])
     return TRUE;
 }
 
+/* ...and its fingertips: the middle of the hand's vertices reaching furthest along x (the
+ * fingers' way), those within a centimetre of the furthest; posed as gevrWatchArmPalm */
+static s32 gevrWatchArmFingertips(const Mtxf *matrices, const f32 x[3], f32 cm, f32 tip[3])
+{
+    ModelNode *dl = gevrWatchHandDl();
+    ModelNode *up;
+    ModelRoData_DisplayListRecord *rec;
+    f32 best = -1e30f, sum[3] = { 0.0f, 0.0f, 0.0f };
+    s32 mi = -1, i, j, pass, count = 0;
+
+    if (dl == NULL || dl->Data == NULL || cm <= 1e-6f)
+    {
+        return FALSE;
+    }
+    rec = &dl->Data->DisplayList;
+    if (rec->Vertices == NULL || rec->numVertices == 0)
+    {
+        return FALSE;
+    }
+    for (up = dl->Parent; up != NULL && mi < 0; up = up->Parent)
+    {
+        if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP && up->Data != NULL)
+        {
+            mi = up->Data->Group.MatrixID0;
+        }
+    }
+    if (mi < 0 || mi >= s_gevrWatchHeader.numMatrices)
+    {
+        return FALSE;
+    }
+    for (pass = 0; pass < 2; pass++)
+    {
+        for (i = 0; i < rec->numVertices; i++)
+        {
+            const f32 c[3] = { rec->Vertices[i].coord.x, rec->Vertices[i].coord.y, rec->Vertices[i].coord.z };
+            f32 w[3], along;
+            for (j = 0; j < 3; j++)
+            {
+                w[j] = c[0] * matrices[mi].m[0][j] + c[1] * matrices[mi].m[1][j] + c[2] * matrices[mi].m[2][j]
+                     + matrices[mi].m[3][j];
+            }
+            along = (w[0] * x[0] + w[1] * x[1] + w[2] * x[2]) / cm;
+            if (pass == 0)
+            {
+                if (along > best) best = along;
+            }
+            else if (along >= best - 1.0f)
+            {
+                for (j = 0; j < 3; j++) sum[j] += w[j];
+                count++;
+            }
+        }
+    }
+    if (count == 0)
+    {
+        return FALSE;
+    }
+    for (j = 0; j < 3; j++)
+    {
+        tip[j] = sum[j] / count;
+    }
+    return TRUE;
+}
+
 /*
  * GoldenEye's watch alone (its body, face, hands and the status on its
  * face), at its own size, on another model's left arm: the watch arm's
@@ -4809,10 +5545,7 @@ Gfx *gevrRenderGexWatch(Gfx *gdl, ModelRenderData *templ, const f32 pos[3], cons
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH);
     subdraw(&renderdata, &s_gevrWatchModel);
@@ -5032,10 +5765,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     matrix_4x4_7F058C64();
     if (mirror)
@@ -5238,6 +5968,26 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
             }
         }
     }
+    /* where a figure is pinched (owner, 2026-12-21: "pinch the character model that you grab
+     * when you pluck them by the index and thumb of the hand model"): the hand's thumb meets
+     * its index 60% of the way from the palm, on the grip, to the fingertips, along the fingers
+     * (x, the grip's forward: vr_mr.cpp mr_pinch_point). Measured once from the drawn hand. */
+    {
+        static s32 s_pinchSent;
+        f32 tip[3];
+        if (!s_pinchSent && cm > 1e-6f && gevrWatchArmFingertips(matrices, x, cm, tip))
+        {
+            extern void vr_mr_set_pinch_reach(float metres);
+            const f32 reachCm = ((tip[0] - pos[0]) * x[0] + (tip[1] - pos[1]) * x[1] + (tip[2] - pos[2]) * x[2]) / cm;
+            if (reachCm > 2.0f && reachCm < 25.0f)
+            {
+                vr_mr_set_pinch_reach(reachCm * 0.6f * 0.01f);
+                sysLogPrintf(LOG_NOTE, "mr: the hand's fingertips %.1f cm past the palm: figures pinched %.1f cm along",
+                             reachCm, reachCm * 0.6f);
+            }
+            s_pinchSent = TRUE;
+        }
+    }
 
     if (watch)
     {
@@ -5249,7 +5999,12 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
     }
     if (!watch)
     {
+        /* N64: the watch's own lists put aside; Bean: its arm is one skinned mesh whose
+         * bare piece carries the strap and case, so that piece draws its hand alone
+         * (gevr_bean.c noWatch; owner, 2026-12-21: "it looks stupid with two watches") */
+        extern void gevrBeanSetWatchless(int on);
         hidden = gevrWatchArmHideWatch();
+        gevrBeanSetWatchless(1);
     }
 
     er = g_CurrentPlayer->tileColor.r < 190 ? 190 : g_CurrentPlayer->tileColor.r;
@@ -5279,6 +6034,10 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
         gDPNoOpTag(gdl++, 0x56580001); /* VR_CULL_MIRROR_END */
     }
     gevrWatchArmShowWatch(hidden);
+    {
+        extern void gevrBeanSetWatchless(int on);
+        gevrBeanSetWatchless(0);
+    }
     if (watch)
     {
         gdl = gevrRenderWatchStatus(gdl, &matrices[0]);
@@ -5388,10 +6147,7 @@ static Gfx *gevrDrawWeaponPanelArm(Gfx *gdl, const Mtxf *base, f32 voff, f32 hof
     renderdata.zbufferenabled = 1;
     renderdata.gdl = gdl;
     renderdata.PropType = PROP_TYPE_WEAPON;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.cullmode = CULLMODE_NONE;
     matrix_4x4_7F058C64();
     gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH);
@@ -8207,6 +8963,131 @@ static void gevrShotFromEye(struct coord3d *origin, const struct coord3d *dir)
  * forward cone), completely decoupled from 6DoF controller tracking and the
  * floating overhead tabletop camera.
  */
+/*
+ * The Diorama's snap sees only what a shot from the muzzle could reach (owner, 2026-12-21:
+ * "we shouldn't snap to enemies if we don't have line of sight"): the level's drawn
+ * triangles between the two points, as a bullet meets them (bg.c bgTestBulletHitBackground,
+ * gevr_thirdperson.c's trace), over both ends' rooms and their neighbours.
+ */
+static s32 gevrDioLineClear(coord3d *from, s32 fromRoom, coord3d *to, s32 toRoom)
+{
+    s32 rooms[2 * (MAXPORTALSPERROOM + 1)];
+    s32 count = 0, r, k;
+    const f32 dx = to->x - from->x, dy = to->y - from->y, dz = to->z - from->z;
+    const f32 len = sqrtf(dx * dx + dy * dy + dz * dz);
+    const f32 s = get_room_data_float1();
+
+    if (len < 1.0f || g_BgPortals == NULL)
+    {
+        return TRUE;
+    }
+    if (fromRoom > 0)
+    {
+        rooms[count++] = fromRoom;
+        count += bgGetConnectedRooms(fromRoom, rooms + count, MAXPORTALSPERROOM);
+    }
+    if (toRoom > 0 && toRoom != fromRoom)
+    {
+        rooms[count++] = toRoom;
+        count += bgGetConnectedRooms(toRoom, rooms + count, MAXPORTALSPERROOM);
+    }
+    for (r = 0; r < count; r++)
+    {
+        HitThing hit;
+        s32 seen = FALSE;
+
+        if (rooms[r] <= 0 || rooms[r] >= g_MaxNumRooms || !g_BgRoomInfo[rooms[r]].vtx_batch_bounds) continue;
+        for (k = 0; k < r && !seen; k++) seen = rooms[k] == rooms[r];
+        if (seen) continue;
+        if (bgTestBulletHitBackground(from, to, rooms[r], &hit))
+        {
+            /* an infinite forward ray: a wall short of the target, not one past it */
+            const f32 t = ((hit.hitpos.x / s - from->x) * dx + (hit.hitpos.y / s - from->y) * dy
+                         + (hit.hitpos.z / s - from->z) * dz) / len;
+            if (isfinite(t) && t >= 0.0f && t < len - 20.0f)
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
+/* How high the ceiling just over Bond is over his floor, metres, when it is lower than the
+ * Diorama's roofs are cut (a vent, a crawl space): 0 for none so low (vr_mr_diorama_set_ceiling) */
+static f32 gevrDioLowCeiling(f32 floorY)
+{
+    s32 rooms[MAXPORTALSPERROOM + 1], count, r;
+    coord3d from = g_CurrentPlayer->field_488.pos, to;
+    const f32 s = get_room_data_float1();
+    f32 low = 1e9f;
+
+    if (g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop->rooms[0] <= 0 || g_BgPortals == NULL) return 0.0f;
+    from.y = floorY + 40.0f;
+    to = from;
+    to.y = floorY + 200.0f;
+    rooms[0] = g_CurrentPlayer->prop->rooms[0];
+    count = 1 + bgGetConnectedRooms(rooms[0], rooms + 1, MAXPORTALSPERROOM);
+    for (r = 0; r < count; r++)
+    {
+        HitThing hit;
+        if (rooms[r] <= 0 || rooms[r] >= g_MaxNumRooms || !g_BgRoomInfo[rooms[r]].vtx_batch_bounds) continue;
+        if (bgTestBulletHitBackground(&from, &to, rooms[r], &hit))
+        {
+            const f32 y = hit.hitpos.y / s;
+            if (isfinite(y) && y > from.y && y < low) low = y;
+        }
+    }
+    return low < to.y ? (low - floorY) / 100.0f : 0.0f;
+}
+
+/*
+ * The gun's tip is a metre before him: a guard nearer than that stood behind it and no shot could
+ * reach him, and a gun put through a wall shot the far side (found playing the flat Diorama,
+ * 2026-12-22). There the shot starts at Bond himself, at the gun's height: at: the tip, moved.
+ */
+static void gevrDioPointBlank(coord3d *at)
+{
+    extern PropRecord *g_OnScreenPropList[];
+    extern PropRecord **g_LastOnScreenProp;
+    const coord3d *me = &g_CurrentPlayer->field_488.pos;
+    const f32 rad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+    const f32 fx = -sinf(rad), fz = cosf(rad);
+    const f32 gx = at->x - me->x, gz = at->z - me->z, reach = sqrtf(gx * gx + gz * gz);
+    coord3d body;
+    s32 near = FALSE;
+    PropRecord **pp;
+
+    body.x = me->x;
+    body.y = at->y;
+    body.z = me->z;
+    for (pp = g_LastOnScreenProp; g_LastOnScreenProp != NULL && !near && (--pp) >= g_OnScreenPropList;)
+    {
+        PropRecord *prop = *pp;
+        f32 dx, dz, d;
+
+        if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN) || prop->type != PROP_TYPE_CHR || prop->chr == NULL
+            || prop->chr->actiontype == ACT_DIE || prop->chr->actiontype == ACT_DEAD
+            || fabsf(prop->chr->ground + 100.0f - body.y) > 150.0f)
+        {
+            continue;
+        }
+        dx = prop->pos.x - me->x;
+        dz = prop->pos.z - me->z;
+        d = sqrtf(dx * dx + dz * dz);
+        near = d < reach + 35.0f && dx * fx + dz * fz > d * 0.5f;
+    }
+    if (!near && g_CurrentPlayer->prop != NULL)
+    {
+        coord3d from = body, to = *at;
+        near = !gevrDioLineClear(&from, g_CurrentPlayer->prop->rooms[0], &to, 0);
+    }
+    if (near)
+    {
+        *at = body;
+    }
+}
+
 static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
 {
     extern PropRecord *g_OnScreenPropList[];
@@ -8226,7 +9107,9 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
         return FALSE;
     }
 
-    worig = g_CurrentPlayer->field_488.pos;
+    /* the shot leaves the tip of Bond's gun, where the aim line starts */
+    gevrDioMuzzleAt(g_CurrentPlayer, &worig);
+    gevrDioPointBlank(&worig);
     vorig = worig;
     mtx4TransformVecInPlace(w2v, &vorig);
 
@@ -8246,14 +9129,32 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
      * explicit vertical pitch tilt uses the pitched 3D cone (still generous ~17 deg). */
     if (g_LastOnScreenProp != NULL)
     {
+        extern int rdHouseFigureRoom(int room);   /* gevr_ragdoll_house.c */
         const s32 manualPitch = (fabsf(aimPitch) > 0.08f);
+        const s32 fromRoom = g_CurrentPlayer->prop != NULL ? g_CurrentPlayer->prop->rooms[0] : 0;
+        /* a shot's spread over the body, never its head (owner, 2026-12-21: "we don't snap
+         * to their head and give free headshots... just make it a spread"): each shot a
+         * point of the torso, up to 22 up or down from its middle and 14 across (its
+         * middle 112 over the feet, the head from about 150) */
+        f32 bodyUp = 0.0f, bodyAcross = 0.0f;
+        if (spreadpos != NULL)
+        {
+            bodyUp     = (((f32) randomGetNext()) * 2.3283064e-10f * 2.0f - 1.0f) * 22.0f;
+            bodyAcross = (((f32) randomGetNext()) * 2.3283064e-10f * 2.0f - 1.0f) * 14.0f;
+        }
         for (pp = g_LastOnScreenProp; (--pp) >= g_OnScreenPropList;)
         {
             PropRecord *prop = *pp;
             struct coord3d tw;
             f32 hx, dy, hz, hdist, dist3, hDot, score;
+            s32 body = FALSE;
 
             if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN)) continue;
+            /* co-op and Horde: never a teammate, as the game's own auto-aim (chrprop.c) */
+            if (prop->type == PROP_TYPE_VIEWER && gevrCoopActive()) continue;
+            /* never between the table and the player's room: the figures' house stands beside the
+             * level, and a plucked guard there drew the shot of a Bond facing it */
+            if (rdHouseFigureRoom(prop->rooms[0]) != rdHouseFigureRoom(fromRoom)) continue;
 
             if (prop->type == PROP_TYPE_CHR ||
                 (prop->type == PROP_TYPE_VIEWER && getPlayerPointerIndex(prop) != get_cur_playernum()))
@@ -8267,6 +9168,7 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
                 tw.x = prop->pos.x;
                 tw.y = chr->ground + 112.0f;
                 tw.z = prop->pos.z;
+                body = TRUE;
             }
             else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL &&
                      (prop->obj->type == PROPDEF_CCTV || prop->obj->type == PROPDEF_AUTOGUN || prop->obj->type == PROPDEF_ALARM) &&
@@ -8301,6 +9203,22 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
                 score = hDot - (dist3 / 50000.0f);
             }
 
+            /* only one the muzzle sees: a wall or floor between, no snap */
+            if (score > bestScore && !gevrDioLineClear(&worig, fromRoom, &tw, prop->rooms[0]))
+            {
+                continue;
+            }
+            if (score > bestScore && body && spreadpos != NULL)
+            {
+                /* the shot's point on the torso: across is square to the line to it */
+                tw.y += bodyUp;
+                tw.x += -hz / hdist * bodyAcross;
+                tw.z +=  hx / hdist * bodyAcross;
+                hx = tw.x - worig.x;
+                dy = tw.y - worig.y;
+                hz = tw.z - worig.z;
+                dist3 = sqrtf(hx * hx + dy * dy + hz * hz);
+            }
             if (score > bestScore)
             {
                 bestScore = score;
@@ -8368,10 +9286,18 @@ static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *or
     return TRUE;
 }
 
+/* another player's shot, drawn here by its owner's rule (gevrRemoteCopyShot) */
+static s32 gevrShotIsCopy(s32 handnum)
+{
+    return (netIsActive() && get_cur_playernum() != netGetLocalSlot())
+        || (s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]);
+}
+
 s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
 {
     extern int vr_mr_diorama_active(void);
-    if (g_gevrStereo && vr_mr_diorama_active())
+    /* this player's own shot at the Diorama; a teammate's copy keeps its owner's aim */
+    if (vr_mr_diorama_playing() && !gevrShotIsCopy(handnum))
     {
         return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
     }
@@ -8380,8 +9306,7 @@ s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, struct coord3d *origi
         return FALSE;
     }
     /* a copy's shot (gevrRemoteCopyShot) already comes from its owner's rule */
-    if (!(netIsActive() && get_cur_playernum() != netGetLocalSlot())
-        && !(s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]))
+    if (!gevrShotIsCopy(handnum))
     {
         gevrShotFromEye(origin, dir);
     }
@@ -8414,8 +9339,7 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
     f32 len;
     s32 ctrl;
 
-    if ((netIsActive() && get_cur_playernum() != netGetLocalSlot())
-        || (s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]))
+    if (gevrShotIsCopy(handnum))
     {
         return gevrRemoteCopyShot(handnum, origin, dir);
     }
@@ -8423,7 +9347,7 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
     {
         extern int vr_mr_diorama_active(void);
         extern int vr_mr_wants_third_person(void);
-        if (g_gevrStereo && vr_mr_diorama_active())
+        if (vr_mr_diorama_playing())
         {
             return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
         }
@@ -9241,7 +10165,7 @@ static void gevrStereoApplyHead(void)
     struct coord3d up;
     f32 horiz;
 
-    if (!g_gevrStereo)
+    if (!g_gevrStereo && !vr_mr_diorama_playing())
     {
         return;
     }
@@ -14911,7 +15835,7 @@ static void gevrFlatLookRecord(void)
      * crosshair, not the camera directly, so mouse-look projection stays off while redraws
      * continue. One view, not one player: online, every machine has the whole party's
      * players and draws only its own (#377: co-op and deathmatch stayed at 60 fps) */
-    l->ok = gevrLocalViewCount() == 1 && portMouseLookPermitted() && !VrThirdPerson;
+    l->ok = gevrLocalViewCount() == 1 && portMouseLookPermitted() && !VrThirdPerson && !vr_mr_diorama_playing();
     dyaw = g_CurrentPlayer->vv_theta - lastTheta;
     while (dyaw > 180.0f) dyaw -= 360.0f;
     while (dyaw < -180.0f) dyaw += 360.0f;
@@ -15087,7 +16011,7 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     g_portMouseYawDeg = 0.0f;
     g_portMousePitchDeg = 0.0f;
     g_portMouseDirect = 0;
-    if (get_cur_playernum() == (netIsActive() ? netGetLocalSlot() : inputOwnPlayer()))
+    if (get_cur_playernum() == (netIsActive() ? netGetLocalSlot() : inputOwnPlayer()) && !vr_mr_diorama_playing())   /* there the mouse is the crosshair's */
     {
         inputMouseGetLookDeg(&g_portMouseYawDeg, &g_portMousePitchDeg);
         if (!portMouseLookPermitted())
@@ -16033,7 +16957,7 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             extern int vr_mr_room_bond_active(void);
             extern f32 gevrMoveStickX, gevrMoveStickY;
             s_gevrDioTwinMove = FALSE;
-            if (g_gevrStereo && vr_mr_diorama_active() && !vr_mr_room_bond_active() &&
+            if (vr_mr_diorama_playing() && !vr_mr_room_bond_active() &&
                 g_CurrentPlayer->mpmenuon == FALSE && g_CurrentPlayer->watch_animation_state == 0)
             {
                 f32 lx = gevrMoveStickX, ly = gevrMoveStickY;
@@ -17329,6 +18253,12 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             g_CurrentPlayer->speedsideways *= 0.5f;
         }
 
+#ifdef GEVR
+        if (gevrWatchHoldsStill())
+        {
+            g_CurrentPlayer->bondshotspeed = ZeroCoordShake;   /* a push from just before he looked at it */
+        }
+#endif
         if ((g_CurrentPlayer->bondshotspeed.f[0] != 0.0f) || (g_CurrentPlayer->bondshotspeed.f[2] != 0.0f))
         {
             // boost forwards
@@ -18271,6 +19201,7 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
 
 #ifdef GEVR
         gevrSoftPlayerCollision(&move_offset);   /* online: pushed out of other players, not blocked */
+        gevrChrBumpOut(&move_offset);            /* out of a guard he was put inside, then blocked by him */
         gevrStereoHeadWalk(&move_offset);
         const f32 gevrPhysicalRequest[3] = {move_offset.x, move_offset.y, move_offset.z};
 #endif
@@ -19586,6 +20517,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         } else {
             viShake(0.0f);
         }
+#ifdef GEVR
+        if (gevrWatchHoldsStill())
+        {
+            /* (after the explosions' own count of their shake's frames) */
+            shake = ZeroCoordShake;
+            viShake(0.0f);
+        }
+#endif
 
         cam_pos.x = collision->pos.x;
         cam_pos.y = collision->pos.y;
@@ -19662,7 +20601,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         const s32 gevrFlatDio = !g_gevrStereo && vr_mr_flat_diorama_active();
         {
             extern void gfx_set_fog_suppressed(int on);   /* gfx_pc.cpp: the level's fog from that far greys it all */
-            gfx_set_fog_suppressed(gevrFlatDio && g_CurrentPlayer->cameramode != 1);
+            gfx_set_fog_suppressed(vr_mr_diorama_active() && g_CurrentPlayer->cameramode != 1);   /* every Diorama: bgfog.c */
         }
         if ((g_gevrStereo || gevrFlatDio) && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
         {
@@ -19704,7 +20643,17 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
             vr_mr_diorama_set_spectator_overview(gevrLocalWatches());
-            vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
+            {
+                extern void vr_mr_diorama_set_ceiling(float metresOverFloor);
+                vr_mr_diorama_set_ceiling(vr_mr_diorama_playing() && !gevrSpectating() ? gevrDioLowCeiling(floorY) : 0.0f);
+            }
+            /* the way he faces now: a teleport's new facing reaches s_gevrBaseYaw only at his next
+             * tick (gevrStereoApplyHead), and the table placed anew by it lay along the old one. Not
+             * a spectator's: his vv_theta is the player he follows */
+            vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor,
+                                    vr_mr_diorama_playing() && !gevrSpectating()
+                                        ? gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta))
+                                        : s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
                 extern void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
@@ -19717,8 +20666,15 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     /* a flat screen sees the table at the world's own size from far off:
                      * the single-view shaders' cutaway box (gfx_opengl.cpp uDioramaClip)
                      * rebuilds each vertex's view position from this projection */
+                    /* and played in, the level's roofs, cliffs and walls cut at the roof height over
+                     * Bond's floor, outdoors too, guards and objects whole: a headset's Dollhouse
+                     * (vr_mr_diorama_solid's top, in the box's -1..1) */
+                    extern int vr_mr_diorama_solid(float out[10]);
+                    f32 solid[10], roof = -1e6f;
+                    if (vr_mr_diorama_playing() && vr_mr_diorama_solid(solid) && solid[8] > solid[7] + 1.0f)
+                        roof = (solid[9] - 0.5f * (solid[7] + solid[8])) / (0.5f * (solid[8] - solid[7]));
                     if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
-                        gfx_opengl_set_diorama_clip(1, clipMat, 1.0f, 1.0f, 1.0f, -1e6f,
+                        gfx_opengl_set_diorama_clip(1, clipMat, 1.0f, 1.0f, 1.0f, roof,
                                                     g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1]);
                     else
                         gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
@@ -20080,6 +21036,28 @@ void bondviewSelectCuff(Model *model, ModelFileHeader *header, s32 switchindex)
 }
 
 
+#ifdef GEVR
+/*
+ * Whether this frame's pause watch is drawn as the XBLA release's (Bean's arm
+ * and watch). The release draws its watch otherwise than GoldenEye: the dial
+ * lit, not darkened to GoldenEye's open env colour 0xcd; the green face
+ * half as bright (options.c draw_background_health_and_armor); and no hands
+ * while the watch is open. Measured on the release in Xenia (Dam, all five
+ * pages, 2026-12-21). The N64 look and GE-X's arm stay GoldenEye's.
+ */
+static s32 s_gevrPauseWatchBean;
+
+/* judged from the watch itself, not this flag: in stereo the watch pages draw
+ * the face (options.c) without bondviewRenderWatch reaching the flag's set */
+s32 gevrPauseWatchIsBean(void)
+{
+    extern int gevrBeanDrawsModel(const void *header);   /* port/src/gevr_bean.c */
+    ModelFileHeader *header = g_CurrentPlayer != NULL ? get_ptr_itemheader_in_hand(GUNLEFT) : NULL;
+
+    return header != NULL && gevrBeanDrawsModel(header);
+}
+#endif
+
 /**
  * Address: 7F087E74
  */
@@ -20246,19 +21224,43 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
         matrix_4x4_multiply_in_place(matrices, &matrices[2]);
         matrix_4x4_set_position_and_rotation_around_y((f32 *) objheader->Switches[2]->Data, secondsAngle, &matrices[3]);
         matrix_4x4_multiply_in_place(matrices, &matrices[3]);
+#ifdef GEVR
+        {
+            extern int gevrBeanDrawsModel(const void *header);   /* port/src/gevr_bean.c */
+
+            s_gevrPauseWatchBean = gevrBeanDrawsModel(objheader);
+            /* the release's open watch has no hands: Bean's hands are skinned to
+             * these three matrices (gevr_bean.c SKEL_HOUR..SECOND), and a
+             * zero-scale matrix draws nothing */
+            if (s_gevrPauseWatchBean
+                && ((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12)))
+            {
+                memset(&matrices[1], 0, sizeof(Mtxf) * 3);
+            }
+        }
+#endif
         
         renderdata.flags = 3;
         renderdata.zbufferenabled = 0;
         renderdata.gdl = gdl;
         renderdata.PropType = PROP_TYPE_WEAPON;
     
+#ifdef GEVR
+        if (((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12))
+            && !s_gevrPauseWatchBean)
+#else
         if ((g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12))
+#endif
         {
             renderdata.envcolour.word = 0xcd;
         }
         else
         {
+#ifdef GEVR
+            renderdata.envcolour.word = gevrPlayerFloorShade(objheader);   /* #441: no floor shade on a model Bean draws */
+#else
             renderdata.envcolour.word = g_CurrentPlayer->tileColor.a | (((g_CurrentPlayer->tileColor.r << 24) | (g_CurrentPlayer->tileColor.g << 16)) | (g_CurrentPlayer->tileColor.b << 8));
+#endif
         }
     
 #ifdef GEVR
@@ -23604,6 +24606,10 @@ static void gevrGexHeldDropped(void)
  * each hand's copy separately, including an empty or missing magazine. */
 typedef struct { s32 valid, rounds, missing, ammoType, dry, unracked; } GevrStoredMagazine;
 static GevrStoredMagazine s_gevrStoredMag[2][ITEM_ROCKETLAUNCH + 1];
+/* the gun each hand has just dropped (gevr_weapondrop.c), until it draws another: the switch away from
+ * it stows nothing. It filed an empty magazine for a gun no longer owned, so the gun picked up again
+ * came back empty and its trigger did nothing (owner, 2026-12-23) */
+static s32 s_gevrDroppedGun[2] = { -1, -1 };
 
 s32 gevrReloadStoredRounds(s32 hand, s32 item)
 {
@@ -23640,6 +24646,7 @@ s32 gevrReloadReservedRounds(s32 ammoType)
 void gevrReloadInventoryReset(void)
 {
     memset(s_gevrStoredMag, 0, sizeof(s_gevrStoredMag));
+    s_gevrDroppedGun[0] = s_gevrDroppedGun[1] = -1;
     s_gevrGexMag[0] = s_gevrGexMag[1] = GEVR_GEXMAG_IN;
     s_gevrGexMagItem[0] = s_gevrGexMagItem[1] = -1;
     s_gevrGexHeldRounds = -1;
@@ -23672,6 +24679,7 @@ s32 gevrReloadStow(s32 hand, s32 item)
 {
     GevrStoredMagazine *saved;
     if (!gevrHandReloadBase() || hand < 0 || hand > 1 || !gevrReloadItemByHand(item)) return FALSE;
+    if (s_gevrDroppedGun[hand] == item) return TRUE;   /* gone, its rounds with it */
     saved = &s_gevrStoredMag[hand][item];
     if (saved->valid) return TRUE;   /* SWITCH_LOWER already stored it */
     if (hand == s_gevrGexHeldGun && s_gevrGexMag[hand] == GEVR_GEXMAG_INHAND)
@@ -23723,6 +24731,7 @@ void gevrReloadClearDropped(s32 hand, s32 item)
     {
         s_gevrStoredMag[hand][item].valid = FALSE;
         s_gevrStoredMag[hand][item].rounds = 0;
+        s_gevrDroppedGun[hand] = item;
     }
     memset(&s_gevrRack[hand], 0, sizeof(s_gevrRack[hand]));
     if (s_gevrGexMagItem[hand] == item)
@@ -23732,10 +24741,18 @@ void gevrReloadClearDropped(s32 hand, s32 item)
     }
 }
 
+/* for the log: where the hand's magazine is, and what waits for the rack (gunfire.c gevrTriggerNote) */
+void gevrReloadState(s32 hand, s32 *mag, s32 *pending)
+{
+    *mag = s_gevrGexMag[hand];
+    *pending = s_gevrRack[hand].pending;
+}
+
 s32 gevrReloadDraw(s32 hand)
 {
     s32 item;
     GevrStoredMagazine *saved;
+    if (hand >= 0 && hand <= 1) s_gevrDroppedGun[hand] = -1;
     if (!gevrHandReloadBase() || hand < 0 || hand > 1) return FALSE;
     item = getCurrentPlayerWeaponId(hand);
     if (!gevrReloadItemByHand(item)) return FALSE;
@@ -27301,6 +28318,7 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                     /* the launcher's "No knockback" (#95): the push is motion
                      * the player didn't make */
                     && !(g_gevrStereo && VrNoKnockback)
+                    && !gevrWatchHoldsStill()
 #endif
                     )
                 {
@@ -27525,6 +28543,14 @@ void bondviewUpdateGuardTankFlagsRelated(PropRecord *prop, s32 flag)
 {
     s32 playerIndex;
 
+#ifdef GEVR
+    /* the figure one of the Diorama's copies fights in the player's place (gevr_toys.c) */
+    if (prop->type == PROP_TYPE_CHR)
+    {
+        chrSetMoving(prop->chr, flag);
+        return;
+    }
+#endif
     playerIndex = getPlayerPointerIndex(prop);
 
     if (prop->chr != NULL)
@@ -27781,6 +28807,10 @@ void hudmsgBottomShow(char *mess)
     /* langGet() returns NULL for a bank or slot that is not loaded (logged there), and
      * a hack's run an empty stand-in (language.c langIsNone) */
     if (langIsNone((const u8 *) mess))
+    {
+        return;
+    }
+    if (gevrToyThinks())   /* a Diorama copy's kill (gevr_toys.c): "kill count" is not the player's */
     {
         return;
     }
@@ -28216,6 +29246,7 @@ void hudmsgTopShow(char* mess)
     #endif
 #ifdef GEVR
     if (langIsNone((const u8 *) mess)) { return; }   /* langGet(): bank or slot not loaded */
+    if (gevrToyThinks()) { return; }                 /* a Diorama copy's doing, as below */
 #endif
     if (display_upper_text_window >= 2) { return; }
 

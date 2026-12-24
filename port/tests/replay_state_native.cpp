@@ -38,6 +38,7 @@ static bool s_mrClipOn = false, s_mrRoomPass = false;
 static int s_mrOccOn = 0;
 static float s_mrOccCam[4], s_mrOccBond[4], s_mrRoofHeight = 2.5f;
 static float s_eyeProj[16] = {};
+static void gfx_opengl_diorama_room(ShaderProgram*, bool) {}   /* a flat screen's Diorama: its roofs' cut */
 static void gevr_vol_draw_recorded(const GevrVolRecordedBatch*, const float*, const float*, bool, bool, const float*, bool, bool) {}
 // gfx_opengl.cpp dynamic lights (#386): the replay puts back each draw's set and mask
 struct GevrDlightSet;

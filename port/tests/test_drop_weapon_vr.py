@@ -133,6 +133,9 @@ static int VrLeftHandedMode;
 static bool s_menuHeld, s_vrWheelDropped;
 static s32 gevrWeaponPanelOpen, gevrWeaponPanelLeft;
 static unsigned s_vrDropHeldHide, s_vrDropTapReplay;
+static int s_diorama, s_figure;   /* play in the Diorama; the gun hand's grip holds a figure */
+int vr_mr_diorama_active(void) { return s_diorama; }
+int vr_mr_hand_holding(int hand) { return hand == 1 && s_figure; }
 static s32 s_local = 1;   /* a co-op client: the host's player is slot 0 */
 @PENDING@
 @GAME@
@@ -152,7 +155,7 @@ static s32 inputConsumeDropWeapon(s32 player) { (void)player; return 0; }
 /* input.c inputReadController's headset part, for the local slot */
 static u32 inputTick(void)
 {
-    const bool stereoplay = true, fitting = false;
+    const bool stereoplay = !s_diorama, fitting = false, menu = false;
     const int localSlot = s_local;
     const bool leftGrip = s_grip[0], rightGrip = s_grip[1];
     struct { u32 button; } pad = { (s_btn[1] || s_btn[0]) ? B_BUTTON : 0 }, *npad = &pad;
@@ -295,6 +298,23 @@ int main(void)
         frames(8, LOCAL_FIRST);
         check(gevrCanDropWeapon(&players[1], GUNRIGHT) == 1, "8. the switch over: droppable");
     }
+    /* 9. the Diorama (owner, 2026-12-23: no way to drop there): the gun hand's chord alone. Both grips
+     * hold the table, the off hand's grip and Y set it back, and a grip on a figure is his */
+    s_diorama = 1;
+    reset();
+    chord(1, 500, LOCAL_FIRST);
+    check(dropped(1, 1, GUNRIGHT), "9. in the Diorama Grip+B held drops the gun");
+    reset();
+    s_grip[0] = 1; chord(1, 500, LOCAL_FIRST); s_grip[0] = 0;
+    check(s_drops == 0, "9. ...not with both grips on the table");
+    reset();
+    equip(1, GUNLEFT, ITEM_KF7);
+    chord(0, 500, LOCAL_FIRST);
+    check(s_drops == 0, "9. ...nor the off hand's grip and Y, the table's reset");
+    reset();
+    s_figure = 1; chord(1, 500, LOCAL_FIRST); s_figure = 0;
+    check(s_drops == 0, "9. ...nor while that grip holds a figure");
+    s_diorama = 0;
     return failures != 0;
 }
 '''

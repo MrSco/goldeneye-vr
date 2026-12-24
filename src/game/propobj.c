@@ -75,6 +75,9 @@ extern int netGetLocalSlot(void);
 #include "tex.h"
 #include "textrelated.h"
 #include "vtxstore.h"
+#ifdef GEVR
+#include "gevr_toys.h"   /* the Diorama's copies have guns and hats of their own */
+#endif
 
 
 #if defined(VERSION_JP) || defined(VERSION_EU)
@@ -859,6 +862,65 @@ void update_color_shading(rgba_u8 *dest, rgba_u8 *src)
         dest->rgba[i] = val_new;
     }
 }
+
+#ifdef GEVR
+/*
+ * #441: the XBLA release draws its HD models as texel times baked vertex
+ * colour, fogged, and never shades them by the floor under them (DAB
+ * ge-bean.md, "The release's lighting": ambient 1 and light colour 0 on every
+ * one of its draws, the held gun included). GoldenEye shades a prop, a guard
+ * and the player's hands by their floor tile (set_color_shading_from_tile).
+ * On top of Bean's own baked colours that drew Dam's server-room chairs
+ * charcoal where the release's are pale blue. A model Bean draws takes no
+ * floor shade. The N64 look, and models Bean has nothing for (GE-X's guns),
+ * keep GoldenEye's. Decided at the draw, so a live art-set switch follows.
+ */
+extern int gevrBeanModelHasHd(const void *header);   /* port/src/gevr_bean.c */
+
+rgba_u8 gevrFloorShade(const rgba_u8 *shade, const void *header)
+{
+    rgba_u8 none = {0};
+
+    return gevrBeanModelHasHd(header) ? none : *shade;
+}
+
+/* the player's (g_CurrentPlayer->tileColor) as the env colour word a held model's draw takes */
+u32 gevrPlayerFloorShade(const void *header)
+{
+    rgba_u8 c = gevrFloorShade((const rgba_u8 *) &g_CurrentPlayer->tileColor, header);
+
+    gevrFloorShadeNote(2, (const rgba_u8 *) &g_CurrentPlayer->tileColor, &c, header);
+    return c.a | ((u32) c.r << 24) | ((u32) c.g << 16) | ((u32) c.b << 8);
+}
+
+/* every few seconds, what the floor shade did to Bean's props, guards and held models (0, 1, 2:
+ * test_bean_floor_shade.py) */
+void gevrFloorShadeNote(s32 kind, const rgba_u8 *shade, const rgba_u8 *drawn, const void *header)
+{
+    static s32 s_left[3], s_kept[3], s_most, s_at;
+
+    if (!gevrBeanModelHasHd(header) || shade->a == 0)
+    {
+        return;
+    }
+    if (drawn->a == 0)
+    {
+        s_left[kind]++;
+        if (shade->a > s_most) s_most = shade->a;
+    }
+    else
+    {
+        s_kept[kind]++;
+    }
+    if ((s32) (g_GlobalTimer - s_at) > 240)
+    {
+        sysLogPrintf(LOG_NOTE, "bean floor shade: left off %d prop, %d guard and %d held draws (alpha up to %d), kept on %d, %d and %d",
+                     s_left[0], s_left[1], s_left[2], s_most, s_kept[0], s_kept[1], s_kept[2]);
+        s_left[0] = s_left[1] = s_left[2] = s_kept[0] = s_kept[1] = s_kept[2] = s_most = 0;
+        s_at = g_GlobalTimer;
+    }
+}
+#endif
 
 
 /*
@@ -8385,10 +8447,27 @@ Gfx *chrobjRenderProp(PropRecord *prop, Gfx *gdl, s32 arg2)
         phi_a0 = 0;
     }
 
+#ifdef GEVR
+    {
+        /* #441: no floor shade on a model Bean draws; a port tint carried in the
+         * shade (a CTF flag, a force-pull lock) still shows. Shots still darken it. */
+        extern s32 gevrCtfIsFlag(ObjectRecord *obj);   /* gevr_ctf.c */
+        extern s32 gevrPullLit(PropRecord *prop);      /* gevr_forcepull.c */
+        const void *header = obj->model != NULL ? (const void *) obj->model->obj : NULL;
+        rgba_u8 shade = (gevrCtfIsFlag(obj) || gevrPullLit(prop)) ? obj->shadecol : gevrFloorShade(&obj->shadecol, header);
+
+        gevrFloorShadeNote(0, &obj->shadecol, &shade, header);
+        sp48.r = (s32) (shade.rgba[0] * phi_a0) >> 8;
+        sp48.g = (s32) (shade.rgba[1] * phi_a0) >> 8;
+        sp48.b = (s32) (shade.rgba[2] * phi_a0) >> 8;
+        sp48.a = shade.rgba[3] + temp_v0_4 * 0xF;
+    }
+#else
     sp48.r = (s32) (obj->shadecol.rgba[0] * phi_a0) >> 8;
     sp48.g = (s32) (obj->shadecol.rgba[1] * phi_a0) >> 8;
     sp48.b = (s32) (obj->shadecol.rgba[2] * phi_a0) >> 8;
     sp48.a = obj->shadecol.rgba[3] + temp_v0_4 * 0xF;
+#endif
 
     if (sp48.a >= 0x100)
     {
@@ -12712,6 +12791,10 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
     extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
     s32 gevrSharedOff = -1;
     s32 gevrSharedAny = -1;
+    if (gevrToyDressing())
+    {
+        return (WeaponObjRecord *)gevrToyObject(FALSE);
+    }
 #endif
 
     for (i = g_NextWeaponSlot; TRUE; )
@@ -12868,6 +12951,12 @@ HatRecord *hatCreate(bool musthaveprop, bool musthavemodel, ModelFileHeader *mod
 	s32 var_s1 = -1;
 	s32 var_s3 = -1;
 
+#ifdef GEVR
+	if (gevrToyDressing())
+	{
+		return (HatRecord *)gevrToyObject(TRUE);
+	}
+#endif
 	for (i = g_NextHatSlot; TRUE; )
 	{
 		if (g_HatSlots[i].prop == NULL)
@@ -13704,21 +13793,69 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                     gevrPullNoteHeldGun(prop, renderData.basemtx, gdl != NULL);
                 }
                 {
-                    /* the Diorama's aim line leaves Bond's own gun hand (bondview2.c), not
-                     * his eye: the hand's matrix (always written here, gevrPullNoteHeldGun),
-                     * from view space back to world */
+                    /* the Diorama's aim line leaves the tip of Bond's own gun (bondview2.c),
+                     * not his eye (owner, 2026-12-21: "it should be the actual tip of the gun
+                     * barrel... anything that shoots is gonna have a point where the
+                     * projectile exits"): the gun's first-person muzzle-flash node, the one
+                     * its first-person shot leaves from and its held copy's flash is drawn
+                     * at, fitted to this hand (gevr_heldgun.c gevrHeldGunMuzzle) - every gun
+                     * that fires has one. The third-person model's own gunfire node (model.c
+                     * dogfnegx), then the game's switch-1 rule (chraction.c
+                     * sub_GAME_7F02D630), only if that is somehow missing. What is no gun
+                     * (fists, knives, grenades, mines: they leave the hand) starts at the
+                     * hand's matrix (always written here, gevrPullNoteHeldGun). */
                     extern int vr_mr_diorama_active(void);
                     extern void gevrMrDioramaSetMuzzle(const coord3d *world);
+                    extern s32 gevrHeldGunMuzzle(PropRecord *weapon, Mtxf *base, Model *pchr, coord3d *out);
 
                     if (hand == GUNRIGHT && gdl != NULL && g_CurrentPlayer != NULL && chr->prop != NULL
                         && chr->prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
                     {
                         coord3d hw;
-                        hw.x = renderData.basemtx->m[3][0];
-                        hw.y = renderData.basemtx->m[3][1];
-                        hw.z = renderData.basemtx->m[3][2];
-                        mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
-                        gevrMrDioramaSetMuzzle(&hw);
+                        const char *from = "gun's first-person muzzle node";
+
+                        if (!gevrHeldGunMuzzle(prop, renderData.basemtx, heldModel, &hw))
+                        {
+                            ModelNode *fire = heldModel->obj->Switches[0];
+                            ModelNode *alt = fire == NULL ? heldModel->obj->Switches[1] : NULL;
+                            Mtxf *firemtx = fire != NULL ? modelFindNodeMtx(heldModel, fire, 0) : NULL;
+                            Mtxf *altmtx = alt != NULL ? modelFindNodeMtx(heldModel, alt, 0) : NULL;
+
+                            if (firemtx != NULL)
+                            {
+                                const coord3d *o = &fire->Data->Gunfire.Offset;
+                                hw.x = o->f[0] * firemtx->m[0][0] + o->f[1] * firemtx->m[1][0] + o->f[2] * firemtx->m[2][0] + firemtx->m[3][0];
+                                hw.y = o->f[0] * firemtx->m[0][1] + o->f[1] * firemtx->m[1][1] + o->f[2] * firemtx->m[2][1] + firemtx->m[3][1];
+                                hw.z = o->f[0] * firemtx->m[0][2] + o->f[1] * firemtx->m[1][2] + o->f[2] * firemtx->m[2][2] + firemtx->m[3][2];
+                                from = "third-person gunfire node";
+                            }
+                            else if (altmtx != NULL)
+                            {
+                                hw.x = altmtx->m[3][0];
+                                hw.y = altmtx->m[3][1];
+                                hw.z = altmtx->m[3][2];
+                                from = "third-person switch node 1";
+                            }
+                            else
+                            {
+                                hw.x = renderData.basemtx->m[3][0];
+                                hw.y = renderData.basemtx->m[3][1];
+                                hw.z = renderData.basemtx->m[3][2];
+                                from = "hand (holds no gun)";
+                            }
+                        }
+                        if (isfinite(hw.x) && isfinite(hw.y) && isfinite(hw.z))
+                        {
+                            static s32 lastItem = -1;
+                            const s32 item = prop->weapon != NULL ? prop->weapon->weaponnum : -1;
+                            mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
+                            gevrMrDioramaSetMuzzle(&hw);
+                            if (item != lastItem)
+                            {
+                                lastItem = item;
+                                sysLogPrintf(LOG_NOTE, "diorama: item %d aims from the %s", item, from);
+                            }
+                        }
                     }
                 }
                 if (gdl != NULL && weaponIsGunfireVisible(prop))

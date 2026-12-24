@@ -59,6 +59,8 @@ void chrSetFiring(ChrRecord *chr, s32 hand, s32 firing) {
     (void)chr; (void)hand; if (!firing) firing_stops++;
 }
 void sub_GAME_7F03D058(PropRecord *prop, bool unset) { (void)prop; (void)unset; }
+s32 gevrToyDressing(void) { return FALSE; }                       /* gevr_toys.c: no copy is being dressed here */
+ObjectRecord *gevrToyObject(s32 hat) { (void)hat; return NULL; }
 void sub_GAME_7F0402B4(PropRecord *prop, rgba_u8 *color) {
     (void)prop; memset(color, 255, sizeof(*color));
 }

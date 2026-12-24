@@ -63,6 +63,8 @@ int gevrNetSlotIsBot(int slot) { return slot >= 0 && slot < 8 && s_bot[slot]; }
 int gevrNetConfigPve(void) { return s_pve; }
 NetPhase netGetPhase(void) { return (NetPhase) s_phase; }
 s32 gevrCheatsBlockProgress(void) { return s_menuCheat; }
+static int s_diorama;
+s32 gevrDioramaUsed(void) { return s_diorama; }
 s32 gevrMpRules(void) { return getPlayerCount() >= 2 && !s_pve; }
 int gevrRomCampaign(void) { return s_campaign; }
 const struct gevrRomLayout *gevrRomPackLayout(void) { return NULL; }
@@ -191,6 +193,13 @@ static void testCheatsAndGex(void)
     gevrAchGameStageReset(LEVELID_TITLE);   /* the debrief's title: the run is still the one judged */
     gevrAchGameMissionComplete(0, 0, 0, 0);
     CHECK(!got("m.dam"));
+    /* played in the Diorama (gevr_diorama.c; owner, 2026-12-22): nothing */
+    gevrAchGameStageReset(LEVELID_DAM);
+    s_diorama = 1;
+    gevrAchGameToastFrame(1);
+    gevrAchGameMissionComplete(0, 0, 0, 1);
+    CHECK(!got("m.dam"));
+    s_diorama = 0;
     /* the next mission starts clean */
     gevrAchGameStageReset(LEVELID_DAM);
     gevrAchGameToastFrame(1);

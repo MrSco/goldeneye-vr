@@ -53,6 +53,8 @@ Mtxf *modelFindNodeMtx(Model *m,ModelNode *node,s32 index) {(void)m;(void)node;(
 void netCoopBroadcast(const unsigned char *data,unsigned size,int reliable) {assert(reliable && size<=sizeof(raw));memcpy(raw,data,size);packet_bytes=size;}
 void sysLogPrintf(s32 level,const char *fmt,...) {(void)level;(void)fmt;}
 s32 gevrAllyIs(ChrRecord *chr) {(void)chr;return 0;}
+/* none of the Diorama's copies here (gevr_toys.c): every shot is at Bond */
+s32 gevrToyShot(ChrRecord *chr, ITEM_IDS item) {(void)chr;(void)item;return 0;}
 /* PRODUCTION */
 void record_damage_kills(f32 amount,f32 x,f32 z,s32 attacker,s32 armour) {
     (void)attacker;(void)armour;

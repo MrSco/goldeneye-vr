@@ -272,6 +272,26 @@ void pdphysRagdollSetSolid(int handle, int solid);
 // body hangs off the held part. Call every tick while holding; wakes the body.
 void pdphysRagdollPull(int handle, int part, const float target[3], float maxforce, float frequency);
 
+// The same for a target moving at velocity (units/s, followed with no lag), the held part's own
+// speed at most maxspeed units/s. A toy (pdphysRagdollSetToy) is held by his whole weight.
+void pdphysRagdollHold(int handle, int part, const float target[3], const float velocity[3], float maxforce,
+                       float frequency, float maxspeed);
+
+// A Diorama toy: falls at gravity times the world's (a world shown small: its real metres'),
+// passes through everything as he is picked up, and whenever something keeps him from the hand,
+// until he hangs clear of it (a ghost); and inside the square the table shows, where the table's
+// level is under him, only the level is there, not the room's own furniture and floors.
+void pdphysRagdollSetToy(int handle, float gravity);
+int pdphysRagdollIsGhost(int handle);
+// The hand lets go of a toy: solid from here; one still in among the table's level is lifted out
+// on to it, at most maxrise units. Returns how far (units).
+float pdphysRagdollRelease(int handle, float maxrise);
+
+// Sets one part's turn rate about the world's up (radians a second, positive
+// turning +Z towards +X), its other spin kept: a held part turned as the hand
+// turns, the rest following through the joints. Call after pdphysRagdollPull.
+void pdphysRagdollSpin(int handle, int part, float yawrate);
+
 // Current position (PD units) of a part's centre of mass.
 void pdphysRagdollGetPartPos(int handle, int part, float outpos[3]);
 
@@ -320,6 +340,22 @@ void pdphysPropMoveScaled(int handle, const float origin[3], float dt, float vel
 void pdphysPropMoveRot(int handle, const float origin[3], const float rot[4], float dt);
 
 void pdphysPropDestroy(int handle);
+
+// The level shown on the Diorama's table, for its figures in the house: the level's own
+// collision (every level body but those of rooms, the house's) scaled by scale (house units to
+// a level unit) with the level spot levelAt shown at houseAt, turned by rot (x, y, z, w);
+// moved over dt (0: put there). Touched only by ragdolls in rooms, and only inside clip (level
+// units, vr_mr_diorama_solid's: a square about centre x, z on unit axes right x, z and back x, z,
+// half wide, from bottom y to top y, the level's own geometry only up to roof y). Props marked by pdphysPropSetOnTable (the level's
+// doors and objects) get a double there that follows them. scale 0 takes it all away.
+// 2 when what lay on it should wake (made anew, resized, a double gone), 1 moved, 0 no world.
+int pdphysLevelViewSet(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                       const int *rooms, int numrooms, const float clip[10], float dt);
+// A house spot to the level spot the table shows there, and level units to a house unit; 0
+// with no view
+int pdphysLevelViewToLevel(const float house[3], float level[3], float *levelPerHouse);
+// A level prop (rdMoversUpdate's) also shown on the table
+void pdphysPropSetOnTable(int handle, int on);
 
 // Marks the prop as a living character's body (the player, a guard)
 void pdphysPropSetLiving(int handle);

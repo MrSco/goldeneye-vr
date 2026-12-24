@@ -32,6 +32,36 @@ Gfx *gevrRagdollRender(Gfx *gdl);
  * (a Mtxf, row vectors); *drawn how many */
 Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
 
+/* The Diorama's figures (gevr_house_figures.c): a chr plucked off the table is a body of this
+ * ragdoll in the figures' house, at life size there. Make: chr->model posed in that world
+ * (render_pos world-space matrices), in room; its serial, 0 when none. Hold: pulled by the
+ * collar to a point (world units) this tick; let go: free, no faster than maxSpeed (units/s).
+ * Pose: the feet and head, the facing (the game's yaw: forward (sin, 0, cos)) and up of its
+ * body, and whether it lies still; 0 once gone (removed, or out of the level). A figure's
+ * body never ages, fades, turns solid or counts against Bodies stay, Ragdolls on or off. */
+unsigned gevrRagdollFigureMake(struct ChrRecord *chr, int room, float gravity);   /* gravity: times the level's */
+int gevrRagdollFigureHold(unsigned serial, const float collar[3], const float *yaw, float dt);   /* yaw: his heading to turn to, or NULL */
+void gevrRagdollFigureLetGo(unsigned serial, float maxSpeed);
+int gevrRagdollFigurePose(unsigned serial, float feet[3], float head[3], float *yaw, float up[3], int *still);
+void gevrRagdollFigureRemove(unsigned serial);
+/* ...and what they land on besides the house's own surfaces (owner, 2026-12-21: "fallback to
+ * table, floor and palms only but either way also the map itself should provide a surface for
+ * the ragdoll toy models to fall and be placed onto too"), in the same world, touched only by
+ * bodies in rooms (the figures' house's): box 0 and 1 (the open palms) at centre turned by rot
+ * (x, y, z, w) with half extents half, moved over dt (0: put there), half NULL takes it away;
+ * and the level shown on the table: the level's own collision, as its dead fall on (floors,
+ * walls, ceilings, terrain, and its doors and objects near a figure), scaled by scale (house
+ * units to a level unit), the level spot levelAt at houseAt turned by rot, solid only inside
+ * clip (vr_mr_diorama_solid's ten values), what the table shows; scale 0 takes
+ * it away (pdphysLevelViewSet). 1 when done; nothing is made before a figure starts the ragdoll. */
+int gevrRagdollFigureBox(int which, const float centre[3], const float rot[4], const float half[3],
+                         const int *rooms, int numrooms, float dt);
+int gevrRagdollFigureLevel(const float levelAt[3], const float houseAt[3], const float rot[4], float scale,
+                           const int *rooms, int numrooms, const float clip[10], float dt);
+/* each triangle of a room's floors, the stan's walkable tiles (world units): the stage's own
+ * collision. Returns how many. */
+int gevrRagdollStanRoomTriangles(int room, void (*emit)(void *ctx, const float *a, const float *b, const float *c), void *ctx);
+
 /* Bean's cut triangles are posed on the CPU. Map cross-cut influences into
  * their triangle's chosen piece at the captured pose, so skin cannot stretch. */
 int gevrRagdollModelCut(const struct Model *model);

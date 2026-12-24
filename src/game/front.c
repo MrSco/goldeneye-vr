@@ -505,6 +505,7 @@ struct rectbbox folder_option_ERASE_bound = { 0 };
 static struct rectbbox gevr_folder_option_OPTIONS_bound = { 0 };
 extern void gevrNativePauseOpenPanel(void);   /* port/src/input.c */
 extern int gevrNativePauseOpen(void);         /* port/src/input.c: the in-game panel is up */
+extern int gevrUpdateWaiting(void);           /* port/vr/vr_menus.cpp: an update waits (Options' dot) */
 static s32 gevrOnOptions(void)
 {
     return folder_selection_screen_option_icon == 0
@@ -3375,6 +3376,20 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
             DL = textRender(DL, &x, &y, "Options", ptrFontZurichBoldChars, ptrFontZurichBold,
                             folder_selection_screen_option_icon != 0 ? 0x707070FF : gevrOnOptions() ? 0xEBD879FF : -1,
                             viGetX(), viGetY(), 0, 0);
+            /* an update waiting (the update check's, vr_menus.cpp): a red dot at the word's
+             * top right, 7 pixels round, a row at a time as frontScrollArrow's triangle */
+            if (gevrUpdateWaiting())
+            {
+                static const s8 dot[7] = { 1, 2, 3, 3, 3, 2, 1 };
+                const s32 cx = GEVR_OPTIONS_X + w + 4;
+                s32 k;
+
+                for (k = 0; k < 7; k++)
+                {
+                    DL = microcode_constructor_related_to_menus(DL, cx - dot[k], GEVR_OPTIONS_Y - 4 + k, cx + dot[k] + 1,
+                                                                GEVR_OPTIONS_Y - 3 + k, 0xE0402CFF);
+                }
+            }
         }
         {
             /* a line under the folders (vr_menus.cpp gevrTitleInfoLine): the save check

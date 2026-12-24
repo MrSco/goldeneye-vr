@@ -629,10 +629,54 @@ host (one reliable channel, the host's order), so a pickup, received or the
 local player's own, voids it (`gevrCoopObjectCollected`); an equip never takes
 an object a player there holds.
 
+## What a guest hears of the guards (2026-12-23)
+
+Owner, a PC host and a Quest guest on Dam: the guest "could not hear any of the gun fire from the
+enemies". Measured on two PCs before the fix: 605 of the guards' shots heard on the host, 2 on the
+guest, each guard's first. A guard's gun sounds once, sets `CHRHIDDEN_FIRE_TRACER`, and his own fire
+code lets that go every tick; a guest runs none of it (`netCoopPuppetTick`), so it stayed set for
+life. The puppet now lets it go each tick and asks for the sound as the host does: all through an
+automatic's fire, at the gun's own rate, and once a shot for the rest.
+
+Two more of his sounds came from code only the host runs, and are heard on a guest now:
+- **his cry** when somebody else shoots him, from the wound the host sends (`gevrPuppetCry`; the
+  shooter hears it as the shot lands, not twice);
+- **his body landing**, from the tables his death's animation is in (`gevrPuppetDied`).
+
+The same round, the guest went down and took the dead trigger for a fault: told once, for two
+seconds. `YOU ARE DOWN / A TEAMMATE BESIDE YOU REVIVES YOU` now stays up until he is revived.
+
+Tests: `test_coop_guard_tracers_play` (each machine's count of the guards' shots),
+`test_coop_blood` (cry and fall), `test_coop_diorama_play` (down, told again, revived),
+`test_coop_spawns` (the rule, natively).
+
+## A gun dropped and picked up, and the last round (2026-12-23)
+
+Owner, the same round: "not sure if it was after i dropped and picked up my gun that caused the issue".
+Played by script on his Quest as the guest of a PC (`gevr_vrpress.txt` below), and it was a fault, with
+two more beside it:
+- **A gun dropped with hand reload on came back empty.** The drop clears the gun's magazine record, but
+  the hand's switch away from it then filed the same gun as holstered with 0 rounds, and picking it up
+  drew that: the trigger only clicked. The switch now files nothing for a gun just dropped
+  (`bondview2.c` s_gevrDroppedGun), and the pickup loads as a new gun does.
+- **The last round of a magazine was fired by its owner alone.** A move said "no shot" at an empty
+  magazine (net_fire_rule.h, so dry pulls show none), and the last shot has emptied it by the time the
+  move goes out: every seventh shot of a PP7 was neither seen nor heard by the others, on every
+  platform. A shot fired within the last three ticks is now sent.
+- **A pull during a reload** showed as a shot to the others from a headset. It is none now.
+- In the VR Diorama a gun could not be dropped: the gun hand's Grip and B do it there now.
+
+`trigger:` lines in the log say what each pull fired, or why it fired nothing (magazine, spare rounds,
+gun state, hand reload).
+
+A headset on the desk is played with `files/gevr_vrpress.txt`, a line a press: `hand button from held`
+(hand 0 off, 1 gun; get_button_state's names; ms), e.g. `1 grip 100 1200` and `1 b 300 900` to drop.
+
+Tests: `test_hand_reload`, `test_drop_weapon_vr`, `test_net_dry_fire` (a2), `test_drop_weapon_sync` (7).
+
 ## Known limits (best effort)
 
-- Guard shots show muzzle flash and sound on clients, but no tracers or
-  wall sparks; a guard's thrown grenade is not seen flying there.
+- Guard shots make no wall sparks on clients.
 - Scripts that test "Bond" (rooms, items, cutscene control) test the
   player the guard is targeting; a background list asks the whole party
   (#356). When a client sets a list off, the list's commands on "Bond"

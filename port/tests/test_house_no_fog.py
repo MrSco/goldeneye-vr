@@ -34,7 +34,6 @@ NearFogRecord *fogGetNearFogValuesP(void) { return &s_fog; }
 f32 getPlayer_c_lodscalez(void) { return 1.0f; }
 f32 gevrFogPropVisRange(f32 maxvisrange) { return maxvisrange; }
 int vr_mr_diorama_active(void) { return s_diorama; }
-int vr_mr_flat_diorama_active(void) { return s_diorama; }
 int gevrHouseRoundLive(void) { return s_house; }
 s32 gevrFogDepthColorOn(f32 zDepth, rgba_f32 *color) { (void)zDepth; (void)color; return s_fogged; }
 """

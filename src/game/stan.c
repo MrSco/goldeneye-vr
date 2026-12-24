@@ -64,7 +64,10 @@ s32 g_gevrPlayerMoveTest;
 
 static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x, f32 z)
 {
-    if (!g_gevrPlayerMoveTest || prop->type != PROP_TYPE_OBJ || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
+    /* and a guard's (owner, 2026-12-21: solid as on the cartridge, but a player put inside
+     * one walks out; bondview2.c gevrChrBumpOut pushes him) */
+    if (!g_gevrPlayerMoveTest || (prop->type != PROP_TYPE_OBJ && prop->type != PROP_TYPE_CHR)
+        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
     {
         return 0;
     }
@@ -80,8 +83,10 @@ static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x
         if (now >= s_next_log_us)
         {
             s_next_log_us = now + 1000000;
-            sysLogPrintf(LOG_NOTE, "move: player %d inside object %d at %.0f,%.0f, moving out let through",
-                         get_cur_playernum(), prop->obj != NULL ? prop->obj->obj : -1,
+            sysLogPrintf(LOG_NOTE, "move: player %d inside %s %d at %.0f,%.0f, moving out let through",
+                         get_cur_playernum(), prop->type == PROP_TYPE_CHR ? "guard" : "object",
+                         prop->type == PROP_TYPE_CHR ? (prop->chr != NULL ? prop->chr->chrnum : -1)
+                                                     : (prop->obj != NULL ? prop->obj->obj : -1),
                          g_CurrentPlayer->field_488.collision_position.x, g_CurrentPlayer->field_488.collision_position.z);
         }
     }
@@ -98,6 +103,17 @@ static s32 gevrInsideObjProp(PropRecord *prop, rect4f *polygon, s32 edges, f32 x
  * overlap, for competitive players whose copies lag their owners
  * (2026-09-30: two players stood locked at 34 apart until one died).
  * World and guard collision run as ever.
+ *
+ * Only a player's own move passes: the mover marks itself so its own body
+ * is not in the way (field_AC 0: bondviewUpdateGuardTankFlagsRelated, as
+ * bondview2.c's walk, spawn and camera do). A guard's move, or his path
+ * test, runs with some player current and that player unmarked: on the
+ * co-op host his walk in the host's pass, his AI as the player he acts on
+ * (chr.c set_cur_player). Every player blocks him there, as Bond does on
+ * the cartridge; before, he walked into every player but the current one,
+ * and on the host stood inside the guest he fired at, his torso aim at a
+ * target in his own body swinging to the aim limit and back (40 degrees a
+ * tick, test_coop_guard_aim, 2026-12-20).
  */
 static s32 gevrNetInsidePlayerProp(struct PropRecord *prop, f32 dest_x, f32 dest_z, const char *where)
 {
@@ -105,7 +121,8 @@ static s32 gevrNetInsidePlayerProp(struct PropRecord *prop, f32 dest_x, f32 dest
     (void)dest_z;
     (void)where;
     if (prop->type != PROP_TYPE_VIEWER || !netIsActive()
-        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop == prop)
+        || g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL || g_CurrentPlayer->prop == prop
+        || g_CurrentPlayer->field_AC != 0)
     {
         return 0;
     }

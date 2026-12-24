@@ -1,0 +1,14 @@
+"Keyboard and Mouse" by Helindu
+https://sketchfab.com/3d-models/keyboard-and-mouse-e6892be833b347afa7a5248e01c829d6
+Author: https://sketchfab.com/Helindu
+
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0):
+http://creativecommons.org/licenses/by/4.0/
+
+Used for the keyboard and mouse on the watch's Controls page
+(port/src/gevr_kbm_model_data.c, made by tools/gevr_kbm_model_gen.py).
+
+Changes: white with black legends instead of black with lit ones; the cables
+and the undersides left out; the keys remade as simpler caps at their own
+sizes, and their legends traced from the model's texture into geometry, a
+little larger.

@@ -82,12 +82,14 @@ sources['port/src/input.c'] = inputc.replace(defaults, '')
 hard_keys = {m for t in sources.values() for m in re.findall(r'SDL_SCANCODE_\w+', t)}
 check('a. no key the game reads by itself is T', 'SDL_SCANCODE_T' not in hard_keys)
 # the left stick click by name: the headset's pad-as-Touch map (headset builds only, where Talk
-# reads no pad) and the launcher's both-sticks gesture (both at once) are the known two
+# reads no pad), the launcher's both-sticks gesture (both at once) and the pad's hold with both grips
+# (inputStickHolds: a restart, which only a solo mission takes, where nobody talks) are the known three
 # (a button's name for the binds pages, `case ...: return "L3";`, reads nothing)
 reads = {p: re.sub(r'case SDL_CONTROLLER_BUTTON_\w+:\s*return "[^"]*";', '', t) for p, t in sources.items()}
 stick_reads = [(p, t.count('SDL_CONTROLLER_BUTTON_LEFTSTICK')) for p, t in reads.items() if 'SDL_CONTROLLER_BUTTON_LEFTSTICK' in t]
 check('a. the left stick click is read by name only by the headset pad map and the launcher\'s both-sticks',
-      sorted(stick_reads) == [('port/flat/window/flat_launcher.cpp', 1), ('port/src/input.c', 1)], f'{stick_reads}')
+      sorted(stick_reads) == [('port/flat/window/flat_launcher.cpp', 1), ('port/src/input.c', 2)], f'{stick_reads}')
+check('a. ... the second in input.c being the pad\'s hold', 'inputPadClickHold(k == 0 ? devSlot : k, SDL_CONTROLLER_BUTTON_LEFTSTICK)' in inputc)
 check('a. ... and the headset pad map is the input.c one', 'SDL_CONTROLLER_BUTTON_LEFTSTICK, INPUT_VRPAD_LS' in inputc)
 tick = body(inputc, 'static void inputTalkTick(void)', '\n}\n')
 # the skip is input.c's inputBindIsHeadsetPad, which Drop weapon shares (test_drop_weapon_binds.py)

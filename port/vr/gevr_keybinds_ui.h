@@ -50,7 +50,8 @@ enum {
     GEVR_CK_SPEC_HUD = 39,
     GEVR_CK_SPEC_FLOOR = 40,
     GEVR_CK_TALK = 41,         // input.h CK_TALK: voice chat's push to talk, read playing and watching
-    GEVR_CK_DROP_WEAPON = 42   // input.h CK_DROP_WEAPON: Co-op & Horde drop held weapon (default: G / R-Stick)
+    GEVR_CK_DROP_WEAPON = 42,  // input.h CK_DROP_WEAPON: Co-op & Horde drop held weapon (default: G / R-Stick)
+    GEVR_CK_VIEW = 43          // input.h CK_VIEW: the Diorama and back (default: V; a pad holds the right stick's click)
 };
 
 enum {
@@ -168,7 +169,8 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
         case GEVR_CK_SPEC_FLOOR:  label = "Next floor";   tip = "Watching a match: the whole arena cut at the next floor up the players have stood on, past the top the lowest. Backing out at the arena gives it the players' floor again."; break;
         case GEVR_CK_CANCEL:      label = "Menu back";    tip = "Go back in menus."; break;
         case GEVR_CK_TALK:        label = "Talk";         tip = "Voice chat with Push to talk (hold) or Toggle (press) in Options > Voice, Talk (default: T / L-Stick). Playing and watching."; break;
-        case GEVR_CK_DROP_WEAPON: label = "Drop weapon";  tip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde (default: G / R-Stick)."; break;
+        case GEVR_CK_DROP_WEAPON: label = "Drop weapon";  tip = "Drop your held weapon with its loaded ammo for teammates in Co-op and Horde (default: G / a tap of R-Stick)."; break;
+        case GEVR_CK_VIEW:        label = "View";         tip = "Switch to the Diorama and back while playing (default: V). On a pad: hold the right stick's click for a second."; break;
         default: break;
     }
     if (campaign == 1 && ck == GEVR_CK_B) tip = "Goldfinger 64: open doors, use gadgets, or reload.";
@@ -181,17 +183,16 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
 inline const unsigned *gevrKbmActions(int &count) {
     static const unsigned kActions[] = {
         GEVR_CK_ZTRIG, GEVR_CK_RTRIG, GEVR_CK_B, GEVR_CK_A,
-        GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG, GEVR_CK_START, GEVR_CK_CROUCH,
+        GEVR_CK_PREV_WEAPON, GEVR_CK_DROP_WEAPON, GEVR_CK_LTRIG, GEVR_CK_START, GEVR_CK_CROUCH,
         GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L, GEVR_CK_C_R,
-        GEVR_CK_STICK_YPOS, GEVR_CK_STICK_YNEG, GEVR_CK_STICK_XNEG, GEVR_CK_STICK_XPOS
+        GEVR_CK_STICK_YPOS, GEVR_CK_STICK_YNEG, GEVR_CK_STICK_XNEG, GEVR_CK_STICK_XPOS, GEVR_CK_TALK
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
 }
 
-// Every keyboard and mouse bind, for duplicates: the table's, Restart, which the page
-// draws on the mouse settings' second row (a 17th table row scrolls the pause page), and
-// Talk, beside the table's Reset.
+// Every keyboard and mouse bind, for duplicates: the table's, and Restart and View, which the page
+// draws on the mouse settings' second row (a tenth table row scrolls the pause page).
 // Crouch has the table row D-pad down had: unbound by default on a keyboard, it only
 // crouched while aiming, as Back (C-Down) does.
 inline const unsigned *gevrKbmBindActions(int &count) {
@@ -200,7 +201,7 @@ inline const unsigned *gevrKbmBindActions(int &count) {
         GEVR_CK_PREV_WEAPON, GEVR_CK_LTRIG, GEVR_CK_START, GEVR_CK_CROUCH,
         GEVR_CK_C_U, GEVR_CK_C_D, GEVR_CK_C_L, GEVR_CK_C_R,
         GEVR_CK_STICK_YPOS, GEVR_CK_STICK_YNEG, GEVR_CK_STICK_XNEG, GEVR_CK_STICK_XPOS,
-        GEVR_CK_RESTART, GEVR_CK_TALK, GEVR_CK_DROP_WEAPON
+        GEVR_CK_RESTART, GEVR_CK_TALK, GEVR_CK_DROP_WEAPON, GEVR_CK_VIEW
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
@@ -382,7 +383,7 @@ inline void gevrDrawExtraBind(const GevrKeybindApi &api, GevrKeybindUiState &ui,
 // for touch/pad users, and duplicate-bind highlighting.
 inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKeybindUiState &ui,
                               int campaign, bool isGamepad, const unsigned *actions, int count,
-                              const unsigned *dupActions = nullptr, int dupCount = 0, unsigned extraCk = 0) {
+                              const unsigned *dupActions = nullptr, int dupCount = 0) {
     if (!dupActions) {
         dupActions = actions;
         dupCount = count;
@@ -413,9 +414,9 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
 
     bool anyDuplicate = false;
 
-    /* the pad page's settings take four rows, the keyboard's two: its table's seventh row
-     * (Talk) fits the pause page in the height six had, the rows a little tighter */
-    const bool tight = isGamepad && rows > 6;
+    /* a table's last row (Talk) fits the pause page in the height one fewer had, the rows a
+     * little tighter: the pad's settings take four rows, the keyboard's two */
+    const bool tight = rows > (isGamepad ? 6 : 8);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, tight ? 1.0f : 2.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x * 0.7f, tight ? 1.0f : 2.5f));
     if (ImGui::BeginTable(id, cols * 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
@@ -464,12 +465,7 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
         if (api.save) api.save();
         snprintf(ui.status, sizeof(ui.status), "Defaults restored.");
     }
-    if (extraCk) {   // a bind beside Reset (the keyboard's Talk: a 17th table row scrolls the pause page)
-        gevrDrawExtraBind(api, ui, campaign, isGamepad, extraCk);
-        ImGui::SameLine(0.0f, style.ItemSpacing.x * 4.0f);
-    } else {
-        ImGui::SameLine();
-    }
+    ImGui::SameLine();
     if (ui.capturing) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(gold, "%s", ui.status);
@@ -482,7 +478,7 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
     }
 }
 
-// Keyboard & mouse page: mouse settings (and Restart) + 16-action bind table (no scrolling).
+// Keyboard & mouse page: mouse settings (and Restart, View) + 18-action bind table (no scrolling).
 inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign) {
     ui.drawn = true;
     float mx = 2.5f, my = 2.5f;
@@ -506,15 +502,16 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
         ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch, 0.62f);
         ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch, 0.38f);
 
-        // Row 1: Mouse sensitivity + Separate X/Y
+        // Row 1: Mouse sensitivity, Raw input + Separate X/Y
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
+        const float rawW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Raw input").x + style.ItemSpacing.x;
         if (!ui.separateXY) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Mouse sens");
             ImGui::SameLine();
             const float resetW = ImGui::CalcTextSize("Reset").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
-            ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - resetW));
+            ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - resetW - rawW));
             const char *fmt = std::fabs(absX - 2.5f) < 0.05f ? "%.1f (default)" : "%.1f";
             if (ImGui::SliderFloat("##msens", &absX, 0.2f, 15.0f, fmt)) {
                 absY = absX;
@@ -526,7 +523,7 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
                 mouseChanged = true;
             }
         } else {
-            const float colW = ImGui::GetContentRegionAvail().x;
+            const float colW = ImGui::GetContentRegionAvail().x - rawW;
             const float lblX = ImGui::CalcTextSize("Sens X").x + style.ItemSpacing.x;
             const float lblY = ImGui::CalcTextSize("Sens Y").x + style.ItemSpacing.x;
             const float sW = std::max(70.0f, (colW - lblX - lblY - style.ItemSpacing.x * 2.0f) * 0.5f);
@@ -541,6 +538,13 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
             ImGui::SetNextItemWidth(sW);
             if (ImGui::SliderFloat("##msensy", &absY, 0.2f, 15.0f, "%.1f")) mouseChanged = true;
         }
+        ImGui::SameLine();
+        bool raw = api.getRawInput ? (api.getRawInput() != 0) : true;
+        if (ImGui::Checkbox("Raw input", &raw)) {
+            if (api.setRawInput) api.setRawInput(raw ? 1 : 0);
+            if (api.save) api.save();
+        }
+        if (ImGui::IsItemHovered()) gevrTooltip("Bypass OS pointer acceleration for 1:1 mouse movement.");
         ImGui::TableNextColumn();
         if (ImGui::Checkbox("Separate X/Y", &ui.separateXY)) {
             if (!ui.separateXY) {
@@ -553,17 +557,11 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
         if (ImGui::Checkbox("Invert Y", &invertY)) mouseChanged = true;
         if (ImGui::IsItemHovered()) gevrTooltip("Invert vertical mouse look.");
 
-        // Row 2: Raw input + Mouse lock mode
+        // Row 2: Restart and View (no table row left) + Mouse lock mode
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        bool raw = api.getRawInput ? (api.getRawInput() != 0) : true;
-        if (ImGui::Checkbox("Raw input", &raw)) {
-            if (api.setRawInput) api.setRawInput(raw ? 1 : 0);
-            if (api.save) api.save();
-        }
-        if (ImGui::IsItemHovered()) gevrTooltip("Bypass OS pointer acceleration for 1:1 mouse movement.");
-        gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_RESTART);
-        gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_DROP_WEAPON);
+        gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_RESTART, false);
+        gevrDrawExtraBind(api, ui, campaign, false, GEVR_CK_VIEW);
 
         ImGui::TableNextColumn();
         int lockMode = api.getMouseLockMode ? api.getMouseLockMode() : 2;
@@ -599,7 +597,7 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
     int n = 0, nAll = 0;
     const unsigned *actions = gevrKbmActions(n);
     const unsigned *all = gevrKbmBindActions(nAll);
-    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll, GEVR_CK_TALK);
+    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll);
     if (ui.tables != GEVR_KEYBIND_TABLES_PLAY) gevrDrawSpectatorBinds(api, ui, campaign, false);
 }
 

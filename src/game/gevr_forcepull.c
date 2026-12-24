@@ -217,6 +217,21 @@ static s32 gevrPullAlive(const GevrPull *pl)
         && (pl->disarm || (prop->flags & PROPFLAG_ENABLED)) && !(pl->obj->runtime_bitflags & RUNTIMEBITFLAG_REMOVE);
 }
 
+/* a prop wearing the glow in its shade colour now (propobj.c keeps its shade on a Bean model, #441) */
+s32 gevrPullLit(PropRecord *prop)
+{
+    s32 i;
+
+    for (i = 0; prop != NULL && i < 2; i++)
+    {
+        if (s_aim[i] == prop || s_lock[i] == prop || s_aimLast[i] == prop)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 s32 gevrPullBusy(PropRecord *prop)
 {
     s32 i;
@@ -2026,12 +2041,15 @@ static f32 gevrPullNearFade(const f32 q[3])
 }
 
 /*
- * The pull line, palm to target, as a strip facing the eye (the view's
- * origin), widening with distance and brighter toward the target, in the
- * interaction ring's units (gevr_bodyslots.c: vertices in mm about a point).
+ * A line from a to b in the view's units, a strip facing the eye (the view's
+ * origin), over what is drawn: its half width in mm and its alpha at either end.
+ * In the interaction ring's units (gevr_bodyslots.c: vertices in mm about a point),
+ * or coarser where a long one would not fit a vertex. The pull's line, and the aim
+ * line of the Diorama on a flat screen (bondview2.c gevrFlatDioLineDraw).
  */
-static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
+Gfx *gevrDrawViewLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb, f32 halfA, f32 halfB, u32 alphaA, u32 alphaB)
 {
+    f32 per = 1.0f;   /* mm to a vertex unit */
     Mtxf mf;
     Mtx *mv = dynAllocateMatrix();
     Vtx *v = dynAllocateVertices((GEVR_PULL_LINE_SEGS + 1) * 2);
@@ -2049,6 +2067,10 @@ static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
     {
         return gdl;
     }
+    if (len / cm * 10.0f > 30000.0f)
+    {
+        per = len / cm * 10.0f / 30000.0f;
+    }
     for (i = 0; i <= GEVR_PULL_LINE_SEGS; i++)
     {
         f32 u = (f32) i / GEVR_PULL_LINE_SEGS;
@@ -2056,7 +2078,7 @@ static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
         u32 alpha;
 
         q[0] = a[0] + d[0] * u; q[1] = a[1] + d[1] * u; q[2] = a[2] + d[2] * u;
-        alpha = (u32) ((0x30 + 0x90 * u) * gevrPullNearFade(q));
+        alpha = (u32) ((alphaA + ((f32) alphaB - (f32) alphaA) * u) * gevrPullNearFade(q));
         /* across the line and the eye's ray to it */
         side[0] = d[1] * q[2] - d[2] * q[1];
         side[1] = d[2] * q[0] - d[0] * q[2];
@@ -2067,15 +2089,15 @@ static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
             side[0] = 1.0f; side[1] = 0.0f; side[2] = 0.0f;
             sl = 1.0f;
         }
-        half = 2.0f + 4.0f * u * len / (100.0f * cm);   /* mm: 2 at the palm, wider out there */
-        /* mm about a (10 a cm), the strip's two edges */
-        gevrPullVtx(&v[i * 2], (q[0] - a[0]) / cm * 10.0f + side[0] / sl * half, (q[1] - a[1]) / cm * 10.0f + side[1] / sl * half,
-                    (q[2] - a[2]) / cm * 10.0f + side[2] / sl * half, rgb | alpha);
-        gevrPullVtx(&v[i * 2 + 1], (q[0] - a[0]) / cm * 10.0f - side[0] / sl * half, (q[1] - a[1]) / cm * 10.0f - side[1] / sl * half,
-                    (q[2] - a[2]) / cm * 10.0f - side[2] / sl * half, rgb | alpha);
+        half = (halfA + (halfB - halfA) * u) / per;
+        /* about a (10 mm a cm), the strip's two edges */
+        gevrPullVtx(&v[i * 2], (q[0] - a[0]) / cm * 10.0f / per + side[0] / sl * half, (q[1] - a[1]) / cm * 10.0f / per + side[1] / sl * half,
+                    (q[2] - a[2]) / cm * 10.0f / per + side[2] / sl * half, rgb | alpha);
+        gevrPullVtx(&v[i * 2 + 1], (q[0] - a[0]) / cm * 10.0f / per - side[0] / sl * half, (q[1] - a[1]) / cm * 10.0f / per - side[1] / sl * half,
+                    (q[2] - a[2]) / cm * 10.0f / per - side[2] / sl * half, rgb | alpha);
     }
     matrix_4x4_set_identity(&mf);
-    mf.m[0][0] = mf.m[1][1] = mf.m[2][2] = 0.1f * D_800364CC;
+    mf.m[0][0] = mf.m[1][1] = mf.m[2][2] = 0.1f * D_800364CC * per;
     mf.m[3][0] = a[0];
     mf.m[3][1] = a[1];
     mf.m[3][2] = a[2];
@@ -2099,6 +2121,15 @@ static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
     gDPPipeSync(gdl++);
     gSPSetGeometryMode(gdl++, G_ZBUFFER);
     return gdl;
+}
+
+/* palm to target: 2 mm at the palm, wider with distance, and brighter toward the target */
+static Gfx *gevrPullDrawLine(Gfx *gdl, const f32 a[3], const f32 b[3], u32 rgb)
+{
+    const f32 x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], cm = gevrPullCm();
+    const f32 metres = cm > 1e-6f ? sqrtf(x * x + y * y + z * z) / (100.0f * cm) : 0.0f;
+
+    return gevrDrawViewLine(gdl, a, b, rgb, 2.0f, 2.0f + 4.0f * metres, 0x30, 0xC0);
 }
 
 #define GEVR_PULL_GLOW_SEGS 12

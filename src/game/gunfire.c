@@ -554,11 +554,30 @@ static void gevrMuzzleStarFaceEye(Mtxf *m)
 }
 #endif
 
+#ifdef GEVR
+extern s32 gevrDioHandPlace(Mtxf *m, coord3d *at);   /* bondview2.c: the Diorama's, at Bond's own gun */
+#endif
+
 /* The thrown and launched items' shot, from the hand's throw matrix and muzzle
  * (throw_item_pos_related, field_B58); FALSE for an item that launches nothing.
  * GEVR: also gevrUnseenHandFire's, for a copy no view draws. */
 static s32 gunLaunchHandProjectile(GUNHAND handnum, ITEM_IDS item)
 {
+#ifdef GEVR
+    {
+        coord3d at;   /* for a log: a Diorama's throws and rounds leave Bond's gun, not the camera (gevrDioHandPlace) */
+        static s32 s_said = -1;
+        if (item != s_said && gevrDioHandPlace(NULL, &at))
+        {
+            const coord3d *me = &g_CurrentPlayer->prop->pos;
+            const struct hand *h = &g_CurrentPlayer->hands[handnum];
+            const f32 dx = h->throw_item_pos_related.m[3][0] - me->x, dz = h->throw_item_pos_related.m[3][2] - me->z;
+            const f32 bx = h->field_B58.x - me->x, bz = h->field_B58.z - me->z;
+            s_said = item;
+            sysLogPrintf(LOG_NOTE, "diorama: item %d fires %.0f cm from Bond, its muzzle %.0f", item, sqrtf(dx * dx + dz * dz), sqrtf(bx * bx + bz * bz));
+        }
+    }
+#endif
     if (item == ITEM_GRENADELAUNCH)
     {
         gunSpawnGLGrenade(handnum);
@@ -1460,6 +1479,9 @@ void gunUpdateAndFire(GUNHAND handnum)
     else
 #endif
     matrix_4x4_multiply_homogeneous(currentPlayerGetViewToWorldMtxf(), &hand->gunmtx_camspace, &hand->throw_item_pos_related);
+#ifdef GEVR
+    gevrDioHandPlace(&hand->throw_item_pos_related, NULL);   /* the Diorama: Bond's own gun (bondview2.c) */
+#endif
     gunViewmodelShownTest(handnum, item, hand);
 
 #ifdef GEVR
@@ -1658,6 +1680,7 @@ void gunUpdateAndFire(GUNHAND handnum)
                     hand->field_B64 /= D_800364CC;
                 }
             }
+            if (gevrDioHandPlace(NULL, &hand->field_B58)) hand->field_B64 = 0.0f;
 #endif
 
             if (hand->field_87D != 0)
@@ -1751,6 +1774,7 @@ void gunUpdateAndFire(GUNHAND handnum)
                     hand->field_B64 /= D_800364CC;   /* as the muzzle point above */
                 }
             }
+            if (gevrDioHandPlace(NULL, NULL)) hand->field_B64 = 0.0f;   /* (its point is the throw matrix's) */
 #endif
         }
 
@@ -3053,10 +3077,7 @@ static Gfx *gevrRenderItemHand(Gfx *gdl, ModelRenderData *templ, GUNHAND handnum
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(hdr);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3167,10 +3188,7 @@ static Gfx *gevrRenderLeftArm(Gfx *gdl, ModelRenderData *templ)
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(hdr);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3631,10 +3649,7 @@ static Gfx *gevrRenderWatchGripHand(Gfx *gdl, ModelRenderData *templ)
     renderdata = *templ;
     renderdata.gdl = gdl;
     renderdata.PropType = 4;
-    renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                              | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                              | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                              | ((u32)g_CurrentPlayer->tileColor.b << 8);
+    renderdata.envcolour.word = gevrPlayerFloorShade(&s_gevrWatchHandHeader);   /* #441: no floor shade on a model Bean draws */
     renderdata.zbufferenabled = 1;
 
     matrix_4x4_7F058C64();
@@ -3953,10 +3968,14 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
  
         renderdata.gdl = gdl;
         renderdata.PropType = 4;
+#ifdef GEVR
+        renderdata.envcolour.word = gevrPlayerFloorShade((handptr->weaponModel).obj);   /* #441: no floor shade on a model Bean draws */
+#else
         renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
                                   | ((u32)g_CurrentPlayer->tileColor.r << 24)
                                   | ((u32)g_CurrentPlayer->tileColor.g << 16)
                                   | ((u32)g_CurrentPlayer->tileColor.b << 8);
+#endif
         renderdata.zbufferenabled = 0;
 #ifdef GEVR
         {
@@ -4666,10 +4685,7 @@ Gfx *set_enviro_fog_for_items_in_solo_watch_menu(Gfx *gdl, ITEM_IDS itemid, Mtxf
          * over its outer ones and it read as a hollow tube (user, 2026-10-02).
          */
         renderdata.zbufferenabled = TRUE;
-        renderdata.envcolour.word = g_CurrentPlayer->tileColor.a
-                                  | ((u32)g_CurrentPlayer->tileColor.r << 24)
-                                  | ((u32)g_CurrentPlayer->tileColor.g << 16)
-                                  | ((u32)g_CurrentPlayer->tileColor.b << 8);
+        renderdata.envcolour.word = gevrPlayerFloorShade(bodymodel);   /* #441: no floor shade on a model Bean draws */
     }
 #endif
     subdraw(&renderdata, (Model *) &model);
@@ -7810,6 +7826,57 @@ s32 gunCanUseWeapon(enum GUNHAND hand)
  * Calls updates to first person gun animations, gun model loading, noise to AI, and updating color from collision tiles.
  * Also handles the Watch Magnet Attract hum noise.
 */
+#ifdef GEVR
+/*
+ * Each pull of this machine's own player's trigger, for the log: what it fired, or, nothing half a
+ * second on, what the gun was doing. "I couldn't shoot" (owner, 2026-12-23) could not be read from a log.
+ */
+static void gevrTriggerNote(s32 hand, s32 on)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    extern s32 gevrManualReloadOn(s32 hand);
+    extern void gevrReloadState(s32 hand, s32 *mag, s32 *pending);
+    static struct { s32 was, at, open, fired, dry, click; } s_pull[2];
+    const struct hand *h = &g_CurrentPlayer->hands[hand];
+    const s32 item = getCurrentPlayerWeaponId(hand);
+    s32 mag, pending;
+
+    if (getPlayerCount() != 1 && !(netIsActive() && get_cur_playernum() == netGetLocalSlot())) return;
+    if (netIsActive() && !gevrNetSlotIsLocalHuman(get_cur_playernum())) return;
+    if (on && !s_pull[hand].was && item > ITEM_FIST)
+    {
+        s_pull[hand].open = TRUE;
+        s_pull[hand].at = g_GlobalTimer;
+        s_pull[hand].click = FALSE;
+    }
+    s_pull[hand].was = on;
+    if (!s_pull[hand].open) return;
+    if (h->weapon_action_state == GUN_ANIM_STATE_DRY_FIRE) s_pull[hand].click = TRUE;
+    if (h->field_87D || h->weapon_firing_status)
+    {
+        s_pull[hand].open = FALSE;
+        s_pull[hand].dry = 0;
+        if (s_pull[hand].fired++ < 20 || s_pull[hand].fired % 10 == 0)
+            sysLogPrintf(LOG_NOTE, "trigger: hand %d fires item %d (shot %d; %d in the magazine, %d spare)", hand, item,
+                         s_pull[hand].fired, h->weapon_ammo_in_magazine, get_ammo_in_hands_weapon(hand));
+    }
+    else if (g_GlobalTimer - s_pull[hand].at > 30)
+    {
+        s_pull[hand].open = FALSE;
+        if (s_pull[hand].dry++ < 5)   /* a player pulling on an empty gun: once more is enough */
+        {
+            gevrReloadState(hand, &mag, &pending);
+            sysLogPrintf(LOG_NOTE, "trigger: hand %d %s: item %d, %d in the magazine, %d spare, state %d next %d, "
+                         "hand reload %d (magazine %d, %d unracked), stereo %d, locked %d, menu %d", hand,
+                         s_pull[hand].click ? "clicks empty" : "does nothing", item,
+                         h->weapon_ammo_in_magazine, get_ammo_in_hands_weapon(hand), h->weapon_action_state,
+                         h->weapon_current_animation, gevrManualReloadOn(hand), mag, pending, g_gevrStereo,
+                         lvlGetControlsLockedFlag(), g_CurrentPlayer->mpmenuon);
+        }
+    }
+}
+#endif
+
 void gunTickGameplay(s32 triggerOn)
 {
     struct gun_trigger_state trigger_state;
@@ -8063,6 +8130,8 @@ void gunTickGameplay(s32 triggerOn)
     gunTickHandState(1, trigger_state.triggerOn[1]); // Left hand
 #endif
 #ifdef GEVR
+    gevrTriggerNote(GUNRIGHT, trigger_state.triggerOn[GUNRIGHT]);
+    gevrTriggerNote(GUNLEFT, trigger_state.triggerOn[GUNLEFT]);
     /*
      * #423 Floating arms: another player's hands are drawn by this machine's
      * first-person draw (gevrRemoteHandsRender), with the model this copy loads
@@ -9298,11 +9367,15 @@ void sub_GAME_7F068EC4(CasingRecord *casing, Gfx **gdl)
         render_data.mtxlist        = (Mtxf *)model_matrices;
         render_data.PropType       = PROP_TYPE_WEAPON;
 
+#ifdef GEVR
+        render_data.envcolour.word = gevrPlayerFloorShade(model_header);   /* #441: no floor shade on a model Bean draws */
+#else
         render_data.envcolour.word =
             ((g_CurrentPlayer->tileColor.a |
               (g_CurrentPlayer->tileColor.r << 24)) |
              (g_CurrentPlayer->tileColor.g << 16)) |
             (g_CurrentPlayer->tileColor.b << 8);
+#endif
 
         subdraw(&render_data, (Model *)&model);
 
@@ -10549,12 +10622,27 @@ void gunDrawSight(Gfx **gdl) {
     }
 #endif
 
+#ifdef GEVR_FLAT
+    /* the Diorama on a flat screen: where the mouse points, or the aim lands (bondview2.c) */
+    extern s32 gevrFlatDioSight(f32 xy[2]);
+    f32 dioxy[2];
+    const s32 diosight = gevrFlatDioSight(dioxy);
+    if (diosight == 0) return;
+    if (diosight > 0 || ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))) {
+#else
     if ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE)) {
+#endif
         sp54 = *gdl;
         texSelect(&sp54, crosshairimage, 4, 0, 0);
 
         xypos[0] = g_CurrentPlayer->crosshair_angle.f[0];
         xypos[1] = g_CurrentPlayer->crosshair_angle.f[1];
+#ifdef GEVR_FLAT
+        if (diosight > 0) {
+            xypos[0] = dioxy[0];
+            xypos[1] = dioxy[1];
+        }
+#endif
         halfedxy[0] = 16.0f;
         halfedxy[1] = 16.0f;
 

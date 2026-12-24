@@ -53,6 +53,7 @@ inline KeyScope iniKeyScope(const std::string &k)
         "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenCurve", "ScreenPassthrough", "ScreenShape", "ScreenFit", "ScreenHeight",
         "MixedReality",
         "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight", "MrDioramaAimLine",
+        "FlatDiorama", "FlatDioramaZoom", "FlatDioramaTilt",   // a phone's picture is not a monitor's
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",
         "MatchCharacterHeight", "WorldScale", "HudDistance", "StereoCrosshair", "PadDefaults",
         "LookUprightFolders", "MicMuted", "VoiceTalk", "MuteOthers", "LiveSplit", "LiveSplitHost",

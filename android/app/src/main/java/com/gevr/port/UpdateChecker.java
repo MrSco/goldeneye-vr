@@ -661,9 +661,14 @@ final class UpdateChecker {
         return sb.toString();
     }
 
+    /**
+     * Both flags: Android 9 and 10 read a downloaded APK's certificates only for GET_SIGNATURES
+     * (getPackageArchiveInfo; fixed in 11), and for the newer flag alone gave none, so a Quest 1's
+     * own update was "signed with a different key" (report 215939e3).
+     */
     @SuppressWarnings("deprecation")
     private static int signingFlags() {
-        return Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        return PackageManager.GET_SIGNATURES | (Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : 0);
     }
 
     @SuppressWarnings("deprecation")

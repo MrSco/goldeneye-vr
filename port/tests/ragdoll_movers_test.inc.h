@@ -56,6 +56,26 @@ static void moverFree(RdBody *b,int count)
 }
 static void moverPosition(RdBody *b,int part,float p[3]) { pdphysRagdollGetPartPos(b->handle,part,p); }
 
+/* A Diorama figure is many level units tall on the table: a level object within his reach
+ * there gets its double, though far off in level units (owner: "all of its geometry should
+ * interact with the rag dolls"). The mover takes the first free prop handle. */
+static void moverFigureReach(void)
+{
+    moverInit(0,(struct bbox){.xmin=-50,.xmax=50,.ymin=0,.ymax=40,.zmin=-50,.zmax=50});
+    moverPlatform.runtime_pos.x=moverProp.pos.x=2000;
+    RdBody b;moverSphere(&b,0,100,0,1);b.figure=1;
+    const float at[3]={0,0,0},to[3]={0,0,0},rot[4]={0,0,0,1},clip[10]={0,0,1,0,0,1,100000,-100000,100000,100000};
+    const int room=1;
+    assert(pdphysLevelViewSet(at,to,rot,0.1f,&room,1,clip,0));   /* ten level units to a house one */
+    rdMoversUpdate(1.0f/60,&b,1);
+    const float half[3]={5,5,5};
+    const int probe=pdphysPropCreateBox(half);
+    assert(probe==1);   /* handle 0: the object's mover, found 2000 level units off his middle */
+    pdphysPropDestroy(probe);
+    pdphysLevelViewSet(NULL,NULL,NULL,0,NULL,0,NULL,0);
+    moverFree(&b,1);
+}
+
 static void movingCollisionChecks(void)
 {
     assert(pdphysInit(rdLog));rdWorldInit();
@@ -160,7 +180,9 @@ static void movingCollisionChecks(void)
         moverSteps(b,RD_BODIES,1,frameDt);
         for(int i=0;i<RD_BODIES;i++){moverPosition(b+i,0,p);assert(fabsf(p[1]-moverPlatform.runtime_pos.y-10)<3);}
     }
-    moverFree(b,RD_BODIES);free(b);pdphysShutdown();
+    moverFree(b,RD_BODIES);free(b);
+    moverFigureReach();
+    pdphysShutdown();
     printf("PASS: sliding/clipped/hinged doors, reflected scale, lift ascent/descent/horizontal/stops, sleeping riders, detached pieces, pause, support removal, room filtering and %d riders at 60/30/10 Hz\n",RD_BODIES);
 }
 

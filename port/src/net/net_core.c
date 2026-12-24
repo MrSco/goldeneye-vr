@@ -16,6 +16,7 @@
 #include "net_coop.h"
 #include "net_horde.h"
 #include "net_timing.h"
+#include "net_fire_rule.h"
 #include "bondconstants.h"
 #include "boss.h"
 #include "game/front.h"
@@ -240,6 +241,7 @@ void netSetPreferredCharacter(uint8_t chr_id) {
 
 /* Remote player state cache */
 static struct netplayermove s_remote_moves[GEVR_MAX_PLAYERS];
+static bool s_remote_move_played[GEVR_MAX_PLAYERS];   /* the copy has ticked on that move (net_fire_rule.h netFireKept) */
 static int8_t s_last_attacker[GEVR_MAX_PLAYERS] = { [0 ... GEVR_MAX_PLAYERS - 1] = -1 };   /* per target: who last damaged it here */
 
 int netLastAttacker(int slot) {
@@ -6225,6 +6227,10 @@ const struct netplayermove *netGetRemotePlayerMove(int slot_id) {
     return &s_remote_moves[slot_id];
 }
 
+void netRemoteMovePlayed(int slot_id) {
+    if (slot_id >= 0 && slot_id < GEVR_MAX_PLAYERS) s_remote_move_played[slot_id] = true;
+}
+
 int netGetAvatarPose(int slot,GevrAvatarPose *pose,float weight[3]) {
     if(!netIsActive() || !netIsRemotePlayerActive(slot) || netSlotIsBot(slot) ||
        s_remote_moves[slot].dead)return 0;
@@ -8053,7 +8059,17 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if(s_remote_active[slot] && (int32_t)(move.tick-s_remote_moves[slot].tick)<=0)break;
                 if(!s_remote_active[slot])memset(&s_avatar_history[slot],0,sizeof(s_avatar_history[slot]));
                 gevrPosePush(&s_avatar_history[slot],&move.avatar,move.pos.f,move.epoch,move.life_id,sysGetMicroseconds());
-                s_remote_moves[slot] = move;
+                {
+                    const struct netplayermove *last = &s_remote_moves[slot];
+                    const u32 now = move.ucmd;
+                    move.ucmd = netFireKept(last->ucmd, now, UCMD_FIRE, !s_remote_active[slot] || s_remote_move_played[slot],
+                                            !move.dead && last->life_id == move.life_id && last->weaponnum == move.weaponnum);
+                    move.ucmd = netFireKept(last->ucmd, move.ucmd, UCMD_FIRE_LEFT, !s_remote_active[slot] || s_remote_move_played[slot],
+                                            !move.dead && last->life_id == move.life_id && last->weaponnum_left == move.weaponnum_left);
+                    s_remote_moves[slot] = move;
+                    s_remote_move_played[slot] = false;
+                    move.ucmd = now;   /* the host's hit check reads the move as sent */
+                }
                 if (netIsHost()) netObserveHitMove(slot,&move);
                 
                 /* Mirror to legacy NetMsgPlayerState for components that read it */

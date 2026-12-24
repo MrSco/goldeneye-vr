@@ -47,7 +47,8 @@ version is below.
   (`ge-`, `gf-`, `tnd-`, `mirror-`), and a run is only raced on the mission,
   difficulty and campaign its header names. The header's flags say what the
   run was set under: VR `0x01`, Bean `0x02`, GE-X `0x04`, force pull `0x08`,
-  the ally `0x10`, third person `0x20`, a changed movement speed `0x40`.
+  the ally `0x10`, third person `0x20`, a changed movement speed `0x40`; the
+  second flags byte: teleport movement `0x1`, the Diorama `0x8` (both unranked).
 - **Ghost boards** (launcher tab **Ghosts**, `port/vr/vr_ghosts.cpp` drawn by
   `gevr_ghosts_ui.h`; the Worker's `services/lobbies/src/ghosts.ts` in the
   goldeneyevr.com repo): Dab's ghost server (`ghostnet.c` and its

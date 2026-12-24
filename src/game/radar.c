@@ -305,6 +305,16 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     {
         /* in quarter pixels: 16 across at the squeeze is a fraction of a canvas pixel */
         const s32 half4 = (s32) (0x10 * radar_scale * sq * 4.0f + 0.5f);
+        /*
+         * The 31 texels across start at s 1.0, not Dab's 0.5: texSelect()'s tile
+         * starts half a texel in (its ulst 2), and the renderer, like the RDP,
+         * samples from the tile's origin. From 0.5 the disc ran over texels 0..31
+         * of its 32: the whole left column and none of the right, its right edge
+         * a flat cut down column 30 (the headset's stretched radar showed it).
+         * From 1.0 it runs 0.5..31.5, half a column off each side.
+         */
+        const s32 uls = 0x20;
+        const s32 dsdx = (s32) ((31 * 0x400 * 4) / (f32) (2 * half4));
 
         gSPTextureRectangle(
             DL++,
@@ -313,10 +323,21 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
             (start_left << 2) + half4,
             (start_top + RADAR_RECT1_OFFSET * radar_scale) << 2,
             G_TX_RENDERTILE,
-            0x10,
+            uls,
             0x30,
-            (s32) ((31 * 0x400 * 4) / (f32) (2 * half4)),
+            dsdx,
             (30 * 0x400) / ((2 * RADAR_RECT1_OFFSET - 1) * radar_scale));
+        {
+            static s32 logged;
+            if (!logged)
+            {
+                /* the tile texels the disc spans: s from the tile's origin (texSelect's ulst 2) */
+                const f32 lo = uls / 32.0f - 2 / 4.0f;
+                const f32 hi = lo + dsdx / 1024.0f * (2 * half4) / 4.0f;
+                logged = 1;
+                sysLogPrintf(LOG_NOTE, "radar disc: texels %.2f..%.2f across of 32", (double) lo, (double) hi);
+            }
+        }
     }
 #else
     gSPTextureRectangle(

@@ -50,6 +50,7 @@ from gevr_coop_playtest import TRACER_DRAWN, TRACER_MADE, tracer_seen  # noqa: E
 
 KF7 = 8
 RCP90 = 14
+OPEN = (-3404, 162, 4539, 0)   # MpStage 27: metres clear ahead of a shot
 PLACES = 4    # placements tried until one shows the streak (a new heading, the bot held again)
 MODES = (('deathmatch', 0), ('capture the flag', 13))
 INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario={}\nMpBotMode=2\nMpBotCount=1\nMpBotDifficulty=0\n'
@@ -92,6 +93,8 @@ def play(build, rom, root, mode, scenario, check):
         wait(lambda: f'input script: wrote shots/{name}.bmp' in c.log()[mark:], 15, both)
         return c.folder / 'shots' / f'{name}.bmp'
 
+    since = {}   # by label: the watcher's log where its first placement began
+
     def watch(label, shooter_slot, watcher, item, fire, stop, delay=0.8, last=True, place=0):
         """the watcher's checks while fire() has the shooter firing item (three shots before it).
         Not the last placement and no streak: False, nothing checked (the next placement's turn)"""
@@ -99,6 +102,7 @@ def play(build, rom, root, mode, scenario, check):
         tag = re.sub(r'\W+', '_', f'{mode[:3]} {label} {place}')   # one word: the script's file names
         base = [shot(watcher, f'{tag}_base{n}') for n in range(3)]
         mark = len(watcher.log())
+        since.setdefault(label, mark)
         fire()
         time.sleep(delay)   # the trigger down (and a bot's gun drawn)
         # up to three bursts (each 1.6 s at 60 frames a second) until one shows the streak: a
@@ -122,7 +126,9 @@ def play(build, rom, root, mode, scenario, check):
             for p in frames + base:
                 p.unlink()
             return False
-        made = re.findall(TRACER_MADE.format(s=shooter_slot, i=item), watcher.log()[mark:])
+        # over all its placements: the game logs one shot in thirty, so the one that shows the
+        # streak may log none
+        made = re.findall(TRACER_MADE.format(s=shooter_slot, i=item), watcher.log()[since[label]:])
         check(f'{mode}: {label}: the watcher\'s copy of the shooter makes its body\'s tracer', bool(made),
               f'{len(made)} beam lines')
         check(f'{mode}: {label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
@@ -177,12 +183,11 @@ def play(build, rom, root, mode, scenario, check):
             return any(warp(c, f'at {x + az * side:.0f} {y:.0f} {z - ax * side:.0f} {ang:.1f}') for side in sides)
 
         # a. each player fires with the other a metre beside it, both facing the shooter's way:
-        # where it spawned, turned a quarter at a time while a wall or a pillar a metre or two
+        # an open spot (some spawns have a wall on every side), turned a quarter at a time while a wall or a pillar a metre or two
         # off hides the shots (beams 50 long, off the watcher's screen beside it)
         for shooter, watcher in ((player, host), (host, player)):
             label = f'{shooter.folder.name} fires, {watcher.folder.name} watches'
-            m = cheat(shooter, 'where', r'cheathook: where: at (\S+) (\S+) (\S+) (\S+)')
-            sx, sy, sz, sang = (float(v) for v in m.groups())
+            sx, sy, sz, sang = OPEN
             placed = 0
             for turn in range(PLACES):
                 ang = (sang + 90 * turn) % 360

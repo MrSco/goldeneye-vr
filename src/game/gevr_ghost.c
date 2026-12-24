@@ -460,6 +460,10 @@ static u16 ghostRunFlags(void)
     if (VrForcePull) f |= GEVR_GHF_FORCEPULL;
     if (VrAlly) f |= GEVR_GHF_ALLY;
     if (VrThirdPerson && !vr) f |= GEVR_GHF_THIRD;
+    {
+        extern s32 gevrDioramaUsed(void);   /* gevr_diorama.c */
+        if (gevrDioramaUsed()) f |= GEVR_GHF_DIORAMA;
+    }
     /* the launcher's Movement speed (net_rules.h NET_MOVE_NORMAL is 0) */
     if (VrMovementSpeed != 0) f |= GEVR_GHF_SPEED;
     if (VrTeleport) f |= GEVR_GHF_TELEPORT;

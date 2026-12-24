@@ -51,7 +51,7 @@ static void treeChecks(void)
     tris[0].tex=0;tris[1].tex=1;
     tris[0].uv[1]=tris[0].uv[3]=-2;tris[0].uv[5]=-1.001f;
     tris[1].uv[1]=0;tris[1].uv[3]=tris[1].uv[5]=3;
-    clampLevelCutouts(&m,alpha);
+    clampLevelCutouts(&m,alpha,NULL);
     assert(m.texClamp[0]==2 && m.texClampBase[0][1]==-2 && !m.texClamp[1]);
     puts("Pines: first/instanced copies, both card orders, bark colour/seam/tip, repeated texture boundaries passed");
 }

@@ -57,6 +57,7 @@
 #include "stan.h"
 #include "image_bank.h"
 #include "gevr_blood.h"
+#include "gevr_toys.h"
 #include "gevr_bean.h"
 #include "gevr_house_decal.h"
 #include "gevr_house_setup.h"
@@ -680,7 +681,7 @@ static BloodChr *bloodChrState(ChrRecord *chr, int create)
     const int slot = (int)(chr - g_ChrSlots);
     BloodChr *s;
 
-    if (!g_ChrSlots || slot < 0 || slot >= g_NumChrSlots || slot >= BLOOD_CHRS) return NULL;
+    if (!g_ChrSlots || slot < 0 || slot >= g_NumChrSlots + GEVR_TOY_SLOTS || slot >= BLOOD_CHRS) return NULL;
     s = &s_chrs[slot];
     if (s->chr != chr || s->chrnum != chr->chrnum || s->model != chr->model) {
         if (!create) return NULL;
@@ -1179,7 +1180,7 @@ void gevrBloodTick(int ticks)
     }
 
     if (g_ChrSlots) {
-        for (i = 0; i < g_NumChrSlots && i < BLOOD_CHRS; i++) {
+        for (i = 0; i < g_NumChrSlots + GEVR_TOY_SLOTS && i < BLOOD_CHRS; i++) {
             ChrRecord *chr = &g_ChrSlots[i];
             if (bloodChrBleeds(chr) && chr->prop->type == PROP_TYPE_CHR) bloodChrTick(chr, ticks);
             else if (!chr->model) memset(&s_chrs[i], 0, sizeof(s_chrs[i]));   /* freed: its next guard starts clean */
