@@ -2502,12 +2502,17 @@ static void inputDefaultBindsYield(const s32 ctrl, const u32 newck)
     memcpy(binds[ctrl][newck], kept, sizeof(kept));
 }
 
-static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][2])
+static inline s32 inputVkIsGamepad(u32 vk);
+static u32 inputVkForPad(s32 idx, u32 vk);
+
+/* every pad button of an action, as the ini has them: the Gamepad tab shows two, the ini holds four */
+static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][INPUT_MAX_BINDS])
 {
+    memset(out, 0, CK_TOTAL_COUNT * sizeof(out[0]));
     for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
-        for (s32 s = 0; s < 2; ++s) {
-            const u32 vk = inputGetClassBind(c, ck, 1, s);
-            out[ck][s] = vk ? (vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS + 1 : 0;
+        for (s32 i = 0, n = 0; i < INPUT_MAX_BINDS; ++i) {
+            const u32 vk = binds[c][ck][i];
+            if (inputVkIsGamepad(vk)) out[ck][n++] = (vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS + 1;
         }
     }
 }
@@ -2520,7 +2525,7 @@ static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][2])
 static void inputPadBindsShare(void)
 {
     static const struct controllercfg stockCfg = CONTROLLERCFG_DEFAULT;
-    static u32 first[CK_TOTAL_COUNT][2], mine[CK_TOTAL_COUNT][2], stock[CK_TOTAL_COUNT][2];
+    static u32 first[CK_TOTAL_COUNT][INPUT_MAX_BINDS], mine[CK_TOTAL_COUNT][INPUT_MAX_BINDS], stock[CK_TOTAL_COUNT][INPUT_MAX_BINDS];
     inputPadBindsGet(0, first);
     for (s32 c = 1; c < INPUT_MAX_CONTROLLERS; ++c) {
         struct controllercfg *cfg = &padsCfg[c];
@@ -2539,9 +2544,15 @@ static void inputPadBindsShare(void)
         memcpy(binds[c], keep, sizeof(keep));
         if (memcmp(mine, stock, sizeof(mine)) != 0 || memcmp(mine, first, sizeof(mine)) == 0) continue;
         for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
-            inputSetClassBind(c, ck, 1, 1, 0);
-            inputSetClassBind(c, ck, 1, 0, first[ck][0] ? VK_JOY_BEGIN + first[ck][0] - 1 : 0);
-            if (first[ck][1]) inputSetClassBind(c, ck, 1, 1, VK_JOY_BEGIN + first[ck][1] - 1);
+            u32 row[INPUT_MAX_BINDS] = { 0 };
+            s32 n = 0;
+            for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+                if (binds[c][ck][i] && !inputVkIsGamepad(binds[c][ck][i])) row[n++] = binds[c][ck][i];
+            }
+            for (s32 i = 0; i < INPUT_MAX_BINDS && first[ck][i] && n < INPUT_MAX_BINDS; ++i) {
+                row[n++] = inputVkForPad(c, VK_JOY_BEGIN + first[ck][i] - 1);
+            }
+            memcpy(binds[c][ck], row, sizeof(row));
         }
         sysLogPrintf(LOG_NOTE, "input: player %d's pad takes player 1's buttons", c + 1);
     }

@@ -7,7 +7,8 @@ and player 2 kept the old buttons.
   a. a button pressed on any pad binds that button on each player's own pad, never another's;
   b. an ini that bug wrote (player 1's Fire on pad 2's button) is player 1's own pad's again;
   c. an ini from before the tab was every pad's: pads still as they came take player 1's
-     buttons and left stick; one laid out by hand stays; the keyboard's keys stay;
+     buttons and left stick; one laid out by hand stays; the keyboard's keys stay. An ini's line
+     holds four buttons, the tab shows two: the third and fourth count, and are taken too;
   d. the tab's reset, stick swap and move rows reach every pad.
 """
 import shutil
@@ -107,6 +108,17 @@ int main(void)
     CHECK(inputGetClassBind(2, CK_B, 1, 0) == PAD(2, BTN_X) && inputGetClassBind(2, CK_ZTRIG, 1, 0) == PAD(2, BTN_RT)
         && padsCfg[2].swapSticks && padsCfg[2].deadzone[0] == 9000, "c. a layout of their own stays");
     CHECK(own() && binds[0][CK_A][1] == KEY_Q && binds[0][CK_ZTRIG][1] == KEY_LMB, "c. the keyboard's keys stay");
+    fresh();
+    inputKeyBind(0, CK_B, 0, PAD(0, BTN_A)); inputKeyBind(0, CK_B, 1, PAD(0, BTN_B));   /* player 1's four */
+    inputKeyBind(0, CK_B, 2, PAD(0, BTN_X)); inputKeyBind(0, CK_B, 3, PAD(0, BTN_RB));
+    inputKeyBind(1, CK_A, 2, PAD(1, BTN_RB));          /* player 2's own third button */
+    inputPadBindsShare();
+    CHECK(binds[1][CK_A][0] == PAD(1, BTN_A) && binds[1][CK_A][1] == PAD(1, BTN_X) && binds[1][CK_A][2] == PAD(1, BTN_RB)
+        && binds[1][CK_B][0] == PAD(1, BTN_B) && !binds[1][CK_B][1], "c. a third button makes a layout their own: it stays");
+    for (s32 c = 2; c < 4; ++c)
+        CHECK(binds[c][CK_B][0] == PAD(c, BTN_A) && binds[c][CK_B][1] == PAD(c, BTN_B) && binds[c][CK_B][2] == PAD(c, BTN_X)
+            && binds[c][CK_B][3] == PAD(c, BTN_RB), "c. all four of player 1's buttons are taken");
+    CHECK(own(), "c. each still on their own pad");
     if (!bad) printf("PASS c. an old ini's pads take player 1's layout\n");
 
     inputPadResetBindsAll();
@@ -132,7 +144,7 @@ FUNCS = [
     'void inputPadSetSticksSwappedAll(s32 swapped)',
     'void inputPadSetMoveAll(f32 deadzone, f32 scale)',
     's32 inputCountKeyBinds(s32 cidx, u32 vk, s32 isGamepad, const u32 *actions, s32 actionCount)',
-    'static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][2])',
+    'static void inputPadBindsGet(s32 c, u32 out[CK_TOTAL_COUNT][INPUT_MAX_BINDS])',
     'static void inputPadBindsShare(void)',
 ]
 
