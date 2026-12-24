@@ -153,7 +153,7 @@ and options live in the game's menus. One release at the end.
      sheets, drawer and input as Online; front.c's own pick and its drawing
      are gone).
      - **Coop Campaign:** Play: This Screen or Online. This Screen is couch
-       co-op: START opens the join page (others join with START), then the
+       co-op: Choose Players or START opens the join page (each player presses a button), then the
        party's mission select. Online has the Host rows that apply to co-op
        (who can join, VR players only, hand reload only, spectators), Open
        Games, Join with a Code and Voice; HOST hosts co-op, and the host

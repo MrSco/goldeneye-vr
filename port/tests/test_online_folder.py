@@ -163,9 +163,10 @@ BACK = TO_FOLDER + ['21500 pad b 100', '22500 pad b 100', '24000 quit']
 # there), START: couch co-op's join page; B: back on the Coop page; B, B: out
 COUCH = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
                           '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
-# Coop Campaign, Play stepped to Online, START (HOST): hosting co-op
+# Coop Campaign, Play (the row above Choose Players, where two devices start, #443) stepped to
+# Online, START (HOST): hosting co-op
 COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-                              '20000 wait folder: rows on page 8:', '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
+                              '20000 wait folder: rows on page 8:', '20300 pad dpup 100', '20800 pad dpright 100', '21500 pad start 100', '30000 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']

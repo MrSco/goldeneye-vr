@@ -505,8 +505,11 @@ extern "C" void gevrLeaveMatch(void)
 {
     if (netPracticeActive()) gevrResumeSetArg("practice");   // back on the Practice page (gevr_online.c)
     if (netHordeSoloActive()) gevrResumeSetArg("practice");   // solo Horde is Practice's Horde mode: back there
+    // co-op: back on the Coop Campaign page it was started from, Play as it was (gevr_online.c)
+    else if (netCouchCoopActive()) gevrResumeSetArg("coop-here");
+    else if (netCoopActive() && !netHordeActive()) gevrResumeSetArg("coop");
     gevrLobbySessionStopped();
-    gevrRestartTo(GEVR_RESUME_ONLINE);   // Multiplayer's folder (couch co-op's Coop Campaign is there too)
+    gevrRestartTo(GEVR_RESUME_ONLINE);   // Multiplayer's folder (couch co-op's Coop Campaign page too)
 }
 
 #if defined(ANDROID) && defined(GEVR_NATIVE_SERVICES)

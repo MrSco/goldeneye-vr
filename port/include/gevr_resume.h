@@ -23,7 +23,7 @@ extern "C" {
 
 void gevrResumeSet(const char *where);
 /* what the next run is to do there, one word ("join:CODE": the Online folder joins
- * that game), written with the place by the next gevrResumeSet */
+ * that game; "practice", "coop", "coop-here": the page it opens on), written with the place by the next gevrResumeSet */
 void gevrResumeSetArg(const char *arg);
 /* restart the app (vr_menus.cpp: Android's activity, the PC's process, the
  * web page; iOS closes), the new run opening there */
