@@ -211,7 +211,7 @@ typedef struct GevrBot {
     s32 lastseenanytarget60;    /* PD's: the last tick a foe was in sight */
     s32 reloadwait60;       /* since its last B for a reload */
     PropRecord *glass;      /* the pane it last shot at (gevrBotBreakGlass), for the log */
-    s32 armsticks, dryticks, shots, wildshots;   /* gevrBotArmsLog's stretch */
+    s32 armsticks, dryticks, shots, wildshots, heldnear, heldblocked;   /* gevrBotArmsLog's stretch */
     s32 armslog60;
     s32 fetchwait60;        /* gevrBotFetchesFirst: to its next look for a pickup it can walk to */
 } GevrBot;
@@ -1436,10 +1436,28 @@ static s32 gevrBotDistMode(s32 slot, struct player *pl, GevrBot *bot, s32 diff)
 
     if (diff == NET_BOT_MEAT) mindist *= 0.35f;
     else if (diff == NET_BOT_EASY) mindist *= 0.5f;
+    if (gevrBotWeaponPref(bot->weapon)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE)
+    {
+        /* A launcher holds its fire within BOT_BLAST_CLEAR (gevrBotInReach): content to stand from
+         * PD's 600, two bots in sight of each other between the two stood still for the rest of the
+         * match (Bunker II, 2026-12-24). It stands only where it fires. */
+        if (mindist < BOT_BLAST_CLEAR + 50.0f) mindist = BOT_BLAST_CLEAR + 50.0f;
+        if (maxdist < mindist + 300.0f) maxdist = mindist + 300.0f;
+    }
     if (bot->distmode == BOT_DIST_BACKUP) mindist += 25.0f;
     else if (bot->distmode == BOT_DIST_ADVANCE || bot->distmode == BOT_DIST_GOTO) maxdist -= 25.0f;
     if (dist < mindist) return bot->targetinsight ? BOT_DIST_BACKUP : BOT_DIST_ADVANCE;
-    if (dist < maxdist) return bot->targetinsight ? BOT_DIST_OK : BOT_DIST_ADVANCE;
+    if (dist < maxdist)
+    {
+        /* nor where a launcher's round would burst on something in its way (gevrBotCanFire): it walks on */
+        if (bot->targetinsight && gevrBotWeaponPref(pl->hands[GUNRIGHT].weaponnum)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE &&
+            g_playerPointers[bot->target] != NULL && g_playerPointers[bot->target]->prop != NULL &&
+            !gevrBotLaunchClear(pl, g_playerPointers[bot->target]))
+        {
+            return BOT_DIST_ADVANCE;
+        }
+        return bot->targetinsight ? BOT_DIST_OK : BOT_DIST_ADVANCE;
+    }
     if (dist < 4500.0f) return BOT_DIST_ADVANCE;
     return BOT_DIST_GOTO;
 }
@@ -1981,7 +1999,9 @@ static s32 gevrBotFetchesFirst(s32 slot, struct player *pl, GevrBot *bot)
 /*
  * Every ten seconds a line per bot of its arms (#432, the play test reads it):
  * its ticks alive, those with only fists, the trigger presses at a foe and
- * how many were pitched more than 10 degrees off it.
+ * how many were pitched more than 10 degrees off it; and those it stood still
+ * with a loaded launcher and a foe in sight, not firing: too near for the
+ * blast, or the round's way not clear.
  */
 static void gevrBotArmsLog(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
@@ -1995,12 +2015,20 @@ static void gevrBotArmsLog(s32 slot, struct player *pl, GevrBot *bot, OSContPad 
         bot->shots++;
         if (off > 10.0f || off < -10.0f) bot->wildshots++;
     }
+    if (gevrBotWeaponPref(pl->hands[GUNRIGHT].weaponnum)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE &&
+        pl->hands[GUNRIGHT].weapon_ammo_in_magazine > 0 && bot->target >= 0 && bot->targetinsight &&
+        pad->stick_y == 0 && !(pad->button & (Z_TRIG | L_CBUTTONS | R_CBUTTONS)))
+    {
+        if (bot->distance[bot->target] < BOT_BLAST_CLEAR) bot->heldnear++;
+        else bot->heldblocked++;
+    }
     bot->armslog60 -= g_ClockTimer;
     if (bot->armslog60 > 0) return;
     bot->armslog60 = 60 * 10;
-    sysLogPrintf(1, "bots: slot %d arms: %d ticks, %d with fists alone; %d shots, %d pitched over 10 degrees off",
-                 slot, bot->armsticks, bot->dryticks, bot->shots, bot->wildshots);
-    bot->armsticks = bot->dryticks = bot->shots = bot->wildshots = 0;
+    sysLogPrintf(1, "bots: slot %d arms: %d ticks, %d with fists alone; %d shots, %d pitched over 10 degrees off; "
+                 "stood with a launcher held: %d too near, %d blocked",
+                 slot, bot->armsticks, bot->dryticks, bot->shots, bot->wildshots, bot->heldnear, bot->heldblocked);
+    bot->armsticks = bot->dryticks = bot->shots = bot->wildshots = bot->heldnear = bot->heldblocked = 0;
 }
 
 /*
