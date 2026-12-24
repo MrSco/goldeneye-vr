@@ -560,6 +560,10 @@ void set_cur_player(s32 playernum)
         extern void gevrWatchStateSwitchPlayer(s32 playernum);
         gevrWatchStateSwitchPlayer(playernum);
     }
+    {   /* and the tank's (bondview2.c, #443) */
+        extern void gevrTankSwitchPlayer(s32 playernum);
+        gevrTankSwitchPlayer(playernum);
+    }
 #endif
     player_num = playernum;
     g_CurrentPlayer = g_playerPointers[playernum];

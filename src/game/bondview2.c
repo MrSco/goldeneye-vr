@@ -2,7 +2,6 @@
 #include "net_game.h"
 #include "net_coop.h"
 #include "net_horde.h"
-static int s_gevrHordeBHeld;
 #include "gevr_hud_geometry.h"
 #include "gevr_collision.h"   /* gevrChrBumpOut: the overlap with a guard's diamond */
 #include "gevr_reload_input.h"
@@ -440,6 +439,9 @@ static s32 gevrDioMuzzleAt(const struct player *pl, coord3d *out)
 
 extern int vr_mr_diorama_playing(void);   /* vr_mr.cpp: a headset's Diorama, or a flat screen's player's */
 
+static s32 s_gevrHordeBHeld[MAX_PLAYER_COUNT];   /* Horde's hold to buy: B, each player here */
+static s32 gevrFirstInTank(void);   /* player 1 here rides the tank, whoever's turn it is */
+static s32 gevrTankOtherRider(void);
 /*
  * What leaves this player's hand in the Diorama (a grenade, a mine, a knife, a rocket, a tracer, a
  * shell, the flash's light) leaves the tip of the gun Bond holds on the table, turned as he faces:
@@ -3763,7 +3765,7 @@ static void gevrFlatDioramaFrame(s32 inlevel, struct player *pl)
         && (!netIsActive() || gevrNetConfigPve())
         && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
         && pl->cameramode != 1 && pl->pause_state == 0 && pl->watch_animation_state == 0
-        && !pl->bonddead && g_PlayerIsInTank != 1;
+        && !pl->bonddead && !gevrFirstInTank();
 
     if (dt < 0.004f) dt = 0.004f;
     if (dt > 0.05f)  dt = 0.05f;
@@ -4016,7 +4018,7 @@ void gevrStereoFrame(s32 inlevel)
         }
 
         /* PD joy_for_vr; in the tank the left stick turns the tank and the view rides on it (#28) */
-        if (g_PlayerIsInTank == 1)
+        if (gevrFirstInTank())
         {
             s_gevrSnapArmed = TRUE;
         }
@@ -4097,7 +4099,7 @@ void gevrStereoFrame(s32 inlevel)
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
             else if (lastPaused != paused)
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_PAUSE);
-            else if (lastTank != g_PlayerIsInTank)
+            else if (lastTank != gevrFirstInTank())
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TANK);
             else if (lastTeleport != g_gevrTeleportEpoch)
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TELEPORT);
@@ -4107,7 +4109,7 @@ void gevrStereoFrame(s32 inlevel)
             else if (gevrDamBoatAboard())
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TANK);
             lastPlayer = pl; lastStage = stage; lastPaused = paused;
-            lastTank = g_PlayerIsInTank; lastTeleport = g_gevrTeleportEpoch;
+            lastTank = gevrFirstInTank(); lastTeleport = g_gevrTeleportEpoch;
             {
                 extern int vr_mr_active(void);
 extern int vr_mr_room_bond_active(void);
@@ -11724,6 +11726,21 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
 
     if ((g_CameraMode == CAMERAMODE_INTRO) || (g_CameraMode == CAMERAMODE_FADESWIRL))
     {
+#ifdef GEVR
+        /* couch co-op: any player at this screen skips it, not player 1 alone (#443) */
+        static s32 s_introSkipAsked;
+
+        if (introdriver && (g_CameraMode != CAMERAMODE_INTRO || camera_transition_timer == 0.0f))
+        {
+            s_introSkipAsked = FALSE;
+        }
+        else if (!introdriver && g_CameraMode == CAMERAMODE_INTRO && gevrNetSlotIsLocalHuman(get_cur_playernum())
+                 && lvlGetControlsLockedFlag() == 0
+                 && (buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L)))
+        {
+            s_introSkipAsked = TRUE;
+        }
+#endif
         if (!introdriver)
         {
             /* another player's copy: the camera's place only (below) */
@@ -11777,8 +11794,15 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
             camera_transition_timer += g_GlobalTimerDelta;
 
             if ((lvlGetControlsLockedFlag() == 0)
+#ifdef GEVR
+                && (s_introSkipAsked || (buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L))))
+#else
                 && (buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L)))
+#endif
             {
+#ifdef GEVR
+                s_introSkipAsked = FALSE;
+#endif
                 sysLogPrintf(LOG_NOTE, "intro-skip: timer=%.1f buttons=%04x previous=%04x", (double)camera_transition_timer, buttons, oldbuttons);
                 g_CameraAfterCinema = CAMERAMODE_INTRO;
             }
@@ -16431,9 +16455,9 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     }
 
 #ifdef GEVR
-    if (!netIsActive() || get_cur_playernum()==netGetLocalSlot())
-        s_gevrHordeBHeld=!lvlGetControlsLockedFlag() && disablePlayerActionsWhenPausedOrInMpMenu()
-            && (gevrVrReloadHeldMask() || (buttons & B_BUTTON));
+    if (!netIsActive() || gevrNetSlotIsLocalHuman(get_cur_playernum()))   /* each player here holds their own (#443) */
+        s_gevrHordeBHeld[get_cur_playernum()]=!lvlGetControlsLockedFlag() && disablePlayerActionsWhenPausedOrInMpMenu()
+            && ((buttons & B_BUTTON) || ((!netIsActive() || get_cur_playernum()==netGetLocalSlot()) && gevrVrReloadHeldMask()));
     /* OR of B/Y loses a second press while the other is held. Feed each new
      * VR press through the same activation/tank path, only for the local slot. */
     if (!netIsActive() || get_cur_playernum() == netGetLocalSlot()) {
@@ -17756,8 +17780,11 @@ void bondviewPlayerTickExplode(void)
 /*
  * Tank ride state is one set of globals. Co-op ticks every player through
  * MoveBond, and a teammate who is not on the deck used to clear those globals
- * (and drop the rider through the hull) on Runway and Streets. A remote tick
- * borrows a cleared copy and puts the rider's state back.
+ * (and drop the rider through the hull) on Runway and Streets. Each player at
+ * this machine has their own, swapped as the current player is (player.c
+ * set_cur_player, as the watch's are): with player 1's alone, a split screen's
+ * second player could not climb on or drive (#443). Another machine's player has
+ * none here: their tick borrows a cleared copy and leaves nothing behind.
  */
 typedef struct GevrTankGuard {
     s32 active;
@@ -17768,14 +17795,74 @@ typedef struct GevrTankGuard {
     s32 canEnter;
 } GevrTankGuard;
 
+static GevrTankGuard s_gevrTankRide[MAX_PLAYER_COUNT];   /* each local player's, while another is the current one */
+
+static void gevrTankRideSave(GevrTankGuard *ride)
+{
+    ride->inTank = g_PlayerIsInTank;
+    ride->world = g_WorldTankProp;
+    ride->player = g_PlayerTankProp;
+    ride->yoff = g_PlayerTankYOffset;
+    ride->canEnter = g_BondCanEnterTank;
+}
+
+static void gevrTankRideLoad(const GevrTankGuard *ride)
+{
+    g_PlayerIsInTank = ride->inTank;
+    g_WorldTankProp = ride->world;
+    g_PlayerTankProp = ride->player;
+    g_PlayerTankYOffset = ride->yoff;
+    g_BondCanEnterTank = ride->canEnter;
+}
+
+/* set_cur_player, before it changes the player */
+void gevrTankSwitchPlayer(s32 to)
+{
+    static const GevrTankGuard none;
+    const s32 from = get_cur_playernum();
+
+    if (!netIsActive() || to == from || to < 0 || to >= MAX_PLAYER_COUNT)
+    {
+        return;
+    }
+    if (from >= 0 && from < MAX_PLAYER_COUNT && gevrNetSlotIsLocalHuman(from))
+    {
+        gevrTankRideSave(&s_gevrTankRide[from]);
+    }
+    if (!gevrNetSlotIsLocalHuman(to))
+    {
+        s_gevrTankRide[to] = none;
+    }
+    gevrTankRideLoad(&s_gevrTankRide[to]);
+}
+
+static s32 gevrFirstInTank(void)
+{
+    const s32 first = netIsActive() ? netGetLocalSlot() : get_cur_playernum();
+
+    return first == get_cur_playernum() || first < 0 || first >= MAX_PLAYER_COUNT
+        ? g_PlayerIsInTank == 1 : s_gevrTankRide[first].inTank == 1;
+}
+
+/* the player at this machine, not the current one, who drives; -1 for none */
+static s32 gevrTankOtherRider(void)
+{
+    s32 i;
+
+    for (i = 0; netIsActive() && i < MAX_PLAYER_COUNT; i++)
+    {
+        if (i != get_cur_playernum() && gevrNetSlotIsLocalHuman(i) && s_gevrTankRide[i].inTank == 1)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
 static void gevrCoopPushTank(GevrTankGuard *guard)
 {
-    guard->active = netIsActive() && get_cur_playernum() != netGetLocalSlot();
-    guard->inTank = g_PlayerIsInTank;
-    guard->world = g_WorldTankProp;
-    guard->player = g_PlayerTankProp;
-    guard->yoff = g_PlayerTankYOffset;
-    guard->canEnter = g_BondCanEnterTank;
+    guard->active = netIsActive() && !gevrNetSlotIsLocalHuman(get_cur_playernum());
+    gevrTankRideSave(guard);
     if (!guard->active)
     {
         return;
@@ -17793,11 +17880,7 @@ static void gevrCoopPopTank(const GevrTankGuard *guard)
     {
         return;
     }
-    g_PlayerIsInTank = guard->inTank;
-    g_WorldTankProp = guard->world;
-    g_PlayerTankProp = guard->player;
-    g_PlayerTankYOffset = guard->yoff;
-    g_BondCanEnterTank = guard->canEnter;
+    gevrTankRideLoad(guard);
 }
 
 /* Leaving the deck: the hull is solid again even if the pointer is dropped. */
@@ -17824,13 +17907,14 @@ static void gevrCoopReleaseTank(void)
  */
 #define GEVR_COOP_TANK_HELD_US 1000000ull   /* a teammate's pose this recent: they still drive it */
 
-static struct PropRecord *s_gevrTankSent;   /* this headset's player drove it last tick */
+static struct PropRecord *s_gevrTankSent[MAX_PLAYER_COUNT];   /* each player here: the one they drove last tick */
 static struct PropRecord *s_gevrTankRemote; /* the tank a teammate drives here */
 static u64 s_gevrTankRemoteUs;              /* their last pose that said driven */
 
 void gevrCoopTankReset(void)
 {
-    s_gevrTankSent = NULL;
+    memset(s_gevrTankRide, 0, sizeof(s_gevrTankRide));
+    memset(s_gevrTankSent, 0, sizeof(s_gevrTankSent));
     s_gevrTankRemote = NULL;
     s_gevrTankRemoteUs = 0;
 }
@@ -17841,14 +17925,15 @@ static s32 gevrCoopIsTank(struct PropRecord *prop)
         && prop->obj->model != NULL;
 }
 
-/* MoveBond, this headset's player: its tank's pose while it drives, and once after it gets out */
+/* MoveBond, a player here: their tank's pose while they drive, and once after they get out */
 static void gevrCoopSendTank(void)
 {
     struct PropRecord *prop = NULL;
     struct TankRecord *tank;
     s32 driven;
+    const s32 slot = get_cur_playernum();
 
-    if (!gevrCoopActive() || get_cur_playernum() != netGetLocalSlot())
+    if (!gevrCoopActive() || slot < 0 || slot >= MAX_PLAYER_COUNT || !gevrNetSlotIsLocalHuman(slot))
     {
         return;
     }
@@ -17859,9 +17944,9 @@ static void gevrCoopSendTank(void)
     driven = prop != NULL;
     if (!driven)
     {
-        prop = s_gevrTankSent;
+        prop = s_gevrTankSent[slot];
     }
-    s_gevrTankSent = driven ? prop : NULL;
+    s_gevrTankSent[slot] = driven ? prop : NULL;
     if (!gevrCoopIsTank(prop))
     {
         return;
@@ -17871,9 +17956,15 @@ static void gevrCoopSendTank(void)
                     tank->turret_vertical_angle, driven && tank->is_firing_tank);
 }
 
-/* A teammate drives it: this headset's player cannot get in */
+/* A teammate drives it, here or on another machine: this player cannot get in */
 static s32 gevrCoopTankTaken(struct PropRecord *prop)
 {
+    const s32 rider = gevrTankOtherRider();
+
+    if (prop != NULL && rider >= 0 && s_gevrTankRide[rider].player == prop)
+    {
+        return TRUE;
+    }
     return prop != NULL && prop == s_gevrTankRemote && s_gevrTankRemoteUs != 0
         && sysGetMicroseconds() - s_gevrTankRemoteUs < GEVR_COOP_TANK_HELD_US;
 }
@@ -17924,8 +18015,9 @@ void gevrCoopApplyTank(s32 slot, s32 driven, const f32 pos[3], f32 yaw, f32 turr
     {
         return;
     }
-    /* this headset's player is in it: theirs is the pose */
-    if (g_PlayerIsInTank == 1 && g_PlayerTankProp == prop)
+    /* a player here is in it: theirs is the pose */
+    if ((g_PlayerIsInTank == 1 && g_PlayerTankProp == prop)
+        || (gevrTankOtherRider() >= 0 && s_gevrTankRide[gevrTankOtherRider()].player == prop))
     {
         return;
     }
@@ -18872,7 +18964,13 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         f32 sp16C;
         f32 sp168;
 
-        if ((g_TankSfxState[0] != NULL) && (sndGetPlayingState(g_TankSfxState[0]) != 0))
+#ifdef GEVR
+        /* the engine is the driver's: a player on foot beside them stopped it every tick */
+        const s32 gevrDriven = gevrTankOtherRider() >= 0;
+#else
+        const s32 gevrDriven = FALSE;
+#endif
+        if (!gevrDriven && (g_TankSfxState[0] != NULL) && (sndGetPlayingState(g_TankSfxState[0]) != 0))
         {
             #if defined(VERSION_US)
             g_TankEngineSfxVolume -= (g_ClockTimer * 1000);
@@ -18892,7 +18990,7 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             }
         }
 
-        if ((g_TankSfxState[1] != NULL) && (sndGetPlayingState(g_TankSfxState[1]) != 0))
+        if (!gevrDriven && (g_TankSfxState[1] != NULL) && (sndGetPlayingState(g_TankSfxState[1]) != 0))
         {
             sndDeactivate(g_TankSfxState[1]);
         }
@@ -23556,7 +23654,8 @@ void gevrGripGestureTick(void)
     s32 ctrl;
 
     gevrGestureTuneRead();
-    gevrHordeHoldInput(0,0,s_gevrHordeBHeld,NULL,g_ClockTimer>0?(unsigned)g_ClockTimer:0);
+    if (!netIsActive() || gevrNetSlotIsLocalHuman(get_cur_playernum()))
+        gevrHordeHoldInput(0,0,s_gevrHordeBHeld[get_cur_playernum()],NULL,g_ClockTimer>0?(unsigned)g_ClockTimer:0);
     {
         extern void gevrBodySlotsTick(void);   /* gevr_bodyslots.c: which slot each hand is in */
 

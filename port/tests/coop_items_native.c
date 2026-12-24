@@ -45,7 +45,9 @@ static s32 Offset;
 s32 get_cur_playernum(void) { return cur_player; }
 void set_cur_player(s32 playernum) { cur_player = playernum; }
 int netGetLocalSlot(void) { return local_slot; }
-bool netSlotIsLocalHuman(int slot) { return slot == local_slot; }
+static int couch_slot = -1;   /* a split screen's second player */
+bool netSlotIsLocalHuman(int slot) { return slot == local_slot || slot == couch_slot; }
+int gevrNetSlotIsLocalHuman(int slot) { return netSlotIsLocalHuman(slot); }
 bool netIsHost(void) { return is_host; }
 int netCoopActive(void) { return coop_active; }
 bool netIsActive(void) { return net_active; }
@@ -885,6 +887,70 @@ static void run_tank_sync(void)
     /* A new stage forgets the old tank. */
     gevrCoopTankReset();
     assert(!gevrCoopTankTaken(&other));
+
+    /* Couch co-op (#443): slots 0 and 2 play here, slot 1 on another machine. Each has their
+     * own ride, as set_cur_player changes the player, and the second drives as the first does. */
+#define TURN(slot) do { gevrTankSwitchPlayer(slot); set_cur_player(slot); } while (0)
+    couch_slot = 2;
+    is_host = 1;
+    cur_player = 0;
+    g_BondCanEnterTank = 0;
+    g_WorldTankProp = NULL;
+    g_PlayerTankYOffset = 0.0f;
+    TURN(2);
+    assert(g_PlayerIsInTank == 0 && g_WorldTankProp == NULL && !gevrCoopTankTaken(&other));
+    {
+        GevrTankGuard guard;
+        gevrCoopPushTank(&guard);
+        assert(!guard.active);
+        g_WorldTankProp = g_PlayerTankProp = &other;      /* they climbed on, and got in */
+        g_PlayerTankYOffset = 30.0f;
+        g_BondCanEnterTank = g_PlayerIsInTank = 1;
+        gevrCoopPopTank(&guard);
+    }
+    now_us += 100000;
+    before = broadcasts;
+    gevrCoopSendTank();
+    assert(broadcasts == before + 1 && !last_reliable);
+    b = open_last();
+    assert(netbufReadU8(&b) == NET_MSG_COOP_TANK && netbufReadU8(&b) == 2);
+    TURN(0);                                              /* the first is on foot, and it is taken */
+    assert(g_PlayerIsInTank == 0 && g_PlayerTankProp == NULL && g_PlayerTankYOffset == 0.0f);
+    assert(gevrTankOtherRider() == 2 && gevrCoopTankTaken(&other) && !gevrFirstInTank());
+    now_us += 100000;
+    gevrCoopSendTank();                                   /* and says nothing of it: not "parked" */
+    assert(broadcasts == before + 1);
+    b = written(raw, sizeof(raw));
+    tank_pose(&b, NET_COOP_TANK_DRIVEN, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+    coopReceiveTank(1, &b);                               /* theirs is the pose, whoever's turn it is */
+    assert(other.pos.x == 180.0f);
+    TURN(1);                                              /* the other machine's player: none, and none left */
+    assert(g_PlayerIsInTank == 0 && gevrTankOtherRider() == 2);
+    g_WorldTankProp = &other;
+    TURN(0);
+    assert(g_WorldTankProp == NULL);
+    TURN(1);
+    assert(g_WorldTankProp == NULL);
+    TURN(2);
+    assert(g_PlayerIsInTank == 1 && g_PlayerTankProp == &other && g_PlayerTankYOffset == 30.0f && g_BondCanEnterTank == 1);
+    assert(gevrTankOtherRider() < 0 && !gevrCoopTankTaken(&other));
+    g_PlayerIsInTank = 0;                                 /* out: one last pose, then the first may drive */
+    gevrCoopSendTank();
+    assert(broadcasts == before + 2 && last_reliable);
+    TURN(0);
+    assert(!gevrCoopTankTaken(&other));
+    g_PlayerIsInTank = 1;
+    g_PlayerTankProp = &other;
+    TURN(2);
+    assert(gevrFirstInTank() && gevrCoopTankTaken(&other));
+    TURN(0);
+    gevrCoopTankReset();
+    g_PlayerIsInTank = g_BondCanEnterTank = 0;
+    g_WorldTankProp = g_PlayerTankProp = NULL;
+    g_PlayerTankYOffset = 0.0f;
+    couch_slot = -1;
+    is_host = 0;
+#undef TURN
     active_tail = NULL;
 }
 

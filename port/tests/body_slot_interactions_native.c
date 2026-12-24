@@ -32,7 +32,7 @@ typedef struct coord3d { union { struct { float x, y, z; }; float f[3]; }; } coo
 #define GEVR_GESTURE_FINGERS_CM 6.0f
 static float D_800364CC = 1.0f;
 static int g_ClockTimer = 1;
-static int s_gevrHordeBHeld, hordeHolds; /* gevrGripGestureTick feeds every tick to the Horde purchase hold */
+static int s_gevrHordeBHeld[8], hordeHolds; /* gevrGripGestureTick feeds every tick to the Horde purchase hold */
 void gevrHordeHoldInput(int channel, int pressed, int held, const float *hand, unsigned ticks)
 { (void)channel; (void)pressed; (void)held; (void)hand; (void)ticks; hordeHolds++; }
 static int gevrGripAxesRaw(int ctrl, float at[3], float right[3], float up[3], float back[3])
@@ -69,6 +69,7 @@ static int online, localSlot, currentSlot;
 static int netIsActive(void) { return online; }
 static int netGetLocalSlot(void) { return localSlot; }
 static int get_cur_playernum(void) { return currentSlot; }
+static int gevrNetSlotIsLocalHuman(int slot) { return slot == netGetLocalSlot(); }
 static int gevrShotCtrl(int hand) { return hand == GUNRIGHT ? 1 : 0; }
 static int getCurrentPlayerWeaponId(int hand) { return player.hands[hand].item; }
 static int gevrBodyHandSelected(int hand) { return getCurrentPlayerWeaponId(hand); }

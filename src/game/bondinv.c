@@ -533,14 +533,15 @@ static s32 gevrCopyPairHandItem(s32 hand)
     return h->weapon_animation_trigger ? h->weapon_next_weapon : getCurrentPlayerWeaponId(hand);
 }
 
-/* gunfire.c, the gun hand's tick, for this machine's own player */
+/* gunfire.c, the gun hand's tick, for each player at this machine */
 void gevrCopyPairsTick(void)
 {
+    extern int gevrNetSlotIsLocalHuman(int slot);
     extern s32 g_gevrFlatScreen;   /* bondview2.c gevrStereoFrame */
     u8 *row = gevrCopyPairRow();
     s32 away, item, p;
 
-    if (row == NULL || g_CurrentPlayer == NULL || (netIsActive() && get_cur_playernum() != netGetLocalSlot())) return;
+    if (row == NULL || g_CurrentPlayer == NULL || (netIsActive() && !gevrNetSlotIsLocalHuman(get_cur_playernum()))) return;
     p = get_cur_playernum();
     away = g_gevrFlatScreen && !netActiveCopiesPair();
     for (item = 1; item < ITEM_IDS_MAX; item++)
