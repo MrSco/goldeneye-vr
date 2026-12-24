@@ -12460,7 +12460,16 @@ TICKOP objTickPlayer(struct PropRecord* prop)
     }
 #endif
 
+#ifdef GEVR
+    /* The game's own rule: no pickup by walking over it while looking down past 45
+     * degrees. Not for a weapon a player dropped, the port's (gevr_weapondrop.c): it is
+     * looked at to be taken (#443). */
+    extern s32 gevrPlayerDropIsTracked(ObjectRecord *obj);
+    if ((bondviewGetPlayerPitchRadians() < -0.7853982f) && (g_CurrentPlayer->magnetattracttime < 0)
+        && !gevrPlayerDropIsTracked(obj))
+#else
     if ((bondviewGetPlayerPitchRadians() < -0.7853982f) && (g_CurrentPlayer->magnetattracttime < 0))
+#endif
     {
         OBJTICK_REFUSE("looking down");
     }
