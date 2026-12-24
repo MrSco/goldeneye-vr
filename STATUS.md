@@ -36,6 +36,19 @@ c351da79 ([notes](docs/releases/v0.6.6.md)). Update all players and servers.
 
 **Next numbers:** versionCode 155, TestFlight iOS 165 / visionOS 40 / tvOS 27.
 
+**Waiting for 0.6.7** (the owner says when; branch t3/prepare-release-0-6-6,
+protocol unchanged; close #442 and #443 then):
+- The Dam speedboat drives with keys, a gamepad and a finger (#442).
+- Couch co-op (#443): each device plays its own player whatever was rebound; a
+  player who is down cannot act and does not hold the other; slaps land in front;
+  every player at the screen is measured for sounds; a dropped gun is taken while
+  looking down (the level's own keep the original rule); the save's options and
+  missions are read at every start; leaving a party comes back to Coop Campaign,
+  with Choose Players as a row; player 2 drives the tank, buys in Horde and skips
+  the intro. Not covered by a play test: YOU ARE DOWN in one view alone.
+- A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
+  test_couch_second_player_play (17 of their checks fail on v0.6.6).
+
 **Next batch:** the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
 (left-hand gun first-person, GE-X side view, static hand pose); guards'
