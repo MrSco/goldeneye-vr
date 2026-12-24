@@ -668,6 +668,13 @@ s32 gevrCoopPlaceBeside(s32 target)
         return FALSE;
     }
     gevrPlaceCurrentPlayer(&pos, stan);
+    if (g_PlayerIsInTank != 1 && bondinvHasInvItem(ITEM_TANKSHELLS))
+    {
+        /* this seat's last player dropped out driving (gevrCoopTankLeave): its gun is not on foot */
+        bondinvRemoveItemByID(ITEM_TANKSHELLS);
+        if (getCurrentPlayerWeaponId(GUNRIGHT) == ITEM_TANKSHELLS) autoadvance_on_deplete_all_ammo();
+        g_CurrentPlayer->crouchpos = CROUCH_STAND;
+    }
     sysLogPrintf(LOG_NOTE, "coop: placed beside slot %d at (%.0f %.0f %.0f), room %d", target,
                  prop->pos.x, prop->pos.y, prop->pos.z, stan->room);
     sub_GAME_7F03D058(prop, TRUE);

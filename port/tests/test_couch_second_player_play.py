@@ -22,6 +22,9 @@ import time
 from test_couch_kbm_play import BOOT, PARTY, later, play_all
 
 
+TANKSHELLS = 32   # ITEM_TANKSHELLS (bondconstants.h)
+
+
 def tank(g):
     if not g.check('the party\'s missions', g.wait(r'couch co-op: 2 player', 60)):
         return
@@ -98,6 +101,9 @@ def tank(g):
         g.press('axis lefty -1 900', 1.8)
         after = g.where()
         gone = [math.hypot(b[0] - a[0], b[2] - a[2]) for a, b in zip(before, after)]
+        g.cheat('as1 rounds28 candrop')
+        held = g.wait(r'cheathook: candrop: player 1 may drop \d+ \(item (\d+)\)', 5, since)
+        g.check('they hold a gun of their own, not the tank\'s', held and held[1] != str(TANKSHELLS), held and held[0])
         g.check('they are on foot, the tank where it was', len(gone) == 2 and gone[1] > 60 and not g.wait(r'coop: tank tx', 1, since),
                 ', '.join(f'{d:.0f}' for d in gone))
         since = len(g.log())

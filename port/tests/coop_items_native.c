@@ -7,11 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define LOG_NOTE 0
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
 
 struct player {
     PropRecord *prop;
     s32 bonddead;
+    s32 ammoheldarr[30];
+    struct { s32 weaponnum, weapon_ammo_in_magazine; } hands[2];
     f32 colourscreenfrac, colourfadefracnew, colourfadetime60;   /* #379: the outro's fade */
     struct { StandTile *current_tile_ptr; coord3d collision_position; } field_488;
 };
@@ -189,6 +192,7 @@ static int room_updates;
 static int collision_updates;
 static StandTile walked_tile;
 u64 sysGetMicroseconds(void) { return now_us; }
+s32 get_ammo_type_for_weapon(ITEM_IDS weapon) { return weapon == ITEM_TANKSHELLS ? 28 : 0; }
 bool netLocalIsSpectator(void) { return local_spectator; }
 int gevrCoopActive(void) { return coop_active; }
 void matrix_4x4_set_rotation_around_y(f32 angle, Mtxf *m)

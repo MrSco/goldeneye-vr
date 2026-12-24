@@ -3401,6 +3401,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             memset(s_prevWeaponPending, 0, sizeof(s_prevWeaponPending));
             memset(s_dropWeaponHeld, 0, sizeof(s_dropWeaponHeld));
             memset(s_dropWeaponPending, 0, sizeof(s_dropWeaponPending));
+            memset(s_dropClickAt, 0, sizeof(s_dropClickAt));
         }
 #else
         (void)prevWeapDown;
@@ -4697,10 +4698,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 pressedat = now;
                 spoilt = false;
             }
-            if (lclick && rclick) spoilt = true;
+            if (lclick && (rclick || inputSlotLocked(localSlot))) spoilt = true;
             if (!lclick && wasclicked && !spoilt && !menu && now - pressedat < 700) {
                 const s32 cs = (localSlot >= 0 && localSlot < MAX_PLAYER_COUNT) ? localSlot : 0;
-                if (!inputSlotLocked(cs)) gevrCrouchToggle[cs] = !gevrCrouchToggle[cs];
+                gevrCrouchToggle[cs] = !gevrCrouchToggle[cs];
             }
             wasclicked = lclick;
         }

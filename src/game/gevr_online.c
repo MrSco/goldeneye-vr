@@ -526,9 +526,21 @@ static void onlineStopTyping(void)
     s_typedHeld = 1;   /* the Return (the keyboard's A) or B that ended it chooses nothing more */
 }
 
+/* Host Online left without hosting (B, an invite taken): Host a Game's own mode, as it was */
+static void onlineModeBack(void)
+{
+    if (s_modeKept >= 0 && VrMpMode == NET_MODE_COOP && VrMpMode != s_modeKept)
+    {
+        VrMpMode = s_modeKept;
+        vrSettingsSave();
+    }
+    s_modeKept = -1;
+}
+
 void gevrOnlineFolderClose(void)
 {
     if (!s_open) return;
+    onlineModeBack();
     onlineStopTyping();
     s_open = 0;
     s_hosting = 0;
@@ -2481,16 +2493,7 @@ static s32 onlineBack(void)
         s_faceDeleteArm = 0;   /* B after Delete face: kept */
         return 0;
     }
-    if (s_sheet == ONLINE_HOST && s_modeKept >= 0)
-    {
-        /* not hosted: Online's Host a Game opens on its own mode, as it was */
-        if (VrMpMode == NET_MODE_COOP && VrMpMode != s_modeKept)
-        {
-            VrMpMode = s_modeKept;
-            vrSettingsSave();
-        }
-        s_modeKept = -1;
-    }
+    if (s_sheet == ONLINE_HOST) onlineModeBack();
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP || s_sheet == ONLINE_JOINING)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
@@ -2798,7 +2801,7 @@ static s32 onlineFolderTick(void)
     {
         s32 show = gevrOnlineTakeShow();
 
-        if (show != 0) s_sheet = ONLINE_MAIN;   /* a join an invite or a link began: the join page says how it goes */
+        if (show != 0) onlineModeBack(), s_sheet = ONLINE_MAIN;   /* a join an invite or a link began: the join page says how it goes */
     }
     onlineJoinPage();
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
