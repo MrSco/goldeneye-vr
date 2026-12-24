@@ -82,7 +82,7 @@ def prepare(build, rom, folder, script, files=None, env_extra=None):
     (folder / 'goldeneye-vr.ini').write_text('[VR]\nFrameRate=60\n')
     (folder / 'script.txt').write_text(script)
     for name, text in (files or {}).items():
-        (folder / name).write_text(text)
+        (folder / name).write_bytes(text) if isinstance(text, bytes) else (folder / name).write_text(text)
     env = dict(os.environ, GEVR_TEST_LOOPBACK='1')
     for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
         env[k] = 'http://127.0.0.1:9'

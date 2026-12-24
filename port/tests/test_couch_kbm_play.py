@@ -10,8 +10,10 @@ a. controls: each device plays its own player; Fire rebound on the Controls page
 b. the fight: a slap lands on the player in front and not on the one behind; a guard shooting at
    player 2, player 1 the length of the level away, is heard; a gun a teammate dropped is taken
    looking down at it;
-c. again: Leave party, and the game that starts after it opens on Coop Campaign on this screen, whose
-   first press goes to the join page; the second party has the watch's options as they were saved.
+c. again: Leave party, and the game that starts after it opens on Coop Campaign, on the row for this screen, whose
+   first press goes to the join page; the second party has the watch's options as they were saved
+   (a folder of the player's own: Dam done, auto-aim, look ahead and the ammo count off, so a
+   folder made anew would show), and Dam's time is still in it.
 
 Needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM); gevr_run_tests.py gives both.
 """
@@ -20,6 +22,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -55,7 +58,7 @@ BOOT = '''0 axis leftx 0 1
 21000 mouse 200 250
 21300 mouse 201 251
 '''
-# the Coop Campaign page's START, the pad joins, the party's Dam
+# the Coop Campaign page's On This Screen, the pad joins, the party's Dam
 PARTY = '''0 key Return 100
 3000 pad a 100
 5000 key Return 100
@@ -64,7 +67,37 @@ PARTY = '''0 key Return 100
 14000 key Q 100
 17000 key Return 100
 '''
-OPTIONS = r'test-options: stage 33 look 1 autoaim 1 toggle 0 sight 1 ahead 1 ammo 1'
+OPTIONS = r'test-options: stage 33 look 1 autoaim 0 toggle 0 sight 1 ahead 0 ammo 0, folder 0'
+
+
+def folder_crc(data):
+    """a save folder's two checksums (src/game/crc.c, src/random.c)"""
+    mask, state, shift, sums = (1 << 64) - 1, 0x8F809F473108B3C1, 0, []
+    for order, step in ((data, 7), (data[::-1], 3)):
+        total = 0
+        for byte in order:
+            s = (state + (byte << (shift & 15))) & mask
+            v = ((s << 63 & mask) >> 31 | (s << 31 & mask) >> 32) ^ (s << 44 & mask) >> 32
+            state = v ^ (v >> 20 & 0xfff)
+            total ^= state & 0xffffffff
+            shift += step
+        sums.append(total)
+    return struct.pack('<II', *sums)
+
+
+def played_save():
+    """eeprom.bin with folder 1 played: Dam's Agent time a minute, its options OPTIONS' (file.h save_data)"""
+    head = bytes([0x42]) + bytes(23)
+    save = folder_crc(head) + head
+    for slot in range(5):
+        folder = bytearray(88)
+        folder[0] = (0x00, 0x21, 0x42, 0x63, 0x88)[slot]   # as the game writes them: folder, Bond; the spare
+        folder[2] = folder[3] = 0xff
+        folder[4] = 0x09 if slot == 0 else 0x3b
+        if slot == 0:
+            folder[10] = 60 >> 2
+        save += folder_crc(bytes(folder)) + folder
+    return save + bytes(2048 - len(save))
 
 
 def later(script, ms):
@@ -295,9 +328,13 @@ def again(g):
         return
     g.restarted = True
     g.check('it opens on Coop Campaign, on this screen', g.wait(r'resume: restarted to online, to coop-here', 20))
-    if g.playing(60):                           # by Choose Players, the row it is on
+    if g.playing(60):                           # by On This Screen, the row it is on
         options = g.wait(r'test-options: stage 33 .*', 5)
         g.check('the second party has the options as saved', g.wait(OPTIONS, 2), options[0] if options else '')
+        kept = (g.folder / 'eeprom.bin').read_bytes()
+        mine = [kept[a:a + 96] for a in range(32, 512, 96) if kept[a + 8] & 0x87 == 0]
+        g.check('and the folder still has Dam\'s time and those options',
+                len(mine) == 1 and mine[0][18] == 15 and mine[0][12] & 0x3f == 9, str([m[8:20].hex() for m in mine]))
 
 
 def play_all(plays):
@@ -340,7 +377,7 @@ def play_all(plays):
 
 def main():
     script = BOOT + later(PARTY, 23000)
-    plays = [(controls, 'a', script, None), (fight, 'b', script, None), (again, 'c', script, None)]
+    plays = [(controls, 'a', script, None), (fight, 'b', script, None), (again, 'c', script, {'eeprom.bin': played_save()})]
     return play_all([p for p in plays if not sys.argv[1:] or p[1] in sys.argv[1:]])     # "b": that one
 
 
