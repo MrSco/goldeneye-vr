@@ -69,6 +69,8 @@ are checked for every run): --level and --difficulty pick the mission.
   control     Control (--level 23): Boris's exit to the armory leaves both screens, Natalya's
               door list gets past its sight test with only the client in her sight, and her
               exit leaves both screens (#428); --explore warps players and logs her sight
+  watcherdrop a spectator joins: Drop weapon does nothing for them (their hands show the
+              gun of whoever they watch)
   playerdrop  Drop weapon (#409): the host drops a loaded KF7, it lies in the same place on
               both screens, the client takes it with exactly its rounds and it goes on
               the host; the client drops it back and the host takes it; the host's
@@ -513,7 +515,7 @@ def main():
     ap.add_argument('--scenario', default='guns',
                     choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
                              'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
-                             'toys'),
+                             'toys', 'watcherdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
@@ -1652,10 +1654,35 @@ def main():
         wait('client: told again', lambda: client.find(r'coop: local slot 1 is told again it is down', since), 15)
         pause(4.0)
         shot(client, 'diorama_down')
+        # and does nothing meanwhile: the Diorama walks by the whole stick, not the pad's own, and
+        # the wheel's weapon change waits for the next tick (both went past the lock, 0.6.6)
+        cheat(client, 'hold8', r'cheathook: hold')
+        pause(1.5)
+
+        def walked(line):
+            a = where(client)
+            client.script(line)
+            pause(2.0)
+            b = where(client)
+            return math.dist(a[:3:2], b[:3:2])
+
+        def held():
+            return cheat(client, 'candrop', r'cheathook: candrop: player 1 may drop (\d+) \(item (-?\d+)\)').group(2)
+        keys, stick = walked('0 key W 1500'), walked('0 axis lefty -1 1500')
+        scheck('down, they walk by neither the keys nor the stick', keys < 5 and stick < 5, f'{keys:.0f}, {stick:.0f}')
+        item = held()
+        client.script('0 wheel 1\n300 key C 100')
+        pause(2.0)
+        scheck('down, the wheel changes no weapon', held() == item, f'{item} -> {held()}')
         warp(host, sx, sy, sz, sang)
         wait('client: back up', lambda: client.find(r'coop: local slot 1 is up', since), 15)
         scheck('the client is told it is down until the host revives it', True)
         invincible()
+        pause(1.5)
+        item, keys, stick = held(), walked('0 key W 1500'), walked('0 axis lefty 1 1500')
+        client.script('0 wheel 1')
+        pause(2.0)
+        scheck('up again, all three do', keys > 60 and stick > 60 and held() != item, f'{keys:.0f}, {stick:.0f}, {item} -> {held()}')
         for c, other in ((host, client), (client, host)):
             since = len(c.lines)
             cheat(c, 'hold25 ammo6_9', r'cheathook: ammo type 6 -> \d+')
@@ -1679,6 +1706,37 @@ def main():
         scheck("the guest's Controls page shows the keyboard and mouse", client.find(r'watch controls: the keyboard and mouse'),
                '; '.join(m.group(0) for m in client.findall(r'watch controls: .*')))
         pause(4.0)
+
+    def watcherdrop():
+        """a spectator's hands show the gun of whoever they watch (net_player_sync.c): Drop weapon there
+        made a second of it, lying loaded in the level (the review of 0.6.7)"""
+        invincible()
+        cheat(host, 'hold8 maxammo', r'cheathook: hold')
+        pause(2.0)
+        client.start(env)
+        client.hook('gevr_net.txt', 'spectate 127.0.0.1')
+        wait('the client watches', lambda: client.find(r'spectator: watching'), 150,
+             step=lambda: menus(client) if client.menu != 10 else client.press('start'))
+        pause(5.0)
+        for eyes in (False, True):              # from the Diorama, then in the host's eyes
+            if eyes:
+                client.script('0 key Space 120')
+                wait("the client is in the host's eyes", lambda: client.find(r"spectator: into slot 0's eyes"), 10)
+                pause(1.0)
+            place = 'the eyes' if eyes else 'the Diorama'
+            may = cheat(client, 'candrop', r'cheathook: candrop: player 1 may drop (\d+) \(item (-?\d+)\)')
+            log(f'  {place}: the spectator holds item {may.group(2)}')
+            scheck(f'{place}: a spectator may drop nothing', may.group(1) == '0', may.group(0))
+            since = {c.name: len(c.lines) for c in copies}
+            client.script('0 key G 120\n600 pad rightstick 120')
+            pause(3.0)
+            cheat(client, 'dropgun', r'cheathook: dropgun')
+            pause(2.0)
+            made = [m.group(0) for c in copies for m in c.findall(r'drop: (?:player 1 dropped|drop \d+ of player 1 ).*', since[c.name])]
+            scheck(f'{place}: their Drop weapon makes no gun', not made, '; '.join(made) or 'none')
+        may = cheat(host, 'candrop', r'cheathook: candrop: player 0 may drop (\d+)')
+        scheck('the host still may', may.group(1) == '1')
+        shot(client, 'watcherdrop')
 
     def toys():
         """the Diorama's copies online (gevr_toys.c; owner 2026-12-22: "little toy matches in the
@@ -2295,7 +2353,7 @@ def main():
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
-                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood, 'diorama': diorama, 'toys': toys}
+                 'tracers': tracers, 'guardtracers': guardtracers, 'blood': blood, 'diorama': diorama, 'toys': toys, 'watcherdrop': watcherdrop}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -2311,7 +2369,7 @@ def main():
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
         # padjoin: the host alone, its own pads joining (no second copy)
-        late = args.scenario in ('latejoin', 'padjoin')
+        late = args.scenario in ('latejoin', 'padjoin', 'watcherdrop')
         if not late:
             join(client)
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
@@ -2426,6 +2484,10 @@ def main():
         connected = client.find(r'net: Connected! Assigned local slot')
         check(f'a. the client joins, then as the host reaches level {level}', bool(stage[1]) and bool(connected),
               f'joined {bool(connected)}, level {bool(stage[1])}')
+    elif args.scenario == 'watcherdrop':
+        # a watcher has no body for the host to see
+        check(f'a. both copies reach level {level}, one to watch', all(stage) and joined and seen[1],
+              f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, the client sees the host {bool(seen[1])}')
     else:
         check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
               f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
