@@ -1,7 +1,8 @@
 """The headset's view switch (input.c inputViewNext) under a mod held to its play modes.
 
 A mod made for one play mode stays in it while it runs (docs/mod-system.md, Play modes): the
-stick hold says why and changes and saves nothing. The production function and the production rule
+stick hold says why and changes and saves nothing, or from the Diorama passes over the refused
+flat screen to Stereo VR. The production function and the production rule
 (gevr_modpack.h gevrModPlayModeRefusal) run here over stubs, for every view, mod and match.
 """
 import os
@@ -72,11 +73,12 @@ int main(void)
     /* for VR: the Diorama is VR, the flat screen is not */
     mod.m.playModes = GEVR_MOD_PLAY_VR;
     at(1, 0); goes(1, 2, "View: Diorama");
-    at(1, 2); stays("This mod is for VR");
+    at(1, 2); goes(1, 0, "View: Stereo VR");   /* past the flat screen, not stuck on the table */
     at(0, 0); goes(1, 0, "View: Stereo VR");
     /* where players fight there is no Diorama: the next view is the flat screen, refused; in co-op there is */
     online = true;
     at(1, 0); stays("This mod is for VR");
+    at(1, 2); stays("This mod is for VR");   /* Stereo VR is on show, the Diorama kept for later */
     pve = true;
     at(1, 0); goes(1, 2, "View: Diorama");
     online = pve = false;

@@ -2923,15 +2923,20 @@ static void inputViewNext(void)
         && (gevrLocalViewCount() > 1 || (netIsActive() && !gevrNetConfigPve()));
     const bool toDiorama = VrPlayMode && VrMixedReality == 0 && !mpBlocked;
     /* a mod made for one play mode stays in it while it runs (docs/mod-system.md, Play modes):
-     * Stereo VR and the Diorama play in VR, the flat screen flat */
+     * Stereo VR and the Diorama play in VR, the flat screen flat. From the Diorama a refused
+     * flat screen is passed over, back to Stereo VR. */
     const gevrModInfo *mod = gevrModActive();
     const char *held = mod ? gevrModPlayModeRefusal(mod->m.playModes, toDiorama || !VrPlayMode ? GEVR_MOD_PLAY_VR : GEVR_MOD_PLAY_FLAT) : NULL;
-    if (held) {
+    const bool fromDiorama = VrPlayMode && VrMixedReality != 0 && !mpBlocked;
+    if (held && !fromDiorama) {
         gevrNotifyModeChange(held);
         LOGI("input: play mode stays %s: %s (%s)\n", VrPlayMode ? "stereo" : "screen", held, mod->m.id);
         return;
     }
-    if (toDiorama) {
+    if (held) {
+        VrMixedReality = 0;
+        toast = "View: Stereo VR";
+    } else if (toDiorama) {
         VrMixedReality = 2;
         vr_mr_recenter();
         toast = "View: Diorama";
