@@ -480,15 +480,28 @@ static inline void osEepromSetPath(void)
 
 static inline void osEeepromLoad(const char *fname)
 {
-	if (!eepromLoaded) {
-		eepromLoaded = 1;
+	/* no save yet is a new one. A save that is there and cannot be read (another program has it
+	 * open, a disk's error) is tried again, then left as it is: the game took it for damaged and
+	 * wrote empty folders over it. eepromLoaded stays -1, and nothing is written until a read works */
+	for (s32 tries = 0; eepromLoaded != 1 && tries < 5; tries++) {
+		if (tries) {
+			sysSleep(500000);   /* 50 ms */
+		}
+		errno = 0;
 		FILE *fp = fsFileOpenRead(fname);
 		if (fp) {
-			fread(eeprom, 1, EEPROM_SIZE, fp);
+			/* a shorter one is a cartridge's own size (512 bytes), or cut: the game checks each folder */
+			eepromLoaded = fread(eeprom, 1, EEPROM_SIZE, fp) < EEPROM_SIZE && ferror(fp) ? -1 : 1;
 			fsFileFree(fp);
 		} else {
-			sysLogPrintf(LOG_NOTE, "could not read EEPROM from `%s`: %s", fsFullPath(fname), strerror(errno));
+			eepromLoaded = errno == ENOENT ? 1 : -1;
 		}
+		if (eepromLoaded != 1 || !fp) {
+			sysLogPrintf(eepromLoaded == 1 ? LOG_NOTE : LOG_WARNING, "could not read EEPROM from `%s`: %s", fsFullPath(fname), strerror(errno));
+		}
+	}
+	if (eepromLoaded != 1) {
+		memset(eeprom, 0, EEPROM_SIZE);
 	}
 }
 
@@ -559,7 +572,13 @@ s32 osEepromLongWrite(OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes)
 		osEepromSetPath();
 	}
 
-	osEeepromLoad(eepromPath);
+	if (eepromLoaded == 0) {
+		osEeepromLoad(eepromPath);
+	}
+	if (eepromLoaded != 1) {
+		sysLogPrintf(LOG_ERROR, "EEPROM not saved: `%s` is there but could not be read", fsFullPath(eepromPath));
+		return -1;
+	}
 
 	memcpy(eeprom + address * 8, buffer, nbytes);
 
