@@ -129,11 +129,11 @@ def main():
     check('a. Practice: A on Gun Game\'s Weapons opens no list', 'folder: Weapons list' not in text
           and "Scenario: Gun Game;" in text, ' | '.join(l for l in text.splitlines() if 'list,' in l)[:200])
 
-    # b. Host Options, on Capture the flag: Players (the eighth row: down six from Scenario) right;
-    # then up to Scenario, right through every scenario
+    # b. Host Options, on Capture the flag: Players (the eighth row: down seven from Mode, the page's first) right;
+    # then up six to Scenario, right through every scenario
     folder = root / 'host'
     lines = (TO_HOST_PAGE + ['22800 mouse 30 960']
-             + presses(23500, 'dpdown', 6) + ['26800 pad dpright 100'] + presses(27800, 'dpup', 6)
+             + presses(23000, 'dpdown', 7) + ['26800 pad dpright 100'] + presses(27800, 'dpup', 6)
              + presses(31000, 'dpright', 16) + ['40000 quit'])
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': INI.format(scenario=CTF)})
     text = text_of(folder, log)

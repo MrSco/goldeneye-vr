@@ -52,7 +52,7 @@ W, H = 1280, 720
 # Each title START waits for its screen ("wait after menu=N", port/tests/test_boot_straight.py
 # title_starts): the intros go by frames, and on a busy computer a press went to the one before.
 # the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
-# Multiplayer, Coop Campaign (Play: This Screen, as two devices are in), START, pad 2
+# Multiplayer, Coop Campaign (On This Screen, its first row), START, pad 2
 # joins, START, Dam, Agent, the objectives, the briefing. Multiplayer and Coop Campaign by the
 # pointer (a tap of Down goes as far as the frames take it, and a loaded machine stopped on Select
 # Mission), which then waits over Dam's picture

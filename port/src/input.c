@@ -7767,10 +7767,16 @@ s32 inputTextPadDone(void)
     return pressed != 0;
 }
 
+/* the free mouse's left button is down: the press is where it points (Enter's and a pad's A is not) */
+s32 inputMenuClickHeld(void)
+{
+    return !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
+}
+
 s32 inputTextClick(void)
 {
     static s32 held;
-    const s32 now = !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
+    const s32 now = inputMenuClickHeld();
     const s32 pressed = now && !held;
 
     held = now;

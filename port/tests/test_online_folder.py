@@ -26,9 +26,9 @@ the hidden PC build with a player's pad and pointer:
   m. another campaign's game in Open Games (Goldfinger 64's, its ROM installed):
      A asks Play or Watch (2026-12-10: no WATCH tab, A asks for any game one may watch),
      Play chooses that campaign and restarts, and the new run joins the game;
-  o. Coop Campaign on This Screen (two devices: it starts there), START: couch
+  o. Coop Campaign, On This Screen (its first row), START: couch
      co-op's join page; B: the Coop page again; out;
-  p. Coop Campaign, Play stepped to Online, HOST: hosting co-op;
+  p. Coop Campaign, Host Online: Host Options, on Co-op; HOST: hosting co-op;
   q. Local Multiplayer: versus's join page; B: Multiplayer's first page; out;
   r. Names: Your Name and Player 2's typed, Return closing each box once (Return is
      the keyboard's A too), both saved, and player 2 joining couch co-op has the name;
@@ -159,27 +159,31 @@ CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["co
                     '26500 key Return 100', '28000 quit']
 # B: Multiplayer's first page, B again: out to the mode select
 BACK = TO_FOLDER + ['21500 pad b 100', '22500 pad b 100', '24000 quit']
-# Coop Campaign: Play on This Screen (the test pad and the keyboard: two devices, so it starts
-# there), START: couch co-op's join page; B: back on the Coop page; B, B: out
-COUCH = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-                          '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
-# Coop Campaign, Play (the row above Choose Players, where two devices start, #443) stepped to
-# Online, START (HOST): hosting co-op
-COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-                              '20000 wait folder: rows on page 8:', '20300 pad dpup 100', '20800 pad dpright 100', '21500 pad start 100', '30000 quit']
+# Coop Campaign's page (sheet 8: On This Screen, Host Online, Open Games, Join with a Code, Your
+# Name). The pointer stays where it chose Coop Campaign, now over Your Name: the first row has the band
+TO_COOP = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
+                            on_page(19700, 'coop')]
+# On This Screen (no tab here: START is A, on the row): couch co-op's join page; B: back on the
+# Coop page; B, B: out
+COUCH = TO_COOP + ['21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
+# the mouse, not moved since it chose Coop Campaign: a click is the row it points at (Your Name, the
+# fifth), though the band is on the first, where Enter and the pad's A go (COUCH)
+CLICKED = TO_COOP + ['21000 click 100', '22000 text Zed', '23000 key Return 100', '24500 quit']
+# Host Online, the row under it: Host Options, on Co-op; START (HOST): hosting co-op
+COOP_HOST = TO_COOP + ['20300 pad dpdown 100', '20800 pad a 100', on_page(21000, 'host'), '21500 pad start 100', '30000 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
 # Names (Online's Name row, on a flat game its page): Your Name typed (after the name there), Return, the pad
 # down to Player 2, A, typed, Return (Return is the keyboard's A: a closed box must not open again); B to
-# Online, B to the first page, Coop Campaign on This Screen, START, pad 2 joins, START: the party
+# Online, B to the first page, Coop Campaign, On This Screen, pad 2 joins, START: the party
 NAMES = (['0 axis2 leftx 0 1'] + TO_NAMES
          + [f'21000 mouse 300 {ROW["box"]}', f'21300 mouse 301 {ROW["box"] + 1}', '22000 pad a 100',
             '22800 text Bond', '23500 key Return 100', '24500 pad dpdown 100', '25500 pad a 100',
             '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100', '29000 pad b 100',
-            f'29500 mouse {FIRST_X} {FIRST["coop"]}', f'29800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '30500 pad a 100',
+            f'29500 mouse {FIRST_X} {FIRST["coop"]}', f'29800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '30500 pad a 100', on_page(30700, 'coop'),
             '32000 pad start 100', '34000 pad2 a 100', '36000 pad start 100', '40000 quit'])
-# Coop Campaign, Play: Online, HOST: the Hosting page (Code, Players, Voice, Choose the
+# Coop Campaign, Host Online, HOST: the Hosting page (Code, Players, Voice, Choose the
 # Mission, Stop Hosting); A copies the code; Players and back; START: the mission select;
 # its PREVIOUS (B): Hosting again; down to Stop Hosting, A
 HOSTING = COOP_HOST[:-1] + ['22000 wait coop: hosting: folder open', '27000 shot hosting', '28000 pad a 100', '29000 shot copied',
@@ -540,12 +544,20 @@ def main():
           and own(temp / 'back', 'gevr.log').count('after menu=6 ') == 2 and 'Match launched' not in log, f'exit {code}')
     code, log = run(build, rom, temp / 'couch', script(COUCH))
     vr = own(temp / 'couch', 'vr_debug.txt')
-    check('o. Coop Campaign on This Screen, START: couch co-op\'s join page; B: the Coop page again; out',
+    check('o. Coop Campaign, On This Screen: couch co-op\'s join page; B: the Coop page again; out',
           'coop: this screen' in vr and 'input: join page open' in log and vr.count('coop: folder open') == 1
           and own(temp / 'couch', 'gevr.log').count('after menu=6 ') == 2, f'exit {code}')
+    code, log = run(build, rom, temp / 'clicked', script(CLICKED))
+    check('o. a click with the mouse unmoved is the row it points at, not the lit one',
+          re.search(r'folder: rows on page 8: .*Your Name: [^;]*Zed', log) and 'input: join page open' not in log,
+          f'exit {code}; {re.findall(r"folder: rows on page 8: (.*)", log)[-1:]}')
     code, log = run(build, rom, temp / 'coophost', script(COOP_HOST))
-    check('p. Coop Campaign, Play: Online, HOST: hosting co-op',
-          'online: host (mode 1)' in log and 'Match launched' in log, f'exit {code}')
+    check('p. Coop Campaign, Host Online: Host Options on Co-op, HOST: hosting co-op',
+          'folder: rows on page 1: Mode: Co-op;' in log and 'online: host (mode 1)' in log and 'Match launched' in log, f'exit {code}')
+    rows = re.findall(r'folder: rows on page 8: (.*)', log)
+    check('p. the Coop Campaign page: each row goes where it says, no switch between two pages (#443)',
+          rows and re.match(r'On This Screen; Host Online; Open Games; Join with a Code; Your Name: [^;]*$', rows[0])
+          and 'folder: tab none on page 8' in log, str(rows[:2]))
     code, log = run(build, rom, temp / 'local', script(LOCAL))
     vr = own(temp / 'local', 'vr_debug.txt')
     check('q. Local Multiplayer: the join page; B: Multiplayer\'s page; B: out',

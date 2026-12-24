@@ -152,14 +152,16 @@ and options live in the game's menus. One release at the end.
      2. Online Multiplayer, 3. Local Multiplayer (`gevr_online.c`, the same
      sheets, drawer and input as Online; front.c's own pick and its drawing
      are gone).
-     - **Coop Campaign:** Play: This Screen or Online. This Screen is couch
-       co-op: Choose Players or START opens the join page (each player presses a button), then the
-       party's mission select. Online has the Host rows that apply to co-op
-       (who can join, VR players only, hand reload only, spectators), Open
-       Games, Join with a Code and Voice; HOST hosts co-op, and the host
-       picks the missions in the game's own mission select. Play starts on
-       This Screen when a second controller is in, else Online, and keeps
-       what the player chose. A headset's co-op is online, so no Play row.
+     - **Coop Campaign:** each row goes where it says. On This Screen is couch
+       co-op: the join page (each player presses a button), then the party's
+       mission select. Host Online opens Host Options, on Co-op: the one page
+       of a host's rules, as from Online Multiplayer; HOST hosts, and the host
+       picks the missions in the game's own mission select. Then Open Games,
+       Join with a Code and Your Name. A headset's co-op is online: no first
+       row. No tab: START is A, on the row. Until 0.6.7 a Play: row was
+       stepped between This Screen and Online, the page's other rows changed
+       with it, and it had its own copy of the host's rules; players did not
+       find the way on (#443).
      - **Local Multiplayer:** versus on this screen, the join page as
        before. Dim on a headset ("needs a flat screen") and with one device.
      - PREVIOUS goes back to the page a page came from (the Coop page's Open

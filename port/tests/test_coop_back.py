@@ -4,10 +4,10 @@ back to the file menu", and a folder chosen there was the Hosting page again, so
 was no way back to Solo or Multiplayer. Played on the hidden PC build with a pad:
 
   a. Coop Campaign hosted online, its Hosting page, B: the hosting stops (the session
-     torn down, no restart, no folders), the Coop Campaign page is up again; HOST there
-     hosts again (the Hosting page again); its Stop Hosting row: the same; then B, B out
+     torn down, no restart, no folders), the Coop Campaign page is up again on
+     Host Online; hosted from there again (the Hosting page again); its Stop Hosting row: the same; then B, B out
      to the mode select, and Solo's mission select with no session;
-  b. couch co-op (Coop Campaign on This Screen, START, a second pad joins, START): the
+  b. couch co-op (Coop Campaign, On This Screen, a second pad joins, START): the
      party's mission select, B: the party ends, the Coop Campaign page again (not the
      folders); START, the second pad, START: the party again;
   c. a second copy joined to the hosted game: B on Hosting asks "Stop Hosting?", B there
@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 from test_boot_straight import logs, prepare, run
-from test_online_folder import COOP_HOST, FIRST, FIRST_X, TO_MULTIPLAYER, kill_copies, script
+from test_online_folder import COOP_HOST, TO_COOP, kill_copies, on_page, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,18 +50,17 @@ SOLO = (490, 683)
 # Stop Hosting: four down); B, B to the mode select; Solo
 HOSTED = COOP_HOST[:-1] + [
     '22000 wait coop: hosting: folder open', '24000 shot hosting', '24500 pad b 100',
-    '25000 wait coop: folder open', '26500 shot back', '27500 pad start 100',
+    '25000 wait coop: folder open', '26500 shot back', '27000 pad a 100', on_page(27200, 'host'), '27500 pad start 100',
     '28000 wait coop: hosting: folder open', '30000 pad dpdown 100', '30500 pad dpdown 100',
     '31000 pad dpdown 100', '31500 pad dpdown 100', '32000 shot stoprow', '32500 pad a 100',
     '33000 wait coop: folder open', '34500 shot stopped', '35500 pad b 100', '36500 pad b 100',
     '37000 wait after menu=6 sched', f'38500 mouse {SOLO[0]} {SOLO[1]}', f'38800 mouse {SOLO[0] + 1} {SOLO[1] + 1}',
     '39500 pad a 100', '40000 wait after menu=7 sched', '42000 shot solo', '43000 quit']
 
-# b. couch co-op: This Screen (the test pad and the keyboard: two devices), START: the join
+# b. couch co-op: On This Screen, START: the join
 # page, pad 2 joins, START: the party's mission select; B; again
-COUCH = TO_MULTIPLAYER + [
-    f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
-    '20000 wait folder: rows on page 8:', '21000 pad start 100', '21500 wait input: join page open', '23000 pad2 a 100',
+COUCH = TO_COOP + [
+    '21000 pad start 100', '21500 wait input: join page open', '23000 pad2 a 100',
     '24500 pad start 100', '25000 wait after menu=7 sched', '27000 shot missions', '27500 pad b 100',
     '28000 wait coop: folder open', '29500 shot back', '30500 pad start 100', '31000 wait input: join page open',
     '32500 pad2 a 100', '34000 pad start 100', '34500 wait after menu=7 sched', '36500 shot again', '37500 quit']

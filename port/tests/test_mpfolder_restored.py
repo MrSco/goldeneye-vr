@@ -234,12 +234,12 @@ def guest_character(build, rom, folder):
 def favorites(build, rom, folder):
     """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
     host, seventh = ROW['host'], LROWS[6]   # Online's Host a Game; Favorites' seventh row (17 rows: lifted)
-    # Host Options (docs/in-game-launcher.md step 9): the pointer that chose Host leaves the cursor on
-    # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites.
+    # Host Options (docs/in-game-launcher.md step 9): the band is on Mode, the first row, and the pointer that
+    # chose Host is moved off; up is the START tab, up again Start Hosting, up again Favorites.
     # Each step waits for the page or mark it follows (pc_testinput.c "wait"; the full suite,
     # 2026-12-18: nothing marked, the presses ahead of a busy computer's pages)
     lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100', on_page(22300, 'host'),
-                         '22600 mouse 30 960'] + [f'{23000 + 400 * k} pad dpup 100' for k in range(4)] + [
+                         '22600 mouse 30 960'] + [f'{23000 + 400 * k} pad dpup 100' for k in range(3)] + [
                          '24800 pad a 100', on_page(25100, 'favorites'),
                          # the pointer on the Favorites page's seventh row (the seventh map): A marks it
                          f'25300 mouse 300 {seventh}', f'25600 mouse 301 {seventh + 1}', '26000 pad a 100',

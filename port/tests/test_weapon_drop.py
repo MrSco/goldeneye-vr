@@ -68,17 +68,17 @@ def main():
     assert 'SDL_CONTROLLER_BUTTON_RIGHTSTICK' not in others_pad, f'R3 collides with {others_pad["SDL_CONTROLLER_BUTTON_RIGHTSTICK"]}'
     print('PASS: CK_DROP_WEAPON defaults (G on KBM, R3 on Gamepad) with zero collisions')
 
-    # 2b. The Co-op sheet (gevr_online.c ONLINE_COOP) shows the host's rules where it shows the
-    # others: online, not on This Screen (couch). Drop Weapon is gated as Faces and Who Can Join are.
+    # 2b. The host's rules are on one page, Host Options (gevr_online.c ONLINE_HOST), however it is
+    # come to: the Co-op sheet had its own copies of them, behind its Play: switch (#443).
     online = read('src/game/gevr_online.c')
     coop = body(online, 'case ONLINE_COOP:', 'case ONLINE_HOSTING:')
-    gated = body(coop, 'if (!here)\n', '}')
+    host = body(online, 'case ONLINE_HOST:\n        {', 'case ONLINE_WEAPONS:')
     for row in ('ROW_WHO', 'ROW_VRONLY', 'ROW_HANDONLY', 'ROW_SPECTATORS', 'ROW_FACES', 'ROW_DROP_WEAPON'):
-        line = next(l for l in coop.splitlines() if 'add(rows, &n, %s,' % row in l)
-        assert 'if (!here)' in line or line in gated, f'Co-op sheet: {row} shows on This Screen: {line.strip()}'
-    order = [r for r in re.findall(r'add\(rows, &n, (ROW_\w+),', coop)]
-    assert order.index('ROW_FACES') < order.index('ROW_DROP_WEAPON') < order.index('ROW_CANCEL'), order
-    print('PASS: Co-op sheet: Drop Weapon is a host rule like Faces (online only), Cancel last')
+        assert 'add(rows, &n, %s,' % row in host, f'Host Options without {row}'
+        assert 'add(rows, &n, %s,' % row not in coop, f'the Co-op sheet has a second {row}'
+    order = re.findall(r'add\(rows, &n, (ROW_\w+),', coop)
+    assert order == ['ROW_COOP_HERE', 'ROW_COOP_HOST', 'ROW_LIST', 'ROW_CODE', 'ROW_NAME', 'ROW_CANCEL'], order
+    print('PASS: Drop Weapon is a host rule like Faces, on Host Options alone')
 
     # 3. Verify Touch DROP button exists and clears every other button & editor bar across all aspect ratios
     touch = read('port/flat/window/flat_touch.cpp')

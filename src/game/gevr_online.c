@@ -108,6 +108,7 @@ extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
 extern s32 inputTextClick(void);
+extern s32 inputMenuClickHeld(void);
 extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly);
 extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
@@ -153,7 +154,7 @@ enum {
     ROW_MODE, ROW_WHO, ROW_LOBBY, ROW_VRONLY, ROW_HANDONLY, ROW_SPECTATORS,
     ROW_SERVERS, ROW_REFRESH, ROW_CODEVALUE, ROW_JOIN, ROW_WATCH,
     ROW_LAN, ROW_ADDRESS, ROW_ADDRVALUE, ROW_ADDRJOIN, ROW_ADDRWATCH,
-    ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_PLAY, ROW_COOP_JOIN,
+    ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_HERE, ROW_COOP_HOST,
     ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
@@ -200,13 +201,13 @@ static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
 static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
+static s32 s_pointerStill;          /* the pointer has not moved since the page came up under it (onlinePointerStill) */
+static f32 s_pointerAt[2];
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
 static s32 s_joinFrom = -1;   /* the page a join began on (ONLINE_JOINING goes back to it) */
 static s32 s_page[ONLINE_SHEETS];   /* a list's page (More) */
 static s32 s_pages[ONLINE_SHEETS];  /* its pages, as onlineRows last made them */
 static s32 s_pageTop[ONLINE_SHEETS];/* the row of its page's first item */
-static s32 s_coopHere;              /* Coop Campaign's Play: this screen (couch), else online */
-static s32 s_coopChosen;            /* Play was stepped this run: kept, not guessed from the controllers */
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
 static s32 s_faceSeat;              /* whose look the FACE page shows: 0 this player, 1 to 3 players 2 to 4 */
 static s32 s_photoPick;             /* the picker is open for a photo: GEVR_PHOTO_FRONT + 1 or GEVR_PHOTO_SIDE + 1 */
@@ -324,11 +325,25 @@ static s32 onlineLocalDevices(void)
 #endif
 }
 
-/* Coop Campaign on this screen opens on Choose Players, the way on; online on Play */
-static s32 onlineCoopCursor(void)
+extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
+
+/*
+ * A page comes up under the pointer that chose the row before: whatever row is there now was not
+ * pointed at (Coop Campaign clicked, "Your Name" lit under it, and Enter typed a name). It counts
+ * once it moves, is clicked, or a finger is let go; until then a pad's A or Enter is the lit row's,
+ * the page's first.
+ */
+static s32 onlinePointerStill(void)
 {
-    return s_coopHere && onlineHasLocal() ? 1 : 0;
+    f32 u, v;
+
+    if (s_pointerStill && (!gevrVrScreenPointer(&u, &v) || u - s_pointerAt[0] > 0.01f || s_pointerAt[0] - u > 0.01f
+                           || v - s_pointerAt[1] > 0.01f || s_pointerAt[1] - v > 0.01f))
+        s_pointerStill = 0;
+    return s_pointerStill;
 }
+/* a page is up: the pointer as it is */
+static void onlinePointerHold(void) { s_pointerStill = gevrVrScreenPointer(&s_pointerAt[0], &s_pointerAt[1]) != 0; }
 
 static void onlineFolderOpenAt(s32 sheet, const char *why)
 {
@@ -343,11 +358,8 @@ static void onlineFolderOpenAt(s32 sheet, const char *why)
     for (i = 0; i < ONLINE_SHEETS; i++) s_back[i] = ONLINE_PICK;
     s_back[ONLINE_PICK] = -1;
     s_cursor[sheet] = 0;
-    if (!s_coopChosen) s_coopHere = onlineLocalDevices() >= 2;   /* a second controller here: couch, until chosen */
-    if (!gevrOnlineAvailable()) s_coopHere = 1;   /* no online here: co-op on this screen */
-    if (!onlineHasLocal()) s_coopHere = 0;        /* a headset's co-op is online */
-    if (sheet == ONLINE_COOP) s_cursor[sheet] = onlineCoopCursor();
     frontPanelPadReset(0);
+    onlinePointerHold();
     if (onlineHackCampaign()) VrMpMode = NET_MODE_COOP;
     vr_log("%s: folder open", why);
 }
@@ -364,8 +376,15 @@ void gevrMpFolderOpenLocal(void)
 s32 gevrMpFolderLevelsUp(void) { return s_open && s_sheet == ONLINE_LEVELS; }
 /* Multiplayer's first page up (front.c: Bond's photo on the folder beside it) */
 s32 gevrMpFolderFirstPage(void) { return s_open && s_sheet == ONLINE_PICK; }
+/* the Coop Campaign page, on the row the co-op left was begun by: On This Screen, or Host Online
+ * (a headset's first row: its co-op is online) */
+static void onlineCoopOpenAt(s32 hosted, const char *why)
+{
+    onlineFolderOpenAt(ONLINE_COOP, why);
+    s_cursor[ONLINE_COOP] = hosted && onlineHasLocal() ? 1 : 0;
+}
 /* the Coop Campaign page (back from couch co-op's join page) */
-void gevrMpFolderOpenCoop(void) { onlineFolderOpenAt(ONLINE_COOP, "coop"); }
+void gevrMpFolderOpenCoop(void) { onlineCoopOpenAt(0, "coop"); }
 /* Online Multiplayer (a match left, an invite, a link); Practice for a practice left, Coop
  * Campaign for a co-op party left (it opened on Online Multiplayer: starting couch co-op
  * again was two pages away, and its join page seemed gone, #443) */
@@ -383,9 +402,7 @@ void gevrOnlineFolderOpen(void)
     if (!s_resumeTaken && gevrResumeIs(GEVR_RESUME_ONLINE) && strncmp(gevrResumeArg(), "coop", 4) == 0)
     {
         s_resumeTaken = 1;
-        s_coopHere = strcmp(gevrResumeArg(), "coop-here") == 0;
-        s_coopChosen = 1;
-        onlineFolderOpenAt(ONLINE_COOP, "coop: left");
+        onlineCoopOpenAt(strcmp(gevrResumeArg(), "coop-here") != 0, "coop: left");
         return;
     }
     s_resumeTaken = 1;
@@ -456,7 +473,7 @@ static void onlineStopHosting(s32 ask)
     vr_log("coop: stop hosting (%d joined)", (int)others);
     gevrCoopPartyEnd();
     gamemode = GAMEMODE_MULTI;   /* the Multiplayer folder's, as the mode select opened it */
-    onlineFolderOpenAt(ONLINE_COOP, "coop");
+    onlineCoopOpenAt(1, "coop");
 }
 
 /* the box typed into */
@@ -1239,33 +1256,20 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             break;
         case ONLINE_COOP:
         {
-            const s32 here = s_coopHere || !gevrOnlineAvailable();
+            /* Each row goes where it says (owner 2026-12-24). It had a Play: row that A stepped between
+             * This Screen and Online, the other rows changing with it, and its own copy of the host's
+             * options: nobody found the way on (#443). Host Online is Host Options, on Co-op */
+            const s32 offline = !gevrOnlineAvailable();
 
-            if (onlineHasLocal())
-                add(rows, &n, ROW_COOP_PLAY, "Play:", here ? "This Screen" : "Online", !gevrOnlineAvailable(), 0);
-            /* START's, as a row too: with only Play: to press A on, A went to Online (#443) */
-            if (here) add(rows, &n, ROW_COOP_JOIN, "Choose Players", NULL, 0, 1);
-            if (!here)
-            {
-                add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
-                add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
-                add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
-                add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
-                add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
-                add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
-                add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
-            }
+            if (onlineHasLocal()) add(rows, &n, ROW_COOP_HERE, "On This Screen", NULL, 0, 1);
+            add(rows, &n, ROW_COOP_HOST, "Host Online", NULL, offline || joining, 1);
+            add(rows, &n, ROW_LIST, "Open Games", NULL, offline || joining, 1);
+            add(rows, &n, ROW_CODE, "Join with a Code", NULL, offline || joining, 1);
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
-            if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
-            /* a host rule, shown where the others are: not on This Screen (couch co-op plays the
-             * saved rule, set in Host Options or here online) */
-            if (!here) add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", VrMpDropWeapon ? "On" : "Off", 0, 0);
-            if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
-            *start = here ? "START" : "HOST";
-            snprintf(info, infosize, "%s", msg[0] && !here ? msg
-                     : here ? "START: choose who plays, then the mission."
-                            : "Host the missions; you pick them, friends join.");
+            if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
+            /* no tab: START is A here, on the row; the info line is the row's (gevrOnlineFolderDraw) */
+            snprintf(info, infosize, "%s", msg);
             break;
         }
         case ONLINE_HOSTING:
@@ -1885,10 +1889,6 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
             break;
-        case ROW_COOP_PLAY:
-            s_coopHere = !s_coopHere;
-            s_coopChosen = 1;
-            return 1;
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
@@ -1983,9 +1983,10 @@ static void onlineOpenSheet(s32 sheet)
     if (sheet != s_sheet) s_back[sheet] = s_sheet;   /* PREVIOUS comes back here (Coop's Open Games: to Coop) */
     s_hostNote[0] = '\0';
     s_sheet = sheet;
-    s_cursor[sheet] = sheet == ONLINE_COOP ? onlineCoopCursor() : 0;
+    s_cursor[sheet] = 0;
     s_page[sheet] = 0;
     s_pointerRow = -1;
+    onlinePointerHold();
     if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
     if (sheet == ONLINE_ADDRESS && s_address[0] == '\0' && gevrOnlineRecentGet(0, s_address, sizeof(s_address)))
         s_addressLen = (s32)strlen(s_address);   /* the last server joined, to join again */
@@ -2203,7 +2204,16 @@ static void onlineChoose(const OnlineRow *r)
             break;
         }
         case ROW_HOST_PLAYERS: onlineOpenSheet(ONLINE_PLAYERS); break;
-        case ROW_COOP_JOIN: onlineStart(NULL, 0, 0); break;   /* the START tab's */
+        case ROW_COOP_HERE:
+            /* couch co-op: the join page (front.c), then the party's mission select */
+            vr_log("coop: this screen");
+            gevrOnlineFolderClose();
+            s_handoff = GEVR_MPFOLDER_COUCH;
+            break;
+        case ROW_COOP_HOST:
+            VrMpMode = NET_MODE_COOP;
+            onlineOpenSheet(ONLINE_HOST);
+            break;
         case ROW_HOST_MISSIONS:
             vr_log("coop: to the missions");
             gevrOnlineFolderClose();
@@ -2382,26 +2392,6 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         if (!gevrOnlinePractice()) mpwatchPlayBeep();
         return;
     }
-    if (s_sheet == ONLINE_COOP && (s_coopHere || !gevrOnlineAvailable()))
-    {
-        /* couch co-op: the join page (front.c), then the party's mission select */
-        frontPanelChosenSound();
-        vr_log("coop: this screen");
-        gevrOnlineFolderClose();
-        s_handoff = GEVR_MPFOLDER_COUCH;
-        return;
-    }
-    if (s_sheet == ONLINE_COOP && !gevrOnlineJoining())
-    {
-        /* hosted as Online's Host does, co-op: the host picks the missions */
-        frontPanelChosenSound();
-        VrMpMode = NET_MODE_COOP;
-        vrSettingsSave();
-        vr_log("online: host (mode %d)", VrMpMode);
-        s_hostedCoop = 1;
-        gevrOnlineHost();
-        return;
-    }
     if (s_sheet == ONLINE_HOST && !gevrOnlineJoining())
     {
         frontPanelChosenSound();
@@ -2502,6 +2492,7 @@ static s32 onlineBack(void)
         gevrOnlineFolderClose();
         return -1;
     }
+    onlinePointerHold();
     s_pointerRow = -1;
     return 0;
 }
@@ -2869,8 +2860,12 @@ static s32 onlineFolderTick(void)
     dx = 0;
     dy = 0;
     scrollBy = frontPanelWheel(0);
-    if (frontPanelPointer(0, &id, &click))
+    const s32 pointing = frontPanelPointer(0, &id, &click);
+    const s32 still = onlinePointerStill();   /* after it: a call takes the pointer's "moved" */
+    if (pointing)
     {
+        if (still && !(click && inputMenuClickHeld()) && ((id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count) || (id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * count)))
+            id = FRONT_HIT_ROW + (cursor < count ? cursor : 0);
         /* the pointer: over a row it moves the band there, a click chooses */
         if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count && id - FRONT_HIT_ROW != cursor)
         {
@@ -3125,6 +3120,19 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
     }
+    if (s_sheet == ONLINE_COOP && cursor < count && !s_typing && (!gevrOnlineMessage()[0] || rows[cursor].id == ROW_COOP_HERE))
+    {
+        const s32 id = rows[cursor].id;
+
+        snprintf(info, sizeof(info), "%s",
+                 id == ROW_COOP_HERE   ? "Split screen: choose who plays, then the mission."
+                 : id == ROW_NAME      ? "Your name, as others see it."
+                 : !gevrOnlineAvailable() ? "This campaign has no online play."
+                 : id == ROW_COOP_HOST ? "Others join you; you choose the missions."
+                 : id == ROW_LIST      ? "Join a game someone else is hosting."
+                 : id == ROW_CODE      ? "Join a friend's game by its code."
+                                       : "");
+    }
     if (s_sheet == ONLINE_MAIN && cursor < count && !gevrOnlineMessage()[0] && !s_typing)
     {
         /* Online's offline rows (the first page had them): what each is */
@@ -3197,6 +3205,6 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         return frontFolderFirstPageDraw(DL, shown, count, cursor, info);
     }
     return frontFolderOptionsDraw(DL, s_sheet == ONLINE_CHOICES ? onlineListTitle() : titles[s_sheet], shown, count, cursor, start,
-                                  (s_sheet == ONLINE_HOST || (s_sheet == ONLINE_COOP && !s_coopHere)) && gevrOnlineJoining(), info);
+                                  s_sheet == ONLINE_HOST && gevrOnlineJoining(), info);
 }
 #endif
