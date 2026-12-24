@@ -18,7 +18,7 @@ extern "C" {
 /* gfx_pc.cpp: a lens surface in the display list (w1: a GevrOpticSurface) */
 #define G_GEVR_OPTIC_SURFACE 0x66
 /* lv.c: keep the world for an optic's lens this frame (gfx_pc.cpp) */
-#define GEVR_OPTIC_SCOPE_RECORD 0x566d0000u
+#define GEVR_OPTIC_SCOPE_RECORD 0x566e0000u
 
 enum { GEVR_OPTIC_COLLIMATOR = 1, GEVR_OPTIC_SCOPE, GEVR_OPTIC_NIGHT, GEVR_OPTIC_THERMAL };
 enum { GEVR_OPTIC_POINTS = 64, GEVR_OPTIC_MODES = 12, GEVR_OPTIC_RETICLE_MAX = 1024 };
