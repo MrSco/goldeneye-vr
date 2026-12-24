@@ -15946,6 +15946,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         && (
             (g_CurrentPlayer->watch_animation_state != WATCH_ANIMATION_0x5
                 && ((buttons & ~oldbuttons) & START_BUTTON)
+#ifdef GEVR
+                /* a panel of theirs up in co-op (Select Character): START is the panel's, which
+                 * takes it later this frame */
+                && !(netIsActive() && g_CurrentPlayer->mpmenuon)
+#endif
             )
             ||
             (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x5

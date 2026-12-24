@@ -91,10 +91,11 @@ def tank(g):
     g.check('player 2 drops out in the tank and leaves it', g.wait(r'coop: player 1 left the tank with the game, [1-9]\d* shells', 8, since))
     time.sleep(2)
     since = len(g.log())
-    g.press('pad start 100', 1)
+    g.press('pad start 2500', 3)                # held as they come in: no pause of theirs
     if g.check('a pad\'s START joins in their place', g.wait(r'asks to join as player 2', 5, since)):
-        time.sleep(4)                           # their Select Character
-        g.press('pad a 100', 2)
+        time.sleep(2)                           # their Select Character
+        g.press('pad start 100', 3)             # chosen with START, which is no pause either
+        g.check('the START that joins, and the one that chooses, open no watch', 'watch: open' not in g.log()[since:])
         since = len(g.log())
         g.warp(f'as 1 at {x - 1500} -614 {z} 270')
         before = g.where()
@@ -126,7 +127,7 @@ def horde(g):
     g.click(132, 894, 1)                        # Resume: the window is up through the setup
     g.press('key W 200', 1)                     # player 1 is on the keyboard
     since = len(g.log())
-    g.press('pad start 100', 1)
+    g.press('pad start 2500', 3)                # held as they come in: not their folder too
     if not g.check('a pad\'s START joins', g.wait(r'p1 hand [1-9]', 15, since)):
         return
     time.sleep(3)                               # their Select Character

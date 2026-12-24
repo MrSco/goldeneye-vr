@@ -1633,7 +1633,7 @@ static u32 s_onlinePendingUntil;
 static s32 s_onlineLate = JOIN_NONE;                /* a pad whose drop-in timed out here: the host may yet seat it */
 static u32 s_onlineLateUntil;
 static s32 s_onlineSeats;                          /* the seats this set up (s_seated is then theirs) */
-static s32 s_onlineHoldStart[MAX_PLAYER_COUNT];     /* a seat taken back: its START that did it is not a pause */
+static s32 s_onlineHoldStart[MAX_PLAYER_COUNT];     /* a seat joined or taken back: the START that did it is not a pause */
 static s32 s_onlineP1Dev = JOIN_NONE;              /* player 1's device while alone: JOIN_OWN or slot 0's pad */
 static u32 s_onlineOwnBase;                        /* s_ownPresses when the stage began */
 static s32 s_onlineStage = -1;
@@ -1665,7 +1665,10 @@ static void inputOnlineReset(void)
         inputSeatsClear();
         s_onlineSeats = 0;
     }
-    for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) {
+        s_onlineSlotDev[i] = JOIN_NONE;
+        s_onlineHoldStart[i] = 0;
+    }
     s_onlineSlotDevSet = 1;
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
     s_onlinePending = JOIN_NONE;
@@ -1702,6 +1705,8 @@ static void inputOnlineSeatsSync(void)
                     s_onlineSlotDev[slot] = s_onlineLate;
                     s_onlineLate = JOIN_NONE;
                 }
+                /* the START that joined, still held, opened the newcomer's watch and they stood still */
+                s_onlineHoldStart[slot] = 1;
                 /* the newcomer chooses their character in their own view first (mpmenu.c): in a
                  * deathmatch's warmup from the Multiplayer Options folder, which it comes back to */
                 if (bossGetStageNum() != LEVELID_TITLE) gevrMpOptionsDropIn(slot);
@@ -3743,7 +3748,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
             else s_couchHoldStart[player] = 0;
         }
-        /* an online seat taken back by a pad plugged in again: the START that did it (#393) */
+        /* an online seat joined, or taken back by a pad plugged in again: the START that did it (#393) */
         if (isLocalOnline && player >= 0 && player < MAX_PLAYER_COUNT && s_onlineHoldStart[player]) {
             if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
             else s_onlineHoldStart[player] = 0;

@@ -56,6 +56,9 @@ protocol unchanged; close #442 and #443 then):
   a driver who drops out leaves the tank its shells; an unreadable save is waited for
   and read again at the file select; Host Online keeps Host a Game's own mode; the last
   guest gone, player 1 keeps their device and the leaver's START joins again.
+- The START that joins a co-op game, or chooses the character there, no longer opens
+  that player's watch too (they stood still; padjoin in gevr_coop_playtest.py holds it).
+- Bots with a rocket or grenade launcher back off and fire (they stood still).
 - A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
   test_couch_second_player_play (17 of their checks fail on v0.6.6).
 

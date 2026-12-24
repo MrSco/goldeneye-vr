@@ -1429,6 +1429,9 @@ def main():
         # #393 split screen: the host plays alone on the keyboard (its menus took pad 1);
         # pad 1 presses START to join, pad 2 too, then pad 2 is unplugged and plugged in
         # again. Each pad must move its own player, one player a pad, however it reconnects.
+        # Their START is held 2.5 s: still down as the game finds the newcomer's pad (joy.c
+        # looks every 120 polls, 2 s), it opened their watch and they stood still. A press of
+        # 150 ms met that about once in 13 (seen 2026-12-24).
         def players():
             mark = len(host.lines)
             cheat(host, 'players', r'cheathook: players listed')
@@ -1445,19 +1448,24 @@ def main():
             cheat(host, 'kill20000', r'cheathook: kill 20000: \d+ guards')
             pause(1.5)   # the last push's coasting over: a baseline at rest
             before = players()
-            drive()
-            pause(secs + 2.5)   # the live script is read up to 1.25 s late (pc_testinput tiLiveProbe)
+            mark = len(host.lines)
+            if drive:
+                drive()
+                # the live script is read late (pc_testinput tiLiveProbe), later on a busy PC
+                wait('the push begins', lambda: host.find(r'input script: \d+ ms: command', mark), 15)
+            pause(secs + 1.25)
             after = players()
             d = {i: math.dist(after[i][:2], before[i][:2]) for i in after if i in before}
             log('    moved: ' + ', '.join(f'player {i} {v:.0f}' for i, v in d.items()))
             return [i for i, v in d.items() if v > 40]
 
         invincible()
+        start = len(host.lines)
         host.script('0 key W 400')   # player 1 on the keyboard this stage
         pause(1.5)
         log(f'  alone: {local_count(players())} local players')
         mark = len(host.lines)
-        host.script('0 pad start 150')
+        host.script('0 pad start 2500')
         wait('pad 1 asks to join', lambda: host.find(r"input: '.*' asks to join as player 2", mark), 10)
         pause(4.0)
         log(f'  shot {shot(host, "padjoin_p2_joined")}')
@@ -1476,7 +1484,7 @@ def main():
                f'pad 1 moved {pad1}, the keyboard {keys}')
 
         mark = len(host.lines)
-        host.script('0 pad2 start 150')
+        host.script('0 pad2 start 2500')
         wait('pad 2 asks to join', lambda: host.find(r"input: '.*' asks to join as player 3", mark), 10)
         pause(4.0)
         host.script('0 pad2 a 150')
@@ -1491,9 +1499,9 @@ def main():
         host.script('0 unplug 2')
         pause(3.0)
         pause(1.5)
-        idle = moved_by(lambda: None)                             # settled first: no one moves
+        idle = moved_by(None)                                    # settled first: no one moves
         gone = moved_by(lambda: host.script('0 key D 1500'))   # its seat must not follow the keyboard
-        host.script('0 pad2 start 150')   # plugged in again, START as a returning player would
+        host.script('0 pad2 start 2500')   # plugged in again, START as a returning player would
         pause(3.0)
         again = local_count(players())
         pad2b = moved_by(lambda: host.script('0 axis2 lefty -1 1500'))
@@ -1502,16 +1510,18 @@ def main():
         log(f'  shot {shot(host, "padjoin_back")}')
         # a fourth: pad 3 joins as player 4 and moves it alone
         mark = len(host.lines)
-        host.script('0 pad3 start 150')
+        host.script('0 pad3 start 2500')
         wait('pad 3 asks to join', lambda: host.find(r"input: '.*' asks to join as player 4", mark), 10)
         pause(4.0)
-        host.script('0 pad3 a 150')
+        host.script('0 pad3 start 150')   # START chooses the character as A does, and is not a pause either
         pause(3.0)
         four = local_count(players())
         pad3 = moved_by(lambda: host.script('0 axis3 lefty -1 1500'))
         log(f'  shot {shot(host, "padjoin_four")}')
         scheck('13. pad 3 joining makes four local players and moves player 4 only', four == 4 and pad3 == [3],
                f'{four} local players, pad 3 moved {pad3}')
+        watches = host.findall(r'watch: open.*', start)
+        scheck("13. the START that joins, or chooses the character, opens no watch", not watches, f'{len(watches)} opened')
         scheck('13. a seat whose pad is unplugged is not driven by the keyboard', gone == [0],
                f'the keyboard moved {gone} (idle: {idle} moved)')
         scheck('13. a pad plugged in again is the same player, not a new one', again == 3 and pad2b == [2],
