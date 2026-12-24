@@ -78,11 +78,11 @@ int main(void)
     assert(near(v.x, 0.6f) && near(v.y, -0.8f) && near(v.z, 0.0f));
     gevrPunchDir(0.5f, 0.0f, 0.0f, 0.0f, 1.0f, &v);
     assert(near(v.x, 1.0f) && near(v.y, 0.0f) && near(v.z, 0.0f));
-    /* right on top of the target: the way the puncher faces (facing is sin, -cos) */
+    /* right on top of the target: the way the puncher faces (-sin, cos: bondview2.c's walk) */
     gevrPunchDir(0.0f, 0.0f, 0.0f, 1.0f, 0.0f, &v);
-    assert(near(v.x, 1.0f) && near(v.y, 0.0f) && near(v.z, 0.0f));
+    assert(near(v.x, -1.0f) && near(v.y, 0.0f) && near(v.z, 0.0f));
     gevrPunchDir(0.0f, 0.0f, 0.0f, 0.0f, 1.0f, &v);
-    assert(near(v.x, 0.0f) && near(v.z, -1.0f));
+    assert(near(v.x, 0.0f) && near(v.z, 1.0f));
 
     /* the push: the game's unit vectors pass untouched, longer ones keep their direction at unit length */
     x = 0.6f; z = -0.8f; gevrHitPushDir(&x, &z); assert(x == 0.6f && z == -0.8f);

@@ -2244,9 +2244,9 @@ static void gevrPunchDir(f32 dx, f32 dy, f32 dz, f32 sintheta, f32 costheta, coo
 
     if (!(len > 0.001f))
     {
-        dx = sintheta;
+        dx = -sintheta;
         dy = 0.0f;
-        dz = -costheta;
+        dz = costheta;
         len = 1.0f;
     }
     out->x = dx / len;
@@ -2439,7 +2439,9 @@ void chraiFistAttackHandler(s32 hand, s32 item_id)
                 dz = prop->pos.z - playerprop->pos.z;
                 dist2 = dx * dx + dz * dz;
                 if (dist2 > 100.0f * 100.0f || fabsf(dy) > 100.0f) continue;
-                facing = dx * g_CurrentPlayer->vv_sintheta - dz * g_CurrentPlayer->vv_costheta;
+                /* the way they face is (-sin, cos), as the walk's (bondview2.c): the other way
+                 * round, a slap hit whoever stood behind and passed through the one in front (#443) */
+                facing = dz * g_CurrentPlayer->vv_costheta - dx * g_CurrentPlayer->vv_sintheta;
                 if (facing < 0.25f * sqrtf(dist2)) continue;
                 tile = playerprop->stan;
                 if (!stanTestLineUnobstructed(&tile, playerprop->pos.x, playerprop->pos.z,
