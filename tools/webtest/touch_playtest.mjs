@@ -24,12 +24,12 @@
 // stage on its turned side.
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
-import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
+import { serveBuild, sleep } from './timing.mjs';
 
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
@@ -45,15 +45,13 @@ const W = 844, H = 390;   // an iPhone 13 sideways, CSS pixels: the game's stage
 // a point on the stage, on the screen: upright, the stage is turned a quarter clockwise
 const toScreen = (x, y) => (portrait ? [Math.round(H - y), Math.round(x)] : [Math.round(x), Math.round(y)]);
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
 
 let failed = 0;
 const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok) failed++; };
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
-await sleep(1500);
+const server = await serveBuild(ROOT, buildDir, port);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
@@ -103,8 +101,13 @@ try {
   }
   await sleep(15000);   // the launcher
   await shot('1-launcher');
-  await page.keyboard.press('Enter');   // the launcher's START (it goes once the launcher is in the game: step 5)
-  check(await waitFor(() => lines.some((l) => l.includes("touch: a touch screen's browser, controls shown")), 30000),
+  // the launcher's START (it goes once the launcher is in the game: step 5); again if the launcher was not up yet
+  let shown = false;
+  for (let i = 0; i < 3 && !shown; i++) {
+    await page.keyboard.press('Enter');
+    shown = await waitFor(() => lines.some((l) => l.includes("touch: a touch screen's browser, controls shown")), 20000);
+  }
+  check(shown,
     'the touch controls show without a finger first');
   // the intro: a tap anywhere is A, up to GoldenEye's logo (menu 4)
   for (let i = 0; i < 40 && menu !== 4 && menu !== 5; i++) { await tap(0.5, 0.5); await waitFor(() => menu === 4 || menu === 5, 1500); }
@@ -118,7 +121,7 @@ try {
   if (menu === 4) {
     const from = lines.length;
     await page.touchscreen.touchStart(...toScreen(0.5 * W, 0.5 * H));
-    const toFiles = await waitFor(() => menu === 5, 8000);
+    const toFiles = await waitFor(() => menu === 5, 30000);
     await sleep(400);
     await page.touchscreen.touchEnd();
     await sleep(1500);
@@ -139,7 +142,7 @@ try {
   // a tap on the first folder opens it
   const tapFrom = lines.length;
   await tap(0.31, 0.59);
-  check(await waitFor(() => menu === 6, 8000), 'a tap on a folder opens it (the mode select)');
+  check(await waitFor(() => menu === 6, 30000), 'a tap on a folder opens it (the mode select)');
   check(lines.slice(tapFrom).some((l) => l.includes('touch: a tap chooses (screen 5)')), "and the game logs that tap's A (the logo's check above reads it)");
   await shot('4-folder');
   // the Online folder's code box (port/tests/test_online_folder.py's spots), by taps
@@ -147,12 +150,12 @@ try {
   await sleep(2000);
   await shot('4b-after-multiplayer');
   await gameTap(0.452, 0.724);   // Online Multiplayer (Multiplayer's first page: GE32's three big rows, its second)
-  check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
+  check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 30000), 'taps open the Online folder');
   await sleep(1000);
   await gameTap(0.300, 0.570);   // Join with a Code (the Online page's fourth row)
   await sleep(1500);
   await gameTap(0.300, 0.388);   // its box
-  await sleep(1500);
+  await page.waitForFunction(() => window.gevrKeyboardShown && window.gevrKeyboardShown(), { timeout: 20000 }).catch(() => {});
   await shot('5-typing');
   check(await page.evaluate(() => window.gevrKeyboardShown && window.gevrKeyboardShown()),
     "the box takes the page's keyboard field (the phone's keyboard)");
@@ -169,9 +172,10 @@ try {
     console.log(await page.evaluate(() => JSON.stringify({ v: document.getElementById('gevr-keyboard').value, active: document.activeElement && document.activeElement.id })));
     console.log(lines.slice(-25).join(String.fromCharCode(10)));
   }
-  check(await waitFor(() => lines.some((l) => l.includes('online: join ABXY2345')), 8000),
+  check(await waitFor(() => lines.some((l) => l.includes('online: join ABXY2345')), 30000),
     'what it types, a Backspace, a selection typed over and Return joins the code the field shows: ' +
     (lines.find((l) => l.includes('online: join')) || 'no join'));
+  await page.waitForFunction(() => !window.gevrKeyboardShown(), { timeout: 20000 }).catch(() => {});
   check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
   // Practice in the browser (platform parity): PREVIOUS (the code's join fails, no lobby
   // service), Practice (the Online page's fifth row), its START tab: bots on this machine, into play

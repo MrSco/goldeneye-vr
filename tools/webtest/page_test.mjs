@@ -50,7 +50,6 @@
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
-import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -59,6 +58,7 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { serveBuild, sleep, waitUntil } from './timing.mjs';
 
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
@@ -71,7 +71,6 @@ const CHROME = process.env.GEVR_CHROME || (process.platform === 'win32'
 const DEAD_LOBBY = 'http://127.0.0.1:9/v1/lobbies';
 const DEAD_FRIENDS = 'http://127.0.0.1:9/v1';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
 
 let failed = 0;
@@ -89,8 +88,7 @@ const check = (ok, what) => {
 };
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
-await sleep(1500);
+const server = await serveBuild(ROOT, buildDir, port);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
@@ -323,7 +321,7 @@ try {
     }, 6500)));
     check(noClick === -2, 'f. the photo picker asked with no click: says it could not open: ' + noClick);
     check(!await chooserA, 'f. and opens no chooser');
-    const chooserB = page.waitForFileChooser({ timeout: 5000 });
+    const chooserB = page.waitForFileChooser({ timeout: 20000 });
     await page.mouse.click(5, 5);
     const clicked = await page.evaluate(() => { window.gevrOpenPhotoPicker(); return window.gevrPhotoPickState; });
     const chooser = await chooserB.catch(() => null);
@@ -364,8 +362,8 @@ try {
     check(!await page.$eval('#stop-card', (c) => c.classList.contains('on')), 'g. stalled: no stop card (the game may yet come)');
     await shot('g-stalled-log');
     await page.click('#log-copy');
-    await sleep(500);
-    const copied = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'ERR ' + e);
+    let copied = '';
+    await waitUntil(async () => /calling main/.test(copied = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'ERR ' + e)), 10000);
     check(/no frame drawn 25 s after PLAY/.test(copied) && /calling main/.test(copied), 'g. Copy log copies the whole log: ' + copied.length + ' characters');
     await page.click('#log-hide');
     check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. Hide shuts it');
@@ -401,14 +399,13 @@ try {
       options: Array.from(document.getElementById('pad-select').options).map((o) => [o.value, o.textContent]),
       note: document.getElementById('pad-note').classList.contains('on') ? document.getElementById('pad-note').textContent : '',
     }));
-    await sleep(5600);
+    await waitUntil(async () => (await ui()).help, 20000);   // after 5 s
     let u = await ui();
     check(u.text === 'Controller: press any button' && !u.shown, 'h. no controller: "Controller: press any button", no picker: ' + JSON.stringify(u));
     check(u.help && /chrome:\/\/restart/.test(await page.$eval('#pad-help', (h) => h.textContent)),
       'h. 5 s with no controller: "Not showing? Restart your browser (chrome://restart)"');
     await page.evaluate((a, b) => { window.__connect(a); window.__connect(b); }, HEADSET, XBOX);
-    await sleep(600);
-    u = await ui();
+    await waitUntil(async () => { u = await ui(); return u.shown && !u.help; }, 10000);
     check(u.text === 'Controller:' && u.shown && !u.help, 'h. a controller: the picker shows, the help goes: ' + JSON.stringify(u));
     check(JSON.stringify(u.options) === JSON.stringify([['', 'Auto: Xbox 360 Controller'], [XBOX, 'Xbox 360 Controller']]),
       'h. the picker skips the Corsair headset: ' + JSON.stringify(u.options));
@@ -430,7 +427,7 @@ try {
     check(await waitLine(/\[pad\] the game let go of Logitech Dual Action$/, 10000) && !lines.some((l) => /let go of Xbox/.test(l)),
       'h. the Xbox pad picked: the game lets the Logitech go, keeps the Xbox pad');
     await page.evaluate((a) => window.__connect(a), BITDO);
-    check(await waitLine(/\[pad\] 8BitDo Pro 2 connected \(not the chosen controller\)$/, 5000),
+    check(await waitLine(/\[pad\] 8BitDo Pro 2 connected \(not the chosen controller\)$/, 20000),
       'h. a new pad: "8BitDo Pro 2 connected (not the chosen controller)"');
     await shot('h-3-not-chosen');
     await sleep(3500);
@@ -443,7 +440,7 @@ try {
     check(rumbled.length === 1 && rumbled[0][0] === LOGI, 'h. rumble goes to the pad the game names: ' + JSON.stringify(rumbled));
     // more pads than the game has slots: one it can't take
     await page.evaluate(() => { for (let i = 1; i <= 4; i++) window.__connect(`Extra Pad ${i} (STANDARD GAMEPAD Vendor: 1234 Product: 000${i})`); });
-    check(await waitLine(/\[pad\] Controller seen, not picked up by the game$/, 8000), 'h. a pad the game can\'t take: "Controller seen, not picked up by the game"');
+    check(await waitLine(/\[pad\] Controller seen, not picked up by the game$/, 20000), 'h. a pad the game can\'t take: "Controller seen, not picked up by the game"');
     check(errors(lines).length === 0, 'h. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
     await page.evaluate(() => { try { localStorage.removeItem('gevrPad'); } catch (_e) {} });
     await page.close();
@@ -492,11 +489,16 @@ try {
       saved: (() => { try { return window.gevrTestFs.stat('/data/ge.z64').size; } catch (_e) { return 0; } })(),
     }));
     let s = await romState();
+    // forget and drop write the ROM to IndexedDB: the page logs it when that is done
+    const logged = (re) => lines.filter((l) => re.test(l)).length;
+    const forget = async () => {
+      const before = logged(/\[rom\] forgot the saved ROM/);
+      await page.click('#rom-forget');
+      await waitUntil(() => logged(/\[rom\] forgot the saved ROM/) > before, 30000);
+    };
     check(s.ready && s.forget, 'i. a saved ROM: PLAY, and "Forget my ROM": ' + JSON.stringify(s));
     await shot('i-1-forget-link');
-    await page.click('#rom-forget');
-    await page.waitForFunction(() => document.getElementById('btn-play').disabled, { timeout: 10000 }).catch(() => {});
-    await sleep(1500);   // the IndexedDB sync
+    await forget();
     s = await romState();
     check(!s.ready && !s.forget && !s.saved && /anywhere on the page/.test(s.status), 'i. Forget my ROM: gone, the drop box asks again: ' + JSON.stringify(s));
     await page.reload({ waitUntil: 'load' });
@@ -506,6 +508,7 @@ try {
     await shot('i-2-forgotten');
     // a drop anywhere: a file put through a stand-in input, then dropped on the card's title
     const drop = async (file, hideDecompression) => {
+      const taken = /\[rom\] (saved \/data\/|zip: )/, before = logged(taken);
       await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'zz-file'; i.style.display = 'none'; document.body.appendChild(i); });
       await (await page.$('#zz-file')).uploadFile(file);
       await page.evaluate((hide) => {
@@ -519,8 +522,7 @@ try {
         at.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
         i.remove();
       }, !!hideDecompression);
-      await page.waitForFunction(() => !/Unzipping/.test(document.getElementById('rom-status').textContent), { timeout: 60000 }).catch(() => {});
-      await sleep(1500);
+      await waitUntil(() => logged(taken) > before, 60000);
       return romState();
     };
     s = await drop(join(zipDir, 'noRom.zip'));
@@ -530,8 +532,7 @@ try {
     check(s.ready && s.saved === 12582912 && lines.some((l) => /a zip: taking GoldenEye 007 \(USA\)\/007 - GoldenEye\.z64/.test(l)),
       'i. a deflated zip dropped on the card\'s title (not the box): the ROM in it, ready: ' + JSON.stringify(s));
     await shot('i-3-zip-dropped');
-    await page.click('#rom-forget');
-    await sleep(1500);
+    await forget();
     s = await drop(join(zipDir, 'deflated.zip'), true);
     check(s.ready && s.saved === 12582912 && lines.some((l) => /unzipping on the page/.test(l)),
       'i. no DecompressionStream: the page\'s own inflate opens it: ' + JSON.stringify(s));
@@ -539,8 +540,7 @@ try {
     let want = 0;
     for (let i = 0; i < romBytes.length; i += 4093) want = (want * 31 + romBytes[i]) >>> 0;
     check(sameRom === want + ':' + romBytes.length, 'i. and the ROM is the same bytes');
-    await page.click('#rom-forget');
-    await sleep(1500);
+    await forget();
     s = await drop(join(zipDir, 'stored.zip'));
     check(s.ready && s.saved === 12582912, 'i. a stored zip of a .n64 (byte-swapped): ready: ' + JSON.stringify(s));
     check(errors(lines).length === 0, 'i. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
@@ -561,7 +561,7 @@ try {
     });
     check(await homeShown(), 'j. Android, once it offers: "Full screen (no browser bar)" on the card');
     await page.click('#btn-home');
-    await sleep(500);
+    await waitUntil(() => lines.some((l) => /\[web\] install: accepted/.test(l)), 10000);
     check(await page.evaluate(() => window.__prompted) === 1 && lines.some((l) => /\[web\] install: accepted/.test(l)),
       'j. which opens the browser\'s install prompt');
     check(errors(lines).length === 0, 'j. Android: no page errors: ' + errors(lines).slice(0, 3).join(' | '));

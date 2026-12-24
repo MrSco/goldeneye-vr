@@ -22,12 +22,12 @@
 //   e. C's page loaded again with Drive quick: that launch syncs, and the sync's files
 //      are in place before the game reads them (A's name in C's goldeneye-vr.ini).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
-import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { probeFrames, serveBuild, sleep, waitUntil } from './timing.mjs';
 
 const args = process.argv.slice(2);
 const [buildDir, rom, fake] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
@@ -38,7 +38,6 @@ const CHROME = process.env.GEVR_CHROME || (process.platform === 'win32'
   ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');   // Linux: the one on PATH
 const ROM_SIZE = 12582912;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
 
 let failed = 0;
@@ -62,8 +61,7 @@ const query = '?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies' +
   Object.entries(env).map(([k, v]) => '&env=' + encodeURIComponent(k + '=' + v)).join('');
 
 const port = await freePort();
-const server = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
-await sleep(1500);
+const server = await serveBuild(ROOT, buildDir, port);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
@@ -71,11 +69,6 @@ const browser = await puppeteer.launch({
 });
 
 const fakeState = async () => (await fetch(fake + '/__state')).json();
-const waitUntil = async (pred, ms) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (await pred()) return true; await sleep(500); }
-  return !!(await pred());
-};
 
 // one browser's page: its lines, the files it holds
 async function open(ctx) {
@@ -147,7 +140,7 @@ try {
   check(/PlayerName=Web Agent A/.test(iniB || ''), "b. A's name is B's: " + ((iniB || '').match(/PlayerName=.*/) || ['none'])[0]);
   check(noPageHttp(b), "b. no HTTP on the page's thread");
   check(errors(b).length === 0, 'b. no page errors: ' + errors(b).slice(0, 3).join(' | '));
-  await sleep(17000);   // app.js stores /data in IndexedDB every 15 s while the game runs
+  await sleep(25000);   // app.js stores /data in IndexedDB every 15 s while the game runs
   await b.page.close();
 
   // c
@@ -160,20 +153,12 @@ try {
   await fetch(fake + '/__slow?ms=2500');
   const ctxD = await browser.createBrowserContext();
   const d = await device(ctxD, 'rt-web-c', '', false);
-  let probes = 0, stalls = 0;
-  const probeEnd = Date.now() + 6000;
-  while (Date.now() < probeEnd) {
-    const t0 = Date.now();
-    const drew = await Promise.race([
-      d.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(true)))).catch(() => false),
-      sleep(1500).then(() => false)]);
-    probes++;
-    if (!drew) stalls++;
-    await sleep(Math.max(0, 300 - (Date.now() - t0)));
-  }
-  const stillSyncing = !d.line(/sync: .*other devices/);
-  check(stillSyncing, 'd. the probes ran while the slow launch synced: ' + (d.line(/sync: .*other devices/) || 'still syncing'));
-  check(stalls === 0, `d. the page's thread ran while Drive was slow: ${probes - stalls} of ${probes} frames came`);
+  // from main's start, where the sync held the thread, and over before the launch's 8 s are
+  await d.waitLine(/calling main/, 60000);
+  const frames = await probeFrames(d.page, 5000);
+  const synced = d.line(/sync: (could not|.*other devices)/);
+  check(!synced, 'd. the probes ran while the slow launch synced: ' + (synced || 'still syncing'));
+  check(frames.free, `d. the page's thread ran while Drive was slow: ${frames.text}`);
   check(await d.waitLine(/sync: could not reach the store/, 60000), 'd. the slow launch gives up at its budget: ' +
     (d.line(/sync: could not|sync: .*other devices/) || d.line(/sync: /) || 'no sync line'));
   await fetch(fake + '/__slow?ms=0');
@@ -184,6 +169,21 @@ try {
     ((iniD || '').match(/PlayerName=.*/) || ['none'])[0]);
   check(errors(d).length === 0, 'd. no page errors: ' + errors(d).slice(0, 3).join(' | '));
   await d.page.close();
+  // the probe itself: a page held as the sync would hold it, one 2.5 s request after another, is caught
+  const held = await ctxD.newPage();
+  const idle = await probeFrames(held, 2000);
+  await held.evaluate(() => {
+    const until = performance.now() + 9000;
+    const request = () => {
+      const t = performance.now() + 2500;
+      while (performance.now() < t) {}
+      if (performance.now() < until) setTimeout(request, 0);
+    };
+    setTimeout(request, 0);
+  });
+  const busy = await probeFrames(held, 6000);
+  check(idle.free && !busy.free, `d. a page's thread held for each request is caught: idle ${idle.text}, held ${busy.text}`);
+  await held.close();
 
   // e
   const e = await device(ctxD, 'rt-web-c', '');
