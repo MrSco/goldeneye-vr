@@ -5315,6 +5315,7 @@ static void gevrPlaceRemoteSound(ALSoundState *state, s32 hand, f32 low, f32 hig
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
     extern int gevrNetSlotIsLocalHuman(int slot);
+    extern int gevrLocalViewCount(void);
     struct player *listener;
     s32 local;
     f32 dx, dz, dist, pan, yaw;
@@ -5339,9 +5340,9 @@ static void gevrPlaceRemoteSound(ALSoundState *state, s32 hand, f32 low, f32 hig
     }
 
     listener = g_playerPointers[local];
-    if (listener == NULL || listener->prop == NULL)
+    if (listener == NULL || listener->prop == NULL || gevrLocalViewCount() > 1)
     {
-        return;
+        return;   /* a split screen's views face apart: centred, as its other sounds */
     }
     dx = origin.x - listener->prop->pos.x;
     dz = origin.z - listener->prop->pos.z;

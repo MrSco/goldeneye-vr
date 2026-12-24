@@ -42,7 +42,6 @@ REVIEWED = {
     "src/game/gevr_dam_boat.c": 1,
     "src/game/gevr_forcepull.c": 1,
     "src/game/gevr_ghost.c": 1,
-    "src/game/gevr_sndpath.c": 1,
     "src/game/gevr_speedrun.c": 2,       # solo only, by design
     "src/game/gevr_thirdperson.c": 4,    # third person solo; the online Diorama's body: players in the game
     "src/game/gun.c": 7,

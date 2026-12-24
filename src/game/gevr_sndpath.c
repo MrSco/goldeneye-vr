@@ -47,7 +47,7 @@
 extern f32 room_data_float1;
 extern s32 sub_GAME_7F0537B8(f32 distance, f32 min, f32 max);
 extern bool netIsActive(void);
-extern int netGetLocalSlot(void);
+extern int gevrNetSlotIsLocalHuman(int slot);
 extern void sysLogPrintf(s32 level, const char *fmt, ...);
 extern void gevrVoiceListenerBasis(float forward[3], float up[3]);
 extern int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale);
@@ -324,35 +324,60 @@ void gevrSndPlaceFromProp(ALSoundState *state, PropRecord *source, coord3d *pos,
     gevrSndSpatialPlace(state, pos);
 }
 
-/* The one listener: the local player online, the player in solo; none in split screen */
-static PropRecord *spListener(void)
+/*
+ * Who hears: every player at this machine's speaker. The player in solo, all of
+ * them in a split screen, and in a match each of its players here (couch co-op and
+ * an online split screen have several: only the first heard, and the second player
+ * walked off to silent guards, #443).
+ */
+static s32 spListeners(PropRecord *out[MAX_PLAYER_COUNT])
 {
-    s32 local = netIsActive() ? netGetLocalSlot() : getPlayerCount() == 1 ? 0 : -1;
+    const s32 net = netIsActive();
+    const s32 count = getPlayerCount();
+    s32 n = 0;
+    s32 i;
 
-    if (local < 0 || local >= MAX_PLAYER_COUNT || g_playerPointers[local] == NULL)
+    for (i = 0; i < MAX_PLAYER_COUNT; i++)
     {
-        return NULL;
+        if ((net ? gevrNetSlotIsLocalHuman(i) : i < count) && g_playerPointers[i] != NULL
+            && g_playerPointers[i]->prop != NULL)
+        {
+            out[n++] = g_playerPointers[i]->prop;
+        }
     }
-    return g_playerPointers[local]->prop;
+    return n;
 }
 
-/* propobj.c: the sounds are measured here, to one listener */
+/* The one listener, for a sound's direction; none in a split screen, whose views face different ways */
+static PropRecord *spListener(void)
+{
+    PropRecord *all[MAX_PLAYER_COUNT];
+
+    return spListeners(all) == 1 ? all[0] : NULL;
+}
+
+/* propobj.c: the sounds are measured here, to the players at this machine */
 s32 gevrSndHasListener(void)
 {
-    return spListener() != NULL;
+    PropRecord *all[MAX_PLAYER_COUNT];
+
+    return spListeners(all) > 0;
 }
 
 /*
  * The volume of a sound at pos (in room, or -1 for the room under it) for the
  * local player, on the game's curve (propobj.c sub_GAME_7F0537B8), measured
- * the way it travels.
+ * the way it travels: in a split screen, as loud as it is for the nearest, as
+ * the game has it.
  */
 s32 gevrSndPathVolume(coord3d *pos, s32 room, f32 low, f32 high)
 {
-    PropRecord *listener = spListener();
-    f32 straight;
+    PropRecord *all[MAX_PLAYER_COUNT];
+    const s32 n = spListeners(all);
+    s32 loudest = 0;
+    s32 i;
 
-    if (listener == NULL)
+    if (n == 0)
     {
         return 0;
     }
@@ -372,16 +397,26 @@ s32 gevrSndPathVolume(coord3d *pos, s32 room, f32 low, f32 high)
             return sub_GAME_7F0537B8(spDist(&mid, pos) * scale, low, high);   /* the arena: straight, roofs cut */
         }
     }
-    straight = spDist(&listener->pos, pos);
-    if (straight >= high || s_path == NULL)
+    for (i = 0; i < n; i++)
     {
-        return sub_GAME_7F0537B8(straight, low, high);   /* the way round is never shorter */
+        f32 way = spDist(&all[i]->pos, pos);
+        s32 volume;
+
+        if (way < high && s_path != NULL)   /* the way round is never shorter */
+        {
+            if (room < 0 || room == 0xff)
+            {
+                room = spRoomAt(pos);
+            }
+            way = gevrSndPathDistance(all[i]->rooms[0], &all[i]->pos, room, pos);
+        }
+        volume = sub_GAME_7F0537B8(way, low, high);
+        if (volume > loudest)
+        {
+            loudest = volume;
+        }
     }
-    if (room < 0 || room == 0xff)
-    {
-        room = spRoomAt(pos);
-    }
-    return sub_GAME_7F0537B8(gevrSndPathDistance(listener->rooms[0], &listener->pos, room, pos), low, high);
+    return loudest;
 }
 
 /* A sound placed at pos is heard from there (or moved there, if placed already) */

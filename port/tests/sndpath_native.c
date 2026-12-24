@@ -6,11 +6,15 @@
 bg_portal_data_entry *g_BgPortals;
 f32 room_data_float1 = 1.0f;
 struct player *g_playerPointers[MAX_PLAYER_COUNT];
-s32 sub_GAME_7F0537B8(f32 distance, f32 min, f32 max) { (void)min; (void)max; return (s32)distance; }
+/* the distance itself, or (s_curve) a volume: the nearer the louder, as the game's */
+static int s_curve;
+s32 sub_GAME_7F0537B8(f32 distance, f32 min, f32 max) { (void)min; return s_curve ? (distance >= max ? 0 : (s32)(max - distance)) : (s32)distance; }
 bool netIsActive(void) { return TRUE; }
 s32 getPlayerCount(void) { return 1; }
 enum CAMERAMODE g_CameraMode = CAMERAMODE_FP;
-int netGetLocalSlot(void) { return 0; }
+/* the players at this machine, a bit each */
+static int s_localHumans = 1;
+int gevrNetSlotIsLocalHuman(int slot) { return (s_localHumans >> slot) & 1; }
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
 /* the scanned home's rooms (gevr_house_level.c): here room 9, which no portal reaches */
 int gevrHouseLevelIsRoom(int room) { return room == 9; }
@@ -147,6 +151,29 @@ EXPORT int test_sndpath(void)
         gevrSndSpatialVoice(&shot.voice);
         CHECK(g_gevrSndSpatialDir[0] < -0.99f);
         s_specFwd[0] = 0; s_specFwd[2] = -1;
+        /* couch co-op (#443): slots 0 and 2 play here, slot 1 is another machine's. Each hears what
+         * is by them, the loudest counts, and no direction is taken: the two views face apart */
+        {
+            static struct player mate, remote;
+            static PropRecord mateBody, remoteBody;
+
+            mateBody.pos = there; mateBody.rooms[0] = 3; mate.prop = &mateBody;
+            remoteBody.pos = nextdoor; remoteBody.rooms[0] = 2; remote.prop = &remoteBody;
+            g_playerPointers[1] = &remote;
+            g_playerPointers[2] = &mate;
+            s_curve = 1;
+            CHECK(gevrSndPathVolume(&there, 3, 400.0f, 1000.0f) == 0);   /* only the first here: too far */
+            s_localHumans = 5;
+            CHECK(gevrSndHasListener());
+            CHECK(gevrSndPathVolume(&there, 3, 400.0f, 1000.0f) == 1000);   /* at the second player's feet */
+            CHECK(gevrSndPathVolume(&here, 1, 400.0f, 1000.0f) == 1000);    /* and at the first's */
+            CHECK(gevrSndPathVolume(&nextdoor, 2, 400.0f, 1000.0f) == 0);   /* the other machine's is not heard here */
+            gevrSndSpatialVoice(&shot.voice);
+            CHECK(g_gevrSndSpatialSlot == -1);
+            s_localHumans = 1;
+            s_curve = 0;
+            g_playerPointers[1] = g_playerPointers[2] = NULL;
+        }
         /* freed: the next sound in that state is not placed */
         gevrSndSpatialForget(&shot);
         gevrSndSpatialVoice(&shot.voice);
