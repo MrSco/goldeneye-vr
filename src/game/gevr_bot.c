@@ -1433,10 +1433,12 @@ static s32 gevrBotDistMode(s32 slot, struct player *pl, GevrBot *bot, s32 diff)
     f32 mindist = limits[0];
     f32 maxdist = limits[1];
     f32 dist = bot->distance[bot->target];
+    /* the gun in the hand, as gevrBotCanFire has it: bot->weapon is the next one while they change */
+    const s32 launcher = gevrBotWeaponPref(pl->hands[GUNRIGHT].weaponnum)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE;
 
     if (diff == NET_BOT_MEAT) mindist *= 0.35f;
     else if (diff == NET_BOT_EASY) mindist *= 0.5f;
-    if (gevrBotWeaponPref(bot->weapon)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE)
+    if (launcher)
     {
         /* A launcher holds its fire within BOT_BLAST_CLEAR (gevrBotInReach): content to stand from
          * PD's 600, two bots in sight of each other between the two stood still for the rest of the
@@ -1450,7 +1452,7 @@ static s32 gevrBotDistMode(s32 slot, struct player *pl, GevrBot *bot, s32 diff)
     if (dist < maxdist)
     {
         /* nor where a launcher's round would burst on something in its way (gevrBotCanFire): it walks on */
-        if (bot->targetinsight && gevrBotWeaponPref(pl->hands[GUNRIGHT].weaponnum)->distconfig == BOT_DISTCFG_SHOOTEXPLOSIVE &&
+        if (launcher && bot->targetinsight &&
             g_playerPointers[bot->target] != NULL && g_playerPointers[bot->target]->prop != NULL &&
             !gevrBotLaunchClear(pl, g_playerPointers[bot->target]))
         {
