@@ -277,7 +277,7 @@ def main_checkout():
     return Path(common).parent
 
 
-def test_env(build, problems):
+def test_env(build, problems, quick=False):
     """The variables the tests read, set where this machine has the thing (one given
     already stays); what is missing goes in problems"""
     env = dict(os.environ, GEVR_TEST_LOOPBACK="1")   # a test that opens a port: no firewall prompt
@@ -340,6 +340,10 @@ def test_env(build, problems):
         if (release / "index.html").is_file():
             web = release
     env.setdefault("GEVR_WEB_BUILD_DIR", str(web))
+    # without it the web tests' server exits and Chrome says "connection refused" (Linux, 2026-12-24); the
+    # web build is one for every platform, so another checkout's will do
+    if not quick and not (Path(env["GEVR_WEB_BUILD_DIR"]) / "index.html").is_file():
+        problems.append(f"GEVR_WEB_BUILD_DIR: no built web game at {env['GEVR_WEB_BUILD_DIR']} (tools/build_web.ps1)")
     # the flat game the pack runtime tests start (test_packmesh/packoptic/modblood_runtime);
     # unset, they printed SKIP in every runner pass
     env.setdefault("GEVR_PACKMESH_EXE", str(Path(env["GEVR_PC_EXE_DIR"]) /
@@ -389,7 +393,7 @@ def main():
     logs = args.logs or Path(tempfile.mkdtemp(prefix="gevr-tests-"))
     logs.mkdir(parents=True, exist_ok=True)
     problems = []
-    env = test_env(not args.no_build and not args.quick, problems)
+    env = test_env(not args.no_build and not args.quick, problems, args.quick)
     for p in problems:
         print("  missing: " + p)
     if problems and not args.allow_skips:
