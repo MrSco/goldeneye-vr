@@ -51,6 +51,7 @@ _Static_assert(GEVR_DROP_GUN_SWITCH_LOWER == GUN_ANIM_STATE_SWITCH_LOWER && GEVR
 extern s32 g_gevrStereo;
 extern s32 g_GlobalTimer;
 extern int gevrCoopDowned(int player);   /* net_coop.c */
+extern int netPlayerIsSpectator(int slot);
 extern s32 lvlGetControlsLockedFlag(void);
 extern enum PROP getPropForHeldItem(ITEM_IDS item);
 extern s32 get_ammo_type_for_weapon(ITEM_IDS weapon);
@@ -325,13 +326,14 @@ static s32 gevrHandSwitching(const struct hand *h)
     return gevrDropHandSwitching(h->weapon_current_animation, h->weapon_action_state);
 }
 
-static s32 gevrDropPlayerDown(const struct player *pl)
+/* down, or watching: a spectator's hands show the gun of whoever they follow, not one to drop */
+static s32 gevrDropPlayerIdle(const struct player *pl)
 {
     s32 i;
 
     for (i = 0; i < MAX_PLAYER_COUNT; i++)
     {
-        if (g_playerPointers[i] == pl) return gevrCoopDowned(i);
+        if (g_playerPointers[i] == pl) return gevrCoopDowned(i) || netPlayerIsSpectator(i) || gevrSlotSpectating(i);
     }
     return 0;
 }
@@ -345,8 +347,8 @@ s32 gevrCanDropWeapon(struct player *pl, s32 hand)
     if (pl == NULL || pl->bonddead || pl->mpmenuon || lvlGetControlsLockedFlag()) return 0;
     /* not paused: the watch up (co-op's watch pause menu) or the native panel */
     if (pl->watch_animation_state != 0 || gevrNativePauseOpen()) return 0;
-    /* not down, waiting for a teammate, nor in the level's opening, before anyone plays (#443) */
-    if (gevrDropPlayerDown(pl)) return 0;
+    /* not down, waiting for a teammate, nor watching, nor in the level's opening, before anyone plays (#443) */
+    if (gevrDropPlayerIdle(pl)) return 0;
     if (g_CameraMode == CAMERAMODE_INTRO || g_CameraMode == CAMERAMODE_FADESWIRL || g_CameraMode == CAMERAMODE_SWIRL) return 0;
     /* in the tank the hand holds ITEM_TANKSHELLS, which gevrDropItemAllowed refuses */
     if (hand != GUNRIGHT && hand != GUNLEFT) return 0;
@@ -752,6 +754,11 @@ void gevrPlayerDropOnNetReq(s32 slot, u8 item, s16 prop_id, u16 ammo, const f32 
 
     if (!netIsHost() || !gevrDropWeaponEnabled()) return;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    if (netPlayerIsSpectator(slot))   /* an older version's: it holds nothing of its own */
+    {
+        sysLogPrintf(LOG_NOTE, "drop: player %d is watching: nothing to drop", slot);
+        return;
+    }
     if (!gevrDropItemAllowed((int)item, (int)prop_id)) return;
     if ((s32)getPropForHeldItem((ITEM_IDS)item) != (s32)prop_id) return;
     {
