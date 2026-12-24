@@ -15,6 +15,7 @@
 #define GEVR_DAM_BOAT_CLUSTER 0.28f
 #define GEVR_DAM_BOAT_UNITS_PER_SEC 1400.0f    /* ~14 m/s */
 #define GEVR_DAM_BOAT_TURN_PER_SEC 1.2f
+#define GEVR_DAM_BOAT_DEADZONE 0.08f   /* of the whole stick, each way (gevrBoatStickIdle) */
 #define GEVR_DAM_BOAT_HAND_METRES 0.55f
 
 typedef struct GevrBoatPad {
@@ -50,6 +51,8 @@ void gevrBoatBegin(GevrBoatRide *ride, float jx, float jy, float jz, float ix, f
 /* stick_x/stick_y are the raw stick, about -80..80. dt_frames is the game's
  * 60 Hz delta (1 at a full frame). */
 void gevrBoatDrive(GevrBoatRide *ride, float stick_x, float stick_y, float dt_frames);
+/* the whole stick (-1..1 each way) is inside the boat's dead zone: something else may drive */
+int gevrBoatStickIdle(float x, float y);
 
 int gevrBoatWithin(const GevrBoatRide *ride, float x, float y, float z, float radius);
 int gevrBoatAtLanding(const GevrBoatRide *ride);

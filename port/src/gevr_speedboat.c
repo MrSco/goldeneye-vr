@@ -137,6 +137,11 @@ int gevrBoatChoosePads(const GevrBoatPad *pads, int count, GevrBoatPlace *out)
     return 1;
 }
 
+int gevrBoatStickIdle(float x, float y)
+{
+    return x > -GEVR_DAM_BOAT_DEADZONE && x < GEVR_DAM_BOAT_DEADZONE && y > -GEVR_DAM_BOAT_DEADZONE && y < GEVR_DAM_BOAT_DEADZONE;
+}
+
 static float gevrBoatClampStick(float stick)
 {
     float v = stick / 80.0f;
@@ -149,7 +154,7 @@ static float gevrBoatClampStick(float stick)
     {
         v = -1.0f;
     }
-    if (v > -0.08f && v < 0.08f)
+    if (v > -GEVR_DAM_BOAT_DEADZONE && v < GEVR_DAM_BOAT_DEADZONE)
     {
         v = 0.0f;
     }

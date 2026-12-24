@@ -21,6 +21,7 @@
 #include "gevr_camera_collision.h"
 #include "gevr_romlayout.h"
 #include "gevr_dam_boat.h"
+#include "gevr_speedboat.h"   /* its dead zone */
 #include "gevr_throw.h"
 #endif
 #include <ultra64.h>
@@ -18176,7 +18177,8 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         extern f32 gevrMoveStickX, gevrMoveStickY;
         f32 sx = gevrMoveStickX, sy = gevrMoveStickY;
 
-        if (sx * sx + sy * sy < 0.14f * 0.14f)
+        /* inside the boat's own dead zone (gevr_speedboat.c): a controller's light push still drives */
+        if (gevrBoatStickIdle(sx, sy))
         {
             sx = g_CurrentPlayer->speedsideways;
             sy = g_CurrentPlayer->speedforwards;

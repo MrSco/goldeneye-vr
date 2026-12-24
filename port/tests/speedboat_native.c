@@ -108,6 +108,22 @@ EXPORT int test_dam_speedboat(void)
         return fail(10);
     }
 
+    /* a controller's light push is the boat's (at 0.14 it fell to the keys', and the headset's
+     * stick did nothing from 0.08 to there); under the boat's own dead zone it is nobody's */
+    if (gevrBoatStickIdle(0.09f, 0.0f) || gevrBoatStickIdle(0.0f, -0.09f) || !gevrBoatStickIdle(0.07f, -0.07f))
+    {
+        return fail(14);
+    }
+    {
+        const float x = ride.x, z = ride.z;
+
+        gevrBoatDrive(&ride, 0.0f, -0.09f * 80.0f, 1.0f);
+        if (ride.x == x && ride.z == z)
+        {
+            return fail(15);
+        }
+    }
+
     /* Hard over must stay in the reservoir. */
     gevrBoatBegin(&ride, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 8000.0f);
     ride.aboard = 1;
