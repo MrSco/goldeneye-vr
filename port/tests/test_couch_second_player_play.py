@@ -5,13 +5,16 @@ the second had none. Found by going through every such check after #443; each he
 hidden, muted PC game with a real pad's buttons, player 1 on the keyboard:
 
 d. Runway: the second player's pad skips the intro; they climb onto the tank, get in and drive
-   it, get out, and then player 1 gets in and drives (player 2 stopped at its side as at a wall);
+   it, get out, and then player 1 gets in and drives (player 2 stopped at its side as at a wall).
+   A player who drops out in the tank leaves it: whoever joins in their place is on foot, and
+   player 1 gets in;
 e. Horde: a pad's START joins in the wave; the second player holds B at the shotgun and buys it
    (the hold read player 1's B: the prompt said HOLD B and nothing came), and player 1 after.
 
 Needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM); gevr_run_tests.py gives both.
 """
 # gevr_run_tests: hosts on the game's port
+import math
 import re
 import sys
 import time
@@ -65,6 +68,43 @@ def tank(g):
         g.check(f'{who} gets in, drives and gets out', gone[player] > 150 and parked and abs(int(parked[1]) - x) > 150,
                 f'{gone[player]:.0f} on, {parked[0] if parked else "never drove"}')
         g.warp(f'as {player} at {x - 1500} -614 {z} 270')   # out of the other's way
+    # player 2 gets in once more, and drops out there
+    def board(player, ahead, back, button):
+        parked = re.findall(r'coop: tank tx: parked at (-?\d+),(-?\d+),(-?\d+)', g.log())[-1]
+        x, z = int(parked[0]), int(parked[2])
+        g.warp(f'as {player} at {x - 590} -614 {z} 270')
+        at = g.where()[player]
+        for _ in range(8):
+            left = x - at[0]
+            if abs(left) < 60:
+                break
+            ms = max(80, min(1500, int(abs(left) * 1.8)))
+            g.press(f'{ahead if left > 0 else back} {ms}', ms / 1000 + 0.6)
+            at = g.where()[player]
+        g.press(button, 3.0)
+    board(1, 'axis lefty -1', 'axis lefty 1', 'pad b 150')
+    since = len(g.log())
+    g.put('gevr_net.txt', 'dropout 1\n')
+    g.check('player 2 drops out in the tank and leaves it', g.wait(r'coop: player 1 left the tank with the game', 8, since))
+    time.sleep(2)
+    since = len(g.log())
+    g.press('pad start 100', 1)
+    if g.check('a pad\'s START joins in their place', g.wait(r'asks to join as player 2', 5, since)):
+        time.sleep(4)                           # their Select Character
+        g.press('pad a 100', 2)
+        since = len(g.log())
+        g.warp(f'as 1 at {x - 1500} -614 {z} 270')
+        before = g.where()
+        g.press('axis lefty -1 900', 1.8)
+        after = g.where()
+        gone = [math.hypot(b[0] - a[0], b[2] - a[2]) for a, b in zip(before, after)]
+        g.check('they are on foot, the tank where it was', len(gone) == 2 and gone[1] > 60 and not g.wait(r'coop: tank tx', 1, since),
+                ', '.join(f'{d:.0f}' for d in gone))
+        since = len(g.log())
+        board(0, 'key W', 'key S', 'key E 150')
+        g.press('key W 1500', 2.5)
+        g.press('key E 150', 1.0)
+        g.check('and player 1 gets in, drives and gets out', g.wait(r'coop: tank tx: parked at', 3, since))
 
 
 def horde(g):

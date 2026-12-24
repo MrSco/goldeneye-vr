@@ -17828,6 +17828,7 @@ typedef struct GevrTankGuard {
 } GevrTankGuard;
 
 static GevrTankGuard s_gevrTankRide[MAX_PLAYER_COUNT];   /* each local player's, while another is the current one */
+static void gevrCoopTankLeave(s32 slot);
 
 static void gevrTankRideSave(GevrTankGuard *ride)
 {
@@ -17850,7 +17851,6 @@ static void gevrTankRideLoad(const GevrTankGuard *ride)
 /* set_cur_player, before it changes the player */
 void gevrTankSwitchPlayer(s32 to)
 {
-    static const GevrTankGuard none;
     const s32 from = get_cur_playernum();
 
     if (!netIsActive() || to == from || to < 0 || to >= MAX_PLAYER_COUNT)
@@ -17863,7 +17863,7 @@ void gevrTankSwitchPlayer(s32 to)
     }
     if (!gevrNetSlotIsLocalHuman(to))
     {
-        s_gevrTankRide[to] = none;
+        gevrCoopTankLeave(to);
     }
     gevrTankRideLoad(&s_gevrTankRide[to]);
 }
@@ -17957,6 +17957,38 @@ static s32 gevrCoopIsTank(struct PropRecord *prop)
         && prop->obj->model != NULL;
 }
 
+/* a player who left this machine leaves no tank to whoever takes their slot next: its hull is
+ * solid again, and it was theirs to send no more */
+static void gevrCoopTankLeave(s32 slot)
+{
+    static const GevrTankGuard none;
+    struct PropRecord *const tank = s_gevrTankRide[slot].world;
+    s32 stood = tank == g_WorldTankProp;   /* another stands on it: theirs to leave */
+    s32 i;
+
+    for (i = 0; i < MAX_PLAYER_COUNT; i++)
+    {
+        stood = stood || (i != get_cur_playernum() && gevrNetSlotIsLocalHuman(i) && s_gevrTankRide[i].world == tank);
+    }
+    if (tank != NULL)
+    {
+        if (!stood && gevrCoopIsTank(tank)) sub_GAME_7F03D058(tank, 1);
+        sysLogPrintf(LOG_NOTE, "coop: player %d left the tank with the game", slot);
+    }
+    s_gevrTankRide[slot] = none;
+    s_gevrTankSent[slot] = NULL;
+}
+
+static void gevrCoopTankLeavers(void)
+{
+    s32 i;
+
+    for (i = 0; i < MAX_PLAYER_COUNT; i++)
+    {
+        if (i != get_cur_playernum() && !gevrNetSlotIsLocalHuman(i)) gevrCoopTankLeave(i);
+    }
+}
+
 /* MoveBond, a player here: their tank's pose while they drive, and once after they get out */
 static void gevrCoopSendTank(void)
 {
@@ -17969,6 +18001,7 @@ static void gevrCoopSendTank(void)
     {
         return;
     }
+    gevrCoopTankLeavers();
     if (g_PlayerIsInTank == 1 && gevrCoopIsTank(g_PlayerTankProp))
     {
         prop = g_PlayerTankProp;

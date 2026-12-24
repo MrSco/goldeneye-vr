@@ -3145,7 +3145,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
  * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE, "faces N" the host's
- * Faces rule. Any other word stays for the
+ * Faces rule, "dropout N" the player here in slot N leaves (the guest's DROP OUT). Any other word stays for the
  * launcher's probe.
  */
 extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
@@ -3203,6 +3203,9 @@ static void gevrNetHookGameProbe(void)
         /* "drop N": the host's Drop Weapon rule, live (#409) */
         if (netIsHost() && (side == 0 || side == 1)) gevrNetConfigSet(CFG_DROP_WEAPON, side);
         vr_log("nethook: drop weapon %d%s", side, netIsHost() ? "" : " ignored: not the host");
+    } else if (n >= 1 && strcmp(word, "dropout") == 0) {
+        /* "dropout N": a second player at this machine leaves, as mpmenu.c rowDropOutStep's (test_couch_second_player_play.py) */
+        vr_log("nethook: drop out %d: %d", side, netRequestRemoveLocalGuest(side) ? 1 : 0);
     } else if (n >= 1 && strcmp(word, "house") == 0) {
         /* the Horde lobby's YOUR HOUSE row (test_house_warning.py) */
         gevrHordeHouseToggle();

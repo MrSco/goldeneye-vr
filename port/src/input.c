@@ -1727,8 +1727,15 @@ static void inputOnlineSeatsSync(void)
     }
     if (n == 0) {
         if (s_onlineSeats) {
+            const s32 p1 = s_joinCount > 0 ? s_joinDev[0] : JOIN_NONE;
             inputSeatsClear();
             s_onlineSeats = 0;
+            /* player 1 keeps the device they sat with until they press another: the pad of the one
+             * who left was pressed last, and its START opened player 1's watch instead of joining again */
+            if (p1 != JOIN_NONE) {
+                s_onlineP1Dev = s_lastDevice = p1;
+                if (p1 == JOIN_OWN) s_onlineOwnBase = s_ownPresses - 1;
+            }
             sysLogPrintf(LOG_NOTE, "input: online seats cleared (one local player)");
         }
         return;
