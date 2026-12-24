@@ -52,6 +52,10 @@ protocol unchanged; close #442 and #443 then):
   in the Diorama and no weapon change queued; an old ini's third and fourth pad
   buttons kept; offline split screen's empty seats hear nothing; who takes a leaver's
   slot is not in their tank; an unreadable save is never written over.
+- From its second round: a downed headset changes no weapon and nobody down crouches;
+  a driver who drops out leaves the tank its shells; an unreadable save is waited for
+  and read again at the file select; Host Online keeps Host a Game's own mode; the last
+  guest gone, player 1 keeps their device and the leaver's START joins again.
 - A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
   test_couch_second_player_play (17 of their checks fail on v0.6.6).
 
