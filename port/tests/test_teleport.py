@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from gevr_sources import function_source
+
 ROOT = Path(__file__).resolve().parents[2]
 
 with tempfile.TemporaryDirectory(prefix="gevr-teleport-") as temp:
@@ -19,8 +21,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-teleport-") as temp:
 
 def body(text, signature):
     """The function's text, from its signature to its closing brace at column 0."""
-    start = text.index(signature)
-    return text[start:text.index("\n}\n", start)]
+    return function_source(text, signature)
 
 
 game = (ROOT / "src/game/gevr_teleport.c").read_text(encoding="utf-8")

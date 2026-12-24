@@ -1,15 +1,17 @@
 """Headless checks against production pause widgets, input gate and bundled ImGui."""
 from pathlib import Path
 import shutil, subprocess, tempfile
+from gevr_sources import function_source
 root=Path(__file__).resolve().parents[2]
 source=(root/'port/src/input.c').read_text(encoding='utf-8')
+first=function_source(source,'static bool inputFirstSpectates(void)')
 start=source.index('    {',source.index('    /* Menu owns A/B, triggers and sticks.'))
 end=source.index('\n#endif',start)
 fixture=(root/'port/tests/pause_input_native.cpp').read_text(encoding='utf-8')
 with tempfile.TemporaryDirectory(prefix='gevr-pause-input-') as temp:
     cpp=Path(temp)/'pause_input_native.cpp'
     exe=Path(temp)/'pause_input_native.exe'
-    cpp.write_text(fixture.replace('/* INSERT_PAUSE_INPUT */',source[start:end]),encoding='utf-8')
+    cpp.write_text(fixture.replace('/* INSERT_FIRST_SPECTATES */',first).replace('/* INSERT_PAUSE_INPUT */',source[start:end]),encoding='utf-8')
     subprocess.run([shutil.which('g++') or 'g++','-std=c++17','-O2','-I'+str(root/'port/vr'),str(cpp),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 radar=(root/'src/game/radar.c').read_text(encoding='utf-8')

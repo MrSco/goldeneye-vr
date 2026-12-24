@@ -63,8 +63,8 @@ def steps(start):
         t += 700
 
     shot('host_options')
-    press('dpdown')             # Level (the cursor starts on Scenario: the mouse that chose Host
-                                # was over the page's second row, and is moved off it first)
+    press('dpdown', 2)          # Level, the third row: the page comes up on its first, though the
+                                # mouse that chose Host is over its second (it is moved off after)
     press('dpright', 2)
     press('dpdown')             # Game Length
     press('dpright')

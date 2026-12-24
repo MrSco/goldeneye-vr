@@ -52,6 +52,21 @@ def _pattern(glob):
     return re.compile(out + r'\Z')
 
 
+def function_source(text, signature):
+    """the function of a C or C++ source whose head has signature, from there to its closing brace in
+    column 0: its definition, wherever a declaration stands above it. A test that took the first match
+    cut out the declaration and whatever followed it once input.c declared two functions early
+    (test_drop_weapon_binds, 2026-12-24)"""
+    text = text.replace('\r\n', '\n')
+    i = text.find(signature)
+    while i >= 0:
+        head = re.compile('[;{]').search(text, i + len(signature.rstrip('{\n ')))
+        if head and head.group() == '{':
+            return text[i:text.index('\n}', i) + 2]
+        i = text.find(signature, i + 1)
+    raise ValueError(f'no definition of {signature!r}')
+
+
 def repo_files(*globs, root=ROOT):
     """the repository's files matching any of globs (paths from root, as Path.glob takes
     them: 'port/**/*.cpp'), as Paths, sorted, each once; files git lists but the disk no

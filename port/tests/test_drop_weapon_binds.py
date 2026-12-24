@@ -20,6 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from gevr_sources import function_source as func
+
 ROOT = Path(__file__).resolve().parents[2]
 failed = []
 
@@ -28,12 +30,6 @@ def check(name, ok, detail=''):
     print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
     if not ok:
         failed.append(name)
-
-
-def func(text, signature):
-    """the function starting at signature, to its closing brace in column 0"""
-    i = text.index(signature)
-    return text[i:text.index('\n}\n', i) + 3]
 
 
 inputc = (ROOT / 'port/src/input.c').read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')

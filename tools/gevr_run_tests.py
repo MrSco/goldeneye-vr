@@ -8,6 +8,12 @@ that does, before a merge and before a release.
   python tools/gevr_run_tests.py              # all of them
   python tools/gevr_run_tests.py teleport mr  # names containing these words
   python tools/gevr_run_tests.py -j 4 --logs out/
+  python tools/gevr_run_tests.py --quick      # before every commit: those that don't start the game
+
+--quick leaves out every test that names the PC or web build (STARTS_GAME). What is left cuts
+functions out of the game's sources and compiles them with stand-ins: a function the game now
+calls and the stand-ins lack fails only there, and five such tests, broken for days, were found
+by the full suites at a release (2026-12-24).
 
 Each test's output goes to --logs (a temporary folder by default); a failure
 prints the end of its log. The exit code is the number of failures (capped).
@@ -47,6 +53,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
 TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)
+STARTS_GAME = re.compile(r"find_build|GEVR_PC_BUILD|GEVR_PC_EXE_DIR|GEVR_PACKMESH_EXE|GEVR_WEB_BUILD_DIR|gradlew|^# gevr_run_tests: (hosts|timeout)", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
 
 
@@ -305,6 +312,14 @@ def test_env(build, problems):
             env["GEVR_HD_PACK"] = str(hd)
         else:
             problems.append(f"GEVR_HD_PACK: no HD pack (a GoldenEye-007-HD checkout) at {hd}")
+    if not env.get("ANDROID_HOME") and os.name != "nt":
+        sdk = Path.home() / "gevr-linux-deps" / "android-sdk"   # beside what tools/build_linux.sh takes there
+        if sdk.is_dir():
+            env["ANDROID_HOME"] = str(sdk)
+    if not env.get("GEVR_CHROME") and os.name != "nt":
+        chrome = Path.home() / "gevr-linux-deps" / "chrome" / "chrome-linux64" / "chrome"
+        if chrome.is_file():
+            env["GEVR_CHROME"] = str(chrome)
     sys.path.insert(0, str(ROOT / "tools"))
     import build_pc
     if build:
@@ -351,6 +366,7 @@ def skipped(log):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("words", nargs="*", help="only tests whose names contain one of these")
+    ap.add_argument("--quick", action="store_true", help="only the tests that don't start the game")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 2)))
     ap.add_argument("--timeout", type=int, default=900, help="seconds per test")
     ap.add_argument("--logs", type=Path, help="folder for each test's output")
@@ -361,6 +377,8 @@ def main():
     tests = sorted((ROOT / "port/tests").glob("test_*.py"))
     if args.words:
         tests = [t for t in tests if any(w in t.stem for w in args.words)]
+    if args.quick:
+        tests = [t for t in tests if not STARTS_GAME.search(t.read_text(encoding="utf-8", errors="replace"))]
     elsewhere = [t for t in tests if only_on(t) not in (None, this_platform())]
     tests = [t for t in tests if t not in elsewhere]
     if elsewhere:
@@ -371,7 +389,7 @@ def main():
     logs = args.logs or Path(tempfile.mkdtemp(prefix="gevr-tests-"))
     logs.mkdir(parents=True, exist_ok=True)
     problems = []
-    env = test_env(not args.no_build, problems)
+    env = test_env(not args.no_build and not args.quick, problems)
     for p in problems:
         print("  missing: " + p)
     if problems and not args.allow_skips:

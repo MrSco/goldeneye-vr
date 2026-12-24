@@ -13,7 +13,11 @@ static float gevrTurnAxis;
 static int netIsActive() { return online; }
 static int netCoopActive() { return coop; }
 static int netHordeActive() { return horde; }
-static int gevrSpectating() { return spectating; }
+/* the first player here watches, or another player does: only the first's Start is asked about here */
+static int othersSpectating;
+static int netGetLocalSlot() { return localSlot; }
+static int gevrSlotSpectating(int slot) { return slot==localSlot ? spectating : othersSpectating; }
+/* INSERT_FIRST_SPECTATES */
 /* mpmenu.c: a game screen (Select Character, Select Stage) up in place of the window */
 static int panelOpen,panelCancels;
 static int gevrMenuPanelIsOpen(int slot) { return panelOpen && slot==localSlot; }
@@ -67,7 +71,7 @@ int main() {
     /* Online campaign co-op: Menu / wrist-raise gesture reaches GoldenEye's in-game watch menu! */
     for(int slot:{0,1,3}) {
         online=0;coop=0;horde=0;spectating=0;trigger=0;inMenus=0;panelOpen=0;panelCancels=0;poll(0);
-        online=1;coop=1;horde=0;spectating=0;localSlot=idx=slot;players[slot].mpmenuon=0;
+        online=1;coop=1;horde=0;spectating=0;othersSpectating=1;localSlot=idx=slot;players[slot].mpmenuon=0;
         g_gevrWatchGesturePending=1;
         auto pad=poll(1);
         check(!players[slot].mpmenuon,"co-op Start does not force mpmenuon");
@@ -86,6 +90,7 @@ int main() {
         check((pad.button&START_BUTTON)!=0 && !players[slot].mpmenuon,"next co-op Start reaches the watch again");
         poll(0);
     }
+    othersSpectating=0;
     /* Co-op spectator still opens the native pause menu on Start. */
     online=1;coop=1;horde=0;spectating=1;trigger=0;inMenus=0;panelOpen=0;localSlot=idx=2;players[2].mpmenuon=0;poll(0);
     {
