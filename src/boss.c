@@ -495,11 +495,24 @@ void bossMainloop(void)
         g_StageNum = (((s32)(tokenFindLevel[0] * 10) + (s32)tokenFindLevel[1]) - 0x210);
     }
 
+#ifdef GEVR
+    /*
+     * The saves are read here at every boot, wherever it goes: an online match
+     * from the launcher, and a restart to the Online folder (a match or a party
+     * left, gevr_resume.h), pass both screens that read them (front.c, the legal
+     * screen and the file select). Unread, saves[] is all zeros and folder 1
+     * matches its first slot: a silent match (#62), and a second couch party with
+     * every watch option off, only Dam open and nothing saved (#443).
+     */
+    fileValidateSaves();
+#endif
     if (g_StageNum != LEVELID_TITLE)
     {
         if (gamemode != GAMEMODE_MULTI)
         {
+#ifndef GEVR
             fileValidateSaves();
+#endif
             fileSetCurrentFolder(FOLDER1);
             set_selected_difficulty(DIFFICULTY_AGENT);
             set_solo_and_ptr_briefing(g_StageNum);
@@ -511,21 +524,6 @@ void bossMainloop(void)
                 lvlSetSelectedDifficulty(*(const unsigned char*)tokenFind(1, "-hard") - '0');
             }
         }
-#ifdef GEVR
-        else
-        {
-            /*
-             * An online match boots here from the launcher, past the legal
-             * screen that reads the saves (front.c). Unread, saves[] was all
-             * zeros, folder 1 matched its first slot, and every stage start
-             * (init_watch_at_start_of_stage) set the music and effects volume
-             * from it: 0, a silent match (#62). Read as the menus do; the
-             * match then takes folder 1's settings, as a menu launch with no
-             * folder chosen would.
-             */
-            fileValidateSaves();
-        }
-#endif
     }
 
     nowCount = osGetCount();
@@ -1048,9 +1046,9 @@ void bossWebInit(void)
         tokenFindLevel = (const unsigned char *)tokenFind(1, "-level_");
         g_StageNum = (((s32)(tokenFindLevel[0] * 10) + (s32)tokenFindLevel[1]) - 0x210);
     }
+    fileValidateSaves();   /* at every boot, as bossMainloop */
     if (g_StageNum != LEVELID_TITLE) {
         if (gamemode != GAMEMODE_MULTI) {
-            fileValidateSaves();
             fileSetCurrentFolder(FOLDER1);
             set_selected_difficulty(DIFFICULTY_AGENT);
             set_solo_and_ptr_briefing(g_StageNum);
@@ -1058,8 +1056,6 @@ void bossWebInit(void)
                 set_selected_difficulty(*(const unsigned char *)tokenFind(1, "-hard") - '0');
                 lvlSetSelectedDifficulty(*(const unsigned char *)tokenFind(1, "-hard") - '0');
             }
-        } else {
-            fileValidateSaves();
         }
     }
     nowCount = osGetCount();
