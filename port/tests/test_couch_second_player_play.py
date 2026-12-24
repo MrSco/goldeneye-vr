@@ -1,0 +1,101 @@
+"""What player 1 can do, the second player at the same screen can too (#443's class).
+
+Several of the port's per-player states were the machine's one player's: with two at one screen
+the second had none. Found by going through every such check after #443; each here played on the
+hidden, muted PC game with a real pad's buttons, player 1 on the keyboard:
+
+d. Runway: the second player's pad skips the intro; they climb onto the tank, get in and drive
+   it, get out, and then player 1 gets in and drives (player 2 stopped at its side as at a wall);
+e. Horde: a pad's START joins in the wave; the second player holds B at the shotgun and buys it
+   (the hold read player 1's B: the prompt said HOLD B and nothing came), and player 1 after.
+
+Needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM); gevr_run_tests.py gives both.
+"""
+# gevr_run_tests: hosts on the game's port
+import re
+import sys
+import time
+
+from test_couch_kbm_play import BOOT, PARTY, later, play_all
+
+
+def tank(g):
+    if not g.check('the party\'s missions', g.wait(r'couch co-op: 2 player', 60)):
+        return
+    time.sleep(3)
+    g.put('gevr_level.txt', 'runway 0\n')
+    g.wait(r'levelhook: runway', 5)
+    time.sleep(1.5)
+    g.press('key Return 100', 1)                # its briefing's START
+    if not g.check('Runway\'s intro', g.wait(r'intro-mode: 0 -> 1 ', 40)):
+        return
+    since = len(g.log())
+    for _ in range(4):                          # a caption of the intro each
+        g.press('pad a 100', 1.0)
+        if g.wait(r'intro-skip', 0.5, since):
+            break
+    g.check('player 2\'s pad skips the intro', g.wait(r'intro-skip', 1, since))
+    if not g.check('they play', g.wait(r'intro-mode: \d+ -> 4', 30, since)):
+        return
+    g.cheat('invincible as1 invincible')
+    for player, on, button, drive in ((1, 'axis lefty -1 1700', 'pad b 150', 'axis lefty -1 2000'),
+                                      (0, 'key W 1700', 'key E 150', 'key W 2000')):
+        who = f'player {player + 1}'
+        tank_at = re.findall(r'coop: tank tx: parked at (-?\d+),(-?\d+),(-?\d+)', g.log())
+        x, z = (int(tank_at[-1][0]), int(tank_at[-1][2])) if tank_at else (14190, -4466)
+        g.warp(f'as {player} at {x - 590} -614 {z} 270')
+        ground = g.where()[player]
+        g.press(on, 2.3)
+        up = g.where()[player]
+        g.check(f'{who} climbs onto the tank', up[1] - ground[1] > 80, f'{ground[1]:.0f} -> {up[1]:.0f}')
+        g.press(button, 3.0)                    # in, and settled in the seat
+        before = g.where()
+        g.press(drive, 3.0)
+        after = g.where()
+        gone = [abs(b[0] - a[0]) for a, b in zip(before, after)]
+        since = len(g.log())
+        g.press(button, 1.0)
+        # its place as it is left, sent by whoever drove: in it, not walking on its deck
+        parked = g.wait(r'coop: tank tx: parked at (-?\d+),', 3, since)
+        g.check(f'{who} gets in, drives and gets out', gone[player] > 150 and parked and abs(int(parked[1]) - x) > 150,
+                f'{gone[player]:.0f} on, {parked[0] if parked else "never drove"}')
+        g.warp(f'as {player} at {x - 1500} -614 {z} 270')   # out of the other's way
+
+
+def horde(g):
+    if not g.check('Horde on Facility', g.wait(r'horde: \d+ reachable station pads', 90)):
+        return
+    time.sleep(2)
+    g.put('gevr_net.txt', 'wave\n')
+    time.sleep(2)
+    g.cheat('invincible')
+    g.click(132, 894, 1)                        # Resume: the window is up through the setup
+    g.press('key W 200', 1)                     # player 1 is on the keyboard
+    since = len(g.log())
+    g.press('pad start 100', 1)
+    if not g.check('a pad\'s START joins', g.wait(r'p1 hand [1-9]', 15, since)):
+        return
+    time.sleep(3)                               # their Select Character
+    g.press('pad a 100', 2)
+    g.cheat('as1 invincible')
+    pad = re.search(r'horde: station \d+, SHOTGUN: pad (\d+)', g.log())[1]
+    for player, button in ((1, 'pad b 2200'), (0, 'key E 2200')):
+        since = len(g.log())
+        g.warp(f'as {player} {pad}')
+        time.sleep(1)
+        g.press(button, 2.6)
+        g.check(f'player {player + 1} holds B at the shotgun and has it',
+                g.wait(rf'p{player} hand 15 ', 4, since), (g.wait(r'horde: hold done.*', 0.5, since) or ['no hold'])[0])
+
+
+def main():
+    return play_all([
+        (tank, 'd', BOOT + ''.join(later(PARTY, 23000).splitlines(True)[:3]), None),
+        (horde, 'e', '0 axis leftx 0 1\n', {
+            'gevr_net.txt': 'host horde\n',
+            'goldeneye-vr.ini': '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nHordeStartWave=10\n'}),
+    ])
+
+
+if __name__ == '__main__':
+    sys.exit(main())

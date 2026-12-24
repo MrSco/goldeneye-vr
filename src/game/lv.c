@@ -1754,6 +1754,64 @@ void lvlManageMpGame(void)
                 strcpy(last, line);
             }
         }
+        /* ... and the rounds in each one's guns, when they change (#443: player 2's pad fired player 1's) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char lastRounds[96];
+            char line[96] = "";
+            s32 i, n = 0;
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n >= 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d %d %d", i, p->hands[GUNRIGHT].weapon_ammo_in_magazine,
+                              p->hands[GUNLEFT].weapon_ammo_in_magazine);
+            }
+            if (strcmp(line, lastRounds) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-rounds: game %d%s", g_GlobalTimer, line);
+                strcpy(lastRounds, line);
+            }
+        }
+        /* ... and the watch's options with their save folder, when they change (#443: they went off by themselves) */
+        if (testTicks)
+        {
+            extern s32 selected_folder_num;
+            static char lastOptions[96];
+            char line[96];
+
+            snprintf(line, sizeof(line), "stage %d look %d autoaim %d toggle %d sight %d ahead %d ammo %d, folder %d", (int)g_CurrentStageToLoad, (int)get_cur_player_look_vertical_inverted(),
+                     (int)cur_player_get_autoaim(), (int)cur_player_get_aim_control(), (int)cur_player_get_sight_onscreen_control(),
+                     (int)cur_player_get_lookahead(), (int)cur_player_get_ammo_onscreen_setting(), (int)selected_folder_num);
+            if (strcmp(line, lastOptions) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-options: %s", line);
+                strcpy(lastOptions, line);
+            }
+        }
+        /* ... and why each one's sight and ammo are hidden, when it changes (0: shown; #443: no crosshair) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char lastSight[96];
+            char line[96] = "";
+            s32 i, n = 0;
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n >= 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d sight %x ammo %x", i, (unsigned)p->gunsightmode,
+                              (unsigned)p->gunammooff);
+            }
+            if (strcmp(line, lastSight) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-sight: game %d%s", g_GlobalTimer, line);
+                strcpy(lastSight, line);
+            }
+        }
         /* ... and their health, when it changes (#400: a guard that should stand by fought) */
         if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
         {

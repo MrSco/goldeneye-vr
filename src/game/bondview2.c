@@ -1494,6 +1494,16 @@ static void gevrCheatProbe(s32 inlevel)
     }
     while (fscanf(fp, "%31s", word) == 1)
     {
+        /* "as<N>": the words after it are player N's, in a split screen (gevrCheatProbe) */
+        if (strncasecmp(word, "as", 2) == 0 && word[2] >= '0' && word[2] <= '9')
+        {
+            id = atoi(word + 2);
+            if (id < getPlayerCount() && g_playerPointers[id] != NULL)
+            {
+                set_cur_player(id);
+            }
+            continue;
+        }
         /* "stall": freeze the game thread 7 s - tests the watchdog stack dump */
         if (strcasecmp(word, "stall") == 0)
         {
@@ -3127,7 +3137,7 @@ static s32 gevrWarpNearDish(coord3d *dish, s32 model, f32 reach)
         ObjectRecord *obj = (ObjectRecord *) def;
 
         if ((model < 0 ? def->type == PROPDEF_PROP && (obj->obj == PROP_SEVDISH || obj->obj == PROP_SATDISH)
-                       : (gevrWarpIsObject(def->type) || def->type == PROPDEF_AUTOGUN) && obj->obj == model) && obj->pad >= 0)
+                       : (gevrWarpIsObject(def->type) || def->type == PROPDEF_AUTOGUN || def->type == PROPDEF_TANK) && obj->obj == model) && obj->pad >= 0)
         {
             PadRecord *pad = gevrWarpPad(obj->pad);
 
@@ -3249,6 +3259,20 @@ static void gevrWarpProbe(s32 inlevel)
     if (fscanf(fp, "%31s", word) != 1)
     {
         word[0] = 0;
+    }
+    /* "as N ...": player N of a split screen moves (gevrWarpProbe) */
+    if (strcmp(word, "as") == 0)
+    {
+        if (fscanf(fp, "%d", &padnum) == 1 && padnum >= 0 && padnum < getPlayerCount()
+            && g_playerPointers[padnum] != NULL && g_playerPointers[padnum]->prop != NULL)
+        {
+            set_cur_player(padnum);
+        }
+        padnum = -1;
+        if (fscanf(fp, "%31s", word) != 1)
+        {
+            word[0] = 0;
+        }
     }
     if (strcmp(word, "guard") == 0 && fscanf(fp, "%f", &reach) != 1)
     {
@@ -3953,8 +3977,15 @@ void gevrStereoFrame(s32 inlevel)
         extern void gevrAchGameToastFrame(s32 inlevel);   /* gevr_achievements_game.c: an unlock's message */
         gevrAchGameToastFrame(inlevel);
     }
-    gevrCheatProbe(inlevel);
-    gevrWarpProbe(inlevel);
+    {
+        /* the files' "as N" words act as another player of a split screen */
+        const s32 was = get_cur_playernum();
+
+        gevrCheatProbe(inlevel);
+        set_cur_player(was);
+        gevrWarpProbe(inlevel);
+        set_cur_player(was);
+    }
     opening = gevrWatchOpeningByGesture(inlevel);
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
