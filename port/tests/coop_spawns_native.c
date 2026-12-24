@@ -88,6 +88,7 @@ s32 getPlayerCount(void) { return 4; }
 #define GEVR_TOY_SLOTS 0
 s32 gevrToyThinks(void) { return FALSE; }
 s32 gevrBodyRetireForAi(ChrRecord *chr) { return FALSE; } /* online corpses use ordinary cleanup */
+void gevrModGuardSpawned(ChrRecord *chr) { (void)chr; } /* gevr_modgame.c: a mod's guard_spawned */
 u64 sysGetMicroseconds(void) { return now; }
 void netAllyHostTick(void) {}
 void gevrPlayerDropTick(void) {}   /* gevr_weapondrop.c: Drop weapon's host tick (#409) */

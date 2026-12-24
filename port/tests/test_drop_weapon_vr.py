@@ -69,7 +69,7 @@ gunc = read('src/game/gun.c')
 dropc = read('src/game/gevr_weapondrop.c')
 bv2 = read('src/game/bondview2.c')
 
-vr_block = between(inputc, "        /* Co-op & Horde Drop Weapon (#409), the headset's two ways:", '        const bool lclick')
+vr_block = between(inputc, "        /* Co-op & Horde Drop Weapon (#409), the headset's two ways:", '        // Both grips on the virtual screen')
 consume = func(inputc, 's32 inputConsumeVrDropWeapon(')
 pending = re.search(r'static u8 s_vrDropPending\[[^\n]*\n', inputc).group(0)
 consumer = between(bv2, '            extern s32 inputConsumeDropWeapon(s32 player);', '\n#endif\n    }\n\n    if (moveData.canSwivelGun)')

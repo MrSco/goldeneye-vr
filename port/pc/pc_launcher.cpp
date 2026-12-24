@@ -495,12 +495,12 @@ bool pcOpenPicker(const char *method)
         FILE *f = nullptr;
 #ifdef _WIN32
         std::wstring file;
-        const PickResult r = pcChooseFile(L"ROM hacks\0*.ips;*.bps;*.xdelta;*.vcdiff;*.z64;*.v64;*.n64;*.zip;*.rar;*.7z\0All files\0*.*\0", L"Choose a patch, hacked ROM, ZIP, RAR or 7z", &file);
+        const PickResult r = pcChooseFile(L"Mods and ROM hacks\0*.ips;*.bps;*.xdelta;*.vcdiff;*.z64;*.v64;*.n64;*.zip;*.rar;*.7z\0All files\0*.*\0", L"Choose a patch, hacked ROM, mod ZIP, RAR or 7z", &file);
         if (r == PICK_CHOSEN && (f = _wfopen(file.c_str(), L"rb")) != nullptr)
             gevrLauncherModPicked(f, nullptr, pcNarrow(file.substr(file.find_last_of(L"/\\") + 1)).c_str());
 #else
         std::string file;
-        const PickResult r = pcChooseFile("Choose a patch, hacked ROM, ZIP, RAR or 7z", "*.ips *.bps *.xdelta *.vcdiff *.z64 *.v64 *.n64 *.zip *.rar *.7z", &file);
+        const PickResult r = pcChooseFile("Choose a patch, hacked ROM, mod ZIP, RAR or 7z", "*.ips *.bps *.xdelta *.vcdiff *.z64 *.v64 *.n64 *.zip *.rar *.7z", &file);
 #ifdef GEVR_IOS
         const char *copy = file.c_str();   // ios_picker.m's, tvos_upload.mm's or VosApp.swift's own copy
 #else

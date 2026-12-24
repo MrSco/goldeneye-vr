@@ -248,7 +248,7 @@ static int zipHack(const char *dir, const char *path, const char *label, gevrHac
                 mz_zip_reader_end(&z);
                 gevrModInfo info = {0};
                 int rc = gevrRomInstallMemory(c->data, c->size, &info, why, cap);
-                if (!rc) snprintf(why, cap, "Installed %s. Select it under Campaign.", info.m.title);
+                if (!rc) snprintf(why, cap, info.m.kind == GEVR_MOD_OVERLAY ? "Installed %s." : "Installed %s. Select it under Campaign.", info.m.title);
                 return rc;
             }
             if (candidate(c, st.m_filename, i, st.m_uncomp_size)) {

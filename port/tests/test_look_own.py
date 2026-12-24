@@ -88,7 +88,8 @@ def main():
     def solo(name, outfit, head, hands=0):
         folder = root / name
         ini = INI.replace(f'MpOutfit={OUTFIT}\nMpHead={HEAD}\n', f'MpOutfit={outfit}\nMpHead={head}\nMpHands={hands}\n')
-        cmd, env, flags = prepare(build, rom, folder, script(['20000 quit']), {'goldeneye-vr.ini': ini})
+        inputs = script(['5000 pad start 100', '6500 pad start 100', '20000 quit'])
+        cmd, env, flags = prepare(build, rom, folder, inputs, {'goldeneye-vr.ini': ini})
         with open(folder / 'out.txt', 'wb') as out:
             try:
                 subprocess.run(cmd + ['--boot-stage', '33'], cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT,

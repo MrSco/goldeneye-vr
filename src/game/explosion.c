@@ -27,6 +27,7 @@
 #include "gevr_dlight.h"
 #include "gevr_dlights.h"
 #include "gevr_blood.h"
+#include "gevr_modblood.h"
 #include "gevr_interp.h"
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
@@ -3175,6 +3176,9 @@ static Gfx *gevrBloodDecalsDraw(Gfx *gdl, s32 floors)
         if (!selected)
         {
             texSelect(&gdl, &impactimages[GEVR_BLOOD_IMPACT_TYPE], g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk1, g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk2, 2U);
+            /* a pack's blood: its splat sheet on walls, its pool sheet on floors
+             * (gevrBloodDecal gave the corners in that sheet) */
+            gdl = gevrModBloodSplatArt(gdl, floors);
             selected = 1;
         }
         gSPVertex(gdl++, osVirtualToPhysical(vtx), 4, 0);

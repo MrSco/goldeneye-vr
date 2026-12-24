@@ -36,6 +36,10 @@ REVIEWED = {
     ('port/src/gevr_bean_tree.inc.h',
      'v[k].uv[0] = onaxis[k] ? 0 : atan2f(dz, dx) / (2 * 3.14159265358979323846f) + 0.5f;'):
         'a repeating texture coordinate: one seam either way, only where it falls moves',
+    ('port/src/gevr_modblood.c', 'const float angle = atan2f(direction[2], direction[0]);'):
+        'fragment headings add fixed offsets and feed only cosf and sinf, so a full turn has no effect',
+    ('port/src/gevr_modblood.c', 'angle += atan2f(heading.y, heading.x);'):
+        'sprite roll feeds only cosf and sinf for its axes and centre offset, with no angle interpolation',
     ('port/src/gevr_photo.c', 'fit->turn = atan2f(b, a) * (180.0f / 3.14159265f);'):
         'fitClamp, called next, folds the turn into -180..180',
     ('port/src/gevr_ragdoll.c',

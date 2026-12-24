@@ -39,7 +39,7 @@ versions and Multiplayer Mirror Mode use separate community packs.
 
 For online campaign co-op, everyone needs the same game version and pack. Import
 the same patch or equivalent cartridge in-game on both copies, or install the
-same prebuilt pack ZIP on both. Different filenames are fine. Protocol 35 checks
+same prebuilt pack ZIP on both. Different filenames are fine. Protocol 36 checks
 the full pack checksum and the base ROM. Players using v0.6.3 must update.
 As with built-in hack campaigns, deathmatch, Horde and bots use the original
 campaign. No cartridge or patch is sent to another player.

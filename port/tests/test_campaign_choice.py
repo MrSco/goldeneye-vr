@@ -2,7 +2,7 @@
 the next start (port/vr/vr_menus.cpp gevrCampaignChoose): the running game keeps
 the campaign it booted, whose ROM and tables are loaded, and Restart Game applies
 the choice. A mod campaign (docs/rom-hack-converter.md) is a cartridge and a mod's id,
-and its choice waits the same way (VrCampaignModNext): its patched ROM loads with
+and its choice waits the same way (VrCampaignModNext): its scripts or patched ROM load with
 the game. It switched the ROM layout and VrCampaign at once before (found in
 review), under the loaded ROM and the online engine.
 
@@ -164,7 +164,14 @@ unsigned gevrModSessionPlayMode() { return GEVR_MOD_PLAY_FLAT; }
 const gevrModInfo *gevrModActive() { return nullptr; }
 int gevrModRemove(const char *, char *, size_t) { return -1; }
 static bool installed;
-static bool many;
+static bool many, script;
+int gevrModInstallZipFile(FILE *f, gevrModInfo *out, int (*progress)(int, void *), void *ud, char *, size_t) {
+    assert(f && progress(50, ud));
+    strcpy(out->m.title, "Tactical");
+    out->m.kind = GEVR_MOD_CAMPAIGN;
+    script = true;
+    return 0;
+}
 int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int cap) {
     if (many) {
         for (int i=0; i<cap && i<150; ++i) snprintf(ids[i], GEVR_MOD_ID_MAX+1, "hack-%03d", i);
@@ -174,12 +181,14 @@ int gevrModList(char (*ids)[GEVR_MOD_ID_MAX+1], int cap) {
     strcpy(ids[1], "hack");
     strcpy(ids[2], "other");
     strcpy(ids[3], "alpha");
-    return installed ? 4 : 1;
+    if (script) strcpy(ids[4], "script");
+    return script ? 5 : installed ? 4 : 1;
 }
 int gevrModLoad(const char *id, gevrModInfo *info, char *, size_t) {
     *info = {};
     strcpy(info->m.id, id);
     info->m.kind = strcmp(id, "overlay") ? GEVR_MOD_ROM : GEVR_MOD_OVERLAY;
+    if (!strcmp(id, "script")) info->m.kind = GEVR_MOD_CAMPAIGN;
     strcpy(info->m.title, !strcmp(id, "alpha") ? "Alpha" : "Same");
     info->m.playModes = GEVR_MOD_PLAY_ALL;
     return 0;
@@ -208,7 +217,7 @@ int gevrRomHackImport(FILE *f, const char *label, const char *, const char *, ge
 /* picker */
 int main() {
     gevrLauncherModsTick();
-    assert(s_modsView.mods.empty());
+    assert(s_modsView.mods.size() == 1 && s_modsView.mods.front().base == -1 && !gevrLauncherModCampaign("overlay"));
     for (bool cancel : {true, false}) {
         gevrLauncherModPicked(tmpfile(), nullptr, "multiple.rar");
         do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
@@ -236,11 +245,16 @@ int main() {
     rewind(f);
     gevrLauncherModPicked(f, nullptr, "test.bps");
     do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
-    assert(s_modsView.mods.size() == 3 && gevrLauncherModCampaign("hack"));
+    assert(s_modsView.mods.size() == 4 && gevrLauncherModCampaign("hack"));
     assert(gevrLauncherModCampaign("hack")->title != gevrLauncherModCampaign("other")->title);
     assert(s_modCampaigns.front().title == "Alpha");
-    for (auto &row : s_modsView.mods) assert(row.title == gevrLauncherModCampaign(row.id.c_str())->title);
+    for (auto &row : s_modsView.mods) if (row.base >= 0) assert(row.title == gevrLauncherModCampaign(row.id.c_str())->title);
     assert(!s_modsView.bad && s_modsView.message == "Imported");
+    s_modsView.packPicker = true;
+    gevrLauncherModPicked(tmpfile(), nullptr, "script.zip");
+    do { gevrLauncherModsTick(); std::this_thread::yield(); } while (s_modsView.busy);
+    assert(script && !s_modsView.packPicker && gevrLauncherModCampaign("script"));
+    assert(!gevrLauncherModCampaign("script")->rom && gevrLauncherModCampaign("hack")->rom);
     many = true;
     gevrLauncherModsRescan();
     assert(s_modsView.mods.size() == 150 && gevrLauncherModCampaign("hack-149"));

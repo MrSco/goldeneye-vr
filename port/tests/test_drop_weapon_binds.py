@@ -196,7 +196,7 @@ check('3. it has no DROP_WEAPON line: the defaults load', 'DROP_WEAPON' not in o
 
 # 4. The headset's two gestures (Grip+B/Y held, the wheel's B) read the Touch buttons themselves,
 # never a bind, so no ini line can take them (test_drop_weapon_vr.py plays them)
-vr = inputc[inputc.index("/* Co-op & Horde Drop Weapon (#409), the headset's two ways:"):inputc.index('        const bool lclick')]
+vr = inputc[inputc.index("/* Co-op & Horde Drop Weapon (#409), the headset's two ways:"):inputc.index('        // Both grips on the virtual screen')]
 check('4. the headset gestures read no bind', 'inputBind' not in vr and 'get_button_state(1, "b")' in vr
       and 'get_button_state(0, "y")' in vr)
 

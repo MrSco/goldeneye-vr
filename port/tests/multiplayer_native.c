@@ -51,6 +51,7 @@ EXPORT int test_protocol(void) {
     original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;original.music=NET_MUSIC_CHOICES-1;original.faces_off=1;original.drop_weapon=1;
     netbufStartWrite(&b); netbufWriteMatchConfig(&b,&original);
     if (b.error || b.wp != 31 || GEVR_NET_VERSION != 37 || GEVR_MAX_PLAYERS != 8) return 1;
+    if (NET_MSG_PLAYER_DROP != 76 || NET_MSG_COOP_WOUND != 77 || NET_MSG_MOD_REQUIRED != 78 || NET_MSG_MOD != 79) return 1;
     netbufStartReadData(&b,raw,b.wp); netbufReadMatchConfig(&b,&received);
     if (b.error || netbufReadLeft(&b) || memcmp(&original,&received,sizeof(original))) return 2;
     for(int size=0;size<31;size++) {

@@ -155,7 +155,44 @@ typedef enum {
     /* Next protocol (#409): Co-op & Horde player-dropped weapons (gevr_weapondrop.c, net_coop.c) */
     NET_MSG_PLAYER_DROP = 76,   /* Client -> host: REQ, TAKE_REQ; host -> all: SPAWN, REST, TAKEN, LIES, LEFT */
     NET_MSG_COOP_WOUND = 77,   /* Host -> all: guard slot, generation, hit part, lethal, direction, 3-byte wound offset, cosmetic seed */
+    /* Unreleased mod messages. Assign a new protocol at release. */
+    /* Host -> a joiner it is turning away for its mod (NET_CONTENT_MOD), just before
+     * the disconnect: str id, str title, str version of the host's mod campaign
+     * ("" id: the host plays none), so the refusal can say which to install. */
+    NET_MSG_MOD_REQUIRED = 78,
+    /* A mod's own message (docs/mod-system.md, mod.net): u8 kind
+     * (NET_MOD_*), u8 to (a slot, 0xFF everyone), str the mod's id, then
+     * for NET_MOD_DATA str the channel, u16 n, n bytes (at most
+     * NET_MOD_PAYLOAD_MAX). A player's goes to the host, which checks the
+     * sender by its peer, then delivers it and relays it to everyone else,
+     * or forwards it to the one it names; the host's (0xFF: a dedicated
+     * server's) go out from there. A shared pickup's (mod.pickups.drop's
+     * shared) carry NET_MOD_DROP_BYTES or NET_MOD_PICKUP_BYTES after the id,
+     * read by gevr_modapi.c: NET_MOD_DROP and NET_MOD_GRANT the host's
+     * alone, to everyone; NET_MOD_CLAIM a player's, to the host alone;
+     * NET_MOD_GONE anyone's. NET_MOD_ATTACH (mod.attach on the other
+     * players, #335): u16 n, n bytes (2 to NET_MOD_ATTACH_BYTES, laid out
+     * in gevr_modattach_net.h: what the sender wears and its state, the
+     * host's ask to send it to a player who just reached the stage); anyone's,
+     * to everyone or to one, relayed as NET_MOD_DATA is. */
+    NET_MSG_MOD = 79,
 } NetMsgType;
+
+enum {
+    NET_MOD_DATA = 0,   /* mod.net.send's */
+    NET_MOD_OFF = 1,    /* the mod stopped on the sender's headset: stop it everywhere */
+    NET_MOD_DROP = 2,   /* the host dropped a shared pickup: every headset drops its copy */
+    NET_MOD_CLAIM = 3,  /* a player would take one: the host decides */
+    NET_MOD_GRANT = 4,  /* the host's decision: the winner takes it, the others' copies go */
+    NET_MOD_GONE = 5,   /* gone without a taker (recycled, used up): every copy goes */
+    NET_MOD_ATTACH = 6, /* the sender's attachments (mod.attach) and their state, for its copy on the others */
+};
+#define NET_MOD_DROP_BYTES 12
+#define NET_MOD_PICKUP_BYTES 8
+#define NET_MOD_PAYLOAD_MAX 1024
+#define NET_MOD_CHANNEL_MAX 32
+#define NET_MOD_ATTACH_BYTES 1024       /* a NET_MOD_ATTACH's records (GEVR_ATTNET_BYTES) */
+#define NET_MOD_HOST_RELAY_A_SECOND 64   /* the host drops a player's past this, each second */
 
 /* A player's look (src/game/gevr_look.c): an outfit and a head over their
  * character, 0 the character's own, else 1 + an index into the lists every
@@ -201,12 +238,11 @@ enum {
  * the slot byte (0xFF: none), then u8 n and n x (u8 part, u32 low, u32 high):
  * what decides the simulation, each part hashed apart so a refusal can name
  * the one that differs. A host turns a joiner whose part differs away with
- * NET_DISCONNECT_CONTENT | part. Additive on protocol 25: an older joiner
- * sends no block and is let in, an older host reads past it.
+ * NET_DISCONNECT_CONTENT | part. Missing or malformed blocks are refused.
  */
 #define NET_CONTENT_ROM 1u              /* the cartridge's bytes (gevr_romload.c): the hack's in a hack campaign */
 #define NET_CONTENT_CAMPAIGN 2u         /* the campaign + 1 (gevr_romlayout.h GEVR_CAMPAIGN_*): co-op in a hack */
-/* Protocol 34 requires ROM and campaign in order. A ROM pack adds four
+/* The content check requires ROM and campaign in order. A mod campaign or ROM pack adds four
  * consecutive little-endian words of its SHA-256 content ID. */
 #define NET_CONTENT_MOD 3u
 #define NET_CONTENT_MOD_WORDS 4u
@@ -241,6 +277,15 @@ enum {
 #define NET_PLATFORM_WEB 9u             /* browser WASM/WebGL2 build (GEVR_WEB) */
 #define NET_PLATFORM_MAX NET_PLATFORM_WEB
 #define NET_DISCONNECT_VR_ONLY 0x47455652u   /* 'GEVR' */
+/*
+ * A mod made for some play modes (docs/mod-system.md, Play modes; manifest
+ * "playModes"): a host whose mod campaign doesn't run in the joiner's (its
+ * HELLO's input class: NET_INPUT_VR plays in VR, the others flat) turns it
+ * away with this | the mod's GEVR_MOD_PLAY_* bits, after NET_MSG_MOD_REQUIRED
+ * names the mod. An unknown class is let in, as for "VR players only".
+ * Additive on protocol 32, which has no release before it.
+ */
+#define NET_DISCONNECT_MOD_PLAY 0x47455300u   /* 'GES' | GEVR_MOD_PLAY_* ('GEP' is main's NET_DISCONNECT_VERSION) */
 /*
  * How each player reloads (the roster's Reload, the host's "Hand reload only", the Join
  * list's filter): by hand in VR (Hand reload on), or with the button. After the platform,

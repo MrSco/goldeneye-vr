@@ -36,8 +36,9 @@ c351da79 ([notes](docs/releases/v0.6.6.md)). Update all players and servers.
 
 **Next numbers:** versionCode 155, TestFlight iOS 165 / visionOS 40 / tvOS 27.
 
-**Next batch:** the mod-system branch's NET_MSG 76/77 clash
-with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
+**Next batch:** the mod system (this branch; its NET_MSG are 78 and 79, clear of
+PLAYER_DROP / COOP_WOUND, and it needs a new protocol when it ships, 38 at the
+earliest); Floating follow-ups
 (left-hand gun first-person, GE-X side view, static hand pose); guards'
 bullet sparks and ricochets on co-op clients (host only); a bot's shot passed
 through the host player up close on the host in test_online_tracers_play

@@ -90,8 +90,10 @@ for(ceApplied=0;ceApplied<2;ceApplied++)
     for (int i=0; i<12; ++i)
         snprintf(s_modsView.archive.names[i], 256, "Version %d/Long campaign filename with difficulty variants.xdelta", i);
     s_modsView.message = "Installed a community campaign with a deliberately long filename. Select it under Campaign. Custom game code may differ.";
-    for (int i=0; i<3; ++i) {
-        s_modsView.choosing = i != 1;
+    for (int i=0; i<4; ++i) {
+        s_modsView.choosing = i == 0 || i == 2;
+        s_modsView.packPicker = s_modsView.busy = i == 3;
+        s_modsView.progress = 42;
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0,0));
         ImGui::SetNextWindowSize(ImVec2(1244,700));
