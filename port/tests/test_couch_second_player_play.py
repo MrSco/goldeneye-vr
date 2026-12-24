@@ -134,13 +134,15 @@ def horde(g):
     g.press('pad a 100', 2)
     g.cheat('as1 invincible')
     pad = re.search(r'horde: station \d+, SHOTGUN: pad (\d+)', g.log())[1]
-    for player, button in ((1, 'pad b 2200'), (0, 'key E 2200')):
+    away = re.search(r'horde: station \d+, (?!SHOTGUN)[^:]+: pad (\d+)', g.log())[1]
+    for player, button in ((1, 'pad b 3500'), (0, 'key E 3500')):
         since = len(g.log())
         g.warp(f'as {player} {pad}')
-        time.sleep(1)
-        g.press(button, 2.6)
+        g.wait(rf'(?s).*horde: slot {player} at SHOTGUN(?!.*slot {player} leaves)', 5, since)   # in reach, and still
+        g.press(button, 3.9)
         g.check(f'player {player + 1} holds B at the shotgun and has it',
                 g.wait(rf'p{player} hand 15 ', 4, since), (g.wait(r'horde: hold done.*', 0.5, since) or ['no hold'])[0])
+        g.warp(f'as {player} {away}')           # the next one stands there, not on them
 
 
 def main():

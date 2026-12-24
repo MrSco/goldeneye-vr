@@ -171,7 +171,23 @@ class Game:
     def warp(self, words):
         since = len(self.log())
         self.put('gevr_warp.txt', words)
-        return self.wait(r'warphook: .*tick', 5, since)
+        done = self.wait(r'warphook: .*tick', 5, since)
+        if done:
+            self.landed(int(words.split()[1]) if words.startswith('as ') else 0)
+        return done
+
+    def landed(self, player, seconds=15):
+        """a warp keeps the height they had, and they come down to the floor from it: wait until they stand.
+        A second was not enough on a loaded machine (2026-12-24): player 1 pressed B at a Horde station
+        332 above it, and a hold begun out of reach buys nothing"""
+        end, last = time.monotonic() + seconds, None
+        while time.monotonic() < end and self.game.poll() is None:
+            at = self.where()
+            if len(at) > player:
+                if last is not None and abs(at[player][1] - last) < 2:
+                    return True
+                last = at[player][1]
+        return False
 
     def rounds(self):
         found = re.findall(r'test-rounds: game \d+ p0 (-?\d+) -?\d+ p1 (-?\d+)', self.log())
