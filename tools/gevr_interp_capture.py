@@ -51,6 +51,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from gevr_split_playtest import TO_DAM, TO_DAM_BEAN
+
 EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 W, H = 960, 540
 HZ = 144
@@ -114,30 +116,7 @@ FILES = [
 # couch co-op of two on Dam (Agent), as tools/gevr_split_playtest.py plays it; then both
 # players turn (player 1 right, player 2 left), then back away (from the walls they
 # face) turning the other way
-SPLIT_SCRIPT = """0 axis leftx 0 1
-0 axis2 leftx 0 1
-4500 wait after menu=1 sched
-6000 pad start 100
-6500 wait after menu=2 sched
-8000 pad start 100
-8500 wait after menu=3 sched
-10000 pad start 100
-10500 wait after menu=4 sched
-12000 pad start 100
-12500 wait after menu=5 sched
-14000 pad start 100
-16000 pad dpdown 60
-17000 pad a 100
-20000 pad dpdown 60
-22000 pad a 100
-25000 pad2 a 100
-27000 pad start 100
-30000 pad a 100
-33000 pad a 100
-36000 pad a 100
-39000 pad start 100
-51000 pad start 100
-58000 shot both_playing
+SPLIT_PLAY = """58000 shot both_playing
 60000 axis rightx 0.45 3500
 60000 axis2 rightx -0.45 3500
 61000 burst turning {frames}
@@ -189,7 +168,7 @@ def run_copy(exe_dir, rom, folder, env_extra, timeout=120, split=False, bean=Non
                            check=True, stdout=subprocess.DEVNULL)
         else:
             os.symlink(Path(bean).resolve(), bean_link(folder))
-    (folder / 'script.txt').write_text((SPLIT_SCRIPT if split else SCRIPT).format(frames=FRAMES, long=FRAMES * 2))
+    (folder / 'script.txt').write_text(((TO_DAM_BEAN if bean else TO_DAM) + SPLIT_PLAY if split else SCRIPT).format(frames=FRAMES, long=FRAMES * 2))
     env = dict(os.environ)
     for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
         env[k] = 'http://127.0.0.1:9'

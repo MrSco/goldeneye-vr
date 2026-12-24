@@ -53,7 +53,9 @@ W, H = 1280, 720
 # title_starts): the intros go by frames, and on a busy computer a press went to the one before.
 # the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
 # Multiplayer, Coop Campaign (Play: This Screen, as two devices are in), START, pad 2
-# joins, START, Dam, Agent, the objectives, the briefing
+# joins, START, Dam, Agent, the objectives, the briefing. Multiplayer and Coop Campaign by the
+# pointer (a tap of Down goes as far as the frames take it, and a loaded machine stopped on Select
+# Mission), which then waits over Dam's picture
 TO_DAM = """0 axis leftx 0 1
 0 axis2 leftx 0 1
 4500 wait after menu=1 sched
@@ -66,9 +68,17 @@ TO_DAM = """0 axis leftx 0 1
 12000 pad start 100
 12500 wait after menu=5 sched
 14000 pad start 100
-16000 pad dpdown 60
+14500 wait after menu=6 sched
+15500 mouse 490 780
+15800 mouse 491 781
 17000 pad a 100
+17500 wait multiplayer: folder open
+18500 mouse 452 639
+18800 mouse 453 640
 20000 pad a 100
+20500 wait folder: rows on page 8:
+21000 mouse 200 250
+21300 mouse 201 251
 22000 pad start 100
 25000 pad2 a 100
 27000 pad start 100
@@ -78,6 +88,8 @@ TO_DAM = """0 axis leftx 0 1
 39000 pad start 100
 51000 pad start 100
 """
+# with the XBLA art the mode select's rows are higher up (test_online_folder.py BEAN_MULTIPLAYER)
+TO_DAM_BEAN = TO_DAM.replace('mouse 490 780', 'mouse 490 479').replace('mouse 491 781', 'mouse 491 480')
 COUCH = TO_DAM + """60000 shot both_playing
 62000 pad start 100
 65000 shot p1_watch

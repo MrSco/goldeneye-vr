@@ -33,7 +33,7 @@ from test_oddjob_hats_play import bean_files  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
 WARP_AT = 66.0   # seconds after launch: in play, with views logged before it
-SCRIPT = sp.TO_DAM + '90000 quit\n'
+SCRIPT = sp.TO_DAM_BEAN + '90000 quit\n'
 VIEWS = re.compile(r'(\d\d:\d\d:\d\d) bean views: (\d+) this frame, fog ends (-?\d+) (-?\d+)')
 
 

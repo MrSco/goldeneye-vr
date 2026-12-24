@@ -24,33 +24,19 @@ the iPhone and the watch on loopback (companion_rig.py):
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 from companion_rig import (CMD_ABORT, CMD_MODEL, CMD_PAGE, CMD_WATCH, MODE_COOP, MODE_IDLE, PAGE_DOWN, PAUSED,
                            RADAR, Rig)
-from test_boot_straight import TITLE, logs
-from test_split_playtest import find_build, find_rom
+from test_boot_straight import logs
+from test_split_playtest import ROOT, find_build, find_rom
 
-# tools/gevr_split_playtest.py TO_DAM: five STARTs past the intros (each waiting for its screen:
-# TITLE), Multiplayer, Co-op (this screen), START, pad 2 joins, START, Dam, Agent, the objectives,
-# the briefing
-TO_DAM = """0 axis leftx 0 1
-0 axis2 leftx 0 1
-""" + '\n'.join(TITLE) + """
-16000 pad dpdown 60
-17000 pad a 100
-20000 pad a 100
-22000 pad start 100
-25000 pad2 a 100
-27000 pad start 100
-30000 pad a 100
-33000 pad a 100
-36000 pad a 100
-39000 pad start 100
-51000 pad start 100
-"""
+sys.path.insert(0, str(ROOT / 'tools'))
+from gevr_split_playtest import TO_DAM  # noqa: E402  (the menus to couch co-op on Dam)
+
 PLAY = TO_DAM + '300000 quit\n'
 INI = '[VR]\nFrameRate=60\nWatchCompanion=1\n'
 DIFFICULTIES = ['Agent', 'Secret Agent', '00 Agent', '007']   # the state's 0..3
