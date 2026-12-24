@@ -68,6 +68,8 @@ public class FriendsClientTest {
     @After public void teardown() throws Exception {
         client.shutdown();
         assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+        for (File f : file.getParentFile().listFiles()) f.delete();
+        file.getParentFile().delete();
     }
 
     private void settle() throws Exception { executor.submit(() -> {}).get(2, TimeUnit.SECONDS); }
