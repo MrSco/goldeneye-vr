@@ -30,6 +30,8 @@ from pathlib import Path
 from test_boot_straight import logs, prepare
 from test_split_playtest import find_build, find_rom
 
+# to Multiplayer and its Coop Campaign with the pointer (a tap of Down goes as far as the frames
+# take it: a loaded machine stopped on Select Mission); then the pointer waits over Dam's picture
 BOOT = '''0 axis leftx 0 1
 4500 wait after menu=1 sched
 6000 key Return 100
@@ -41,9 +43,17 @@ BOOT = '''0 axis leftx 0 1
 12000 key Return 100
 12500 wait after menu=5 sched
 14000 key Return 100
-15500 key Down 60
+14500 wait after menu=6 sched
+15500 mouse 490 780
+15800 mouse 491 781
 17000 key Q 100
+17500 wait multiplayer: folder open
+18500 mouse 452 639
+18800 mouse 453 640
 20000 key Q 100
+20500 wait folder: rows on page 8:
+21000 mouse 200 250
+21300 mouse 201 251
 '''
 # the Coop Campaign page's START, the pad joins, the party's Dam
 PARTY = '''0 key Return 100
