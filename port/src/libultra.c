@@ -482,8 +482,12 @@ static inline void osEeepromLoad(const char *fname)
 {
 	/* no save yet is a new one. A save that is there and cannot be read (another program has it
 	 * open, a disk's error) is tried again, then left as it is: the game took it for damaged and
-	 * wrote empty folders over it. eepromLoaded stays -1, and nothing is written until a read works */
-	for (s32 tries = 0; eepromLoaded != 1 && tries < 5; tries++) {
+	 * wrote empty folders over it. eepromLoaded stays -1, and nothing is written until a read works
+	 * (front.c reads again at the file select): two seconds the first time, a scan or a sync done */
+	static s32 waited = 0;
+	const s32 most = waited ? 5 : 40;
+	for (s32 tries = 0; eepromLoaded != 1 && tries < most; tries++) {
+		waited = tries > 0 || waited;
 		if (tries) {
 			sysSleep(500000);   /* 50 ms */
 		}
@@ -564,6 +568,12 @@ s32 osEepromLongRead(OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes)
 	memcpy(buffer, eeprom + address * 8, nbytes);
 
 	return 0;
+}
+
+/* the save is there and has not been read: what the game holds is empty folders, never written */
+s32 gevrEepromUnread(void)
+{
+	return eepromLoaded == -1;
 }
 
 s32 osEepromLongWrite(OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes)

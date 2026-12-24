@@ -2642,8 +2642,10 @@ void init_menu05_fileselect(void)
      * to the Coop Campaign page, gevrCoopPartyEnd: no route brings a live party here) */
     gevrCouchCoopLeave();
 #endif
-    /* co-op (#94): the party arrives here past the legal screen, which reads the saves */
-    if (gevrCoopSession())
+    /* co-op (#94): the party arrives here past the legal screen, which reads the saves. A save that
+     * could not be read then (port/src/libultra.c) is tried again, before a folder is chosen */
+    extern s32 gevrEepromUnread(void);
+    if (gevrCoopSession() || gevrEepromUnread())
     {
         fileValidateSaves();
     }

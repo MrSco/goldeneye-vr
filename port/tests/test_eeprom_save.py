@@ -157,7 +157,7 @@ def main():
         out = subprocess.run([str(exe), str(base), "held.bin", str(folder / "was the folder")], capture_output=True, text=True).stdout
         words = [l for l in out.splitlines() if l.startswith(("READ", "WRITE"))]
         now = held.read_bytes() if held.is_file() else b""
-        checks += [(words[:2] == ["READ 00 loaded -1 slept 200", "WRITE -1"], f"an unreadable save is tried five times and not written over {words}"),
+        checks += [(words[:2] == ["READ 00 loaded -1 slept 1950", "WRITE -1"], f"an unreadable save is tried for two seconds and not written over {words}"),
                    (words[2:] == ["READ 44 loaded 1", "WRITE 0"], "readable again: read as it was, and saving goes on"),
                    (now[:32] == b"\x44" * 32 and now[32:40] == b"\x33" * 8 and now[40:] == b"\x44" * (SIZE - 40), "the save has every byte it had, and the new ones")]
         for ok, what in checks:
