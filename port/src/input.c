@@ -3194,6 +3194,30 @@ s32 inputConsumeVrDropWeapon(s32 player, s32 hand)
     return hit;
 }
 
+/* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
+static bool inputSlotWatches(s32 player) { return netIsActive() && gevrSlotSpectating(player) != 0; }
+static bool inputSlotDown(s32 player) { return netIsActive() && netSlotIsLocalHuman(player) && gevrCoopDowned(player) != 0; }
+
+/*
+ * What a locked player's presses had set going outside the pad: the actions queued for their next
+ * tick, and, for the first player here, the whole sticks and triggers read past it (the Diorama
+ * walked a downed Bond by those, and the wheel changed their weapon).
+ */
+static void inputSlotLock(s32 player, bool first)
+{
+    extern f32 gevrMoveStickX, gevrMoveStickY;
+
+    if (player >= 0 && player < INPUT_MAX_SLOT_PADS) {
+        s_prevWeaponPending[player] = s_dropWeaponPending[player] = 0;
+        s_vrDropPending[player][0] = s_vrDropPending[player][1] = 0;
+    }
+    if (first) {
+        gevrTurnAxis = 0;
+        gevrMoveStickX = gevrMoveStickY = 0.0f;
+        gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+    }
+}
+
 /* START's name on the device in hand, for a match's PRESS START (gevr_pressstart.c) */
 const char *gevrPressStartKey(void)
 {
@@ -3423,7 +3447,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
             if (cslot >= 0 && cslot < MAX_PLAYER_COUNT) {
                 if (crouchKeyDown && !crouchKeyHeld[cslot] && bossGetStageNum() != LEVELID_TITLE
-                        && !gevrNativePauseOpen() && !inputIsBindingCapture()) {
+                        && !gevrNativePauseOpen() && !inputIsBindingCapture()
+                        && !inputSlotWatches(gevrPlayerIdx) && !inputSlotDown(gevrPlayerIdx)) {
                     gevrCrouchToggle[cslot] = !gevrCrouchToggle[cslot];
                 }
                 /* Ctrl held as the flat Diorama is left (it zooms there) is no new press */
@@ -5051,12 +5076,12 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             }
         }
     }
-    /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more.
+    /* a spectator or a downed player (inputSlotLock).
      * This pad's player: by the current one, whoever played last, a downed player 1 shot on
      * and a downed player 2 held player 1 still (#443) */
     if (netIsActive() && !inMenus) {
-        const bool watches = gevrSlotSpectating(gevrPlayerIdx) != 0;
-        const bool down = netSlotIsLocalHuman(gevrPlayerIdx) && gevrCoopDowned(gevrPlayerIdx);
+        const bool watches = inputSlotWatches(gevrPlayerIdx);
+        const bool down = inputSlotDown(gevrPlayerIdx);
         struct player *downedPl = g_playerPointers[gevrPlayerIdx];
         if ((watches || down) && downedPl && !downedPl->mpmenuon && downedPl->watch_animation_state == 0) {
             npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
@@ -5065,8 +5090,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
              * of its own, so no crosshair on a right click (owner, 2026-12-01); the
              * watching keys are gevr_spectator.c's. START still opens the pause. */
             if (watches) npad->button &= START_BUTTON;
-            gevrTurnAxis = 0;
-            if (down) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+            inputSlotLock(gevrPlayerIdx, gevrPlayerIdx == localSlot);
         }
     }
     if (npad->button != 0 || npad->stick_x != 0 || npad->stick_y != 0 || npad->rstick_x != 0 || npad->rstick_y != 0) {
