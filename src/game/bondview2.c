@@ -17972,8 +17972,28 @@ static void gevrCoopTankLeave(s32 slot)
     }
     if (tank != NULL)
     {
+        struct PropRecord *const driven = s_gevrTankRide[slot].player;
+        s32 shells = 0;
+
         if (!stood && gevrCoopIsTank(tank)) sub_GAME_7F03D058(tank, 1);
-        sysLogPrintf(LOG_NOTE, "coop: player %d left the tank with the game", slot);
+        if (s_gevrTankRide[slot].inTank == 1 && gevrCoopIsTank(driven) && g_playerPointers[slot] != NULL)
+        {
+            /* as its driver getting out (MoveBond's B): the shells they took from it are its own again */
+            struct player *const pl = g_playerPointers[slot];
+            struct TankRecord *const record = (struct TankRecord *)driven->obj;
+            const s32 type = get_ammo_type_for_weapon(ITEM_TANKSHELLS);
+
+            shells = pl->ammoheldarr[type];
+            pl->ammoheldarr[type] = 0;
+            if (pl->hands[GUNRIGHT].weaponnum == ITEM_TANKSHELLS)
+            {
+                shells += pl->hands[GUNRIGHT].weapon_ammo_in_magazine;
+                pl->hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
+            }
+            record->unkD8 = shells;
+            record->is_firing_tank = 0;
+        }
+        sysLogPrintf(LOG_NOTE, "coop: player %d left the tank with the game, %d shells in it", slot, shells);
     }
     s_gevrTankRide[slot] = none;
     s_gevrTankSent[slot] = NULL;

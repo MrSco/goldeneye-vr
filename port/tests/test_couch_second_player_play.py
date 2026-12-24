@@ -85,7 +85,7 @@ def tank(g):
     board(1, 'axis lefty -1', 'axis lefty 1', 'pad b 150')
     since = len(g.log())
     g.put('gevr_net.txt', 'dropout 1\n')
-    g.check('player 2 drops out in the tank and leaves it', g.wait(r'coop: player 1 left the tank with the game', 8, since))
+    g.check('player 2 drops out in the tank and leaves it', g.wait(r'coop: player 1 left the tank with the game, [1-9]\d* shells', 8, since))
     time.sleep(2)
     since = len(g.log())
     g.press('pad start 100', 1)
@@ -102,6 +102,9 @@ def tank(g):
                 ', '.join(f'{d:.0f}' for d in gone))
         since = len(g.log())
         board(0, 'key W', 'key S', 'key E 150')
+        g.cheat('as0 rounds28')                 # the shells the one before took are the tank's again
+        rounds = g.wait(r'cheathook: rounds type 28: (\d+)', 5, since)
+        g.check('with the tank\'s shells', rounds and int(rounds[1]) >= 25, rounds and rounds[0])
         g.press('key W 1500', 2.5)
         g.press('key E 150', 1.0)
         g.check('and player 1 gets in, drives and gets out', g.wait(r'coop: tank tx: parked at', 3, since))
