@@ -3155,6 +3155,9 @@ void inputFlatDioRead(GevrDioInput *in)
 static u8 s_prevWeaponHeld[INPUT_MAX_SLOT_PADS];
 static u8 s_prevWeaponPending[INPUT_MAX_SLOT_PADS];
 static u8 s_dropWeaponHeld[INPUT_MAX_SLOT_PADS];
+#ifdef GEVR_FLAT
+static u32 s_dropClickAt[INPUT_MAX_SLOT_PADS];   /* the right stick's click that may be a Drop weapon tap: when it went down */
+#endif
 static u8 s_dropWeaponPending[INPUT_MAX_SLOT_PADS];
 static u8 s_vrDropPending[INPUT_MAX_SLOT_PADS][2];   /* #409: by player, as s_dropWeaponPending: only its own tick takes it */
 static unsigned s_vrDropHeldHide;   /* #409: reload bits (1 gun hand, 2 off hand) a waiting Grip+B/Y press hides */
@@ -3205,6 +3208,8 @@ s32 inputConsumeVrDropWeapon(s32 player, s32 hand)
 static bool inputSlotWatches(s32 player) { return netIsActive() && gevrSlotSpectating(player) != 0; }
 static bool inputSlotDown(s32 player) { return netIsActive() && netSlotIsLocalHuman(player) && gevrCoopDowned(player) != 0; }
 
+static bool inputSlotLocked(s32 player) { return inputSlotWatches(player) || inputSlotDown(player); }
+
 /*
  * What a locked player's presses had set going outside the pad: the actions queued for their next
  * tick, and, for the first player here, the whole sticks and triggers read past it (the Diorama
@@ -3217,6 +3222,10 @@ static void inputSlotLock(s32 player, bool first)
     if (player >= 0 && player < INPUT_MAX_SLOT_PADS) {
         s_prevWeaponPending[player] = s_dropWeaponPending[player] = 0;
         s_vrDropPending[player][0] = s_vrDropPending[player][1] = 0;
+#ifdef GEVR_FLAT
+        /* a stick click begun now is no tap when it is let go after a revival */
+        if (s_dropClickAt[player]) s_dropClickAt[player] = (SDL_GetTicks() - 1000) | 1;
+#endif
     }
     if (first) {
         gevrTurnAxis = 0;
@@ -3379,12 +3388,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 {
                     /* the right stick's click: a tap drops as it is let go; held, it is the view's
                      * (inputStickHolds) */
-                    static u32 clickAt[INPUT_MAX_SLOT_PADS];
                     const u32 t = SDL_GetTicks();
-                    if (dropStickDown && !clickAt[pslot]) clickAt[pslot] = t ? t : 1;
-                    if (!dropStickDown && clickAt[pslot]) {
-                        if (t - clickAt[pslot] < 500) s_dropWeaponPending[pslot] = 1;
-                        clickAt[pslot] = 0;
+                    if (dropStickDown && !s_dropClickAt[pslot]) s_dropClickAt[pslot] = t ? t : 1;
+                    if (!dropStickDown && s_dropClickAt[pslot]) {
+                        if (t - s_dropClickAt[pslot] < 500) s_dropWeaponPending[pslot] = 1;
+                        s_dropClickAt[pslot] = 0;
                     }
                 }
             }
@@ -3455,7 +3463,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (cslot >= 0 && cslot < MAX_PLAYER_COUNT) {
                 if (crouchKeyDown && !crouchKeyHeld[cslot] && bossGetStageNum() != LEVELID_TITLE
                         && !gevrNativePauseOpen() && !inputIsBindingCapture()
-                        && !inputSlotWatches(gevrPlayerIdx) && !inputSlotDown(gevrPlayerIdx)) {
+                        && !inputSlotLocked(gevrPlayerIdx)) {
                     gevrCrouchToggle[cslot] = !gevrCrouchToggle[cslot];
                 }
                 /* Ctrl held as the flat Diorama is left (it zooms there) is no new press */
@@ -3612,7 +3620,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 crouchstage = bossGetStageNum();
                 memset(gevrCrouchToggle, 0, sizeof(gevrCrouchToggle));
             }
-            if ((flatTouchTakeCrouch() & 1) && !menu && player >= 0 && player < MAX_PLAYER_COUNT)
+            if ((flatTouchTakeCrouch() & 1) && !menu && player >= 0 && player < MAX_PLAYER_COUNT && !inputSlotLocked(player))
                 gevrCrouchToggle[player] = !gevrCrouchToggle[player];
             {
                 static u8 s_touchDropHeld = 0;
@@ -4493,7 +4501,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             static bool aback = false, xback = false;
             const u32 t = SDL_GetTicks();
             if (gevrSwallowA && !get_button_state(1, "a")) gevrSwallowA = false;
-            if (stereoplay && !fitting && !inputFirstSpectates()) {
+            if (stereoplay && !fitting && !inputSlotLocked(localSlot)) {
                 const bool a = !gevrSwallowA && get_button_state(1, "a");
                 const bool x = !gevrSwallowX && get_button_state(0, "x");
                 if (x && !xdown) {
@@ -4575,6 +4583,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
             } else {
                 adown = xdown = 0;
+                if (stereoplay && inputSlotLocked(localSlot)) {   /* held through a revival: no press until let go */
+                    gevrSwallowA = get_button_state(1, "a");
+                    gevrSwallowX = get_button_state(0, "x");
+                    gevrWeaponPanelRelease = 0;
+                }
                 gevrWeaponPanelOpen = 0;
                 s_vrWheelDropped = false;
             }
@@ -4687,7 +4700,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (lclick && rclick) spoilt = true;
             if (!lclick && wasclicked && !spoilt && !menu && now - pressedat < 700) {
                 const s32 cs = (localSlot >= 0 && localSlot < MAX_PLAYER_COUNT) ? localSlot : 0;
-                gevrCrouchToggle[cs] = !gevrCrouchToggle[cs];
+                if (!inputSlotLocked(cs)) gevrCrouchToggle[cs] = !gevrCrouchToggle[cs];
             }
             wasclicked = lclick;
         }
@@ -5111,7 +5124,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         s_vrDropTapReplay = 0;
         unsigned allowed = reloadGameplay
             && g_playerPointers[localSlot] && !g_playerPointers[localSlot]->bonddead
-            && !inputFirstSpectates() && !(netIsActive() && gevrCoopDowned(localSlot)) ? 3u : 0u;
+            && !inputSlotLocked(localSlot) ? 3u : 0u;
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: the Quest, PC VR */
         if (gevrNativePauseOpen()) allowed = 0;
 #endif

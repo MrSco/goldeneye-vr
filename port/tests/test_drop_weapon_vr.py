@@ -80,6 +80,7 @@ game = '\n'.join((
     func(gunc, 'ITEM_IDS get_next_weapon_in_cycle_for_hand(GUNHAND hand, s32 direction)'),
     func(gunc, 'void gunRequestHandWeaponChange(enum GUNHAND hand, s32 nextWeapon, s32 cycleDirection)'),
     func(dropc, 'static s32 gevrHandSwitching(const struct hand *h)'),
+    func(dropc, 'static s32 gevrDropPlayerIdle(const struct player *pl)'),
     func(dropc, 's32 gevrCanDropWeapon(struct player *pl, s32 hand)'),
 ))
 
@@ -116,6 +117,13 @@ static s32 lvlGetControlsLockedFlag(void) { return 0; }
 static int gevrNativePauseOpen(void) { return 0; }
 static s32 getPropForHeldItem(ITEM_IDS item) { return item > ITEM_FIST ? 100 + item : -1; }
 static int gevrSpectating(void) { return 0; }
+static int s_down = -1, s_watcher = -1;   /* a downed player, and one who watches */
+static int gevrCoopDowned(int slot) { return slot == s_down; }
+static int netPlayerIsSpectator(int slot) { return slot == s_watcher; }
+static int gevrSlotSpectating(int slot) { return slot == s_watcher; }
+static int inputFirstSpectates(void) { return s_watcher == 1; }
+enum { CAMERAMODE_NONE, CAMERAMODE_INTRO, CAMERAMODE_FADESWIRL, CAMERAMODE_SWIRL };
+static s32 g_CameraMode;
 static int vr_haptics_ready(void) { return 0; }
 static void trigger_haptic_vibration_freq_c(int c, float a, float d, float f) { (void)c; (void)a; (void)d; (void)f; }
 /* the controllers (logical hands: 0 the off hand, 1 the gun hand) and the clock */
@@ -315,6 +323,16 @@ int main(void)
     s_figure = 1; chord(1, 500, LOCAL_FIRST); s_figure = 0;
     check(s_drops == 0, "9. ...nor while that grip holds a figure");
     s_diorama = 0;
+    /* 10. down, and watching (their hands show the gun of whoever they follow): neither way */
+    for (int k = 0; k < 2; k++) {
+        reset();
+        *(k ? &s_watcher : &s_down) = 1;
+        chord(1, 500, LOCAL_FIRST);
+        gevrWeaponPanelOpen = 1; gevrWeaponPanelLeft = 0;
+        s_btn[1] = 1; frame(LOCAL_FIRST, 2); s_btn[1] = 0; frames(10, LOCAL_FIRST);
+        s_down = s_watcher = -1;
+        check(s_drops == 0, k ? "10. a spectator's chord and wheel drop nothing" : "10. a downed player's chord and wheel drop nothing");
+    }
     return failures != 0;
 }
 '''

@@ -23191,7 +23191,7 @@ static void gevrCycleHandWeaponInternal(s32 hand, s32 dir, s32 requireAmmo)
 {
     s32 count, current, idx = -1, i;
     if (!g_gevrStereo || !g_CurrentPlayer || (hand != GUNRIGHT && hand != GUNLEFT)
-        || gevrSpectating() || g_CurrentPlayer->bonddead
+        || gevrSpectating() || gevrCoopLocalDowned() || g_CurrentPlayer->bonddead
         || (netIsActive() && get_cur_playernum() != netGetLocalSlot())
         || (hand == GUNLEFT && !gevrLeftPanelAvailable())) return;
     if (getPlayerCount() >= 2 && get_scenario() == 2 && bondinvIsAliveWithFlag()) return;
@@ -26925,7 +26925,7 @@ Gfx *gevrDrawWeaponPanel(Gfx *gdl)
         return gevrDrawBodySlotWheel(gdl, &slot);
     }
 
-    if (gevrWeaponPanelLeft && !gevrLeftPanelAvailable())
+    if ((gevrWeaponPanelLeft && !gevrLeftPanelAvailable()) || gevrCoopLocalDowned())
     {
         gevrWeaponPanelOpen = 0;
         gevrWeaponPanelRelease = 0;

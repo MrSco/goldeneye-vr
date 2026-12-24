@@ -18,7 +18,7 @@ int gevrVrTriggerDown[2];
 struct player *g_CurrentPlayer;
 static struct player player;
 static InvItem pair;
-static int online, mode, spectator, remote, pve;
+static int online, mode, spectator, remote, pve, downed;
 static int gexHands[2];
 s32 gevrGexHeld(s32 hand) { return gexHands[hand]; }
 int gevrItemAs(int item) { return item; } /* GoldenEye: every item behaves as itself */
@@ -34,9 +34,12 @@ int netActiveCopiesPair(void) { return mode && !pve; }   /* deathmatch only (net
 int netGetLocalSlot(void) { return 0; }
 int gevrNetSlotIsLocalHuman(int slot) { return slot == 0; }
 s32 inputFirstSpectates(void) { return 0; }
+static const s32 localSlot = 0;
+bool inputSlotLocked(s32 player) { (void)player; return spectator || downed; }
 s32 get_cur_playernum(void) { return remote; }
 s32 getPlayerCount(void) { return online ? 3 : 1; }
 s32 gevrSpectating(void) { return spectator; }
+int gevrCoopLocalDowned(void) { return downed; }
 s32 gevrManualReloadOn(s32 hand) { (void)hand; return 0; }   /* Hand reload (WIP) off: guns reload themselves */
 s32 bondinvCountTotalItemsInInv(void) { return inventoryCount; }
 s32 bondinvGetTextbyInvIndex(s32 i) { return inventoryItems[i]; }
@@ -117,7 +120,7 @@ static void reset(void) {
     memset(owned, 0, sizeof(owned)); memset(reserve, 0, sizeof(reserve));
     gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
     s_gevrAutoPick[0] = s_gevrAutoPick[1] = -1; VrAutoSwitchKeepMs = 800; nowUs = 1000000;
-    g_CurrentPlayer = &player; g_gevrStereo = 1; online = mode = spectator = remote = pve = 0;
+    g_CurrentPlayer = &player; g_gevrStereo = 1; online = mode = spectator = remote = pve = downed = 0;
     g_gevrFlatScreen = 0; gevrCopyPairsReset();
     player.ptr_hand_weapon_buffer[GUNLEFT] = (void *) 1;
     inventoryCount = 5;
@@ -188,6 +191,12 @@ EXPORT int test_hand_cycles(void) {
     CHECK(!player.hands[GUNRIGHT].weapon_animation_trigger);
     remote = 0; spectator = 1; gevrCycleHandWeapon(GUNRIGHT, 1);
     CHECK(!player.hands[GUNRIGHT].weapon_animation_trigger);
+    /* down in co-op: a headset's tap changes nothing, and does once revived (the review of 0.6.7) */
+    reset(); online = 1; reserve[ITEM_WPPK] = reserve[ITEM_AK47] = 10;
+    downed = 1; gevrCycleHandWeapon(GUNRIGHT, 1);
+    CHECK(!player.hands[GUNRIGHT].weapon_animation_trigger);
+    downed = 0; gevrCycleHandWeapon(GUNRIGHT, 1);
+    CHECK(player.hands[GUNRIGHT].weapon_animation_trigger);
     return 0;
 }
 static void tickDepletion(GUNHAND hand);   /* below: gunfire.c's empty-gun branch */

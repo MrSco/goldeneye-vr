@@ -30,6 +30,7 @@ int gevrNativePauseOpen() { return pauseOpen; }
 int gevrSpectating() { return spectator; }
 int vr_mr_active() { return 0; }   /* the Diorama's flat controls (vr_mr.cpp): off */
 int gevrCoopLocalDowned() { return downed; }
+bool inputSlotLocked(int) { return spectator || downed; }
 bool netIsActive() { return connected; }
 int netGetLocalSlot() { return localSlot; }
 int get_cur_playernum() { return slot; }
