@@ -38,19 +38,24 @@ def tank(g):
     if not g.check('they play', g.wait(r'intro-mode: \d+ -> 4', 30, since)):
         return
     g.cheat('invincible as1 invincible')
-    for player, on, button, drive in ((1, 'axis lefty -1 1700', 'pad b 150', 'axis lefty -1 2000'),
-                                      (0, 'key W 1700', 'key E 150', 'key W 2000')):
+    for player, ahead, back, button in ((1, 'axis lefty -1', 'axis lefty 1', 'pad b 150'), (0, 'key W', 'key S', 'key E 150')):
         who = f'player {player + 1}'
         tank_at = re.findall(r'coop: tank tx: parked at (-?\d+),(-?\d+),(-?\d+)', g.log())
         x, z = (int(tank_at[-1][0]), int(tank_at[-1][2])) if tank_at else (14190, -4466)
         g.warp(f'as {player} at {x - 590} -614 {z} 270')
         ground = g.where()[player]
-        g.press(on, 2.3)
-        up = g.where()[player]
+        up = ground
+        for _ in range(8):                      # to its hatch, by where they are: a loaded machine walks another length
+            left = x - up[0]
+            if abs(left) < 60:
+                break
+            ms = max(80, min(1500, int(abs(left) * 1.8)))
+            g.press(f'{ahead if left > 0 else back} {ms}', ms / 1000 + 0.6)
+            up = g.where()[player]
         g.check(f'{who} climbs onto the tank', up[1] - ground[1] > 80, f'{ground[1]:.0f} -> {up[1]:.0f}')
         g.press(button, 3.0)                    # in, and settled in the seat
         before = g.where()
-        g.press(drive, 3.0)
+        g.press(f'{ahead} 2000', 3.0)
         after = g.where()
         gone = [abs(b[0] - a[0]) for a, b in zip(before, after)]
         since = len(g.log())
