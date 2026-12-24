@@ -44,7 +44,7 @@ def build(temp):
     subprocess.run([cc, *flags, *sanitize, "-I" + str(ROOT / "include"), "-I" + str(ROOT / "port/include"),
                     str(ROOT / "port/tests/modapi_native.c"), str(ROOT / "port/src/gevr_modapi.c"),
                     str(ROOT / "port/src/gevr_modaudio.c"),
-                    str(ROOT / "port/src/gevr_modscript.c"), str(ROOT / "port/src/gevr_modattach_net.c"), *objects, "-lm",
+                    str(ROOT / "port/src/gevr_modscript.c"), str(ROOT / "port/src/gevr_fsreplace.c"), str(ROOT / "port/src/gevr_modattach_net.c"), *objects, "-lm",
                     "-o", str(exe)], check=True)
     return exe
 

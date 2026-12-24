@@ -29,6 +29,7 @@
 #endif
 
 #include "gevr_modscript.h"
+#include "gevr_fsreplace.h"
 #include "gevr_modpack.h"
 #include "fs.h"
 #include "system.h"
@@ -572,8 +573,7 @@ static int l_save_write(lua_State *L)
     ok = f && fwrite(text, 1, len, f) == len;
     ok = f && fclose(f) == 0 && ok;
     if (ok) {
-        remove(path);
-        ok = rename(temp, path) == 0;
+        ok = gevrFileReplace(temp, path);
     }
     if (!ok) {
         remove(temp);

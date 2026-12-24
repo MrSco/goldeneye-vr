@@ -41,7 +41,7 @@ def build(temp):
                        check=True)
         objects.append(str(obj))
     subprocess.run([cc, *flags, *sanitize, "-I" + str(ROOT / "include"), "-I" + str(ROOT / "port/include"),
-                    str(ROOT / "port/tests/modscript_native.c"), str(ROOT / "port/src/gevr_modscript.c"),
+                    str(ROOT / "port/tests/modscript_native.c"), str(ROOT / "port/src/gevr_modscript.c"), str(ROOT / "port/src/gevr_fsreplace.c"),
                     *objects, "-lm", "-o", str(exe)], check=True)
     return exe
 
@@ -192,6 +192,7 @@ mod.on('tick', function() local t = {} for i = 1, 1e9 do t[i] = ('x'):rep(1000) 
 
         # ---- mod.save, mod.setting ----
         s = Scenario(exe, temp, "save", {"main.lua": r"""
+assert(mod.save.write("progress.txt", "level=2") == true)
 assert(mod.save.write("progress.txt", "level=3") == true)
 assert(mod.save.read("progress.txt") == "level=3")
 assert(mod.save.read("never") == nil)
