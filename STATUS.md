@@ -71,6 +71,8 @@ with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
 bullet sparks and ricochets on co-op clients (host only); a bot's shot passed
 through the host player up close on the host in test_online_tracers_play
 (maybe its invincible cheat; unverified); GE-X short sleeve; N64 mip LOD.
+(found testing 0.6.7) a frame past ~117 ms steps the game 1 tick, not up to 4 (gevr_engine_shim.c's
+nextRetraceUs reset, as from the start): below about 8 fps the game runs slower than it must.
 
 **Owed on devices (not checked before release):** a signed iCloud build on two
 devices (a new device's first and second launch, the first-device claim); the
