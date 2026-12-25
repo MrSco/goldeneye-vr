@@ -218,11 +218,12 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
     # (pc_testinput.c packready): uploads are paced, and four copies on llvmpipe (each image
     # 10-50 ms of CPU) still had the watch's queued five seconds into play, so every shot showed
     # the cartridge's dial and no bezel art (0.00 red per mille, read as a lost ring)
-    # A CPU drawing five games at once takes over 90 s, a wait's limit, to the last shot: most of
-    # its 480 ticks (4 a frame at most) pass as frames first. And at 2 frames a second the first
-    # hand shots, 2 s into play, showed the level fading in and the hand still rising (a dark
-    # bezel, 0.006; 0.034-0.042 once it is up): they wait for frames of play.
-    script = ''.join(frames(1000, 100) +
+    # A frame past 117 ms is one tick (gevr_engine_shim.c), so a CPU drawing five games at once
+    # took over 90 s, a wait's limit, for the first shot's 480 ticks: START ends that shot, a few
+    # frames in, and the last one. And at 2 frames a second the first hand shots, 2 s into play,
+    # showed the level fading in and the hand still rising (a dark bezel, 0.006; 0.034-0.042 once
+    # it is up): they wait for frames of play.
+    script = ''.join(['1000 wait intro-mode: 0 -> 1\n'] + frames(1010, 10) + ['1100 pad start 100\n'] +
                      [f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
                       f'{SKIP + 200} wait intro-mode: 0 -> 4\n', f'{SKIP + 1000} packready\n'] +
                      frames(SKIP + 1100, 120) +
