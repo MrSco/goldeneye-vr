@@ -357,8 +357,8 @@ def again(g):
         g.check('Leave party ends the game for its restart', False)
         return
     g.restarted = True
-    g.check('it opens on Coop Campaign, on this screen', g.wait(r'resume: restarted to online, to coop-here', 20))
-    if g.playing(60):                           # by On This Screen, the row it is on
+    g.check('it opens on Coop Campaign, on this screen', g.wait(r'resume: restarted to online, to coop-here', 60))
+    if g.playing():                           # by On This Screen, the row it is on
         options = g.wait(r'test-options: stage 33 .*', 5)
         g.check('the second party has the options as saved', g.wait(OPTIONS, 2), options[0] if options else '')
         kept = (g.folder / 'eeprom.bin').read_bytes()

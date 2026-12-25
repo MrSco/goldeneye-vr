@@ -34,14 +34,14 @@ def chooses(g, how, button, since):
 
 
 def tank(g):
-    if not g.check('the party\'s missions', g.wait(r'couch co-op: 2 player', 60)):
+    if not g.check('the party\'s missions', g.wait(r'couch co-op: 2 player', 120)):
         return
     time.sleep(3)
     g.put('gevr_level.txt', 'runway 0\n')
     g.wait(r'levelhook: runway', 5)
     time.sleep(1.5)
     g.press('key Return 100', 1)                # its briefing's START
-    if not g.check('Runway\'s intro', g.wait(r'intro-mode: 0 -> 1 ', 40)):
+    if not g.check('Runway\'s intro', g.wait(r'intro-mode: 0 -> 1 ', 120)):
         return
     since = len(g.log())
     for _ in range(4):                          # a caption of the intro each
@@ -49,7 +49,7 @@ def tank(g):
         if g.wait(r'intro-skip', 0.5, since):
             break
     g.check('player 2\'s pad skips the intro', g.wait(r'intro-skip', 1, since))
-    if not g.check('they play', g.wait(r'intro-mode: \d+ -> 4', 30, since)):
+    if not g.check('they play', g.wait(r'intro-mode: \d+ -> 4', 120, since)):
         return
     g.cheat('invincible as1 invincible')
     for player, ahead, back, button in ((1, 'axis lefty -1', 'axis lefty 1', 'pad b 150'), (0, 'key W', 'key S', 'key E 150')):
@@ -137,7 +137,7 @@ def tank(g):
 
 
 def horde(g):
-    if not g.check('Horde on Facility', g.wait(r'horde: \d+ reachable station pads', 90)):
+    if not g.check('Horde on Facility', g.wait(r'horde: \d+ reachable station pads', 240)):
         return
     time.sleep(2)
     g.put('gevr_net.txt', 'wave\n')

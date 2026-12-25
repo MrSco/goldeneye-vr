@@ -41,7 +41,8 @@ HARNESS = r'''
 #include <string.h>
 #define LOG_ERROR 1
 static int s_mode;
-#define ResumeThread(h) (s_mode == 5 ? 1 : ResumeThread(h))
+static int s_resumes;   /* the dump's own calls, left out in mode 5 */
+#define ResumeThread(h) (s_resumes++, s_mode == 5 ? 1 : ResumeThread(h))
 static void sysLogPrintf(int level, const char *fmt, ...)
 {
     va_list ap;
@@ -116,13 +117,14 @@ int main(int argc, char **argv)
            (unsigned long long)(uintptr_t)walkMiddle, (unsigned long long)(uintptr_t)walkOuter);
     fflush(stdout);
     CreateThread(NULL, 0, game, NULL, 0, NULL);
-    while (!s_ready) Sleep(1);
+    while (!s_ready || !s_count) Sleep(1);   /* in its loop, the stack pointer set */
     Sleep(50);
     CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
     Sleep(500);
     a = s_count;
     Sleep(300);
     b = s_count;
+    printf("resumed %d\n", s_resumes);
     printf("game thread %s\n", b > a ? "runs" : "stopped");
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), b > a ? 0 : 1);
@@ -178,7 +180,7 @@ def main():
         print(out.strip())
         if translated:
             print('this Windows faults on suspend and resume alone: the dump is read with the thread left suspended')
-            survives = code == 1 and 'dump done' in out and 'game thread stopped' in out
+            survives = code == 1 and 'dump done' in out and 'game thread stopped' in out and 'resumed 1\n' in out
         else:
             survives = alone == 0 and code == 0 and 'game thread runs' in out
         at = re.search(r'code at 0x([0-9a-f]+)', out)
