@@ -16,9 +16,10 @@ Here a "game" thread loops in generated code, counting:
   badrsp  the thread's stack pointer is 0x10 (no table for the code, so the
           old walk read it as a leaf's return address): the dump says the
           pointer is off the stack and logs where the thread is, no fault.
-          Windows on Arm's x64 translation ends such a thread by itself
-          (0xC0000005 with no dump at all, run first): there the dump's own
-          lines are what is checked.
+          Windows on Arm's x64 translation faults (0xC0000005) when such a
+          thread is only suspended and resumed, none of the dump's code run
+          (tried first): there the dump is read with the thread left
+          suspended, and its lines are what is checked.
   walk    a thread stopped in a C call chain three deep: the dump names the
           chain's functions, read from the copy.
 Windows x64 only (elsewhere the watchdog's dump is a signal handler).
@@ -39,6 +40,8 @@ HARNESS = r'''
 #include <stdio.h>
 #include <string.h>
 #define LOG_ERROR 1
+static int s_mode;
+#define ResumeThread(h) (s_mode == 5 ? 1 : ResumeThread(h))
 static void sysLogPrintf(int level, const char *fmt, ...)
 {
     va_list ap;
@@ -55,7 +58,7 @@ static CRITICAL_SECTION s_cs;
 static volatile LONG64 s_count;
 static volatile LONG s_ready;
 static unsigned char *s_code;
-static int s_mode;   /* 0 lock, 1 badrsp, 2 walk, 3 badrsp with no dump */
+/* s_mode: 0 lock, 1 badrsp, 2 walk, 3 badrsp only suspended and resumed, 5 badrsp never resumed */
 
 static PRUNTIME_FUNCTION CALLBACK lockedTable(DWORD64 pc, PVOID context)
 {
@@ -87,7 +90,15 @@ static DWORD WINAPI game(LPVOID arg)
     return 0;
 }
 
-static DWORD WINAPI watchdog(LPVOID arg) { (void)arg; gevrWinStackDump(); printf("dump done\n"); fflush(stdout); return 0; }
+static DWORD WINAPI watchdog(LPVOID arg)
+{
+    (void)arg;
+    if (s_mode == 3) { SuspendThread(gevrGameThreadWin); Sleep(20); ResumeThread(gevrGameThreadWin); return 0; }
+    gevrWinStackDump();
+    printf("dump done\n");
+    fflush(stdout);
+    return 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -107,7 +118,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, game, NULL, 0, NULL);
     while (!s_ready) Sleep(1);
     Sleep(50);
-    if (s_mode != 3) CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
+    CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
     Sleep(500);
     a = s_count;
     Sleep(300);
@@ -161,12 +172,13 @@ def main():
         check('lock: the game thread runs on while the dump waits on a lock it holds',
               code == 0 and 'game thread runs' in out, f'exit {code}')
 
-        alone, _ = run(3)   # can this Windows run such a thread at all?
-        code, out = run(1)
+        alone, _ = run(3)   # can this Windows suspend and resume such a thread at all?
+        translated = alone == 0xC0000005
+        code, out = run(5 if translated else 1)
         print(out.strip())
-        if alone == 0xC0000005:
-            print('this Windows ends a thread with that stack pointer, no dump asked: the run going on is not checked')
-            survives = 'dump done' in out
+        if translated:
+            print('this Windows faults on suspend and resume alone: the dump is read with the thread left suspended')
+            survives = code == 1 and 'dump done' in out and 'game thread stopped' in out
         else:
             survives = alone == 0 and code == 0 and 'game thread runs' in out
         at = re.search(r'code at 0x([0-9a-f]+)', out)
