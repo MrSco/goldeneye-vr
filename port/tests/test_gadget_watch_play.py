@@ -1,3 +1,4 @@
+# gevr_run_tests: timeout 2400
 """The gadget watches against GLideN64's, played: Dam on hidden, muted PC copies (issue #440).
 
 Seven first-person models carry painter's sections (gevr_model.h): the Watch Laser and the
@@ -199,6 +200,12 @@ def has_item(crop):
 
 # ---- a run ----
 
+def frames(at, n):
+    """script lines that let n frames pass, however slow: pc_testinput.c runs commands of
+    different times in different frames (a mouse let go again is nothing)"""
+    return [f'{at + i} release\n' for i in range(n)]
+
+
 def play(build, rom, gadget, item, pack_dir, pack_id):
     """{shot time: image} of one hidden copy holding gadget"""
     from PIL import Image
@@ -211,8 +218,14 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
     # (pc_testinput.c packready): uploads are paced, and four copies on llvmpipe (each image
     # 10-50 ms of CPU) still had the watch's queued five seconds into play, so every shot showed
     # the cartridge's dial and no bezel art (0.00 red per mille, read as a lost ring)
-    script = ''.join([f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
+    # A CPU drawing five games at once takes over 90 s, a wait's limit, to the last shot: most of
+    # its 480 ticks (4 a frame at most) pass as frames first. And at 2 frames a second the first
+    # hand shots, 2 s into play, showed the level fading in and the hand still rising (a dark
+    # bezel, 0.006; 0.034-0.042 once it is up): they wait for frames of play.
+    script = ''.join(frames(1000, 100) +
+                     [f'{SKIP - 1} wait intro-mode: 0 -> 3\n', f'{SKIP} pad start 100\n',
                       f'{SKIP + 200} wait intro-mode: 0 -> 4\n', f'{SKIP + 1000} packready\n'] +
+                     frames(SKIP + 1100, 120) +
                      [f'{t} shot s{t}\n' for t in hand] +
                      # the pause shots likewise wait for the watch to be all the way up (bondview2.c
                      # logs it) and its pictures in: fixed times after START caught none of the page
@@ -231,7 +244,7 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
         with open(folder / 'out.txt', 'wb') as out:
             try:
                 subprocess.run(cmd + ['--no-launcher', '--boot-stage', '33'], cwd=folder, env=env, stdout=out,
-                               stderr=subprocess.STDOUT, creationflags=flags, timeout=300)
+                               stderr=subprocess.STDOUT, creationflags=flags, timeout=600)
                 quit_ok = True
             except subprocess.TimeoutExpired:
                 pass   # still running at the timeout: hung on its quit (checked below)
@@ -273,7 +286,7 @@ def main():
         tag = f'{gadget.lower()} {key}'
         # Linux hung on quit with pack textures queued (a static condition variable the
         # loader waited on: test_static_condvars.py)
-        check(f'{tag}: the copy quits by itself', quit_ok, 'exited' if quit_ok else 'still running 300 s on')
+        check(f'{tag}: the copy quits by itself', quit_ok, 'exited' if quit_ok else 'still running 600 s on')
         want_shots = len(PAUSE_SHOTS) + (len(HAND_SHOTS) if gadget in IN_HAND else 0)
         check(f'{tag}: the copy ran', len(shots) >= 0.8 * want_shots,   # a busy machine may drop a shot
               f'{len(shots)} of {want_shots} shots' + ('' if shots else ': ' + log[-400:]))
