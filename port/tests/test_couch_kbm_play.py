@@ -152,6 +152,8 @@ class Game:
         end = time.monotonic() + seconds
         while (self.folder / name).exists() and time.monotonic() < end and self.game.poll() is None:
             time.sleep(0.02)
+        if (self.folder / name).exists() and self.game.poll() is None:
+            self.check(f'the game reads {name} within {seconds} s', False)
 
     def wait(self, pattern, seconds, since=0):
         end = time.monotonic() + seconds
