@@ -89,7 +89,7 @@ def frames(log):
 WINDOW = 0.1   # seconds
 STALL = 0.05   # a frame of this machine's own that took three or more
 SETTLE = 0.3   # after one, the arm eases onto where the hand has got to
-JUDGED = 15.0  # seconds of the sweep between stalls, for a result
+JUDGED = 19.1  # seconds of the sweep between stalls, for a result: its whole loop's worth
 
 
 class TooSlow(Exception):
@@ -127,7 +127,7 @@ def jumps(rows):
             start = i + 1
             stalled = rows[i + 1][0] - rows[0][0]
             continue
-        if step[0] - stalled < SETTLE + WINDOW:
+        if step[0] - stalled < SETTLE:
             start = i + 1
             continue
         while steps[start][0] < step[0] - WINDOW:
