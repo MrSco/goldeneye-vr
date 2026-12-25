@@ -99,6 +99,7 @@ const browser = await puppeteer.launch({
 // one page: its console lines, a wait on them, a shot
 async function open(query, lobby = DEAD_LOBBY, setup = null) {
   const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(300000);   // the page before it, its game just closed, can hold a slow machine's browser
   if (setup) await page.evaluateOnNewDocument(setup);   // before the page's own scripts
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];

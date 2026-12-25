@@ -74,6 +74,7 @@ const fakeState = async () => (await fetch(fake + '/__state')).json();
 // one browser's page: its lines, the files it holds
 async function open(ctx) {
   const page = await ctx.newPage();
+  page.setDefaultNavigationTimeout(300000);   // the page before it, its game just closed, can hold a slow machine's browser
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));

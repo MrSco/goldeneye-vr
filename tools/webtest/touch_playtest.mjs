@@ -62,6 +62,7 @@ let menu = -1;
 const lines = [];
 try {
   const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(300000);   // the page before it, its game just closed, can hold a slow machine's browser
   await page.emulate({ viewport: { width: portrait ? H : W, height: portrait ? W : H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: !portrait },
     userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
