@@ -75,7 +75,22 @@ def main():
             continue
         compile_args.append(a)
     test_src = ROOT / "port" / "tests" / "net_ice_webrtc_native.cpp"
+    tools = Path(cxx).parent   # the toolchain's runtime DLLs; an Arm-hosted one keeps x64's apart
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join([str(tools.parent / "x86_64-w64-mingw32" / "bin"), str(tools), env.get("PATH", "")])
+    env["ASAN_OPTIONS"] = "detect_leaks=0"   # libdatachannel's threads outlive main (std::_Exit)
     asan = ["-fsanitize=address", "-fno-omit-frame-pointer"]   # a callback on a freed peer aborts the run
+    if os.name == "nt":
+        # AddressSanitizer stops in its own start under Windows on Arm's x64 translation
+        # (asan_malloc_win.cpp's CHECK, 2026-12-24): if an empty program can't run with it, the
+        # test runs without; the Linux run has it always
+        empty, probe = out / "empty.cpp", out / "empty.exe"
+        empty.write_text("int main() { return 0; }\n")
+        target = [a for a in compile_args if a.startswith("--target=")]
+        if subprocess.run([cxx, *target, *asan, str(empty), "-o", str(probe)], capture_output=True).returncode == 0 \
+                and subprocess.run([str(probe)], capture_output=True, env=env).returncode != 0:
+            print("AddressSanitizer does not start on this Windows: run without it")
+            asan = []
     r = subprocess.run([cxx] + compile_args + asan + ["-I" + str(ROOT / "port" / "src" / "net"), "-c", str(test_src), "-o", str(obj)],
                        cwd=entry.get("directory", str(build)), capture_output=True, text=True)
     if r.returncode:
@@ -97,10 +112,6 @@ def main():
         print(r.stdout + r.stderr)
         print("FAIL: link")
         return 1
-    env = dict(os.environ)
-    tools = Path(cxx).parent   # the toolchain's runtime DLLs; an Arm-hosted one keeps x64's apart
-    env["PATH"] = os.pathsep.join([str(tools.parent / "x86_64-w64-mingw32" / "bin"), str(tools), env.get("PATH", "")])
-    env["ASAN_OPTIONS"] = "detect_leaks=0"   # libdatachannel's threads outlive main (std::_Exit)
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=180)
     print(r.stdout.strip() + r.stderr.strip())
     if r.returncode:
