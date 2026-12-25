@@ -87,6 +87,13 @@ def frames(log):
 
 
 WINDOW = 0.1   # seconds
+STALL = 0.05   # a frame of this machine's own that took three or more
+SETTLE = 0.3   # after one, the arm eases onto where the hand has got to
+JUDGED = 15.0  # seconds of the sweep between stalls, for a result
+
+
+class TooSlow(Exception):
+    """this machine drew too little of the sweep to say anything of the arms"""
 
 
 def jumps(rows):
@@ -97,21 +104,30 @@ def jumps(rows):
     while the solver's eased pole and roll go on closing on it. The hand's motion
     is its travel over the arm's length or the turn of its direction from the
     shoulder, whichever is more (a hand passing close by the shoulder turns the
-    arm faster than it travels), plus the controller's turn."""
+    arm faster than it travels), plus the controller's turn.
+
+    Not in the SETTLE after a stall of the machine: the hand has leapt in one frame and
+    the solver closes on it over the next ones, the hand still (2026-12-24, a frame of
+    0.24 s: 0.13 rad, less in each frame). Also returned: the seconds judged."""
     steps = []
     for p, c in zip(rows, rows[1:]):
         dt = c[0] - p[0]
-        if dt > 0.1:
-            steps.append(None)   # a gap: the solver starts over (gevr_avatar.c, 250 ms)
+        if dt > STALL:
+            steps.append(None)   # and past 250 ms the solver starts over (gevr_avatar.c)
             continue
         hand = max(math.dist(p[2], c[2]) / sum(c[1]), bent(p[2], c[2])) + turned(p[3], c[3])
         arm = {'elbow': math.dist(p[4], c[4]) / c[1][0], 'upper arm twist': turned(p[5], c[5]),
                'forearm twist': turned(p[6], c[6])}
         steps.append((c[0] - rows[0][0], dt, hand, arm))
-    bad, closest = [], (-1.0, 0, 0, 0, '')
+    bad, closest, judged = [], (-1.0, 0, 0, 0, ''), 0.0
     start = 0
+    stalled = -SETTLE
     for i, step in enumerate(steps):
         if step is None:
+            start = i + 1
+            stalled = rows[i + 1][0] - rows[0][0]
+            continue
+        if step[0] - stalled < SETTLE + WINDOW:
             start = i + 1
             continue
         while steps[start][0] < step[0] - WINDOW:
@@ -119,6 +135,7 @@ def jumps(rows):
         window = steps[start:i + 1]
         if step[0] - window[0][0] + window[0][1] < WINDOW * 0.9:
             continue   # not a whole window since the last gap
+        judged += step[1]
         hand = sum(w[2] for w in window)
         allowed = 3 * hand + 0.0175 * 60 * sum(w[1] for w in window)
         for what in window[0][3]:
@@ -128,7 +145,7 @@ def jumps(rows):
                 bad.append(row)
             if row[0] > closest[0]:
                 closest = row
-    return bad, closest
+    return bad, closest, judged
 
 
 def play(build, rom, root, bean, check, out):
@@ -184,6 +201,9 @@ def play(build, rom, root, bean, check, out):
             shutil.copytree(shots, out, dirs_exist_ok=True)
 
     arms = frames(host.log())
+    results = [jumps(arms[side]) for side in (0, 1)]
+    if any(arms[side] and (len(arms[side]) < 600 or results[side][2] < JUDGED) for side in (0, 1)):
+        raise TooSlow(', '.join(f'{len(arms[side])} frames, {results[side][2]:.1f} s between stalls' for side in (0, 1)))
     for side, name in ((0, 'left'), (1, 'right')):
         rows = arms[side]
         span = rows[-1][0] - rows[0][0] if rows else 0
@@ -196,7 +216,7 @@ def play(build, rom, root, bean, check, out):
         check(f'a. the {name} hand reached low, high, across and behind', bool(rows) and min(ys) < -0.6
               and max(ys) > 0.6 and min(xs) < -0.4 and max(zs) > 0.15,
               f'up {min(ys, default=0):.2f}..{max(ys, default=0):.2f}, out {min(xs, default=0):.2f}, back {max(zs, default=0):.2f}')
-        bad, closest = jumps(rows)
+        bad, closest, _ = results[side]
         worst = max(bad, default=None)
         check(f'b. the {name} elbow and twists move no more than the hand warrants', not bad,
               f'{len(bad)} windows, worst {worst[3]:.3f} rad of {worst[4]} in 0.1 s at {worst[1]:.2f} s for the hand\'s {worst[2]:.3f}'
@@ -219,7 +239,14 @@ def main():
             print(('PASS ' if ok else 'FAIL ') + f'{name}: ' + label + (f' ({detail})' if detail else ''), flush=True)
             if not ok:
                 failed.append(f'{name}: {label}')
-        play(build, rom, root / name, files, check, Path(shots_out) / name if shots_out else None)
+        for turn in range(1, 4):   # other tests can take the machine: played again, three times at most
+            try:
+                play(build, rom, root / f'{name}{turn}', files, check, Path(shots_out) / name if shots_out else None)
+                break
+            except TooSlow as slow:
+                print(f'{name}: too slow to judge ({slow}), run {turn} of 3', flush=True)
+        else:
+            check('the sweep drawn fast enough to judge', False)
     print('PASS' if not failed else f'FAIL: {len(failed)} check(s) (logs in {root})')
     return 1 if failed else 0
 
