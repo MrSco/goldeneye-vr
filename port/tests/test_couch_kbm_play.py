@@ -146,6 +146,13 @@ class Game:
         (self.folder / (name + '.new')).write_text(text)
         (self.folder / (name + '.new')).replace(self.folder / name)
 
+    def taken(self, name, seconds=15):
+        """the game has read that file (it deletes it): what is timed starts then, not as it was written. On a
+        loaded machine a second went by first, and player 1 fired before the cheat put them down (2026-12-24)"""
+        end = time.monotonic() + seconds
+        while (self.folder / name).exists() and time.monotonic() < end and self.game.poll() is None:
+            time.sleep(0.02)
+
     def wait(self, pattern, seconds, since=0):
         end = time.monotonic() + seconds
         while time.monotonic() < end and (self.restarted or self.game.poll() is None):
@@ -157,15 +164,18 @@ class Game:
 
     def press(self, command, seconds=1.5):
         self.put('gevr_script.txt', f'0 {command}\n')
+        self.taken('gevr_script.txt')
         time.sleep(seconds)
 
     def click(self, x, y, seconds=0.8):
         """on the panel, in the 1280x720 window"""
         self.put('gevr_script.txt', f'0 point {x} {y}\n150 click 60\n')
+        self.taken('gevr_script.txt')
         time.sleep(seconds)
 
     def cheat(self, words, seconds=1.0):
         self.put('gevr_cheat.txt', words)
+        self.taken('gevr_cheat.txt')
         time.sleep(seconds)
 
     def warp(self, words):
