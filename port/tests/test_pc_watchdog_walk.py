@@ -16,6 +16,9 @@ Here a "game" thread loops in generated code, counting:
   badrsp  the thread's stack pointer is 0x10 (no table for the code, so the
           old walk read it as a leaf's return address): the dump says the
           pointer is off the stack and logs where the thread is, no fault.
+          Windows on Arm's x64 translation ends such a thread by itself
+          (0xC0000005 with no dump at all, run first): there the dump's own
+          lines are what is checked.
   walk    a thread stopped in a C call chain three deep: the dump names the
           chain's functions, read from the copy.
 Windows x64 only (elsewhere the watchdog's dump is a signal handler).
@@ -52,7 +55,7 @@ static CRITICAL_SECTION s_cs;
 static volatile LONG64 s_count;
 static volatile LONG s_ready;
 static unsigned char *s_code;
-static int s_mode;   /* 0 lock, 1 badrsp, 2 walk */
+static int s_mode;   /* 0 lock, 1 badrsp, 2 walk, 3 badrsp with no dump */
 
 static PRUNTIME_FUNCTION CALLBACK lockedTable(DWORD64 pc, PVOID context)
 {
@@ -75,7 +78,7 @@ static DWORD WINAPI game(LPVOID arg)
     if (s_mode == 2) walkOuter();
     /* mov rax, &s_count; [mov rsp, 0x10;] loop: lock inc qword [rax]; jmp loop */
     *c++ = 0x48; *c++ = 0xB8; memcpy(c, &count, 8); c += 8;
-    if (s_mode == 1) { static const unsigned char m[] = { 0x48, 0xC7, 0xC4, 0x10, 0, 0, 0 }; memcpy(c, m, sizeof(m)); c += sizeof(m); }
+    if (s_mode & 1) { static const unsigned char m[] = { 0x48, 0xC7, 0xC4, 0x10, 0, 0, 0 }; memcpy(c, m, sizeof(m)); c += sizeof(m); }
     *c++ = 0xF0; *c++ = 0x48; *c++ = 0xFF; *c++ = 0x00; *c++ = 0xEB; *c++ = 0xFA;
     FlushInstructionCache(GetCurrentProcess(), s_code, 64);
     if (s_mode == 0) EnterCriticalSection(&s_cs);
@@ -104,7 +107,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, game, NULL, 0, NULL);
     while (!s_ready) Sleep(1);
     Sleep(50);
-    CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
+    if (s_mode != 3) CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
     Sleep(500);
     a = s_count;
     Sleep(300);
@@ -158,12 +161,18 @@ def main():
         check('lock: the game thread runs on while the dump waits on a lock it holds',
               code == 0 and 'game thread runs' in out, f'exit {code}')
 
+        alone, _ = run(3)   # can this Windows run such a thread at all?
         code, out = run(1)
         print(out.strip())
+        if alone == 0xC0000005:
+            print('this Windows ends a thread with that stack pointer, no dump asked: the run going on is not checked')
+            survives = 'dump done' in out
+        else:
+            survives = alone == 0 and code == 0 and 'game thread runs' in out
         at = re.search(r'code at 0x([0-9a-f]+)', out)
         first = re.search(r'watchdog stack #0 0x([0-9a-f]+)', out)
         check('badrsp: a stack pointer off the stack is said, where the thread is logged, the game runs on, no fault',
-              code == 0 and 'game thread runs' in out and 'is not on its stack' in out and bool(at) and bool(first)
+              survives and 'is not on its stack' in out and bool(at) and bool(first)
               and 0 <= int(first.group(1), 16) - int(at.group(1), 16) < 64, f'exit {code}')
 
         code, out = run(2)

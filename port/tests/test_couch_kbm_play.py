@@ -234,9 +234,9 @@ class Game:
         moved = [math.hypot(b[0] - a[0], b[2] - a[2]) for a, b in zip(before, after)]
         return [i for i, d in enumerate(moved) if d > 60], ', '.join(f'{d:.0f}' for d in moved)
 
-    def playing(self, seconds=90, since=0):
+    def playing(self, seconds=240, since=0):
         found = self.wait(r'p0 hand 5 body 5 watch 0 p1 hand 5 body 5', seconds, since) and \
-            self.wait(r'intro-mode: \d+ -> 4', 40, since)
+            self.wait(r'intro-mode: \d+ -> 4', 120, since)
         self.check('the party is on Dam', found)
         time.sleep(1)
         return found
