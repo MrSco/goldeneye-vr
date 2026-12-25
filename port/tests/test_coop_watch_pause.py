@@ -384,7 +384,6 @@ static int s_remote_active[GEVR_MAX_PLAYERS];
 static bool s_remote_paused[GEVR_MAX_PLAYERS];
 static int s_downed[GEVR_MAX_PLAYERS];
 static int s_vr_tracking[GEVR_MAX_PLAYERS];
-static int s_set_anim_calls = 0;
 static int s_set_speed_calls = 0;
 
 static bool netIsActive(void) {{ return s_net_active; }}
@@ -415,7 +414,6 @@ static void modelSetAnimation(Model *m, ModelAnimation *anim, s32 flip, f32 star
     m->endframe = -1.0f;
     m->animframe1 = startframe;
     m->speed = speed;
-    s_set_anim_calls++;
 }}
 static void modelSetAnimLooping(Model *m, f32 loopframe, f32 merge) {{
     (void)merge;
@@ -480,7 +478,6 @@ int main(void) {{
     watchAnim->unk07 = 1; /* worst-case wrap bit set */
     s_players[2].field_1280 = 30.0f;
     s_players[2].players_cur_animation = 0x200;
-    s_set_anim_calls = 0;
     gevrPlayerBodyChooseAnim(&s_players[2], &s_chrs[2], 2);
     check(s_players[2].players_cur_animation == PTR_ANIM_bond_watch, "remote paused flat co-op player switches to ANIM_bond_watch");
     check(s_models[2].animlooping == 0, "ANIM_bond_watch is non-looping");

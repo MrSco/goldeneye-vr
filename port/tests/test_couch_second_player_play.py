@@ -25,6 +25,14 @@ from test_couch_kbm_play import BOOT, PARTY, later, play_all
 TANKSHELLS = 32   # ITEM_TANKSHELLS (bondconstants.h)
 
 
+def chooses(g, how, button, since):
+    """player 2's Select Character, open as they come in, takes the one press"""
+    if not g.check('their Select Character opens', g.wait(r'select character: slot 1 opens', 15, since)):
+        return False
+    g.press(button, 0)
+    return g.check(f'{how} chooses their character', g.wait(r'select character: slot 1 chose', 8, since))
+
+
 def tank(g):
     if not g.check('the party\'s missions', g.wait(r'couch co-op: 2 player', 60)):
         return
@@ -93,8 +101,8 @@ def tank(g):
     since = len(g.log())
     g.press('pad start 2500', 3)                # held as they come in: no pause of theirs
     if g.check('a pad\'s START joins in their place', g.wait(r'asks to join as player 2', 5, since)):
-        time.sleep(2)                           # their Select Character
-        g.press('pad start 100', 3)             # chosen with START, which is no pause either
+        chooses(g, 'START', 'pad start 100', since)     # no pause either
+        time.sleep(2)
         g.check('the START that joins, and the one that chooses, open no watch', 'watch: open' not in g.log()[since:])
         since = len(g.log())
         g.warp(f'as 1 at {x - 1500} -614 {z} 270')
@@ -115,6 +123,17 @@ def tank(g):
         g.press('key W 1500', 2.5)
         g.press('key E 150', 1.0)
         g.check('and player 1 gets in, drives and gets out', g.wait(r'coop: tank tx: parked at', 3, since))
+    # joined quickly, the first press on their screen counts: joy.c saw a new pad only at its next
+    # 120th poll, up to 2 s on, and an A before then was lost (two joins: other moments of the 120)
+    for n in ('third', 'fourth'):
+        since = len(g.log())
+        g.put('gevr_net.txt', 'dropout 1\n')
+        if not g.check('player 2 leaves again', g.wait(r'online seats cleared', 8, since)):
+            return
+        time.sleep(1.2 if n == 'third' else 2.1)
+        since = len(g.log())
+        g.press('pad start 100', 0)
+        chooses(g, f'the {n} join: A, pressed at once,', 'pad a 100', since)
 
 
 def horde(g):
@@ -130,8 +149,8 @@ def horde(g):
     g.press('pad start 2500', 3)                # held as they come in: not their folder too
     if not g.check('a pad\'s START joins', g.wait(r'p1 hand [1-9]', 15, since)):
         return
-    time.sleep(3)                               # their Select Character
-    g.press('pad a 100', 2)
+    if not chooses(g, 'A', 'pad a 100', since):
+        return
     g.cheat('as1 invincible')
     pad = re.search(r'horde: station \d+, SHOTGUN: pad (\d+)', g.log())[1]
     away = re.search(r'horde: station \d+, (?!SHOTGUN)[^:]+: pad (\d+)', g.log())[1]

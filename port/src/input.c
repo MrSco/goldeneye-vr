@@ -3287,8 +3287,12 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     npad->button |= Z_TRIG;
                 }
             }
+            return 0;
         }
-        return 0;
+        /* An empty seat has no pad, as inputControllerConnected says. Read as a pad at rest it
+         * hid the newcomer's from joy.c, which looks on a change or every 120 polls: up to 2 s
+         * (longer on a slow machine) nothing they pressed counted. */
+        return -1;
     }
 
 #ifdef GEVR_FLAT

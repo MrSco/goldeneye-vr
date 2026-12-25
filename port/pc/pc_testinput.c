@@ -72,7 +72,7 @@
  *                            wait on a text takes its second line), and the
  *                            commands after it keep their spacing from it. A test
  *                            waits for the game, not for time: a busy computer's
- *                            menus come up late. 30 s at most, then it goes on
+ *                            menus come up late. 90 s at most, then it goes on
  *                            ("input script: wait ... timed out") and the waits
  *                            after it no longer wait: the game is not where the
  *                            script thinks (a restarted copy plays its script
@@ -187,7 +187,7 @@ static struct {
 	s32 waits;
 } s_waitText[TI_MAXWAITS];
 static SDL_atomic_t s_waitTexts;
-#define TI_WAIT_MS 30000
+#define TI_WAIT_MS 90000   /* several copies drawn by a busy CPU: 30 s fell short of an intro's last shot */
 static s32 s_waitsOff;         /* a wait timed out: the script is off its path, the rest don't wait */
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */

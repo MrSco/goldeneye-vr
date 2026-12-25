@@ -58,6 +58,9 @@ protocol unchanged; close #442 and #443 then):
   guest gone, player 1 keeps their device and the leaver's START joins again.
 - The START that joins a co-op game, or chooses the character there, no longer opens
   that player's watch too (they stood still; padjoin in gevr_coop_playtest.py holds it).
+- A new player's pad counts from the frame they join: an empty online seat read as a pad at
+  rest, so joy.c saw theirs only at its next 120th poll, up to 2 s on, and their first presses
+  (choosing the character) were lost. test_couch_second_player_play presses A at once.
 - Bots with a rocket or grenade launcher back off and fire (they stood still).
 - A gameplay feature is tested with player 2 as well: test_couch_kbm_play,
   test_couch_second_player_play (17 of their checks fail on v0.6.6).

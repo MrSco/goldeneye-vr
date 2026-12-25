@@ -33,6 +33,12 @@ def main():
     # a stage load is where the status check runs
     boss = (ROOT / 'src/boss.c').read_text()
     assert 'joyCheckStatusThreadSafe();\n        lvlStageLoad(g_StageNum);' in boss.replace('\r\n', '\n')
+    # an online seat nobody sits in has no pad: its reading then changes as somebody joins, and
+    # joyPoll checks the pads that poll, not at its 120th (#443: a newcomer's presses were lost)
+    seats = block((ROOT / 'port/src/input.c').read_text(), 's32 inputReadController(s32 idx, OSContPad *npad)')
+    empty = block(seats[seats.index('if (netIsActive() && !inMenus && !isLocalOnline) {'):], 'if (netIsActive()')
+    remote = block(empty, 'if (netIsRemotePlayerActive(idx))')
+    assert 'return 0;' in remote and 'return 0;' not in empty.replace(remote, '') and 'return -1;' in empty
     parts = {
         'QUEUES': '\n'.join(block(ultra, sig) for sig in (
             's32 osSendMesg(OSMesgQueue *mq, OSMesg msg, s32 flag)',

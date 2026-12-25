@@ -231,7 +231,7 @@ def play(build, rom, gadget, item, pack_dir, pack_id):
         with open(folder / 'out.txt', 'wb') as out:
             try:
                 subprocess.run(cmd + ['--no-launcher', '--boot-stage', '33'], cwd=folder, env=env, stdout=out,
-                               stderr=subprocess.STDOUT, creationflags=flags, timeout=180)
+                               stderr=subprocess.STDOUT, creationflags=flags, timeout=300)
                 quit_ok = True
             except subprocess.TimeoutExpired:
                 pass   # still running at the timeout: hung on its quit (checked below)
@@ -273,7 +273,7 @@ def main():
         tag = f'{gadget.lower()} {key}'
         # Linux hung on quit with pack textures queued (a static condition variable the
         # loader waited on: test_static_condvars.py)
-        check(f'{tag}: the copy quits by itself', quit_ok, 'exited' if quit_ok else 'still running 180 s on')
+        check(f'{tag}: the copy quits by itself', quit_ok, 'exited' if quit_ok else 'still running 300 s on')
         want_shots = len(PAUSE_SHOTS) + (len(HAND_SHOTS) if gadget in IN_HAND else 0)
         check(f'{tag}: the copy ran', len(shots) >= 0.8 * want_shots,   # a busy machine may drop a shot
               f'{len(shots)} of {want_shots} shots' + ('' if shots else ': ' + log[-400:]))

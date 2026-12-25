@@ -73,7 +73,14 @@ def prepare(build, rom, folder, script, files=None, env_extra=None):
     """a copy of the game in folder, set to play script: its command line, env and flags"""
     folder = Path(folder)
     (folder / 'data').mkdir(parents=True, exist_ok=True)   # a test's own data (a hack ROM) may be there
-    shutil.copy2(build / EXE, folder / EXE)
+    for n in range(50):   # a second run in the folder: Windows may hold the first one's program a moment longer
+        try:
+            shutil.copy2(build / EXE, folder / EXE)
+            break
+        except PermissionError:
+            if n == 49:
+                raise
+            time.sleep(0.2)
     for dll in build.glob('*.dll'):
         shutil.copy2(dll, folder / dll.name)
     if rom:

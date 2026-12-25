@@ -32,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 from companion_rig import CMD_MODEL, MODE_SOLO, Rig
+from gevr_testcc import link_dir
 from test_boot_straight import logs
 from test_split_playtest import find_build, find_rom
 
@@ -42,11 +43,7 @@ SCRIPT = '5000 pad start 100\n6500 pad start 100\n120000 quit\n'
 
 def link(target, at):
     at.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == 'nt':
-        subprocess.run(['cmd', '/c', 'mklink', '/J', str(at), str(Path(target).resolve())], check=True,
-                       stdout=subprocess.DEVNULL)
-    else:
-        os.symlink(Path(target).resolve(), at)
+    link_dir(target, at)
 
 
 def unlink(at):

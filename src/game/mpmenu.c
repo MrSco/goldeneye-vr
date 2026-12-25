@@ -18,6 +18,9 @@
 #include "mp_music.h"
 #include "options.h"
 #include "file.h"
+#ifdef GEVR
+#include "system.h"   /* sysLogPrintf */
+#endif
 #include "assets/obseg/text/LmpmenuE.h"
 #ifdef REFRESH_PAL
 #define MPMENU_YOFF 8   /* PAL: every text row sits 8 pixels lower */
@@ -1213,6 +1216,7 @@ void gevrCharSelOpen(s32 slot, s32 dropin)
     s_charSelDropIn[slot] = dropin;
     s_charSelArmed[slot] = 0;
     netSetSlotChoosing(slot, dropin);
+    sysLogPrintf(LOG_NOTE, "select character: slot %d opens", slot);
 }
 
 static void gevrCharSelClose(s32 slot)
@@ -1260,11 +1264,13 @@ static s32 gevrCharSelTick(s32 player_num)
         if (s_charSelFor[player_num] != player_num && face >= 0) netHostSetBotFace(s_charSelFor[player_num], face);
         else if (s_charSelFor[player_num] != player_num) netHostSetBotCharacter(s_charSelFor[player_num], chr);
         else netLobbySetCharacterSlot(player_num, (u8)chr);
+        sysLogPrintf(LOG_NOTE, "select character: slot %d chose %d", player_num, chr);
         gevrCharSelClose(player_num);
     }
     else if (result < 0)
     {
         mpwatchPlayBeep();
+        sysLogPrintf(LOG_NOTE, "select character: slot %d leaves it as it was", player_num);
         gevrCharSelClose(player_num);
     }
     return 1;

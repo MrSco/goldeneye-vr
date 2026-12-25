@@ -83,9 +83,11 @@ def host_libc():
 
 def link_dir(target, at):
     """at becomes a link to the folder target: a junction on Windows (no admin
-    needed), a symlink elsewhere"""
+    needed; to a folder on another computer, which no junction reaches, a
+    symbolic link), a symlink elsewhere"""
     if os.name == "nt":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(Path(target).resolve())], check=True,
+        target = str(Path(target).resolve())
+        subprocess.run(["cmd", "/c", "mklink", "/D" if target.startswith("\\\\") else "/J", str(at), target], check=True,
                        capture_output=True)
     else:
         os.symlink(Path(target).resolve(), at)
