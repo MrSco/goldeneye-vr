@@ -98,10 +98,13 @@ def main():
         print("FAIL: link")
         return 1
     env = dict(os.environ)
-    env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")   # the toolchain's runtime DLLs
+    tools = Path(cxx).parent   # the toolchain's runtime DLLs; an Arm-hosted one keeps x64's apart
+    env["PATH"] = os.pathsep.join([str(tools.parent / "x86_64-w64-mingw32" / "bin"), str(tools), env.get("PATH", "")])
     env["ASAN_OPTIONS"] = "detect_leaks=0"   # libdatachannel's threads outlive main (std::_Exit)
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=180)
     print(r.stdout.strip() + r.stderr.strip())
+    if r.returncode:
+        print(f"FAIL: exit {r.returncode & 0xffffffff:#x}")   # 0xc0000135: a DLL of its is missing
     return r.returncode
 
 

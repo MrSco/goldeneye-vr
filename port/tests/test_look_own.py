@@ -88,13 +88,19 @@ def main():
     def solo(name, outfit, head, hands=0):
         folder = root / name
         ini = INI.replace(f'MpOutfit={OUTFIT}\nMpHead={HEAD}\n', f'MpOutfit={outfit}\nMpHead={head}\nMpHands={hands}\n')
-        cmd, env, flags = prepare(build, rom, folder, script(['20000 quit']), {'goldeneye-vr.ini': ini})
+        cmd, env, flags = prepare(build, rom, folder, script(['100000 quit']), {'goldeneye-vr.ini': ini})
         with open(folder / 'out.txt', 'wb') as out:
+            game = subprocess.Popen(cmd + ['--boot-stage', '33'], cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                    creationflags=flags)
             try:
-                subprocess.run(cmd + ['--boot-stage', '33'], cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT,
-                               creationflags=flags, timeout=120)
-            except subprocess.TimeoutExpired:
-                pass
+                # Bond's own hands are drawn once the intro ends, however long a slow machine takes over it
+                end = time.time() + 110
+                while game.poll() is None and time.time() < end and not sleeves(logs(folder)):
+                    time.sleep(0.5)
+                time.sleep(3)   # and what comes after them
+            finally:
+                game.kill()
+                game.wait()
         text = logs(folder)
         return dressed(text), sleeves(text), outfit_list(text)
 
