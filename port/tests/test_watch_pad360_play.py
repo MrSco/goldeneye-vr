@@ -10,7 +10,8 @@ its parts jumping with what the stack held (owner: "they kind of glitch out").
   a. a virtual gamepad plays: the log says the page shows the 360 pad, the pad's white body is
      on the page, and holding RT and A lights their rows (RT: Fire, A / X: Weapon) and not LT's
   b. the keyboard alone (no pad connected): the log says the page shows the keyboard and mouse,
-     white caps stand on it, the picture is the same shot after shot at rest, and holding W and
+     white caps stand on it, the picture is the same shot after shot at rest (those without
+     GoldenEye's own static, which fades the page now and then), and holding W and
      the left mouse button lights their rows (WASD: Move, L-Click: Fire) and not the right one's
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's) and the ROM (GEVR_GE_ROM);
@@ -34,6 +35,10 @@ INI = '[VR]\nFrameRate=60\nXblaVisualsMode=0\n'
 # above the lists, whose rows start at 133 and step 13 (gevr_touch.c GEVR_TOUCH_ROW_*), the
 # left list at 36 and the right at 164.
 PAD = (440, 160, 840, 390)
+# Nothing but the page's green: even (a spread of 0.8) on a clean page, 10 and up in the static's
+# noise. The static outlasts a second: three shots 0.35 s apart were once all in it (2026-12-24)
+BLANK = (860, 110, 1000, 170)
+RESTS, HELDS = 8, 6
 
 
 def row_box(right, row, width=30):
@@ -62,22 +67,22 @@ def script(pad):
         lines.append(press(t, turn))
         t += 1500
     t += 1000
-    for k in range(3):
+    for k in range(RESTS):
         lines.append(f'{t} shot rest_{k}')
-        t += 350
+        t += 600
     if pad:
-        lines += [f'{t} axis righttrigger 1.0 2400', f'{t} pad a 2400']
+        lines += [f'{t} axis righttrigger 1.0 4500', f'{t} pad a 4500']
         t += 900
-        for k in range(3):
+        for k in range(HELDS):
             lines.append(f'{t} shot held_{k}')
-            t += 350
+            t += 550
         t += 1200
     else:
-        lines += [f'{t} key W 2400', f'{t} click 2400']
+        lines += [f'{t} key W 4500', f'{t} click 4500']
         t += 900
-        for k in range(3):
+        for k in range(HELDS):
             lines.append(f'{t} shot held_{k}')
-            t += 350
+            t += 550
         t += 1200
     lines.append(f'{t + 500} quit')
     return '\n'.join(lines) + '\n'
@@ -88,6 +93,12 @@ def white(img, box):
     import numpy as np
     a = np.asarray(img.convert('RGB').crop(box)).astype(int)
     return int((a.min(axis=2) > 170).sum())
+
+
+def clean(images):
+    """the shots with no static on the page"""
+    import numpy as np
+    return [im for im in images if np.asarray(im.convert('RGB').crop(BLANK))[..., 1].astype(int).std() < 3]
 
 
 def play(build, rom, pad):
@@ -105,11 +116,13 @@ def play(build, rom, pad):
     shots = {}
     for f in sorted((folder / 'shots').glob('*.bmp')):
         shots.setdefault(f.stem.split('_')[0], []).append(Image.open(f).copy())
+    print(f'{"gamepad" if pad else "keyboard"}: clean shots: ' + ', '.join(f'{k} {len(clean(v))} of {len(v)}' for k, v in shots.items()))
+    shots = {k: clean(v) for k, v in shots.items()}
     return shots, logs(folder), folder
 
 
 def best(images, box):
-    """the most of the shots (GoldenEye's static fades the page now and then)"""
+    """the most of the shots"""
     return max((white(im, box) for im in images), default=0)
 
 
@@ -128,8 +141,8 @@ def main():
           f'(at rest RT {best(shots.get("rest", []), RT)})')
     if 'watch controls: the 360 pad' not in log:
         failures.append('gamepad: the page never showed the 360 pad')
-    if len(shots.get('rest', [])) < 3 or len(shots.get('held', [])) < 3:
-        failures.append(f'gamepad: shots missing ({folder})')
+    if len(shots.get('rest', [])) < 3 or not shots.get('held'):
+        failures.append(f'gamepad: clean shots missing ({folder})')
     else:
         if body < 15000:
             failures.append(f'gamepad: no white pad on the page ({body} white pixels; ~30000)')
@@ -146,13 +159,13 @@ def main():
           f'R-Click {best(held, RCLICK)} (at rest WASD {best(rest, WASD)})')
     if 'watch controls: the keyboard and mouse' not in log:
         failures.append('keyboard: the page never showed the keyboard and mouse')
-    if len(rest) < 3 or len(held) < 3:
-        failures.append(f'keyboard: shots missing ({folder})')
+    if len(rest) < 3 or not held:
+        failures.append(f'keyboard: clean shots missing ({folder})')
     else:
         if body < 15000:
             failures.append(f'keyboard: no white keyboard on the page ({body} white pixels)')
         whites = sorted(white(im, PAD) for im in rest)
-        if whites[-1] - whites[-2] > 400:
+        if whites[-1] - whites[0] > 400:
             failures.append(f'keyboard: it moves with nothing held ({whites})')
         if best(held, WASD) < 40 or best(held, LCLICK) < 40:
             failures.append('keyboard: W and the left button held, their rows did not light')
