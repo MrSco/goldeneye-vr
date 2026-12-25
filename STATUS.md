@@ -25,8 +25,7 @@ update), 2026-12-25, tag on 361dc5c6 ([notes](docs/releases/v0.6.7.md)).
 - **Not checked:** PC VR in a headset, couch co-op with real pads, the browser build on
   Windows from the tag (the one before it passed in Edge).
 - **TestFlight uploads:** iOS 165, visionOS 40, tvOS 27.
-- **Browser game:** play.goldeneyevr.com still runs v0.6.6 (same protocol); 0.6.7 is built and
-  tested, its upload waits for a Cloudflare sign-in.
+- **Browser game:** play.goldeneyevr.com runs v0.6.7, from the tag.
 
 **Next numbers:** versionCode 156, TestFlight iOS 166 / visionOS 41 / tvOS 28.
 
