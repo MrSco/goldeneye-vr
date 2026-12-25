@@ -100,13 +100,14 @@ def shot(folder, name):
 
 
 def picture_width(img):
-    """The lit columns' span across the middle rows: the picture inside any bars."""
+    """The lit columns' span across the middle rows: the picture inside any bars.
+    A bar is black to the last pixel; Dam's darkest rock, at an edge, is not (2026-12-24)."""
     w, h = img.size
     px = img.load()
     rows = range(h // 4, 3 * h // 4, max(1, h // 64))
 
     def lit(x):
-        return sum(1 for y in rows if sum(px[x, y]) > 24) > len(rows) // 8
+        return sum(1 for y in rows if sum(px[x, y]) > 0) > len(rows) // 8
 
     left = next((x for x in range(w) if lit(x)), w)
     right = next((x for x in range(w - 1, -1, -1) if lit(x)), -1)

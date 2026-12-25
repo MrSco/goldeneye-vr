@@ -69,6 +69,7 @@ import threading
 import time
 from pathlib import Path
 
+from gevr_testcc import folder_pids
 from test_boot_straight import TITLE, logs, prepare, run
 from test_split_playtest import find_build, find_rom
 
@@ -317,14 +318,12 @@ OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad 
 
 def kill_copies(folder):
     """a restarted copy outlives the run that started it: ended here"""
-    if os.name != 'nt':   # Linux: each process's executable is /proc/<pid>/exe
-        inside = os.path.realpath(folder) + os.sep
-        for pid in filter(str.isdigit, os.listdir('/proc')):
+    if os.name != 'nt':
+        for pid in folder_pids(folder):
             try:
-                if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
-                    os.kill(int(pid), signal.SIGKILL)
+                os.kill(pid, signal.SIGKILL)
             except OSError:
-                pass   # gone already, or not ours to read
+                pass   # gone already
         return
     subprocess.run(['powershell', '-NoProfile', '-Command',
                     f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{folder}\\*' }} | "

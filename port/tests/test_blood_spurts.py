@@ -72,7 +72,13 @@ def check(text, ragdolls, enabled):
     assert [int(t) for t, _, _ in neck] == [t + dt for t in range(0, 120, 24) for dt in (0, 2, 4, 6)], neck
     assert len({body for _, body, _ in neck}) == 1 and (int(neck[0][1]) > 0) == bool(ragdolls)
     points = [tuple(map(float, p.split(','))) for _, _, p in neck]
-    assert points[0][1] - points[-1][1] > 70 and math.dist(points[0], points[-1]) > 100, points
+    # the jet follows the neck. A ragdoll falls at once; an animated death is one of 28 at random
+    # (chr.c death_head), and in death_neck and death_head the guard holds his throat, on his feet
+    # past the last pulse (2026-12-24): there the jet moves with him, and one left behind moves 0
+    if ragdolls:
+        assert points[0][1] - points[-1][1] > 70 and math.dist(points[0], points[-1]) > 100, points
+    path = sum(math.dist(p, q) for p, q in zip(points, points[1:]))
+    assert path > 15, (path, points)
     chest = re.findall(r'blood: pulse part=15 neck=0 tick=(\d+)', text)
     assert list(map(int, chest)) == [0, 2, 4, 6, 12, 14, 16, 18], chest
     ends = re.findall(r'blood: end neck=(\d) tick=(\d+)', text)

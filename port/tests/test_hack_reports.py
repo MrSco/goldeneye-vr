@@ -42,6 +42,7 @@ import threading
 import time
 from pathlib import Path
 
+from gevr_testcc import folder_pids
 from test_split_playtest import find_build, find_rom
 from test_boot_straight import EXE
 import test_romcampaign
@@ -150,16 +151,8 @@ class Game:
         return code
 
     def pids(self):
-        """Linux: the copies running from this folder (each process's /proc/<pid>/exe)"""
-        inside = os.path.realpath(self.dir) + os.sep
-        found = []
-        for pid in filter(str.isdigit, os.listdir('/proc')):
-            try:
-                if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
-                    found.append(int(pid))
-            except OSError:
-                pass   # gone already, or not ours to read
-        return found
+        """Linux: the copies running from this folder"""
+        return folder_pids(self.dir)
 
     def running(self):
         if os.name != 'nt':

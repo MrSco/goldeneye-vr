@@ -1957,15 +1957,15 @@ def main():
             except OSError:
                 pass
         time.sleep(5)
-        if os.name != 'nt':   # Linux: each process's executable is /proc/<pid>/exe
+        if os.name != 'nt':
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'port/tests'))
+            from gevr_testcc import folder_pids
             for c in copies:
-                inside = os.path.realpath(c.dir) + os.sep
-                for pid in filter(str.isdigit, os.listdir('/proc')):
+                for pid in folder_pids(c.dir):
                     try:
-                        if os.path.realpath(f'/proc/{pid}/exe').startswith(inside):
-                            os.kill(int(pid), 9)
+                        os.kill(pid, 9)
                     except OSError:
-                        pass   # gone already, or not ours to read
+                        pass   # gone already
         else:
             for c in copies:
                 subprocess.run(['powershell', '-NoProfile', '-Command',

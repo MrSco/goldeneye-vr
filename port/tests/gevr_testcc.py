@@ -99,3 +99,20 @@ def unlink_dir(at):
         subprocess.run(["cmd", "/c", "rmdir", str(at)], capture_output=True)
     elif os.path.islink(at):
         os.unlink(at)
+
+
+def folder_pids(folder):
+    """Linux: the processes running from this folder. By each one's executable, or by its own
+    folder: under Rosetta (the Mac's Linux VM) every x86 program's executable is Rosetta's"""
+    inside = os.path.realpath(folder)
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        for what in ("exe", "cwd"):
+            try:
+                at = os.path.realpath(f"/proc/{pid}/{what}")
+            except OSError:
+                continue   # gone already, or not ours to read
+            if int(pid) != os.getpid() and (at + os.sep).startswith(inside + os.sep):
+                found.append(int(pid))
+                break
+    return found
