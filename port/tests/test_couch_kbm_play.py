@@ -291,7 +291,9 @@ def controls(g):
         fire = ('key Space 120', 'pad b 120')
         walk = ('key S 900', 'axis lefty 1 900')
         g.warp(f'as {up} front {down} 500')     # not beside: nobody is revived meanwhile
+        since = len(g.log())
         g.cheat(f'as{down} down')
+        g.check(f'player {down + 1} goes down', g.wait(rf'coop: local slot {down} is down', 5, since))
         who, detail = g.fires(fire[down])
         g.check(f'player {down + 1} down: their fire does nothing', who == [], detail)
         who, detail = g.walks(walk[down])
@@ -325,7 +327,7 @@ def fight(g):
     rests = lies and (re.findall(rf'drop: drop {lies[-1][0]} rests at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', g.log()) or [lies[-1][1:]])
     if g.check('player 2 dropped their gun', lies):
         g.put('gevr_script.txt', '0 capture\n300 move 0 30 60\n1500 shot feet\n')
-        time.sleep(2.2)
+        g.wait(r'wrote shots.feet', 15)
         since = len(g.log())
         g.warp('as 0 at {} {} {} 0'.format(*rests[-1]))
         g.check('player 1 takes the gun player 2 dropped, looking down at it',
