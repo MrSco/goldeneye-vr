@@ -53,7 +53,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
 const port = await freePort();
 const server = await serveBuild(ROOT, buildDir, port);
 const browser = await puppeteer.launch({
-  executablePath: CHROME, headless: 'new', protocolTimeout: 900000,   // a slow machine's answer, not a hang: 180 s was too few in the Mac's Windows VM
+  executablePath: CHROME, headless: 'new', protocolTimeout: 900000,   // a slow machine's answer. On Windows on Arm give GEVR_CHROME a native browser (Edge): x64 Chrome, translated, hung here in most runs, Edge in none of 6
  
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
          '--mute-audio'],   // owner, 2026-12-04: tests make no sound on the desktop
@@ -62,7 +62,7 @@ let menu = -1;
 const lines = [];
 try {
   const page = await browser.newPage();
-  page.setDefaultNavigationTimeout(300000);   // the page before it, its game just closed, can hold a slow machine's browser
+  page.setDefaultNavigationTimeout(300000);   // a slow machine
   await page.emulate({ viewport: { width: portrait ? H : W, height: portrait ? W : H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: !portrait },
     userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));

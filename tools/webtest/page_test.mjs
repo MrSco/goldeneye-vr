@@ -90,7 +90,7 @@ const check = (ok, what) => {
 const port = await freePort();
 const server = await serveBuild(ROOT, buildDir, port);
 const browser = await puppeteer.launch({
-  executablePath: CHROME, headless: 'new', protocolTimeout: 900000,   // a slow machine's answer, not a hang: 180 s was too few in the Mac's Windows VM
+  executablePath: CHROME, headless: 'new', protocolTimeout: 900000,   // a slow machine's answer. On Windows on Arm give GEVR_CHROME a native browser (Edge): x64 Chrome, translated, hung here in most runs, Edge in none of 6
  
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
          '--mute-audio'],   // owner, 2026-12-04: tests make no sound on the desktop
@@ -99,7 +99,7 @@ const browser = await puppeteer.launch({
 // one page: its console lines, a wait on them, a shot
 async function open(query, lobby = DEAD_LOBBY, setup = null) {
   const page = await browser.newPage();
-  page.setDefaultNavigationTimeout(300000);   // the page before it, its game just closed, can hold a slow machine's browser
+  page.setDefaultNavigationTimeout(300000);   // a slow machine
   if (setup) await page.evaluateOnNewDocument(setup);   // before the page's own scripts
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];
