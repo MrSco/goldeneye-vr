@@ -3088,6 +3088,14 @@ TYPE ImGui::ScaleValueFromRatioT(ImGuiDataType data_type, float t, TYPE v_min, T
     return result;
 }
 
+// GoldenEye VR: the d-pad or arrow of this direction went down this frame (GetNavTweakPressedAmount without its repeats)
+static bool IsNavTweakTapped(ImGuiDir dir)
+{
+    static const ImGuiKey pad[] = { ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown };
+    static const ImGuiKey keyboard[] = { ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow };
+    return ImGui::IsKeyPressed((GImGui->NavInputSource == ImGuiInputSource_Gamepad ? pad : keyboard)[dir], false);
+}
+
 // FIXME: Try to move more of the code into shared SliderBehavior()
 template<typename TYPE, typename SIGNEDTYPE, typename FLOATTYPE>
 bool ImGui::SliderBehaviorT(const ImRect& bb, ImGuiID id, ImGuiDataType data_type, TYPE* v, const TYPE v_min, const TYPE v_max, const char* format, ImGuiSliderFlags flags, ImRect* out_grab_bb)
@@ -3181,6 +3189,15 @@ bool ImGui::SliderBehaviorT(const ImRect& bb, ImGuiID id, ImGuiDataType data_typ
                 }
                 if (tweak_fast)
                     input_delta *= 10.0f;
+
+                // GoldenEye VR: a tap is one step of the number shown. 1% of 0.5..2.0 is 0.015, which "%.1f" rounds away: it
+                // took four taps, their hundredths kept unseen, to go from 1.0 to 0.9. Held, the repeats go on at ImGui's 1%.
+                const ImGuiDir tap_dir = (axis == ImGuiAxis_X) ? (input_delta < 0.0f ? ImGuiDir_Left : ImGuiDir_Right) : (input_delta < 0.0f ? ImGuiDir_Down : ImGuiDir_Up);
+                if (decimal_precision > 0 && !is_logarithmic && v_range_f > 0.0f && !(flags & ImGuiSliderFlags_NoRoundToFormat) && IsNavTweakTapped(tap_dir))
+                {
+                    input_delta = (input_delta < 0.0f ? -1.0f : +1.0f) * (tweak_fast ? 10.0f : 1.0f) * ImPow(0.1f, (float)decimal_precision) / v_range_f;
+                    g.SliderCurrentAccum = 0.0f;
+                }
 
                 g.SliderCurrentAccum += input_delta;
                 g.SliderCurrentAccumDirty = true;
