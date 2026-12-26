@@ -8,7 +8,7 @@
  * the window. Its input on the Quest is the Touch pointer and sticks; here it
  * is the mouse (mapped from the window onto the launcher's canvas; on Android
  * a touch is SDL's mouse), the keyboard (arrows, Return, Escape, Tab) and a
- * pad. The file pickers, restart and services are each platform's own
+ * pad (its d-pad steps, its left stick points: flat_stick_pointer.h). The file pickers, restart and services are each platform's own
  * (port/pc/pc_launcher.cpp on PC, Java on Android).
  */
 #ifdef GEVR_FLAT
@@ -23,6 +23,8 @@
 #include "../../fast3d/glad/glad.h"
 #endif
 #include "../../vr/imgui/imgui.h"
+#include "../../vr/imgui/imgui_internal.h"   // the focused item's place
+#include "flat_stick_pointer.h"
 #include <PR/ultratypes.h>
 extern "C" s32 inputIsBindingCapture(void);
 #ifdef GEVR_PC_FLAT
@@ -49,6 +51,7 @@ extern SDL_Window *wnd;   // flat_window.cpp
 /* Where the canvas was last drawn in the window: the mouse maps through it. */
 static int s_rectX, s_rectY, s_rectW = 1, s_rectH = 1;
 static float s_wheel;
+static FlatStickPointer s_stick;   // a pad's crosshair
 /* Button presses as they happen: a tap on a touch screen (SDL's mouse on
  * Android) goes down and up between two frames, which a once-a-frame look at
  * the button never sees. ImGui's input queue takes both in order. */
@@ -145,6 +148,7 @@ extern "C" void gevrFeedPauseInput(int opening)
     }
     if (opening) {
         s_clickCount = 0;   // presses from before it opened
+        s_stick = FlatStickPointer();
         s_enterHeldAtOpen = true;   // its Enter, still down, would press the focused Resume (5.25 report)
         s_faceAHeldAtOpen = s_faceBHeldAtOpen = s_escHeldAtOpen = true;   // cleared below once up
     }
@@ -296,7 +300,25 @@ void flatLauncherFeedInput(ImGuiIO &io)
     const bool focused = SDL_GetMouseFocus() == wnd && !scripted;
     static float lastX = -FLT_MAX, lastY = -FLT_MAX;   // where ImGui last had the pointer
     s32 px, py;
-    if (scripted && pcTestInputPointer(&px, &py)) {
+    // a pad's crosshair is the pointer until the mouse moves or presses, or a finger touches
+    bool otherPointer = false;
+    {
+        static int wasX, wasY, wasScriptX, wasScriptY;
+        if (scripted) {
+            if (pcTestInputPointer(&px, &py)) {
+                otherPointer = px != wasScriptX || py != wasScriptY || pcTestInputLeftDown() != 0;
+                wasScriptX = px;
+                wasScriptY = py;
+            }
+        } else {
+            otherPointer = s_clickCount > 0 || (focused && (mx != wasX || my != wasY || (buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)) != 0));
+        }
+        wasX = mx;
+        wasY = my;
+    }
+    if (s_stick.on && !otherPointer) {
+        // its place and its A go to ImGui with the pad, below
+    } else if (scripted && pcTestInputPointer(&px, &py)) {
         io.AddMousePosEvent((float)px, (float)py);
         io.AddMouseButtonEvent(0, pcTestInputLeftDown() != 0);
     } else if (!scripted && s_clickCount > 0) {
@@ -357,6 +379,7 @@ void flatLauncherFeedInput(ImGuiIO &io)
         s_captureCooldown = 2;
     }
     if (capturing || s_captureCooldown > 0) {
+        s_stick.a = FlatStickPointer::A_UP;
         if (!capturing && !captureHeld(scripted, buttons)) s_captureCooldown--;
         io.AddMouseButtonEvent(0, false);
         io.AddMouseButtonEvent(1, false);
@@ -418,7 +441,8 @@ void flatLauncherFeedInput(ImGuiIO &io)
     // Apple TV every pad together, since the Siri Remote is always connected
     // and a game pad comes after it
     bool padSeen = false, up = false, down = false, left = false, right = false;
-    bool faceA = false, faceB = false, l1 = false, r1 = false, moved = false;
+    bool faceA = false, faceB = false, l1 = false, r1 = false;
+    FlatStickInput stick;
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
 #ifndef GEVR_TVOS
         if (padSeen) break;
@@ -427,7 +451,6 @@ void flatLauncherFeedInput(ImGuiIO &io)
         SDL_GameController *pad = SDL_GameControllerOpen(i);   // the one input.c holds, by reference
         if (!pad) continue;
         padSeen = true;
-        const float t = 0.5f;
         const float lx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
         const float ly = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
 #ifdef GEVR_TVOS
@@ -449,17 +472,20 @@ void flatLauncherFeedInput(ImGuiIO &io)
             continue;
         }
 #endif
-        const bool dUp = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP) != 0;
-        const bool dDown = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN) != 0;
-        up = up || dUp || ly < -t;
-        down = down || dDown || ly > t;
-        left = left || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || lx < -t;
-        right = right || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx > t;
+        up = up || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP);
+        down = down || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        left = left || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        right = right || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        if (lx * lx + ly * ly > stick.lx * stick.lx + stick.ly * stick.ly) {
+            stick.lx = lx;
+            stick.ly = ly;
+        }
+        const float ry = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
+        if (fabsf(ry) > fabsf(stick.ry)) stick.ry = ry;
         faceA = faceA || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A);
         faceB = faceB || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B);
         l1 = l1 || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
         r1 = r1 || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-        moved = moved || fabsf(lx) > t || fabsf(ly) > t || dUp || dDown;
         SDL_GameControllerClose(pad);   // drop this reference; input.c keeps its own
     }
 #ifdef GEVR_TVOS
@@ -468,7 +494,6 @@ void flatLauncherFeedInput(ImGuiIO &io)
         down = down || swipe == 2;
         left = left || swipe == 3;
         right = right || swipe == 4;
-        moved = true;
     }
 #endif
     if (!faceA) s_faceAHeldAtOpen = false;
@@ -476,6 +501,34 @@ void flatLauncherFeedInput(ImGuiIO &io)
     faceA = faceA && !s_faceAHeldAtOpen;
     faceB = faceB && !s_faceBHeldAtOpen;
     if (padSeen) {
+        const bool step = up || down || left || right;
+        stick.a = faceA;
+        stick.step = step || navKey;
+        stick.otherPointer = otherPointer;
+        stick.dt = io.DeltaTime;
+        stick.w = io.DisplaySize.x;
+        stick.h = io.DisplaySize.y;
+        stick.startX = stick.w * 0.5f;
+        stick.startY = stick.h * 0.5f;
+        const ImGuiContext &g = *ImGui::GetCurrentContext();
+        if (g.NavWindow && g.NavId) {   // out of the item in focus
+            const ImRect at = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+            if (ImRect(0.0f, 0.0f, stick.w, stick.h).Contains(at.GetCenter())) {
+                stick.startX = at.GetCenter().x;
+                stick.startY = at.GetCenter().y;
+            }
+        }
+        const bool wasOn = s_stick.on, wasDown = s_stick.a == FlatStickPointer::A_CLICKS;
+        const float wheel = flatStickPointerStep(s_stick, stick);
+        const bool isDown = s_stick.a == FlatStickPointer::A_CLICKS;
+        if (s_stick.on) {
+            io.AddMousePosEvent(s_stick.x, s_stick.y);
+            if (!wasOn) ImGui::SetNavCursorVisible(false);
+        }
+        if (isDown != wasDown) io.AddMouseButtonEvent(0, isDown);
+        if (wheel != 0.0f) io.AddMouseWheelEvent(0.0f, wheel);
+        if (isDown) up = down = left = right = false;   // a drag: the d-pad waits
+        faceA = s_stick.a == FlatStickPointer::A_CHOOSES;
         io.AddKeyEvent(ImGuiKey_GamepadDpadUp, up);
         io.AddKeyEvent(ImGuiKey_GamepadDpadDown, down);
         io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, left);
@@ -484,13 +537,34 @@ void flatLauncherFeedInput(ImGuiIO &io)
         io.AddKeyEvent(ImGuiKey_GamepadFaceRight, faceB);
         io.AddKeyEvent(ImGuiKey_GamepadL1, l1);
         io.AddKeyEvent(ImGuiKey_GamepadR1, r1);
-        navKey = navKey || moved || faceA;
+        navKey = navKey || (step && !isDown) || faceA;
     }
     // A key or the pad shows ImGui's navigation cursor, so the same press that
     // reaches START activates it (with the cursor hidden, ImGui spends the first
     // press on showing it); the launcher puts the focus on START at open.
     if (navKey) {
         ImGui::SetNavCursorVisible(true);
+    }
+}
+
+/* The pad's crosshair over what the panel drew, just before ImGui::Render(): the folder's
+ * shape and red, dark-edged to show on any page. */
+void flatLauncherDrawPointer(void)
+{
+    if (!s_stick.on) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const float s = ImGui::GetIO().DisplaySize.y / 720.0f;
+    const ImVec2 c(s_stick.x, s_stick.y);
+    const bool pressed = s_stick.a == FlatStickPointer::A_CLICKS;
+    for (int pass = 0; pass < 2; pass++) {
+        const ImU32 col = pass ? (pressed ? IM_COL32(255, 150, 120, 255) : IM_COL32(230, 30, 25, 255)) : IM_COL32(0, 0, 0, 190);
+        const float w = (pass ? 2.0f : 5.0f) * s, edge = pass ? 0.0f : 1.5f * s;
+        const float in = 5.0f * s - edge, out = 19.0f * s + edge;
+        dl->AddCircle(c, 12.0f * s, col, 32, w);
+        dl->AddLine(ImVec2(c.x - out, c.y), ImVec2(c.x - in, c.y), col, w);
+        dl->AddLine(ImVec2(c.x + in, c.y), ImVec2(c.x + out, c.y), col, w);
+        dl->AddLine(ImVec2(c.x, c.y - out), ImVec2(c.x, c.y - in), col, w);
+        dl->AddLine(ImVec2(c.x, c.y + in), ImVec2(c.x, c.y + out), col, w);
     }
 }
 

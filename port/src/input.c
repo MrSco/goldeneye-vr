@@ -3097,6 +3097,62 @@ static struct player *inputReadPlayer(s32 player)
  * stepped the value: moving onto CHARACTER changed it, and the FAV rows
  * toggled on the way past (user, 2026-11-24).
  */
+static struct { s32 on, moved; f32 u, v; u64 at; } s_stickMenu = { 0, 0, 0.45f, 0.5f, 0 };
+
+/*
+ * The folder's pages of rows and portraits (gevr_online.c) take a pointer, the mouse's or a finger's;
+ * a pad's stick stepped the rows, as its d-pad does. Now it moves GoldenEye's crosshair there, as on the
+ * folder's own pages (owner, 2026-12-26: "a crosshair that they can use the analog stick to move around
+ * ... but they could still use the d-pad"). x and y: the stick, up positive. Whether it took the push:
+ * the rows then see no stick. inputMenuPointer hands the place on; the mouse or the d-pad ends it.
+ */
+static bool inputStickMenuPush(SDL_GameController *pad, f32 x, f32 y)
+{
+    extern s32 gevrOnlineFolderPoints(void);
+    extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
+    const f32 dead = 0.2f;
+    const f32 len = sqrtf(x * x + y * y);
+    const u64 now = sysGetMicroseconds();
+    f32 px, py, pw, ph, push, dt;
+
+    if (bossGetStageNum() != LEVELID_TITLE || !gevrOnlineFolderPoints() || gevrNativePauseOpen()
+        || !SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX)) {   /* the Siri Remote's ring steps the rows */
+        s_stickMenu.on = 0;
+        return false;
+    }
+    if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+        || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP) || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) {
+        s_stickMenu.on = 0;
+        return true;
+    }
+    if (len <= dead) return true;
+    dt = (now - s_stickMenu.at) / 1000000.0f;
+    s_stickMenu.at = now;
+    if (dt > 0.1f) dt = 1.0f / 60.0f;   /* the push has just begun */
+    push = len >= 1.0f ? 1.0f : (len - dead) / (1.0f - dead);
+    push = (0.05f + 0.95f * push * push) * dt;   /* the whole stick crosses the picture in about a second */
+    flatPictureRect(&px, &py, &pw, &ph);
+    s_stickMenu.u += x / len * push;
+    s_stickMenu.v -= y / len * push * (pw > 0.0f && ph > 0.0f ? pw / ph : 1.0f);
+    s_stickMenu.u = s_stickMenu.u < 0.0f ? 0.0f : s_stickMenu.u > 1.0f ? 1.0f : s_stickMenu.u;
+    s_stickMenu.v = s_stickMenu.v < 0.0f ? 0.0f : s_stickMenu.v > 1.0f ? 1.0f : s_stickMenu.v;
+    s_stickMenu.on = s_stickMenu.moved = 1;
+    return true;
+}
+
+/* the pointer: hit (the mouse's or a finger's answer) at u, v, or the stick's crosshair when it has it */
+static s32 inputStickMenuPointer(s32 hit, f32 *u, f32 *v)
+{
+    if (hit == 2 || gevrNativePauseOpen()) s_stickMenu.on = 0;
+    if (!s_stickMenu.on) return hit;
+    *u = s_stickMenu.u;
+    *v = s_stickMenu.v;
+    hit = s_stickMenu.moved ? 2 : 1;
+    s_stickMenu.moved = 0;
+    if (hit == 2) gevrMenuActivity();
+    return hit;
+}
+
 static void inputFlatPadSticks(SDL_GameController *pad, const struct controllercfg *pcfg, bool menu,
                                bool rows, f32 lx, f32 ly, OSContPad *npad)
 {
@@ -3108,9 +3164,11 @@ static void inputFlatPadSticks(SDL_GameController *pad, const struct controllerc
     const f32 lookX = swapped ? lx : rx;
     const f32 lookY = swapped ? ly : ry;
     f32 sx = lookX, sy = lookY;
+    if (!menu) s_stickMenu.on = 0;
     if (menu && moveX * moveX + moveY * moveY >= lookX * lookX + lookY * lookY) {
         sx = moveX;
         sy = moveY;
+        if (inputStickMenuPush(pad, sx, sy)) sx = sy = 0.0f;
     }
     if (menu) {
         if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
@@ -5257,10 +5315,10 @@ static inline void inputUpdateMouse(void)
  * move when it lands, so a tap takes the cursor at once (GE32's touch
  * controls: the crosshair goes where the finger is). 0 when no finger points.
  * The mouse's own setting doesn't matter: a phone has none. Android's phones
- * ask here directly (flat_headset.c), the other flat builds through
- * inputMenuPointer.
+ * ask for this and a pad's crosshair alone (inputTouchMenuPointer, from
+ * flat_headset.c), the other flat builds through inputMenuPointer.
  */
-s32 inputTouchMenuPointer(f32 *u, f32 *v)
+static s32 inputFingerMenuPointer(f32 *u, f32 *v)
 {
     extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
     extern int flatTouchMenuPointer(float *fx, float *fy);
@@ -5287,6 +5345,11 @@ s32 inputTouchMenuPointer(f32 *u, f32 *v)
         return 2;
     }
     return 1;
+}
+
+s32 inputTouchMenuPointer(f32 *u, f32 *v)
+{
+    return inputStickMenuPointer(inputFingerMenuPointer(u, v), u, v);
 }
 #endif
 
@@ -5330,7 +5393,7 @@ static void inputUpdateCursor(s32 frontEnd, s32 panel)
  * run 0..1 across the picture, v down. 0 = no mouse over the window (or held
  * for looking, or the panel has it), 1 = over it, 2 = and it moved.
  */
-s32 inputMenuPointer(f32 *u, f32 *v)
+static s32 inputMouseMenuPointer(f32 *u, f32 *v)
 {
     extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
     static s32 had = 0;
@@ -5339,7 +5402,7 @@ s32 inputMenuPointer(f32 *u, f32 *v)
 
 #ifdef GEVR_FLAT
     {
-        const s32 touch = inputTouchMenuPointer(u, v);
+        const s32 touch = inputFingerMenuPointer(u, v);
 
         if (touch) {
             had = 0;   /* the mouse, when it moves next, is a new arrival */
@@ -5399,6 +5462,17 @@ s32 inputMenuPointer(f32 *u, f32 *v)
         return 2;
     }
     return 1;
+}
+
+/* that, or on a page of the folder's rows the place a pad's stick has moved the crosshair to */
+s32 inputMenuPointer(f32 *u, f32 *v)
+{
+    const s32 hit = inputMouseMenuPointer(u, v);
+#ifdef GEVR_FLAT
+    return inputStickMenuPointer(hit, u, v);
+#else
+    return hit;
+#endif
 }
 #endif
 

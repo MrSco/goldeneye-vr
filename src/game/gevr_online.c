@@ -57,6 +57,7 @@
 /* The dedicated server has no online engine (port/vr is left out; server_host.c's
  * gevrOnlineAvailable is 0): the folder never opens. */
 s32 gevrOnlineFolderIsOpen(void) { return 0; }
+s32 gevrOnlineFolderPoints(void) { return 0; }
 void gevrOnlineFolderOpen(void) { }
 /* the Cheat Options page's Multiplayer lists (front.c): none on a server */
 s32 gevrOnlineCheatCount(s32 practice) { (void)practice; return 0; }
@@ -290,6 +291,8 @@ static s32 onlineHackCampaign(void) { return VrCampaign != 0 || VrCampaignMod[0]
 static s32 onlinePracticeHorde(void) { return VrPracticeMode == NET_MODE_HORDE && !onlineHackCampaign(); }
 
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
+/* a page a pad's stick points at (input.c inputStickMenuPush): the photo's page moves the picture with it */
+s32 gevrOnlineFolderPoints(void) { return s_open && s_sheet != ONLINE_PHOTO; }
 static void onlineOpenSheet(s32 sheet);
 
 /* a second join, or a watch, while one is under way: a beep, the first one stands */

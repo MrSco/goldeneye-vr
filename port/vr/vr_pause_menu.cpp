@@ -43,6 +43,7 @@ extern "C" const char *gevrCoopStageLabel(unsigned char stage);   /* front.c: a 
 extern "C" int flatTouchSeenAny(void);     // flat_touch.cpp: a finger has touched the screen
 extern "C" void flatTouchEditBegin(void);  // the touch layout editor, over the paused game
 extern "C" int inputIsBindingCapture(void);
+void flatLauncherDrawPointer(void);        // flat_launcher.cpp: a pad's crosshair
 #endif
 extern "C" void gevrCharSelOpen(int slot, int dropin);   // mpmenu.c: the Select Character panel in the view (stereo: the HUD)
 extern "C" void gevrStageSelOpen(int slot, int vote);     // mpmenu.c: the Select Stage photo grid in the view (stereo: the HUD)
@@ -354,6 +355,7 @@ extern "C" void gevrNativePauseRender(void) {
     /* a binds page not drawn this frame (another tab, another window) ends its capture */
     gevrKeybindFrameEnd(gevrKeybindLive(), keybindUi);
     gevrOptionsKeybindFrameEnd();
+    flatLauncherDrawPointer();
 #endif
     popupLastFrame=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     ImGui::Render();gevrTextInputShow(io);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,canvasW,kGevrSurfaceH);glDisable(GL_SCISSOR_TEST);

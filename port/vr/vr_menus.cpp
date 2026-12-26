@@ -113,6 +113,7 @@ bool flatLauncherStickClick(int hand);   // a pad's stick click
 void flatLauncherInit(ImGuiIO &io);
 void flatLauncherShutdown(void);
 void flatLauncherFeedInput(ImGuiIO &io);
+void flatLauncherDrawPointer(void);
 #endif
 
 #include "imgui/imgui.h"
@@ -5328,6 +5329,9 @@ struct GevrLauncherRunState {
         }
         gevrFileListDraw();
         ImGui::End();
+#ifdef GEVR_FLAT
+        flatLauncherDrawPointer();
+#endif
         ImGui::Render();
         showKeyboard(io);
 
