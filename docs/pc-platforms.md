@@ -282,8 +282,11 @@ policy cases, the redaction patterns, the gzip member, the crash record, the upd
 - Gamepad, as the Quest's screen mode holds the Touch controllers: left
   stick walks and strafes (the C buttons past a quarter), right stick looks
   and turns (the game's stick), right trigger fires, left trigger or RB
-  aims, A/X are A, B/Y are B, LB is L, Start, the d-pad is the C buttons;
-  in menus the stick pushed further navigates.
+  aims, A is A (next weapon), X is Previous weapon, B/Y are B, LB is L, Start,
+  the d-pad is the C buttons; in menus the stick pushed further navigates. On
+  the in-game panel, the launcher and the Multiplayer folder's rows the left
+  stick has a crosshair (A clicks, held it drags; the right stick scrolls the
+  panel) and the d-pad steps from item to item; the Siri Remote only steps.
 - **Local split screen** (GoldenEye's own, 2-4 players, offline). Multiplayer
   opens on a join page (front.c, the options folder's first page; input.c
   inputJoinFrame): each device presses to play and the order is the player

@@ -118,7 +118,7 @@ def alive(pid):
 class Game:
     """a copy of the PC game in a folder of its own, played by its input files"""
 
-    def __init__(self, build, rom, script, name, files=None):
+    def __init__(self, build, rom, script, name, files=None, args=()):
         self.folder = Path(tempfile.mkdtemp(prefix=f'gevr-couch-{name}-'))
         self.name, self.results = name, []
         self.cmd, self.env, self.flags = prepare(build, rom, self.folder, script, files)
@@ -126,7 +126,7 @@ class Game:
         self.env.update(SDL_AUDIODRIVER='dummy', GEVR_TEST_TICKS='1')
         self.restarted = False
         self.out = open(self.folder / 'out.txt', 'ab')
-        self.game = subprocess.Popen(self.cmd + ['--no-launcher'], cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
+        self.game = subprocess.Popen(self.cmd + ['--no-launcher', *args], cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
                                      stdout=self.out, stderr=subprocess.STDOUT, creationflags=self.flags)
 
     def log(self):
@@ -368,15 +368,15 @@ def again(g):
 
 
 def play_all(plays):
-    """each (play, name, script, files), a game of its own, at once; their checks printed"""
+    """each (play, name, script, files[, the game's arguments]), a game of its own, at once; their checks printed"""
     build, rom = find_build(), find_rom()
     if not build or not rom:
         print('FAIL: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
         return 1
     games = []
 
-    def run(play, name, script, files):
-        game = Game(build, rom, script, name, files)
+    def run(play, name, script, files, args=()):
+        game = Game(build, rom, script, name, files, args)
         games.append(game)
         try:
             play(game)

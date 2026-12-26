@@ -48,7 +48,7 @@ Gamepad:
   Right trigger  fire                      Left trigger, RB   aim
   A              next weapon (A)           X         previous weapon
   B, Y           use / reload (B)          Start     pause
-  LB             L                         (or hold A and tap fire: back)
+  LB             L
   D-pad          the C buttons
 
 Split screen (2 to 4 players, one screen):
