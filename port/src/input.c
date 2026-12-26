@@ -526,6 +526,7 @@ static struct controllercfg {
 
 static u32 binds[MAXCONTROLLERS][CK_TOTAL_COUNT][INPUT_MAX_BINDS];
 static char bindStrs[MAXCONTROLLERS][CK_TOTAL_COUNT][MAX_BIND_STR];
+static s32 padLayout = 0;   /* Input.PadLayout: 1 once the saved binds have X as Previous weapon (inputPadPrevWeaponMigrate) */
 
 static s32 fakeControllers = 0;
 static s32 firstController = 0;
@@ -740,7 +741,7 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
      * walks and strafes and the arrows look (1.2 Solitaire), left mouse or
      * Space fires, right mouse or Z aims, Q or the wheel changes weapon (A),
      * E or R uses and reloads (B). Pad: as the Quest's screen mode holds the
-     * Touch controllers - A/X are A, B/Y are B, the right trigger fires, the
+     * Touch controllers - A is A, X the previous weapon, B/Y are B, the right trigger fires, the
      * left trigger or RB aims (Project Midas's triggers), the d-pad is the C
      * buttons; the sticks are read in inputReadController.
      */
@@ -781,7 +782,9 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
 
     static const u32 pcjoybinds[][2] = {
             { CK_A,      SDL_CONTROLLER_BUTTON_A             },
-            { CK_A,      SDL_CONTROLLER_BUTTON_X             },
+            /* it was A's double; the original's way back is A held and a tap of fire, which nobody finds
+             * (owner, 2026-12-26). Saved layouts follow: inputPadPrevWeaponMigrate */
+            { CK_PREV_WEAPON, SDL_CONTROLLER_BUTTON_X        },
             { CK_B,      SDL_CONTROLLER_BUTTON_B             },
             { CK_B,      SDL_CONTROLLER_BUTTON_Y             },
             { CK_ZTRIG,  VK_JOY1_RTRIG - VK_JOY1_BEGIN       },
@@ -918,7 +921,11 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
     }
 
     for (u32 i = 0; i < numjoybinds; ++i) {
-        inputKeyBind(cidx, joybinds[i][0], -1, VK_JOY_BEGIN + cidx * INPUT_MAX_CONTROLLER_BUTTONS + joybinds[i][1]);
+        u32 ck = joybinds[i][0];
+#ifndef GEVR_FLAT
+        if (ck == CK_PREV_WEAPON) ck = CK_A;   /* PC VR: the pad is the Touch pair, X still A's double; grip and A goes back */
+#endif
+        inputKeyBind(cidx, ck, -1, VK_JOY_BEGIN + cidx * INPUT_MAX_CONTROLLER_BUTTONS + joybinds[i][1]);
     }
 }
 
@@ -2430,27 +2437,38 @@ static inline void inputInitKeyNames(void)
 
 }
 
-void inputSaveBinds(void)
+/* one action's binds as the ini writes them */
+static void inputBindString(const s32 ctrl, const u32 ck)
 {
-    char *bindstr;
-
-    for (s32 i = 0; i < MAXCONTROLLERS; ++i) {
-        for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
-            bindstr = bindStrs[i][ck];
-            bindstr[0] = '\0';
-            for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) {
-                if (binds[i][ck][b]) {
-                    if (b) {
-                        strncat(bindstr, ", ", MAX_BIND_STR - 1);
-                    }
-                    strncat(bindstr, inputGetKeyName(binds[i][ck][b]), MAX_BIND_STR - 1);
-                }
+    char *bindstr = bindStrs[ctrl][ck];
+    bindstr[0] = '\0';
+    for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) {
+        if (binds[ctrl][ck][b]) {
+            if (b) {
+                strncat(bindstr, ", ", MAX_BIND_STR - 1);
             }
-            if (!bindstr[0]) {
-                strcpy(bindstr, "NONE");
-            }
+            strncat(bindstr, inputGetKeyName(binds[ctrl][ck][b]), MAX_BIND_STR - 1);
         }
     }
+    if (!bindstr[0]) {
+        strcpy(bindstr, "NONE");
+    }
+}
+
+void inputSaveBinds(void)
+{
+#ifdef GEVR_FLAT
+    for (s32 i = 0; i < MAXCONTROLLERS; ++i) {
+        for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
+            inputBindString(i, ck);
+        }
+    }
+#else
+    /* A headset build never reads the ini's binds (inputInit), and its ini may be the flat game's: the
+     * PC's one folder, or cloud sync's. It wrote its own defaults over the player's as it closed; their
+     * lines stay as they came. */
+    (void)inputBindString;
+#endif
 }
 
 static inline void inputParseBindString(const s32 ctrl, const u32 ck, char *bindstr)
@@ -2570,15 +2588,52 @@ static void inputPadBindsShare(void)
     }
 }
 
+/*
+ * Every ini names every bind (they are saved as the game closes), so X stayed A's double for whoever
+ * had played before it became Previous weapon. Once per ini (Input.PadLayout): a pad whose Next weapon
+ * is still the old default, A and X, and whose Previous weapon has no button, gets the new one. A
+ * layout changed by hand stays, and so does X put back on Next weapon afterwards.
+ */
+#ifdef GEVR_FLAT
+static void inputPadPrevWeaponMigrate(const s32 ctrl)
+{
+    const u32 a = inputVkForPad(ctrl, VK_JOY_BEGIN + SDL_CONTROLLER_BUTTON_A);
+    const u32 x = inputVkForPad(ctrl, VK_JOY_BEGIN + SDL_CONTROLLER_BUTTON_X);
+    s32 hasA = 0, hasX = -1, others = 0, room = -1;
+    for (s32 b = 0; b < INPUT_MAX_BINDS; ++b) {
+        const u32 vk = binds[ctrl][CK_A][b];
+        if (vk == a) hasA = 1;
+        else if (vk == x) hasX = b;
+        else if (inputVkIsGamepad(vk)) others = 1;
+        if (inputVkIsGamepad(binds[ctrl][CK_PREV_WEAPON][b])) others = 1;
+        if (!binds[ctrl][CK_PREV_WEAPON][b] && room < 0) room = b;
+    }
+    if (!hasA || hasX < 0 || others || room < 0) return;
+    for (s32 b = hasX; b < INPUT_MAX_BINDS; ++b) {
+        binds[ctrl][CK_A][b] = b + 1 < INPUT_MAX_BINDS ? binds[ctrl][CK_A][b + 1] : 0;
+    }
+    binds[ctrl][CK_PREV_WEAPON][room] = x;
+    inputBindString(ctrl, CK_A);
+    inputBindString(ctrl, CK_PREV_WEAPON);
+    sysLogPrintf(LOG_NOTE, "input: player %d's pad: X is Previous weapon now", ctrl + 1);
+}
+#endif
+
 static inline void inputLoadBinds(void)
 {
     for (s32 i = 0; i < MAXCONTROLLERS; ++i) {
         for (u32 ck = 0; ck < CK_TOTAL_COUNT; ++ck) {
             inputParseBindString(i, ck, bindStrs[i][ck]);
         }
+#ifdef GEVR_FLAT
+        if (padLayout < 1) inputPadPrevWeaponMigrate(i);
+#endif
         inputDefaultBindsYield(i, CK_DROP_WEAPON);
         inputDefaultBindsYield(i, CK_VIEW);
     }
+#ifdef GEVR_FLAT
+    padLayout = 1;
+#endif
     inputPadBindsShare();
 }
 
@@ -7848,6 +7903,7 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
     configRegisterInt("Input.FirstGamepadNum", &firstController, 0, 3);
     configRegisterInt("Input.UseHIDAPI", &useHIDAPI, 0, 1);
     configRegisterInt("Input.UseRawInput", &useRawInput, 0, 1);
+    configRegisterInt("Input.PadLayout", &padLayout, 0, 1);
 
     char secname[] = "Input.Player1.Binds";
     char keyname[256] = { 0 };

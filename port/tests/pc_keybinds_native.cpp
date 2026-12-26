@@ -47,8 +47,8 @@ struct FakeBackend {
         std::memset(binds, 0, sizeof(binds));
         // Mirror inputSetDefaultKeyBinds (GEVR_PC || GEVR_MOBILE)
         binds[GEVR_CK_A][0] = 20; /* Q */ binds[GEVR_CK_A][1] = GEVR_VK_MOUSE_WHEEL_DN;
-        binds[GEVR_CK_A][2] = GEVR_VK_JOY_BEGIN + 0; /* Pad A */ binds[GEVR_CK_A][3] = GEVR_VK_JOY_BEGIN + 2; /* Pad X */
-        binds[GEVR_CK_PREV_WEAPON][0] = GEVR_VK_MOUSE_WHEEL_UP;
+        binds[GEVR_CK_A][2] = GEVR_VK_JOY_BEGIN + 0; /* Pad A */
+        binds[GEVR_CK_PREV_WEAPON][0] = GEVR_VK_MOUSE_WHEEL_UP; binds[GEVR_CK_PREV_WEAPON][1] = GEVR_VK_JOY_BEGIN + 2; /* Pad X */
         binds[GEVR_CK_B][0] = 8; /* E */ binds[GEVR_CK_B][1] = 21; /* R */
         binds[GEVR_CK_B][2] = GEVR_VK_JOY_BEGIN + 1; /* Pad B */ binds[GEVR_CK_B][3] = GEVR_VK_JOY_BEGIN + 3; /* Pad Y */
         binds[GEVR_CK_ZTRIG][0] = GEVR_VK_MOUSE_BEGIN; /* L-Click */ binds[GEVR_CK_ZTRIG][1] = 44; /* Space */

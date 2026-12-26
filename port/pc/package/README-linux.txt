@@ -48,8 +48,9 @@ Keyboard and mouse (GoldenEye's 1.2 Solitaire style):
 Gamepad:
   Left stick     walk and strafe           Right stick   look and turn
   Right trigger  fire                      Left trigger, RB   aim
-  A, X           next weapon (A)           B, Y      use / reload (B)
-  LB             L                         Start     pause
+  A              next weapon (A)           X         previous weapon
+  B, Y           use / reload (B)          Start     pause
+  LB             L                         (or hold A and tap fire: back)
   D-pad          the C buttons             Back      the in-game panel
 
 PC VR

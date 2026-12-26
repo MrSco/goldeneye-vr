@@ -934,7 +934,8 @@ static s32 gevrPadCkWord(u32 ck, char *out, s32 size)
 
     switch (ck)
     {
-        case CK_A: case CK_PREV_WEAPON: slot = 1; break;
+        case CK_A: slot = 1; break;
+        case CK_PREV_WEAPON: gevrPadCopyWord(out, size, "Prev weapon"); return 1;
         case CK_B: slot = 2; break;
         case CK_ZTRIG: slot = 3; break;
         case CK_RTRIG: slot = 4; break;

@@ -46,8 +46,9 @@ play, and is free in the menus and the in-game panel.
 Gamepad:
   Left stick     walk and strafe           Right stick   look and turn
   Right trigger  fire                      Left trigger, RB   aim
-  A, X           next weapon (A)           B, Y      use / reload (B)
-  LB             L                         Start     pause
+  A              next weapon (A)           X         previous weapon
+  B, Y           use / reload (B)          Start     pause
+  LB             L                         (or hold A and tap fire: back)
   D-pad          the C buttons
 
 Split screen (2 to 4 players, one screen):

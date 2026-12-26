@@ -133,7 +133,7 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
         case GEVR_CK_RTRIG:       label = "Aim";          tip = "Hold for precision aim / zoom."; break;
         case GEVR_CK_B:           label = "Use / Reload"; tip = "Open doors, activate switches, or reload."; break;
         case GEVR_CK_A:           label = "Next weapon";  tip = "Cycle forward through weapons."; break;
-        case GEVR_CK_PREV_WEAPON: label = "Prev weapon";  tip = "Cycle backward through weapons (default: mouse wheel up)."; break;
+        case GEVR_CK_PREV_WEAPON: label = "Prev weapon";  tip = "Cycle backward through weapons (default: mouse wheel up / X on a pad). As on the N64, holding Next weapon and tapping Fire does it too."; break;
         case GEVR_CK_LTRIG:       label = "Alt aim";      tip = "Secondary aim trigger (N64 L button)."; break;
         case GEVR_CK_START:       label = "Pause";        tip = "Open Bond's watch / pause menu."; break;
         case GEVR_CK_RESTART:     label = "Restart";      tip = "Restart the mission from its intro, as a fresh load: the speedrunner's reset (default: Backspace). Solo, offline, with the Speedrun timer, Ghost race or LiveSplit on."; break;
