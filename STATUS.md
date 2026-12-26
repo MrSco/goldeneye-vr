@@ -34,7 +34,8 @@ test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Jo
 (gevr_coop_playtest.py --scenario hoststops); X on a flat game's pad is Previous weapon; a pad's
 left stick moves a crosshair on the panel and the folder's rows; one d-pad tap is one step of a
 slider's number; a gun put away gives its magazine to the hand that draws it next (hand reload).
-Played on the PC build; owed: the Quest (the reload) and a real Apple TV.
+Played on the PC build, the reload on the Quest (0.6.7 fails it, this passes); the tvOS
+simulator app builds. Owed: a real Apple TV.
 
 **Next batch:** the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups
