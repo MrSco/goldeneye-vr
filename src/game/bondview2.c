@@ -24603,7 +24603,8 @@ static void gevrGexHeldDropped(void)
 }
 
 /* Loaded rounds belong to the holstered gun, not the shared reserve. Keep
- * each hand's copy separately, including an empty or missing magazine. */
+ * each hand's copy separately, including an empty or missing magazine; a
+ * single gun's goes to whichever hand draws it (gevrReloadTakeOtherHands). */
 typedef struct { s32 valid, rounds, missing, ammoType, dry, unracked; } GevrStoredMagazine;
 static GevrStoredMagazine s_gevrStoredMag[2][ITEM_ROCKETLAUNCH + 1];
 /* the gun each hand has just dropped (gevr_weapondrop.c), until it draws another: the switch away from
@@ -24748,6 +24749,27 @@ void gevrReloadState(s32 hand, s32 *mag, s32 *pending)
     *pending = s_gevrRack[hand].pending;
 }
 
+/* The gun this hand draws may be the one the other hand put away: its magazine, or its empty well,
+ * comes with it. Filed by hand, the rounds stayed with the hand that stowed them: the AK picked up in
+ * the left hand and put away came up empty in the right, which switched straight off it again (owner,
+ * 2026-12-26). Of a pair each hand keeps its own gun, but one with nothing to fire and nothing in the
+ * reserve to load draws the other's when that one is loaded and put away. */
+static void gevrReloadTakeOtherHands(s32 hand, s32 item)
+{
+    GevrStoredMagazine *own = &s_gevrStoredMag[hand][item];
+    GevrStoredMagazine *other = &s_gevrStoredMag[1 - hand][item];
+    GevrStoredMagazine taken = *other;
+    const s32 empty = !(own->valid && own->rounds > 0)
+        && g_CurrentPlayer->ammoheldarr[get_ptr_item_statistics(item)->AmmoType] <= 0;
+
+    if (!other->valid || !((empty && other->rounds > 0) || (!own->valid && !bondinvItemAvailableForHand(item, item))))
+        return;
+    *other = *own;
+    *own = taken;
+    /* still going down in that hand: its swap would stow it a second time, as an empty gun */
+    if (!other->valid && getCurrentPlayerWeaponId(1 - hand) == item) s_gevrDroppedGun[1 - hand] = item;
+}
+
 s32 gevrReloadDraw(s32 hand)
 {
     s32 item;
@@ -24756,6 +24778,7 @@ s32 gevrReloadDraw(s32 hand)
     if (!gevrHandReloadBase() || hand < 0 || hand > 1) return FALSE;
     item = getCurrentPlayerWeaponId(hand);
     if (!gevrReloadItemByHand(item)) return FALSE;
+    gevrReloadTakeOtherHands(hand, item);
     saved = &s_gevrStoredMag[hand][item];
     s_gevrGexMag[hand] = saved->valid && saved->missing ? GEVR_GEXMAG_OUT : GEVR_GEXMAG_IN;
     s_gevrGexMagItem[hand] = item;

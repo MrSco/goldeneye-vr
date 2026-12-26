@@ -97,7 +97,7 @@ production.extend(function(view, signature) for signature in (
     "s32 gevrGexHeldRoundCount(void)\n{",
     "static void gevrGexHeldDropped(", "static void gevrGexMagOut(",
     "void gevrReloadInventoryReset(", "static void gevrReloadInventoryRelease(",
-    "s32 gevrReloadStow(", "s32 gevrReloadTakeDroppedRounds(", "void gevrReloadClearDropped(", "s32 gevrReloadDraw(",
+    "s32 gevrReloadStow(", "s32 gevrReloadTakeDroppedRounds(", "void gevrReloadClearDropped(", "static void gevrReloadTakeOtherHands(", "s32 gevrReloadDraw(",
     "s32 gevrReloadStoredRounds(", "s32 gevrReloadCarriesRounds(", "s32 gevrReloadReservedRounds(",
     "static void gevrGexMagIn(",
     "static s32 gevrReloadBeltLocal(", "static f32 gevrBeltDist2(", "static s32 gevrGexAtBelt(",

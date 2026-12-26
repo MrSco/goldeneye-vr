@@ -81,6 +81,8 @@ static int netGetLocalSlot(void) { return localSlot; }
 static int gevrSpectating(void) { return 0; }
 static int gevrCoopLocalDowned(void) { return 0; }
 static int getCurrentPlayerWeaponId(int h) { return player.hands[h].weapon; }
+static int copies = 1;   /* how many of a gun the player carries */
+static int bondinvItemAvailableForHand(int right, int left) { return right == left && copies > 1; }
 static int get_ammo_in_hands_weapon(int h) { (void)h; return reserve; }
 static int get_ammo_type_for_weapon(int item) { return item != ITEM_UNARMED; }
 static int gevrGexHeld(int hand) { return gex[hand]; }
@@ -1209,6 +1211,77 @@ static void magazinePersistence(void)
     gevrReloadInventoryReset();
 }
 
+/* one gun, two hands (owner, 2026-12-26: "the left hand kept the ammo in the gun"): the gun one hand
+ * put away is the gun the other then draws, with the magazine that is in it. It came up empty and,
+ * with no other rounds, the hand switched straight off it again */
+static void magazineFollowsTheGun(void)
+{
+    for (int first = 0; first < 2; first++) {
+        const int second = 1 - first;
+        reset(); gevrReloadInventoryReset(); copies = 1; reserve = 0;
+        gex[0] = gex[1] = 1;
+        player.hands[first].weapon = ITEM_AK47; player.hands[second].weapon = ITEM_UNARMED;
+        assert(!gevrReloadDraw(first));
+        player.hands[first].weapon_ammo_in_magazine = 30;   /* all the rounds there are */
+        assert(gevrReloadStow(first, ITEM_AK47));
+        player.hands[first].weapon = ITEM_UNARMED;
+        assert(gevrReloadReservedRounds(1) == 30);
+        player.hands[second].weapon = ITEM_AK47;
+        gevrGexReloadReset(second);
+        assert(gevrReloadDraw(second));
+        assert(player.hands[second].weapon_ammo_in_magazine == 30 && reserve == 0);
+        assert(gevrReloadStoredRounds(first, ITEM_AK47) == 0 && gevrReloadReservedRounds(1) == 0);
+        /* and back again, some fired: never lost, never doubled */
+        player.hands[second].weapon_ammo_in_magazine = 11;
+        assert(gevrReloadStow(second, ITEM_AK47));
+        player.hands[second].weapon = ITEM_UNARMED; player.hands[first].weapon = ITEM_AK47;
+        gevrGexReloadReset(first);
+        assert(gevrReloadDraw(first) && player.hands[first].weapon_ammo_in_magazine == 11);
+        /* its magazine out: it is out for the other hand too, and no free one comes with it */
+        gevrHandReloadTick();
+        gevrGexDropMagazine(first);
+        assert(reserve == 11 && gevrReloadStow(first, ITEM_AK47));
+        player.hands[first].weapon = ITEM_UNARMED; player.hands[second].weapon = ITEM_AK47;
+        gevrGexReloadReset(second);
+        assert(gevrReloadDraw(second) && s_gevrGexMag[second] == GEVR_GEXMAG_OUT);
+        assert(player.hands[second].weapon_ammo_in_magazine == 0 && reserve == 11);
+
+        /* passed from hand to hand in one go: drawn here while the other hand still lowers it, whose
+         * own swap then stows a second time. That must not file an empty gun for it */
+        gevrReloadInventoryReset(); reserve = 0;
+        player.hands[first].weapon = ITEM_AK47;
+        player.hands[first].weapon_ammo_in_magazine = 9;
+        assert(gevrReloadStow(first, ITEM_AK47));
+        player.hands[second].weapon = ITEM_AK47;
+        gevrGexReloadReset(second);
+        assert(gevrReloadDraw(second) && player.hands[second].weapon_ammo_in_magazine == 9);
+        assert(gevrReloadStow(first, ITEM_AK47));
+        assert(!s_gevrStoredMag[first][ITEM_AK47].valid);
+
+        /* a pair: each hand keeps its own gun, and a hand's first draw loads from the reserve... */
+        gevrReloadInventoryReset(); copies = 2; reserve = 60;
+        player.hands[first].weapon = ITEM_AK47; player.hands[second].weapon = ITEM_UNARMED;
+        player.hands[first].weapon_ammo_in_magazine = 7;
+        assert(gevrReloadStow(first, ITEM_AK47));
+        player.hands[first].weapon = ITEM_UNARMED; player.hands[second].weapon = ITEM_AK47;
+        gevrGexReloadReset(second);
+        assert(!gevrReloadDraw(second) && gevrReloadStoredRounds(first, ITEM_AK47) == 7);
+        /* ...but of two put away, with no other rounds, it draws the loaded one, not the empty */
+        player.hands[second].weapon_ammo_in_magazine = 0; reserve = 0;
+        assert(gevrReloadStow(second, ITEM_AK47));
+        gevrGexReloadReset(second);
+        assert(gevrReloadDraw(second) && player.hands[second].weapon_ammo_in_magazine == 7);
+        assert(s_gevrStoredMag[first][ITEM_AK47].valid && gevrReloadStoredRounds(first, ITEM_AK47) == 0);
+        /* the other gun out in the other hand is that hand's */
+        gevrReloadInventoryReset();
+        player.hands[first].weapon = ITEM_AK47; player.hands[first].weapon_ammo_in_magazine = 5;
+        gevrGexReloadReset(second);
+        assert(!gevrReloadDraw(second) && player.hands[first].weapon_ammo_in_magazine == 5);
+    }
+    copies = 1;
+    gevrReloadInventoryReset();
+}
+
 static void reloadIndicators(void)
 {
     reset(); gex[GUNRIGHT] = 1; player.hands[GUNRIGHT].weapon = ITEM_AK47;
@@ -1954,7 +2027,7 @@ int main(void)
         singleRoundReloads();
         speedloaderReloads();
         grenadeRounds();
-        magazinePersistence();
+        magazinePersistence(); magazineFollowsTheGun();
         reloadIndicators();
         reloadLabels();
         requiredGripUse();
