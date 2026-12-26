@@ -3274,6 +3274,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     auto &listLoading = s_mp.listLoading;
     auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
     GevrOnlineShow show = GEVR_ONLINE_SHOW_NONE;
+    const char *joinEnded = nullptr;   // why the internet join under way cannot go on
     if (!gevrLauncherCampaignOnline() && !netIsActive()) {
         // the tab says why in a hack campaign without co-op
         return show;
@@ -3354,7 +3355,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             clientJoinId = f[1];
             g_joinedViaInternet = true;
             if (!gevrIceStartClientFor(f))
-                onlineMessage = "Could not start internet connection";
+                joinEnded = "Could not start internet connection";
             else
                 onlineMessage = "Finding a connection to host...";
         } else if (f[0] == "HOST_PEER" && f.size() >= 5 && netIsHost()) {
@@ -3362,8 +3363,8 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 netIceAddHostPeer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str(), f[3].c_str(), f[4].c_str()))
                 hostJoinIds.push_back(f[1]);
         } else if (f[0] == "ANSWER" && f.size() >= 3) {
-            if (!netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str()))
-                onlineMessage = "Internet connection failed";
+            if (!netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str()) && f[1] == clientJoinId)
+                joinEnded = "Internet connection failed";
         } else if ((f[0] == "QUICKPLAY_JOIN" || f[0] == "QUICKPLAY_HOST") && !s_onlineLookingUp) {
             listLoading = false;
             vr_log("online: the lobby's late %s dropped: Quick Play was cancelled", f[0].c_str());
@@ -3456,11 +3457,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     char iceSdp[JUICE_MAX_SDP_STRING_LEN];
     if (!clientJoinId.empty() && netIceTakeDescription(clientJoinId.c_str(), iceSdp, sizeof(iceSdp)))
         gevrJavaCommand("lobbyCommand", ("offer|" + gevrEncodeUrl64(iceSdp)).c_str());
-    if (!clientJoinId.empty()) {
-        const char *status = netIceStatus(clientJoinId.c_str());
-        if (status)
-            onlineMessage = status;
-    }
+    if (!clientJoinId.empty() && !joinEnded) joinEnded = netIceStatus(clientJoinId.c_str());
     for (const std::string &id : hostJoinIds) {
         if (netIceTakeDescription(id.c_str(), iceSdp, sizeof(iceSdp)))
             gevrJavaCommand("lobbyCommand", ("answer|" + id + "|" + gevrEncodeUrl64(iceSdp)).c_str());
@@ -3473,6 +3470,12 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     auto disconnect = [] { gevrMpDisconnect(); };
     if (const char *refusal = netTakeJoinRefusal()) {
         onlineMessage = refusal;   // a different ROM from the host's (net_core.c NET_CONTENT_*)
+        disconnect();
+    } else if (joinEnded && !clientJoinId.empty() && netGetState() != NET_STATE_INGAME) {
+        // no way to the host, or it has gone: the join is over, and the folder is back on the page
+        // it began on with why (it stayed on Joining, its time running, until B)
+        vr_log("online: the join ended: %s", joinEnded);
+        onlineMessage = joinEnded;
         disconnect();
     }
     if (netIsActive() && !netIsHost() && netGetState() == NET_STATE_INGAME) {
@@ -3648,8 +3651,10 @@ extern "C" void gevrOnlineJoinGame(int i, int spectate)
 
 extern "C" int gevrOnlineJoining(void)
 {
-    const bool joining = s_onlineLookingUp || !s_mp.clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted) ||
-                         (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING);
+    // hosting, in a match or between its hosts: whatever a join left behind, none is under way
+    const bool joining = !gevrOnlineInSession() &&
+                         (s_onlineLookingUp || !s_mp.clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted) ||
+                          (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING));
     if (!joining) s_joinBeganMs = 0;
     else if (!s_joinBeganMs) s_joinBeganMs = SDL_GetTicks() | 1;
     return joining ? 1 : 0;
@@ -3766,6 +3771,10 @@ static void gevrOnlineFrontStart()
     s_onlineLookingUp = false;
     if (!netIsActive()) return;
     s_frontJoined = true;
+    // the join is done. Its id stayed for the session and after it, so the folder opened in a
+    // party (this machine the host now, its first host gone) showed Joining, the join's last
+    // words, "Finding a connection to host...", under it (owner 2026-12-26)
+    s_mp.clientJoinId.clear();
     vr_log("online: into the match from the front end (mode %d, %s)", (int)netGetMatchConfig()->mode,
            netIsHost() ? "hosting" : "joined");
 }

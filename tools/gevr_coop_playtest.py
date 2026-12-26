@@ -98,6 +98,12 @@ are checked for every run): --level and --difficulty pick the mission.
               match over and plays on 45 s against armed guards (reports #62/#63)
   hostleavemenu the host's game ends at the briefing: the client takes the match over,
               starts the mission itself and plays 20 s (report #63)
+  hoststops   the client joins from the folder's pages, then the host presses B at the menus
+              and stops hosting: the client, the host now, presses B too and gets the
+              Hosting page, whose B stops the hosting: back on
+              Coop Campaign (owner 2026-12-26: a "Joining" page nothing could leave).
+              --by-code: joined through a lobby as an internet game is (a lobby of the
+              test's own; the ICE candidates come from the game's STUN server)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
               is Valentin's "Now I must leave - the guards ..." on a phone)
@@ -118,6 +124,8 @@ folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
 
 import argparse
 import ctypes
+import http.server
+import json
 import math
 import os
 import re
@@ -126,6 +134,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -279,6 +288,44 @@ class Copy:
 
     def title(self):
         return window_title(self.proc.pid) if self.proc else None
+
+
+class RelayLobby(http.server.BaseHTTPRequestHandler):
+    """The lobby service's one game (services/lobbies), as port/pc/pc_lobby.cpp polls it: a code
+    for the host, and each join's offer and answer handed to the other side."""
+
+    CODE = 'PLAYTEST'
+    joins = {}   # id: {'offer', 'answer'}
+
+    def handle_any(self):
+        raw = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        body = json.loads(raw or b'{}')
+        parts = [x for x in self.path.split('?')[0].split('/') if x][2:]   # after v1/lobbies
+        joins, reply = RelayLobby.joins, {}
+        if not parts and self.command == 'POST':
+            reply = {'code': self.CODE, 'ownerToken': 'owner'}
+        elif len(parts) == 1:
+            reply = {'code': self.CODE, 'transport': 'juice'}
+        elif parts[1:] == ['joins'] and self.command == 'POST':
+            reply = {'id': f'join{len(joins)}', 'joinToken': 'joiner'}
+            joins[reply['id']] = {}
+        elif parts[1:] == ['joins']:
+            reply = {'requests': [{'id': i, 'offer': j['offer']} for i, j in joins.items() if 'offer' in j and 'answer' not in j]}
+        elif len(parts) == 4 and self.command == 'PUT':
+            joins[parts[2]][parts[3]] = body['sdp']
+        elif len(parts) == 4:
+            reply = {'answer': joins[parts[2]].get('answer')}
+        data = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do_PUT = do_DELETE = handle_any
+
+    def log_message(self, *args):
+        pass
 
 
 def window_title(pid):
@@ -517,10 +564,11 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
                              'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
                              'toys', 'watcherdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
+    ap.add_argument('--by-code', action='store_true', help="hoststops: join by the host's code, through a lobby of the test's own")
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--campaign', default='ge', choices=sorted(CAMPAIGNS),
                     help="a ROM hack campaign both copies play (its cartridge: --hack-rom, else the "
@@ -590,6 +638,10 @@ def main():
     # every socket on 127.0.0.1 (net_core.c netTestLoopback): Windows Firewall never filters
     # the loopback, so a run's new folders raise no firewall prompt and leave no rule
     env['GEVR_TEST_LOOPBACK'] = '1'
+    if args.by_code:
+        lobby = http.server.ThreadingHTTPServer(('127.0.0.1', 0), RelayLobby)
+        threading.Thread(target=lobby.serve_forever, daemon=True).start()
+        env['GEVR_LOBBY_URL'] = f'http://127.0.0.1:{lobby.server_address[1]}/v1/lobbies'
     if args.scenario == 'toys':
         env['GEVR_HOUSE_FIGURES'] = '1'   # the room a headset's figures are plucked into
 
@@ -646,9 +698,18 @@ def main():
             c.press('start', every=2.0)
 
     def join(c):
-        c.start(env, args.scenario == 'blood')
-        c.hook('gevr_net.txt', 'join 127.0.0.1')
-        wait(f'{c.name} is in the host\'s match', lambda: c.find(r'net: Connected! Assigned local slot'), 40)
+        if args.scenario == 'hoststops':
+            # as a player does: Multiplayer, Online, Join by Address or with a Code (typed)
+            sys.path.insert(0, str(ROOT / 'port' / 'tests'))
+            from test_online_folder import ADDRESS, CODE
+            steps = CODE[:-1] if args.by_code else ADDRESS[:-1]
+            steps = [s.replace('text abcd', f'text {RelayLobby.CODE}') for s in steps if not s.endswith('text 2345')]
+            (c.dir / 'script.txt').write_text('0 axis leftx 0 1\n' + '\n'.join(steps) + '\n')
+            c.start(env)
+        else:
+            c.start(env, args.scenario == 'blood')
+            c.hook('gevr_net.txt', 'join 127.0.0.1')
+        wait(f'{c.name} is in the host\'s match', lambda: c.find(r'net: Connected! Assigned local slot'), 90 if args.scenario == 'hoststops' else 40)
 
     # --- the scenarios' steps (--scenario) ---
     scenario_checks = []   # (name, ok, detail): judged with a. and e.
@@ -1936,6 +1997,52 @@ def main():
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
 
+    def hoststops():
+        # owner 2026-12-26: the friend stopped hosting; back at the Quest its B opened "Joining",
+        # still "Finding a connection to host...", and neither B nor Cancel left it
+        def folder(c):
+            """the folder's own lines (vr_log's file; gevr.log has none of them)"""
+            try:
+                return (c.dir / 'vr_debug.txt').read_text(errors='replace')
+            except OSError:
+                return ''
+
+        def stop(c, others):
+            # B to the Hosting page, B there: asked first with anyone in (on Keep Hosting)
+            mark, was = len(c.lines), len(folder(c))
+            b = lambda: c.press('b', every=1.5)
+            if others:
+                wait(f'{c.name}: asked whether to stop', lambda: 'coop: stop hosting?' in folder(c)[was:], 20, step=b)
+                pause(0.5)
+                c.script('0 pad dpup 120', '600 pad a 120')
+            wait(f'{c.name}: the hosting stops', lambda: f'coop: stop hosting ({others} joined)' in folder(c)[was:], 20,
+                 step=None if others else b)
+            wait(f'{c.name}: the party ended', lambda: c.find(r'coop: the party ended from its menus', mark), 5)
+
+        mark, was = len(client.lines), len(folder(client))
+        stop(host, 1)
+        wait('the client takes the party over',
+             lambda: client.find(r'net: Host left: this headset \(slot \d+\) takes the match over', mark), 45)
+        wait('and hosts it', lambda: client.find(r'net: Hosting the match from slot', mark), 10)
+        pause(1.0)
+        name = '13. B on the new host opens Hosting, and B there stops it'
+        try:
+            stop(client, 0)
+        except Stop as e:
+            log(f'  shot {shot(client, "hoststops_stuck")}')
+            scheck(name, False, f'{e}; menu {client.menu}'
+                   + (', on Joining' if 'online: join page up' in folder(client)[was:] else ''))
+            return
+        pause(1.0)
+        log(f'  shot {shot(client, "hoststops_client")}')
+        scheck(name, 'online: join page up' not in folder(client)[was:])
+        # out of the party, the folder still answers: B, the page before it, and out
+        for c in copies:
+            was = len(folder(c))
+            wait(f'{c.name}: out of the folder', lambda: 'online: folder closed' in folder(c)[was:], 15,
+                 step=lambda: c.press('b', every=1.5))
+        scheck('13. both are out of the party and out of the folder', all(c.alive() for c in copies))
+
     def hack_logs(c):
         """every run's text in c's folder: a restarted copy rotates gevr.log, vr_log appends"""
         text = ''
@@ -2363,7 +2470,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'hoststops': hoststops, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
@@ -2389,8 +2496,8 @@ def main():
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
              120, step=lambda: [menus(c) for c in copies if c.proc])
         pause(1.0)
-        if args.scenario == 'hostleavemenu':
-            hostleavemenu()
+        if args.scenario in ('hostleavemenu', 'hoststops'):
+            (hostleavemenu if args.scenario == 'hostleavemenu' else hoststops)()
             raise Done()
         host.script('0 pad start 120')
         wait('the host starts the mission', lambda: host.find(r'net: co-op: the host starts'), 20)
@@ -2493,6 +2600,8 @@ def main():
     seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies]
     if args.scenario in HOST_ONLY:
         check(f'a. the host reaches level {level}', bool(stage[0]), '')
+    elif args.scenario == 'hoststops':
+        check('a. the client joins', bool(client.find(r'net: Connected! Assigned local slot')), 'by its code' if args.by_code else '')
     elif args.scenario == 'hostleavemenu':
         # the host's "slot 1 joined" is logged in a level, and this host never reaches one
         connected = client.find(r'net: Connected! Assigned local slot')

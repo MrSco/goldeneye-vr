@@ -8,10 +8,12 @@ Dam on two hidden copies, kills the host's process (a crash, not a clean
 quit), and has the client take the match over and fight three waves of armed
 guards for 45 s as the new host. Then --scenario hostleavemenu: the host goes
 at the briefing, and the client takes over, starts Dam itself and plays 20 s
-(#63's order). Each must take over, keep running, and log no crash or
-unexpected error.
+(#63's order). Then --scenario hoststops (owner 2026-12-26): the host stops hosting
+from its Hosting page, and the client, hosting now, gets that page with B and stops
+too, back in the folder (it read no input and only quitting the game got out). Each
+must take over, keep running, and log no crash or unexpected error.
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
-GEVR_GE_ROM, or the main checkout's. Windows only. About four minutes.
+GEVR_GE_ROM, or the main checkout's. Windows only. About five minutes.
 """
 # gevr_run_tests: only on windows
 # gevr_run_tests: hosts on the game's port
@@ -29,7 +31,7 @@ def main():
         print("SKIP: set GEVR_PC_EXE_DIR to a PC build folder (Windows) to play online co-op")
         return 0
     failed = 0
-    for scenario in ("hostleave", "hostleavemenu"):
+    for scenario in ("hostleave", "hostleavemenu", "hoststops"):
         cmd = [sys.executable, str(ROOT / "tools" / "gevr_coop_playtest.py"), exe_dir, "--scenario", scenario]
         if os.environ.get("GEVR_GE_ROM"):
             cmd += ["--rom", os.environ["GEVR_GE_ROM"]]

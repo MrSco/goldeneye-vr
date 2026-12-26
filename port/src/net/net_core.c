@@ -1818,24 +1818,28 @@ void netDisconnect(void) {
     s_waiting_for_match_snapshot = false;
     s_joined_in_progress = false;
     s_stage_ready_sent = false;
-    if (!s_host) return;
+    /* between two hosts there may be no socket (a rejoin that could not open one): the session
+     * is left all the same, or MIGRATING held on until its deadline */
+    if (!s_host && s_state == NET_STATE_OFFLINE) return;
     
     if (s_server_peer) {
-        enet_peer_disconnect_now(s_server_peer, 0);
+        if (s_host) enet_peer_disconnect_now(s_server_peer, 0);
         s_server_peer = NULL;
     }
     
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
         ENetPeer *p = s_client_peers[i];
         if (p) {
-            if (!netPeerSeenBefore(i, p)) enet_peer_disconnect_now(p, 0);
+            if (s_host && !netPeerSeenBefore(i, p)) enet_peer_disconnect_now(p, 0);
             s_client_peers[i] = NULL;
         }
     }
     
-    enet_host_flush(s_host);
-    enet_host_destroy(s_host);
-    s_host = NULL;
+    if (s_host) {
+        enet_host_flush(s_host);
+        enet_host_destroy(s_host);
+        s_host = NULL;
+    }
     
     s_state = NET_STATE_OFFLINE;
     s_phase = NET_PHASE_WAITING;

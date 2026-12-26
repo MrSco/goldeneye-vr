@@ -2,6 +2,8 @@
 crosshair that points, clicks, drags sliders and scrolls; the d-pad steps the focus as before.
 
 Plays port/flat/window/flat_launcher.cpp as it is, compiled against a small fake SDL and GL.
+Then the folder's pages of rows (port/src/input.c inputStickMenuPush and inputStickMenuPointer, as
+they are): the stick has GoldenEye's crosshair there, the d-pad the rows.
 Mutation: let the stick press the d-pad keys again, or A reach both the crosshair and the focus, and it fails.
 """
 import re
@@ -64,3 +66,69 @@ with tempfile.TemporaryDirectory(prefix='gevr-stick-pointer-') as temp:
     args += ['port/vr/imgui/' + s for s in ('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp')]
     subprocess.run(args + ['-o', str(exe)], cwd=root, check=True)
     subprocess.run([str(exe)], cwd=root, check=True)
+
+FOLDER = r'''
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef int32_t s32; typedef float f32; typedef uint64_t u64;
+typedef struct { int dpad[4]; int rightStick; } SDL_GameController;
+enum { SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_BUTTON_DPAD_LEFT = 0, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN };
+enum { LEVELID_TITLE = 90 };
+static s32 stage = LEVELID_TITLE, points = 1, panel, active;
+static u64 now = 1000000;
+static int SDL_GameControllerHasAxis(SDL_GameController *p, int a) { (void)a; return p->rightStick; }
+static int SDL_GameControllerGetButton(SDL_GameController *p, int b) { return p->dpad[b]; }
+static u64 sysGetMicroseconds(void) { return now; }
+static s32 bossGetStageNum(void) { return stage; }
+static s32 gevrNativePauseOpen(void) { return panel; }
+static void gevrMenuActivity(void) { active++; }
+s32 gevrOnlineFolderPoints(void) { return points; }
+void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h) { *x = *y = 0.0f; *w = 1600.0f; *h = 900.0f; }
+%s
+static s32 failures;
+static void check(int ok, const char *what) { printf("%%s %%s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
+static void push(SDL_GameController *p, f32 x, f32 y, int frames) { while (frames--) { now += 16667; inputStickMenuPush(p, x, y); } }
+int main(void)
+{
+    SDL_GameController pad = { { 0 }, 1 };
+    f32 u = -1.0f, v = -1.0f, was;
+
+    check(inputStickMenuPush(&pad, 0.0f, 0.0f) && !inputStickMenuPointer(0, &u, &v), "folder: a stick at rest points nowhere");
+    push(&pad, 1.0f, 0.0f, 12);
+    check(inputStickMenuPointer(0, &u, &v) == 2 && u > 0.55f && u < 0.8f && v == 0.5f && active, "folder: pushed right, the crosshair is out and moves right");
+    was = u;
+    push(&pad, 0.0f, 1.0f, 12);
+    check(inputStickMenuPointer(0, &u, &v) == 2 && v < 0.3f && u == was, "folder: pushed up, it moves up, as far on the screen for the push");
+    check(inputStickMenuPointer(0, &u, &v) == 1, "folder: let go, it stays where it is, not moving");
+    push(&pad, -0.3f, 0.0f, 12);
+    inputStickMenuPointer(0, &u, &v);
+    check(u < was && was - u < 0.03f, "folder: a light push moves it a little");
+    push(&pad, 1.0f, -1.0f, 300);
+    inputStickMenuPointer(0, &u, &v);
+    check(u == 1.0f && v == 1.0f, "folder: it stops at the picture's edge");
+    pad.dpad[SDL_CONTROLLER_BUTTON_DPAD_DOWN] = 1;
+    check(inputStickMenuPush(&pad, 0.0f, 0.0f) && !inputStickMenuPointer(0, &u, &v), "folder: the d-pad puts it away and has the rows");
+    pad.dpad[SDL_CONTROLLER_BUTTON_DPAD_DOWN] = 0;
+    push(&pad, 1.0f, 0.0f, 3);
+    u = 0.2f;
+    check(inputStickMenuPointer(2, &u, &v) == 2 && u == 0.2f && !inputStickMenuPointer(0, &u, &v), "folder: the mouse or a finger moved takes over");
+    push(&pad, 1.0f, 0.0f, 3);
+    panel = 1;
+    check(!inputStickMenuPush(&pad, 1.0f, 0.0f) && !inputStickMenuPointer(0, &u, &v), "folder: none under the panel, which has its own");
+    panel = points = 0;
+    check(!inputStickMenuPush(&pad, 1.0f, 0.0f), "folder: elsewhere the stick is the game's");
+    points = 1; pad.rightStick = 0;
+    check(!inputStickMenuPush(&pad, 1.0f, 0.0f) && !inputStickMenuPointer(0, &u, &v), "folder: the Siri Remote's ring steps the rows");
+    return failures != 0;
+}
+'''
+text = (root / 'port/src/input.c').read_bytes().decode('utf-8').replace('\r\n', '\n')
+begin = text.index('static struct { s32 on, moved; f32 u, v; u64 at; } s_stickMenu')
+own = text[begin:text.index('static void inputFlatPadSticks(', begin)]
+with tempfile.TemporaryDirectory(prefix='gevr-stick-folder-') as temp:
+    code, exe = Path(temp) / 'folder.c', Path(temp) / 'folder.exe'
+    code.write_text(FOLDER % own, encoding='utf-8')
+    subprocess.run([shutil.which('gcc') or 'gcc', '-std=gnu11', '-O1', str(code), '-lm', '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)

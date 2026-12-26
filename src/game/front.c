@@ -13908,6 +13908,11 @@ void menu_init(void)
             }
         }
     }
+    /* Multiplayer's page left: the session has its own screens now. It stayed on for the whole
+     * party, and the page opened again (a joined player hosting after the host left: B on
+     * mission select, Hosting) drew its rows and read no input: B and Cancel did nothing and
+     * only quitting the game got out (owner 2026-12-26) */
+    if (current_menu != MENU_MP_OPTIONS) gevrOnlineEntering = FALSE;
     /* the Online folder, on Multiplayer's page: for the resume above, or for a join
      * the online engine began at the title (an invite, a link); open before the
      * page's first frame, which sends a lone pad back to the mode select */
