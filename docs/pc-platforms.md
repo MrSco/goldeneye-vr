@@ -530,6 +530,21 @@ running Android 10+ APKs, Touch-style controllers and an OpenXR runtime.
    - Install: Developer Mode, start "Lepton Development" from the Steam
      library, `adb connect <frame ip>`, `adb install -r` the APK. Logs:
      `adb logcat`. Lepton is Android 11; the APK asks for 7 (API 24).
+   - Files (#445): Lepton opens Android's file window out of sight, so the ROM
+     and every other pick go through the game's own list
+     (`port/vr/gevr_file_list_ui.h`), on the Frame's Downloads: each app's
+     `/sdcard` has `Download`, `Documents` and `Movies` linked to the Frame's
+     own. Reading them by path needs `MANAGE_EXTERNAL_STORAGE`, which this APK
+     alone asks for. Lepton grants it after every install (its own `cmd`,
+     `compat_tool/images/rootfs_overlay/system/bin/cmd`, on images patched to
+     allow that); stock Android 11 does not, not even with `adb install -g`.
+     The launcher then finds a ROM in Downloads by itself, and one beside the
+     APK when Steam starts it: Lepton mounts the APK's whole folder as the
+     app's install folder (`compat_tool/liblepton/mounting.sh`). From
+     [Lepton's source](https://gitlab.steamos.cloud/frame-public/lepton),
+     [FramePort's device notes](https://github.com/spoopyghosty0/frameport/blob/main/docs/DEVICE_NOTES.md)
+     and an Android 11 emulator; not yet seen on a Frame. logcat: `Storage: all
+     files`, `launcher: the APK's folder`.
    - Untested: multiview eye arrays, UDP discovery in Lepton, the
      microphone, the keyboard, exit (Lepton gives no `onPause`).
    - Release asset: `GoldenEyeVR-X.Y.Z-steam-frame.apk` (`-frame.apk` up to

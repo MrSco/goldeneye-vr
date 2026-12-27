@@ -389,6 +389,17 @@ static void fileListChecks() {
           "the next pick has its own filter");
     filesPress(ImGuiKey_GamepadFaceRight);
 
+    // the Steam Frame (#445): no system window to offer, so right of Cancel is All files
+    const std::string label = files.systemLabel;
+    files.systemLabel.clear();
+    files.begin("openGexPicker", root, root + "/Download/roms");
+    files.go(root + "/Download/roms");
+    filesPress(ImGuiKey_GamepadDpadDown);   // past "up", the one row: Cancel
+    filesPress(ImGuiKey_GamepadDpadRight);
+    check(filesPress(ImGuiKey_GamepadFaceDown) == GEVR_FILES_NONE && files.all && files.shown, "no window of the system's is offered");
+    filesPress(ImGuiKey_GamepadFaceRight);
+    files.systemLabel = label;
+
     // a folder gone (a stick pulled out): said, and the next pick opens where a first one does
     fs::create_directories(top / "stick");
     put("stick/a.z64", 1);

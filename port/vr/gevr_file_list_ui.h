@@ -1,8 +1,9 @@
 // A file list the game draws itself, where the system's file window is no use in a headset:
 // the Quest 1's (issue #403), where a player's pick never reached the game, and PC VR's,
 // where Windows' dialog opens on the desktop, out of the player's sight, with the game
-// stopped under it. vr_menus.cpp gevrOpenPicker opens it in place of the system's window,
-// for every picker alike, and hands the chosen file to the same code as the system's pick
+// stopped under it; and the Steam Frame's (#445), whose Android opens its window unseen.
+// vr_menus.cpp gevrOpenPicker opens it in place of the system's window, for every picker
+// alike, and hands the chosen file to the same code as the system's pick
 // (MainActivity.takePick, pc_launcher.cpp). Every other platform keeps its own window.
 // No engine, XR or GL state: launcher_ui_native.cpp draws it over a folder of its own.
 #ifndef GEVR_FILE_LIST_UI_H
@@ -71,7 +72,7 @@ inline const char *gevrFileListOnly(const char *method) {
 struct GevrFileList {
     std::string method;             // the picker it stands in for (MainActivity.openRomPicker...)
     std::string title = "Choose a file";
-    std::string systemLabel = "Use the headset's file window";
+    std::string systemLabel = "Use the headset's file window";   // "": there is none to see
     std::string only;               // the endings listed (gevrFileListOnly)
     bool all = false;               // "All files"
     // never above root; dir is where the list is, kept for the next pick. root "" (a PC) is no
@@ -265,8 +266,10 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
     // a modal's B is its own to read, as gevrConfirmModal does
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
         || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) result = GEVR_FILES_CANCELLED;
-    ImGui::SameLine();
-    if (ImGui::Button(s.systemLabel.c_str())) result = GEVR_FILES_SYSTEM;
+    if (!s.systemLabel.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button(s.systemLabel.c_str())) result = GEVR_FILES_SYSTEM;
+    }
     if (access == GEVR_STORAGE_READ && !s.only.empty()) {
         ImGui::SameLine();
         if (ImGui::Checkbox("All files", &s.all)) s.listedAt = -1;

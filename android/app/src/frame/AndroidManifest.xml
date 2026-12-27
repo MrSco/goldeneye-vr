@@ -19,6 +19,12 @@
         android:name="android.hardware.vr.highperformance"
         android:required="false"
         tools:replace="android:required" />
+    <!-- The game's own file list (MainActivity.sharedStorageAccess, issue #445): Lepton opens Android's
+         file window where the player can't see it. /sdcard/Download is the Frame's own Downloads, and
+         Android 11 lets an app read a ROM there by path only with this; Lepton itself grants it after an install. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <uses-feature android:name="oculus.software.overlay_keyboard" tools:node="remove" />
     <uses-feature android:name="com.oculus.feature.PASSTHROUGH" tools:node="remove" />
 

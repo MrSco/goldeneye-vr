@@ -313,6 +313,17 @@ std::string dataDir()
     return absPath(fsFullPath("$B"));
 }
 
+#ifdef ANDROID
+// that folder as a computer shows it over USB. Each APK has its own package: a name written out
+// here sent the Steam Frame's players to the Quest's folder (#445)
+std::string dataDirOverUsb()
+{
+    const std::string dir = dataDir();
+    const size_t at = dir.find("Android/data/");
+    return at == std::string::npos ? dir : dir.substr(at);
+}
+#endif
+
 bool endsWithRomExt(const char *name)
 {
     size_t l = strlen(name);
@@ -327,11 +338,46 @@ std::string activeRomPath()
     return p.empty() ? p : absPath(p);
 }
 
+#ifdef GEVR_FRAME
+// The folder the player keeps the APK in (#445): Steam's Lepton shows all of it as the folder the
+// app is installed in, so a ROM beside the APK is one the game can read.
+const std::string &apkFolder()
+{
+    static std::string dir;
+    static bool asked;
+    JNIEnv *env = asked ? nullptr : (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject activity = env != nullptr ? (jobject)SDL_AndroidGetActivity() : nullptr;
+    if (activity == nullptr) return dir;
+    asked = true;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = env->GetMethodID(cls, "getPackageCodePath", "()Ljava/lang/String;");
+    jstring apk = m != nullptr ? (jstring)env->CallObjectMethod(activity, m) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (apk != nullptr) {
+        const char *path = env->GetStringUTFChars(apk, nullptr);
+        if (path != nullptr) {
+            dir = path;
+            dir.resize(dir.rfind('/') == std::string::npos ? 0 : dir.rfind('/'));
+            env->ReleaseStringUTFChars(apk, path);
+        }
+        env->DeleteLocalRef(apk);
+    }
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    vr_log("launcher: the APK's folder %s, %s", dir.c_str(), access(dir.c_str(), R_OK) == 0 ? "read" : "not read");
+    return dir;
+}
+#endif
+
 std::vector<RomInfo> findRoms(const std::string &active)
 {
     std::vector<RomInfo> out;
     // the shared folders where the app may read them (gevr_file_list_ui.h)
-    std::string dirs[] = {dataDir(), "/sdcard/GEVR", "/sdcard/Download"};
+    std::string dirs[] = {dataDir(), "/sdcard/GEVR", "/sdcard/Download",
+#ifdef GEVR_FRAME
+                          apkFolder(),
+#endif
+    };
     for (const std::string &d : dirs) {
         DIR *dir = opendir(d.c_str());
         if (!dir) continue;
@@ -341,12 +387,27 @@ std::vector<RomInfo> findRoms(const std::string &active)
             if (!p.empty() && p.back() != '/') p += '/';
             p += e->d_name;
             if (absPath(p) == active) continue;
+#ifdef GEVR_FRAME
+            // an APK kept in Downloads: that folder again
+            if (d == apkFolder() && std::any_of(out.begin(), out.end(), [&](const RomInfo &r) {
+                    return r.path.substr(r.path.rfind('/') + 1) == e->d_name; })) continue;
+#endif
             RomInfo r = probeRom(p);
             if (r.good) out.push_back(r);
         }
         closedir(dir);
     }
     return out;
+}
+
+// that ROM's place, as the player knows it
+std::string romPlace(const std::string &path)
+{
+#ifdef GEVR_FRAME
+    const std::string dir = apkFolder() + "/";
+    if (path.compare(0, dir.size(), dir) == 0) return path.substr(dir.size()) + " (beside the APK)";
+#endif
+    return path;
 }
 
 bool copyFile(const std::string &from, const std::string &to)
@@ -775,8 +836,12 @@ static bool gevrFileListBegin(const char *method)
     if (gevrFileListAccess() == GEVR_STORAGE_NONE) return false;
     s_fileListResult.clear();
 #ifdef ANDROID
+#ifdef GEVR_FRAME
+    s_fileList.systemLabel.clear();   // Lepton's opens out of sight
+#endif
+    std::error_code ec;
     if (s_fileListHook) s_fileList.begin(method, hook, hook);
-    else s_fileList.begin(method, "/sdcard", "/sdcard/Download");
+    else s_fileList.begin(method, "/sdcard", std::filesystem::is_directory("/sdcard/Download", ec) ? "/sdcard/Download" : "/sdcard");
 #else
     s_fileList.systemLabel = "Choose on the desktop";
     s_fileList.places.clear();
@@ -5168,10 +5233,10 @@ struct GevrLauncherRunState {
             if (active.empty()) {
                 ImGui::TextColored(bad, "No ROM yet.");
                 ImGui::SameLine();
-#ifdef GEVR_MOBILE
-                // the phone/tablet APK's package (android/app/build.gradle's mobile flavor)
-                ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
-                                   "Android/data/com.gevr.port.mobile/files/data (any name).");
+#ifdef GEVR_FRAME
+                // Lepton's /sdcard/Download is the Frame's own Downloads
+                ImGui::TextWrapped("Put your GoldenEye 007 (USA) ROM in the Steam Frame's Downloads folder "
+                                   "(any name), then choose it here.");
 #elif defined(GEVR_TVOS)
                 // no Files app: the picker takes it from a phone or computer (port/tvos/tvos_upload.mm)
                 ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, then send it from a phone or "
@@ -5186,7 +5251,7 @@ struct GevrLauncherRunState {
                                        "android-files/files/data folder in the Files app (any name).");
                 } else {
                     ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM, or copy it over USB into "
-                                       "Android/data/com.gevr.port/files/data (any name).");
+                                       "%s (any name).", dataDirOverUsb().c_str());
                 }
 #elif defined(GEVR_WEB)
                 ImGui::TextWrapped("Choose your GoldenEye 007 (USA) ROM.");
@@ -5245,7 +5310,7 @@ struct GevrLauncherRunState {
                     break;
                 }
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", others[i].path.c_str());
+                ImGui::TextDisabled("%s", romPlace(others[i].path).c_str());
                 ImGui::PopID();
             }
             if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());

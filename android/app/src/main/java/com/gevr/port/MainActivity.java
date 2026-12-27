@@ -353,13 +353,25 @@ public class MainActivity extends SDLActivity {
     private static final int REQUEST_STORAGE = 0x75;
     /** The file the game's own list chose, for the picker called next: it takes this instead of asking the system. */
     private volatile Uri handFile;
+    private boolean storageLogged;
 
     /**
      * Whether files outside the app's folder (Download) can be read by path: 0 never, 1 once the
-     * player allows it, 2 yes. Only Android 10 with the quest1 flavor's requestLegacyExternalStorage:
-     * Android 11 and later never allow it, and there the system's file window works.
+     * player allows it, 2 yes. Android 10 with the quest1 flavor's requestLegacyExternalStorage, and
+     * the Steam Frame (issue #445): its Lepton opens the system's file window out of sight, and grants
+     * the frame flavor's all-files access at install. Elsewhere Android 11 and later never allow it,
+     * and there the system's file window works.
      */
     public int sharedStorageAccess() {
+        if ("frame".equals(BuildConfig.FLAVOR)) {
+            if (!storageLogged) {
+                storageLogged = true;
+                Log.i(TAG, "Storage: all files " + (android.os.Build.VERSION.SDK_INT < 30
+                        || android.os.Environment.isExternalStorageManager()) + ", Download "
+                        + (new File("/sdcard/Download").list() != null ? "read" : "not read"));
+            }
+            return 2;
+        }
         if (android.os.Build.VERSION.SDK_INT != 29 || !android.os.Environment.isExternalStorageLegacy()) return 0;
         return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED ? 2 : 1;
