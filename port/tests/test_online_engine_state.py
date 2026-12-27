@@ -13,7 +13,7 @@ Multiplayer's page lets go of a session once it is left (front.c gevrOnlineEnter
 
 Source checks, as the engine needs the whole launcher to run, and its own functions
 compiled over a small fake of the net state; test_online_folder.py plays the cancels in
-the game, and tools/gevr_coop_playtest.py --scenario hoststops (test_coop_host_leave.py)
+the game, and the co-op playtest's hoststops scenario (test_coop_host_leave.py)
 the host stopping.
 """
 import re
