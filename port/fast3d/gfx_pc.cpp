@@ -3234,7 +3234,7 @@ static void gfx_sp_pop_matrix(uint32_t count) {
  */
 extern "C" int VrScreenShape;
 extern "C" int VrScreenFit;
-static float gevr_screen_shape_aspect(void)
+extern "C" float gevr_screen_shape_aspect(void)   // the loading screen's too (gevr_loading.cpp)
 {
 #ifdef GEVR_FLAT
     if (VrScreenFit && gfx_current_window_dimensions.width > 0 && gfx_current_window_dimensions.height > 0)

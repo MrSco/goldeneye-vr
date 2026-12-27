@@ -1087,13 +1087,13 @@ Gfx* lvlRender(Gfx* DL)
 #endif
             set_cur_player(playernum);
 #ifdef GEVR
+            extern float portNativeAspect(void);
             if (gevrViewsBySeat())   /* online, or a couch match: the views follow the seats */
             {
                 extern s16 bondviewGetCurrentPlayerViewportWidth(void);
                 extern s16 bondviewGetCurrentPlayerViewportHeight(void);
                 extern s16 get_curplayer_viewport_ulx(void);
                 extern s16 bondviewGetCurrentPlayerViewportUly(void);
-                extern float portNativeAspect(void);
                 s16 vw = bondviewGetCurrentPlayerViewportWidth();
                 s16 vh = bondviewGetCurrentPlayerViewportHeight();
                 s16 vl = get_curplayer_viewport_ulx();
@@ -1110,6 +1110,13 @@ Gfx* lvlRender(Gfx* DL)
                     set_cur_player_aspect(asp);
                 }
                 if (netIsActive()) netSpectatorFrame();
+            }
+            else if (portNativeAspect() > 0.0f)
+            {
+                /* The tick shaped the view (bondviewMovePlayerUpdateViewport) before gevrStereoFrame
+                 * put this frame on the screen: a cutscene's first frame out of stereo play was
+                 * 4:3, stretched over a 16:9 screen. */
+                set_cur_player_aspect(((f32)g_CurrentPlayer->viewx / (f32)g_CurrentPlayer->viewy) * 0.75f * portNativeAspect());
             }
 #endif
 

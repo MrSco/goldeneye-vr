@@ -35,6 +35,8 @@ int gevrIosWatchConnecting(void);
 #endif
 bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h);   // the window, or the headset's screen quad
 void vr_screen_set_visible(int visible);
+void vrSettingsLoad(void);                                         // vr_settings.cpp: once, then nothing
+float gevr_screen_shape_aspect(void);                              // gfx_pc.cpp: the game's 2D screen, 4:3 or 16:9
 void gevrBeanSetLoadingHook(void (*hook)(float progress));         // gevr_bean_load.c
 void sysLogPrintf(int level, const char *fmt, ...);               // system.c
 #ifndef GEVR_FLAT
@@ -53,8 +55,9 @@ namespace {
 #ifdef GEVR_FLAT
 const int kW = 1280, kH = 720;     // the window's shape: no letterbox on a TV or monitor
 #else
-const int kW = 1280, kH = 960;     // the headset's screen quad, as the launcher's
+const int kW = 1280, kH = 960;     // the headset's screen quad: room for its tallest shape, 4:3
 #endif
+int s_h = kH;                      // the picture's height (frame): the headset's follows Screen shape
 const int kLogoW = 384, kLogoH = 128, kFadeSteps = 8;
 const Uint32 kFadeMs = 220, kFrameMs = 33;
 
@@ -140,7 +143,8 @@ template<typename Fill>
 void drawLabel(const char *text, int top, const float *gold, Fill fill);
 
 const int lw = kW * 2 / 5, lh = lw * kLogoH / kLogoW;
-const int lx = (kW - lw) / 2, ly = kH / 2;
+const int lx = (kW - lw) / 2;
+inline int ly() { return s_h / 2; }
 template<typename Fill>
 void drawProgress(float fade, Uint32 elapsed, Fill fill);
 
@@ -148,14 +152,14 @@ void drawProgress(float fade, Uint32 elapsed, Fill fill);
 void paint(float fade, Uint32 now)
 {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_fbo);
-    glViewport(0, 0, kW, kH);
+    glViewport(0, 0, kW, s_h);
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     const int step = (int)(fade * kFadeSteps + 0.5f);
     if (step > 0 && s_logoFbo[step]) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, s_logoFbo[step]);
-        glBlitFramebuffer(0, 0, kLogoW, kLogoH, lx, ly, lx + lw, ly + lh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBlitFramebuffer(0, 0, kLogoW, kLogoH, lx, ly(), lx + lw, ly() + lh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
     glEnable(GL_SCISSOR_TEST);
     drawProgress(fade, now - s_start, box);
@@ -165,7 +169,7 @@ void paint(float fade, Uint32 now)
 template<typename Fill>
 void drawProgress(float fade, Uint32 elapsed, Fill fill)
 {
-    const int bw = lw, bh = kH / 90 > 6 ? kH / 90 : 6, bx = lx, by = ly - bh * 5;
+    const int bw = lw, bh = s_h / 90 > 6 ? s_h / 90 : 6, bx = lx, by = ly() - bh * 5;
     const float gold[3] = { 1.0f * fade, 0.84f * fade, 0.47f * fade };
     fill(bx - 2, by - 2, bw + 4, bh + 4, gold[0] * 0.55f, gold[1] * 0.55f, gold[2] * 0.55f);
     fill(bx, by, bw, bh, 0.08f * fade, 0.07f * fade, 0.05f * fade);
@@ -203,12 +207,12 @@ void drawLabel(const char *text, int top, const float *gold, Fill fill)
 void present()
 {
 #ifdef GEVR_FLAT
-    vr_screen_present_tex2d(s_tex, kW, kH);   // the window, letterboxed, and swapped
+    vr_screen_present_tex2d(s_tex, kW, s_h);   // the window, letterboxed, and swapped
 #else
     if (gevrVrLoadingFrameBegin()) {
         if (vr_begin_eye_render()) vr_end_eye_render();   // the eyes black behind the screen
         vr_screen_set_visible(1);
-        vr_screen_present_tex2d(s_tex, kW, kH);
+        vr_screen_present_tex2d(s_tex, kW, s_h);
 #ifdef GEVR_PCVR
         gfx_pc_mirror_frame();
 #endif
@@ -221,6 +225,12 @@ void present()
 void frame(float fade)
 {
     if (!ensure()) return;
+#ifndef GEVR_FLAT
+    // The headset's screen is as tall as its picture: 4:3 between 16:9 menus and cutscenes, it
+    // grew for every load. The settings now, for the boot's first picture is before the session's.
+    vrSettingsLoad();
+    s_h = (int)((float)kW / gevr_screen_shape_aspect() + 0.5f);
+#endif
     SDL_PumpEvents();
     GLint draw = 0, read = 0, viewport[4], scissor[4];
     GLfloat clear[4];
@@ -316,7 +326,7 @@ extern "C" SDL_Surface *gevrLoadingFirstFrame(void)
         SDL_Surface *logo = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), kLogoW, kLogoH, 32,
             kLogoW * 4, SDL_PIXELFORMAT_RGBA32);
         if (logo) {
-            SDL_Rect rect = { lx, kH - ly - lh, lw, lh };
+            SDL_Rect rect = { lx, kH - ly() - lh, lw, lh };
             SDL_SetSurfaceBlendMode(logo, SDL_BLENDMODE_NONE);
             SDL_BlitScaled(logo, nullptr, frame, &rect);
             SDL_FreeSurface(logo);

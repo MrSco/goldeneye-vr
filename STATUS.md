@@ -40,7 +40,9 @@ chosen (Aztec could not be finished), and one anyone takes is everyone's (Bunker
 two keys; [notes](docs/issue-94-coop.md)). This build is on the owner's Quest since 2026-12-27,
 to try before a push. #445: the Steam Frame's launcher lists ROMs from the Frame's Downloads or
 beside the APK (its system file window opens out of sight; [notes](docs/pc-platforms.md)): seen on
-an Android 11 emulator given Lepton's grant, not on a Frame. Owed: a real Apple TV; co-op with a
+an Android 11 emulator given Lepton's grant, not on a Frame. The headset's loading screens have the
+Screen shape's 16:9 as the menus and cutscenes do (were 4:3), and so has a cutscene's or the
+watch's first frame out of stereo play (seen on the Quest). Owed: a real Apple TV; co-op with a
 second real device on this build; a Steam Frame.
 
 **Next batch:** the mod-system branch's NET_MSG 76/77 clash

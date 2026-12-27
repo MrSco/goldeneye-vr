@@ -27,6 +27,9 @@ launcher.
     edges and the front end is pillarboxed.
   - Flat builds default to 16:9; the headset's virtual screen stays 4:3 until
     its cost is measured.
+  - On the headset the loading screens have the chosen shape too, from the boot's
+    first picture (`gevr_loading.cpp`, `port/tests/test_screen_shape.py`): they were
+    4:3 always, and the virtual screen grew for each load.
   - **Fit window** (flat games only, opt-in): a window wider than 16:9, a
     phone held sideways or an ultrawide monitor, is filled edge to edge, up
     to 64:27 (`port/include/gevr_screen_fit.h`). It is saved as its own key,
