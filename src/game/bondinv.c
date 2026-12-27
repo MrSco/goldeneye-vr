@@ -23,6 +23,25 @@ extern int VrGexGuns;
 #include <bondtypes.h>
 #include "system.h"
 
+#ifdef GEVR
+/*
+ * The level's names for its keys, cards, papers and other things (PROPDEF_RENAME: a name, a
+ * pickup line and the item it is in the hand). The original keeps them on the player current
+ * while the level loads, its only one solo; with several that is the last one, so on everyone
+ * else's watch a key was "-" and could not be chosen (#446). A new life lost them too. They are
+ * the level's: one list, read for every player, new with each level (prop.c proplvreset2).
+ */
+static textoverride *s_gevrLevelNames;
+
+void gevrLevelNamesReset(void)
+{
+    s_gevrLevelNames = NULL;
+}
+#define TEXT_OVERRIDES s_gevrLevelNames
+#else
+#define TEXT_OVERRIDES g_CurrentPlayer->textoverrides
+#endif
+
 void bondinvReinitInv(void)
 {
     s32 i;
@@ -1338,7 +1357,7 @@ InvItem *bondinvGetItemByIndex(s32 index)
 
 textoverride *bondinvGetTextbyObj(ObjectRecord *obj)
 {
-    textoverride *override = g_CurrentPlayer->textoverrides;
+    textoverride *override = TEXT_OVERRIDES;
 
     while (override)
     {
@@ -1355,7 +1374,7 @@ textoverride *bondinvGetTextbyObj(ObjectRecord *obj)
 
 textoverride *bondinvGetTextbyWeaponID(ITEM_IDS weaponnum)
 {
-    textoverride *override = g_CurrentPlayer->textoverrides;
+    textoverride *override = TEXT_OVERRIDES;
 
     while (override)
     {
@@ -1742,8 +1761,8 @@ f32 bondinvGetYrotWatchForIndex(int index)
 
 void bondinvAddTextOverride(textoverride *override)
 {
-    override->next                 = g_CurrentPlayer->textoverrides;
-    g_CurrentPlayer->textoverrides = override;
+    override->next = TEXT_OVERRIDES;
+    TEXT_OVERRIDES = override;
 }
 
 int bondinvGetCurEquippedItem(void)

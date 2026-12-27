@@ -35,7 +35,9 @@ test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Jo
 left stick moves a crosshair on the panel and the folder's rows; one d-pad tap is one step of a
 slider's number; a gun put away gives its magazine to the hand that draws it next (hand reload).
 Played on the PC build, the reload on the Quest (0.6.7 fails it, this passes); the tvOS
-simulator app builds. Owed: a real Apple TV.
+simulator app builds. Owed: a real Apple TV. #446: keys, cards and mission items have their names in co-op
+and can be chosen (Aztec could not be finished); a key each for Bunker II's safe still locks both
+players out ([notes](docs/issue-94-coop.md)).
 
 **Next batch:** the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups

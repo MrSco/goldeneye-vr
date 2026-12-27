@@ -674,6 +674,22 @@ A headset on the desk is played with `files/gevr_vrpress.txt`, a line a press: `
 
 Tests: `test_hand_reload`, `test_drop_weapon_vr`, `test_net_dry_fire` (a2), `test_drop_weapon_sync` (7).
 
+## Names of keys and mission items (#446, 2026-12-26)
+A setup's rename records (`PROPDEF_RENAME`) give a key, card or mission item its name, its
+pickup line and the item it is in the hand. The original keeps them on the player current
+while the level loads; the port's `proplvreset2` leaves the last of the four places current
+there, so on everyone's watch, the host's too, such a thing was "-" and could not be chosen.
+Aztec's launch protocol data has to be in the hand at the launch computer, so co-op could not finish
+Aztec. A new life lost the names as well. They are now the level's: one list for every player
+(bondinv.c `s_gevrLevelNames`), couch co-op's players 2 to 4 included.
+
+`test_level_names.py` (four players, two lives, two levels) and `test_coop_keys_play.py`
+(`gevr_coop_playtest.py --scenario keys` on Bunker II, `launchdata` on Aztec).
+
+Still per player: a keyed door asks the player at it alone. Of the 20 missions' locks only
+Bunker II's safe takes two keys (flags 0x30), carried by two guards: with one each it stays
+locked for both. A player who leaves takes any key they hold with them.
+
 ## Known limits (best effort)
 
 - Guard shots make no wall sparks on clients.

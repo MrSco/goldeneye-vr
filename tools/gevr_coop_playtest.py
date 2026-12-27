@@ -39,6 +39,11 @@ are checked for every run): --level and --difficulty pick the mission.
               takes it, gone on the host; and the guards carry the same setup
               objects on both screens (Facility's Dr. Doak, spawned on the way,
               takes the decoder by a list only the host runs)
+  keys        Bunker II (--level 27, #446): the guards with the safe's two keys die, the host
+              takes one and the client the other: each has a name on its holder's watch and
+              goes into the hand when chosen there
+  launchdata  Aztec (--level 28, #446): the client takes the launch protocol data, chooses it on
+              its watch and uses it on the launch computer; the host's script takes it
   shotpickup  a setup pickup (nearest the warp; --level 34: none lies near Dam's
               start) knocked by a shot from the host, then the client: the same
               flight and rest on both
@@ -564,7 +569,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'keys', 'launchdata', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
                              'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
                              'toys', 'watcherdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
@@ -780,7 +785,7 @@ def main():
         return ok
 
     def facing(fx, fz, tx, tz):
-        return math.degrees(math.atan2(tx - fx, tz - fz))   # as "where" gives it: ahead = (sin, cos)
+        return math.degrees(math.atan2(fx - tx, tz - fz)) % 360   # as "where" gives it: ahead = (-sin, cos)
 
     def invincible():
         for c in copies:
@@ -1200,6 +1205,143 @@ def main():
         scheck('2. taken once: the host finds no key there',
                not host.find(rf'object tx: index 0x{index:04x}', since['host']))
         same_world('2. after the pickup, the same things on both screens', guns(host), guns(client))
+
+    def inventory(c):
+        """c's things as its watch lists them: [(name, the item in the hand, setup index)]"""
+        since = len(c.lines)
+        cheat(c, 'inv', r'cheathook: inv: player \d+: \d+ things')
+        return [(m.group(1), int(m.group(2)), int(m.group(3)))
+                for m in c.findall(r"cheathook: inv: player \d+ has '(.*?)' item (\d+) setup (-?\d+)", since)]
+
+    def locks(c):
+        """the level's locked doors on c's screen: {setup index: (keyflags, (x, y, z), open, state, tried)}"""
+        since = len(c.lines)
+        cheat(c, 'locks', r'cheathook: locks: \d+$')
+        return {int(m.group(1)): (int(m.group(2), 16), tuple(float(v) for v in m.groups()[2:5]), float(m.group(6)),
+                                  int(m.group(7)), m.group(8) == '1')
+                for m in c.findall(r'cheathook: locks: door (\d+) keyflags 0x([0-9a-f]+) at (\S+) (\S+) (\S+) '
+                                   r'open (\S+) state (\d+) tried (\d)', since)}
+
+    def guards_key(c, index):
+        """the guard carrying setup object index dies on the host and c takes it from the floor"""
+        since = len(host.lines)
+        cheat(host, 'carried', r'cheathook: carried: \d+ things')
+        m = host.find(rf'cheathook: carried: guard \d+ \(chrnum \d+\) at (\S+) (\S+) (\S+): setup object {index}, type 4', since)
+        if not m:
+            raise Stop(f'no guard carries key {index}')
+        gx, gy, gz = (float(v) for v in m.groups())
+        away = where(client)
+        for dx, dz in ((400, 0), (-400, 0), (0, 400), (0, -400)):   # out of the key's reach as it falls
+            if warp(host, gx + dx, gy, gz + dz, facing(gx + dx, gz + dz, gx, gz)):
+                hx, _, hz, _ = where(host)
+                if 250 < math.hypot(hx - gx, hz - gz) < 550:
+                    break
+        mark = len(host.lines)
+        cheat(host, 'kill600', r'cheathook: kill 600: [1-9]')
+        wait(f'key {index} at rest on the host', lambda: (index, 4) in rests(host, mark), 25)
+        x, _, z = rests(host, mark)[(index, 4)]
+        warp(host, *away)
+        pause(1.0)
+        mark = {k.name: len(k.lines) for k in copies}
+        warp(c, x, gy, z, 0.0)
+        wait(f'{c.name} takes key {index}', lambda: c.find(rf'object tx: index 0x{index:04x} type 4 action 1', mark[c.name]), 15)
+        pause(1.0)
+        warp(c, *away)
+
+    SAFE = 0x30   # Bunker II's safe door: the one lock in the 20 missions that takes two keys (232 and 225)
+
+    def spots_by(c, x, y, z):
+        """c stands beside x, y, z and looks at it, from each side with room to stand, nearest first"""
+        for off in (90, 150):
+            for dx, dz in ((0, off), (0, -off), (off, 0), (-off, 0)):
+                if not warp(c, x + dx, y, z + dz, facing(x + dx, z + dz, x, z)):
+                    continue
+                fx, fy, fz, _ = where(c)   # a wall beside it moves the spot: face it from there
+                if math.hypot(x - fx, z - fz) < 195 and warp(c, fx, fy, fz, facing(fx, fz, x, z)):
+                    pause(0.5)
+                    yield fx, fz
+
+    def try_door(c, index):
+        """c walks up to locked door index and presses B: 'open', 'locked' or 'not reached'"""
+        for _ in spots_by(c, *locks(c)[index][1]):
+            c.script('0 pad b 150')
+            pause(1.5)
+            _, _, opened, state, tried = locks(c)[index]
+            if opened > 0 or state != 0:
+                return 'open'
+            if tried:
+                return 'locked'
+        return 'not reached'
+
+    def hold_from_watch(c, setup):
+        """c opens its watch, goes to setup object's line on the inventory page and presses A, as a
+        player does: the item then in its hand"""
+        things = inventory(c)
+        line = [t[2] for t in things].index(setup)
+        c.script('0 pad start 100', '2500 pad dpright 100',
+                 *(f'{4000 + 600 * i} pad dpdown 60' for i in range(line + 1)),
+                 f'{4600 + 600 * (line + 1)} shot watch_{c.name}', f'{5200 + 600 * (line + 1)} pad a 100',
+                 f'{6500 + 600 * (line + 1)} pad start 100')
+        pause(9.5 + 0.6 * (line + 1))
+        return int(cheat(c, 'inv', r'cheathook: inv: player \d+: \d+ things, item (-?\d+) in hand').group(1))
+
+    def keys():
+        invincible()
+        safe = [i for i, d in locks(host).items() if d[0] == SAFE]
+        if len(safe) != 1:
+            raise Stop('no door takes two keys here (--level 27)')
+        guards_key(host, 232)
+        guards_key(client, 225)
+        for c in copies:
+            things = inventory(c)
+            log(f'  {c.name} holds {things}')
+            named = [t for t in things if t[2] >= 0]
+            scheck(f'2. every key and card on the {c.name}\'s watch has a name and can be chosen',
+                   named and all(n not in ('', '-', '.') and item > 0 for n, item, _ in named),
+                   ', '.join(f"'{n}' item {item}" for n, item, _ in named) or 'none held')
+        for c, setup in ((host, 232), (client, 225)):
+            item = [t[1] for t in inventory(c) if t[2] == setup][0]
+            held = hold_from_watch(c, setup)
+            scheck(f'2. the {c.name} takes its key in the hand from the watch', held == item > 0, f'item {held} of {item}')
+        for c in copies:
+            log(f'  {c.name} tries the safe, a key each: {try_door(c, safe[0])}')
+            log(f'  shot {shot(c, f"safe_{c.name}")}')
+
+    def launchdata():
+        """Aztec's launch computer (list 0x1004) wants the launch protocol data (tag 12) in the hand of
+        whoever uses it (tag 15). The client does it all, the host stays at the start."""
+        invincible()
+        m = cheat(host, 'tag12', r'cheathook: tag 12: type 3 at (\S+) (\S+) (\S+)')
+        before = [t[2] for t in inventory(client)]
+        got = []
+        for _ in spots_by(client, *(float(v) for v in m.groups())):
+            got = [t for t in inventory(client) if t[2] not in before]
+            if got:
+                break
+            client.script('0 pad b 150')
+            pause(1.5)
+        if not got:
+            raise Stop('the client could not take the launch protocol data (--level 28)')
+        name, item, setup = got[0]
+        scheck('2. the launch protocol data has a name on the client\'s watch and can be chosen',
+               name not in ('', '-', '.') and item > 0, f"'{name}' item {item}")
+        held = hold_from_watch(client, setup)
+        scheck('2. the client takes it in the hand from the watch', held == item > 0, f'item {held} of {item}')
+        m = cheat(host, 'tag15', r'cheathook: tag 15: type 3 at (\S+) (\S+) (\S+)')
+        mark = len(client.lines)
+        used = False
+        for _ in spots_by(client, *(float(v) for v in m.groups())):
+            client.script('0 axis righttrigger 1 400')
+            pause(1.5)
+            used = client.find(r'uses a gadget on tagged object 15', mark) is not None
+            if used:
+                break
+        pause(8.0)   # the list's message, then 5 s
+        flags = int(cheat(host, 'flags', r'cheathook: flags 0x([0-9a-f]+)').group(1), 16)
+        scheck('2. the launch computer takes it from the client', used and flags & 0x2000,
+               f'{"used" if used else "never used"}, the host\'s mission flags 0x{flags:x}')
+        for c in copies:
+            log(f'  shot {shot(c, f"launchdata_{c.name}")}')
 
     def shotpickup():
         invincible()
@@ -2468,7 +2610,7 @@ def main():
         scheck('5. pickups refused near a gun name only expected checks',
                all(w in ('out of reach', 'still flying') for w in why), ', '.join(why) or 'none refused')
 
-    SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
+    SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'keys': keys, 'launchdata': launchdata, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'hoststops': hoststops, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,

@@ -1465,6 +1465,7 @@ void proplvreset2(enum LEVELID stageId)
 {
 #ifdef GEVR
     gevrAmmoResetSpawns();
+    { extern void gevrLevelNamesReset(void); gevrLevelNamesReset(); }   /* bondinv.c */
     { extern void gevrTpStageReset(void); gevrTpStageReset(); }   /* gevr_thirdperson.c */
     { extern void gevrGhostStageReset(s32 stage); gevrGhostStageReset(stageId); }   /* gevr_ghost.c */
     { extern void gevrLiveSplitStageReset(void); gevrLiveSplitStageReset(); }   /* gevr_livesplit.c */

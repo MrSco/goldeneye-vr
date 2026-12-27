@@ -1926,6 +1926,23 @@ static void gevrCheatProbe(s32 inlevel)
             if (word[0] == 'c' || word[0] == 'C') gevrLogGuardsCarried(); else gevrLogListDrops();
             continue;
         }
+        /* "flags": the mission's own flags, as its scripts have set them (co-op: the host's) */
+        if (strcasecmp(word, "flags") == 0)
+        {
+            extern s32 objectiveregisters1;   /* chr.c */
+
+            sysLogPrintf(LOG_NOTE, "cheathook: flags 0x%x", (u32) objectiveregisters1);
+            continue;
+        }
+        /* "inv": what this player holds, as the watch lists it (co-op #446); "locks":
+         * the level's locked doors */
+        if (strcasecmp(word, "inv") == 0 || strcasecmp(word, "locks") == 0)
+        {
+            extern void gevrLogInventory(void), gevrLogLocks(void);
+
+            strcasecmp(word, "inv") == 0 ? gevrLogInventory() : gevrLogLocks();
+            continue;
+        }
         /* "guns": every gun or pickup lying in the world within 3000 units of Bond, so a
          * test compares the two screens (co-op #377/#379); "knockidx<N>": setup object N
          * is shot by Bond as objHit's bounce knocks it, as "knock" for a guard's gun;
@@ -2916,6 +2933,51 @@ void gevrLogLyingPickups(void)
         n++;
     }
     sysLogPrintf(LOG_NOTE, "cheathook: guns: %d", n);
+}
+
+/* gevr_cheat.txt inv: this player's things as the watch lists them: each one's name, the
+ * item it is in the hand (0: it cannot be chosen) and its setup object */
+void gevrLogInventory(void)
+{
+    extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+    extern u16 *bondinvGetNameByIndex(s32 index);
+    extern s32 bondinvGetTextbyInvIndex(s32 index);
+    const s32 count = bondinvCountTotalItemsInInv();
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        const InvItem *item = bondinvGetItemByIndex(i);
+        const char *name = (const char *) bondinvGetNameByIndex(i);
+
+        sysLogPrintf(LOG_NOTE, "cheathook: inv: player %d has '%.*s' item %d setup %d", get_cur_playernum(),
+                     (int) strcspn(name, "\n"), name, bondinvGetTextbyInvIndex(i),
+                     item != NULL && item->type == INV_ITEM_PROP ? netSetupObjectIndex(item->type_inv_item.type_prop.prop->obj) : -1);
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: inv: player %d: %d things, item %d in hand", get_cur_playernum(), count,
+                 getCurrentPlayerWeaponId(GUNRIGHT));
+}
+
+/* gevr_cheat.txt locks: every locked door, its place and state, and whether anyone here tried it locked */
+void gevrLogLocks(void)
+{
+    PropDefHeaderRecord *def = g_CurrentSetup.propDefs;
+    s32 i, n = 0;
+
+    for (i = 0; def != NULL && def->type != PROPDEF_END; i++, def += sizepropdef(def))
+    {
+        const DoorRecord *door = (const DoorRecord *) def;
+
+        if (def->type != PROPDEF_DOOR || door->keyflags == 0 || door->prop == NULL)
+        {
+            continue;
+        }
+        sysLogPrintf(LOG_NOTE, "cheathook: locks: door %d keyflags 0x%x at %.0f %.0f %.0f open %.2f state %d tried %d", i,
+                     door->keyflags, (double) door->prop->pos.x, (double) door->prop->pos.y, (double) door->prop->pos.z,
+                     (double) door->openPosition, door->openstate, (door->flags2 & PROPFLAG2_00000008) != 0);
+        n++;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: locks: %d", n);
 }
 
 /* gevr_cheat.txt list<ID>: AI list ID's commands, with their first bytes */
