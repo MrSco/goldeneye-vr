@@ -175,13 +175,13 @@ A host-only script can give Bond an item with `AI_BondCollectObject`, and
 Dr Doak can instead drop the door decoder. Either way the pickup landed in
 one slot, on the host, and the other headsets' watch never listed it.
 Guard guns stay per headset. A mission gadget does not: bomb case through
-the watch magnets, plus the DAT tape. Keys, documents, the Golden Gun and
-the flag token are unchanged (the last two already use `netSendSpecialTaken`).
+the watch magnets, plus the DAT tape. The Golden Gun and the flag token are
+unchanged (they already use `netSendSpecialTaken`); keys and mission items are
+shared too since #446 (below).
 
 `gevrCoopGrantItem` adds that gadget to every occupied, non-spectator slot
 and tells the party (`NET_COOP_EVENT_GRANT` up, `NET_MSG_COOP_GRANT` back
-down). A second grant does not add a second copy. A keyed door still checks
-the headset that uses it, so a teammate's key does not open it from here.
+down). A second grant does not add a second copy.
 
 Background lists have no guard slot, so "Bond" was the host. A list with a
 prop runs as the nearest living player, the same choice a guard already
@@ -683,12 +683,23 @@ Aztec's launch protocol data has to be in the hand at the launch computer, so co
 Aztec. A new life lost the names as well. They are now the level's: one list for every player
 (bondinv.c `s_gevrLevelNames`), couch co-op's players 2 to 4 included.
 
-`test_level_names.py` (four players, two lives, two levels) and `test_coop_keys_play.py`
-(`gevr_coop_playtest.py --scenario keys` on Bunker II, `launchdata` on Aztec).
+## Keys and mission items are the party's (#446, 2026-12-27)
+When anyone takes a key, a card or a mission item (setup types KEY and PROP: Aztec's launch
+protocol data, Silo's boards, the papers), every player has it, as with the mission gadgets.
+Owner's choice, over dropping keys for each other: of the 20 missions' locks one takes two keys,
+Bunker II's safe (flags 0x30, on two guards), and with one each it stayed locked for both; and a
+player who left took theirs along. Guns stay with whoever took them. No mission asks for one of
+these to be given up again (its objectives' deposits are gadgets).
 
-Still per player: a keyed door asks the player at it alone. Of the 20 missions' locks only
-Bunker II's safe takes two keys (flags 0x30), carried by two guards: with one each it stays
-locked for both. A player who leaves takes any key they hold with them.
+- `NET_OBJECT_PICKUP` already names the setup object to every machine: each gives it to its own
+  players (net_coop.c `gevrCoopItemTaken`), with the pickup's own line. A list's (Archives) too.
+- A new life, or a spectator back in play: every machine tops up its own players twice a second.
+- A late joiner's roster names each one (`NET_COOP_GUN_TAKEN` with `ITEM`, before the guards it
+  removes); an older version drops the message, so the protocol number stays.
+
+`test_coop_items.py` (`party_items`), `test_multiplayer.py` (coop_drop_native), `test_level_names.py`
+(four players, two lives, two levels) and `test_coop_keys_play.py`: `gevr_coop_playtest.py`
+`--scenario keys` and `keysjoin` on Bunker II, `launchdata` on Aztec.
 
 ## Known limits (best effort)
 
@@ -700,8 +711,7 @@ locked for both. A player who leaves takes any key they hold with them.
   host's copy of that client, not on the client: Dam's jump still ends the
   mission, but the client is not pushed off. A list started by one player
   in a loop (Cradle's shaft) may be ended by another standing where it
-  checks. Keys and documents stay on the headset that picked
-  them up; a keyed door does not accept a teammate's copy.
+  checks.
 - A driven tank is seen moving, but its engine and tread sounds play only
   on the driver's headset.
 - A co-op player's held mine, bug, camera, plastique or bomb case has no

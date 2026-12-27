@@ -180,6 +180,9 @@ void propobjSetDropped(PropRecord *prop, DROPTYPE droptype) { (void)prop; (void)
 bool netIsActive(void) { return coop_active; }
 static int netActingSlot(void) { return local_slot; }
 int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
+/* a key or mission item anyone takes is everyone's (#446) */
+static ObjectRecord *party_obj;
+void gevrCoopItemTaken(ObjectRecord *obj, int tickop) { party_obj = tickop == TICKOP_GIVETOPLAYER ? obj : NULL; }
 s32 gevrPlayerDropOnTakenLocal(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return 0; }
 static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8_t value)
 {
@@ -411,7 +414,9 @@ int main(void)
         assert(picked_op == TICKOP_GIVETOPLAYER);
         /* the host's NET_OBJECT_PICKUP, on the teammate's screen */
         is_host = 0; w = &team_world;
+        party_obj = NULL;
         pickup_rx((ObjectRecord *)&team_world.decoder, (int8_t)picked_op);
+        assert(party_obj == (ObjectRecord *)&team_world.decoder);
         assert(team_world.decoder_prop.parent == NULL && !team_world.doak_prop.child);
         assert(!team_world.doak.weapons_held[GUNRIGHT] && !team_world.doak.weapons_held[GUNLEFT]);
         assert(!(team_world.decoder_prop.flags & PROPFLAG_ENABLED) && team_world.decoder.prop);
@@ -466,8 +471,9 @@ int main(void)
     is_host = 0; w = &team_world;
     propExecuteTickOperation(&team_world.decoder_prop, TICKOP_GIVETOPLAYER);
     picked_tx = 0;
+    party_obj = NULL;
     netSendObjectPickup((ObjectRecord *)&team_world.decoder, TICKOP_GIVETOPLAYER);
-    assert(picked_tx == 1);
+    assert(picked_tx == 1 && party_obj == (ObjectRecord *)&team_world.decoder);
     objDetach(&team_world.decoder_prop);   /* dropped again (the player died) */
     team_world.decoder_prop.flags |= PROPFLAG_ENABLED;
     team_world.doak_made = 1;

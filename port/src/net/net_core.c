@@ -3645,6 +3645,7 @@ void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
         extern void gevrCoopObjectCollected(ObjectRecord *obj);   /* net_coop.c */
         gevrCoopObjectCollected(obj);
     }
+    gevrCoopItemTaken(obj, tickop);
     netSendObjectEvent(netActingSlot(), obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -3706,6 +3707,7 @@ void netSendHostGlassBreak(ObjectRecord *obj) {
  * (gevrCoopGrantItem). */
 void netSendHostObjectPickup(ObjectRecord *obj, s32 tickop) {
     if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !obj) return;
+    gevrCoopItemTaken(obj, tickop);
     netSendObjectEvent(s_local_slot, obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -7972,8 +7974,10 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                     else
                         obj->prop->timetoregen = 0x4B0;
                 } else if (value == TICKOP_GIVETOPLAYER) {
-                    /* kept on the collector's player there; only hidden here */
+                    /* kept on the collector's player there; hidden here, and co-op's keys and
+                     * mission items are everyone's */
                     if (obj->prop->flags & PROPFLAG_ENABLED) propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
+                    gevrCoopItemTaken(obj, value);
                 } else {
                     /* freed for good there (objFree in propPickupByPlayer) */
                     objFreePermanently(obj, TRUE);

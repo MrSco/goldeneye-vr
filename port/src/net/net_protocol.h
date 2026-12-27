@@ -458,7 +458,9 @@ enum {
     NET_COOP_GUN_ITEM = 0x10,   /* or'd into REST, FLY, SHOT, KNOCKED (new after v0.5.32): not a guard's gun but a setup
                                  * object (a key a guard carried, a pickup a shot knocked); the s16 is its setup
                                  * index (NET_MSG_OBJECT_STATE's), the u8 its setup type. Taking it stays
-                                 * NET_OBJECT_PICKUP's. An older machine drops these (no op of its own) */
+                                 * NET_OBJECT_PICKUP's; TAKEN with ITEM goes to a player who joined late, for each
+                                 * key and mission item the party has (#446). An older machine drops these (no op
+                                 * of its own) */
 };
 
 /* NET_MSG_PLAYER_DROP (#409, next protocol): Co-op & Horde player-dropped weapons.

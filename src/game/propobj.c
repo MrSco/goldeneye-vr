@@ -12165,6 +12165,31 @@ TICKOP propPickupByPlayer(PropRecord *prop, bool showstring)
     return TICKOP_NONE;
 }
 
+#ifdef GEVR
+/* co-op: a key or mission item a teammate took is this player's too (net_coop.c, #446). With
+ * showstring, the pickup's own line, as above; held already: nothing */
+void gevrItemOfTheParty(PropRecord *prop, s32 showstring)
+{
+    char *text;
+
+    if (bondinvHasPropInInv(prop))
+    {
+        return;
+    }
+    bondinvAddPropToInv(prop);
+    if (showstring)
+    {
+        text = bondinvGetActivatedTextObject(prop->obj);
+        if (text == NULL)
+        {
+            text = langGet(getStringID(LPROPOBJ, prop->obj->type == PROPDEF_KEY ? PROPOBJ_STR_3C_PICKEDUPAKEY
+                                                                                : PROPOBJ_STR_3F_PICKEDUPSOMETHING));
+        }
+        HUDMESSAGEBOTTOM(text);
+    }
+}
+#endif
+
 
 // They're missing from .h associated with them, meaning they're only found in the .c file.
 // Move them to a .h to fix the issue. This will also fix the issue with other functions

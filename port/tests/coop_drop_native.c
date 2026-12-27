@@ -198,6 +198,10 @@ f32 bondviewGetPlayerPitchRadians(void) { return 0; }
 s32 gevrPullBlocksWalkOver(PropRecord *prop) { (void)prop; return 0; }
 TICKOP propPickupByPlayer(PropRecord *prop, bool showstring) { (void)prop; (void)showstring; picked++; return TICKOP_FREE; }
 
+/* #446 (test_coop_items.py has the rest): the party's keys; one a joiner is told was taken before */
+static int key_taken = -1, taken_before, taken_before_type;
+static int coopItemTaken(s32 index) { return index == key_taken; }
+static void coopItemTakenBefore(s32 index, u8 type) { taken_before = index; taken_before_type = type; }
 /* INSERT_PRODUCTION_DROP_FUNCTIONS */
 
 static void tickDrops(ChrRecord *chr) {
@@ -1006,6 +1010,22 @@ EXPORT int test_coop_late_join_guns(void) {
     CHECK(lies >= 0 && gone >= 0 && key >= 0 && sent_log[lies][7] == 0);
     count = sends;
     for (unsigned n = 0; n < count; n++) { memcpy(roster[n], sent_log[n], sent_log_size[n]); roster_size[n] = sent_log_size[n]; }
+
+    /* #446: once someone has the key, it lies nowhere for the joiner */
+    key_taken = 40; sends = 0; coopGunSendRoster(2);
+    CHECK(sends == 2 && logged(NET_COOP_GUN_LIES | NET_COOP_GUN_ITEM, 40, PROPDEF_KEY, 2) < 0);
+    key_taken = -1;
+    {
+        CoopGun k = { .kind = COOP_GUN_ITEM, .slot = 40, .hand = PROPDEF_PROP };
+        coopSendGunTo(2, 0, NET_COOP_GUN_TAKEN, &k, NULL);
+        taken_before = 0; deliver(1);
+        CHECK(!taken_before);                                   /* the host needs no telling */
+        is_host = 0; local_slot = 2; deliver(0);
+        CHECK(!taken_before);                                   /* nor does a teammate's word do */
+        deliver(1);
+        CHECK(taken_before == 40 && taken_before_type == PROPDEF_PROP);
+        is_host = 1; local_slot = 0;
+    }
 
     /* the joiner, three ways its guard 7 may be: gone (its body went), still holding the
      * gun, or the gun on its floor somewhere else. Each way it lies where the host's does */

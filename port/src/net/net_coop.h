@@ -95,6 +95,7 @@ void gevrCoopReportPhoto(int tag);
 void gevrCoopReportKeyCopy(void);
 void gevrCoopReportAlarm(int on);           /* propobj.c propobjInteract: an alarm switch */
 void gevrCoopGrantItem(int item);           /* a shared mission gadget, into every occupied slot */
+void gevrCoopItemTaken(struct ObjectRecord *obj, int tickop);   /* a pickup, anyone's: a key or mission item is everyone's (#446) */
 void gevrCoopReportGadgetUse(struct ObjectRecord *obj); /* gunfire.c: a client used a gadget on this */
 int gevrCoopThrownMissionItem(int item);    /* a mine or other throw the mission script watches */
 int gevrCoopSharedGadget(int item);   /* a mission gadget the whole party carries (#128) */

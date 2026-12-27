@@ -125,6 +125,37 @@ s32 g_BondCanEnterTank;
 /* INSERT_GRANT */
 
 #define COOP_LOG(...) ((void)0)
+
+/* #446: setup objects 0..99, each player's held ones, the pickup line shown, the roster's messages */
+#define LOG_ERROR 1
+enum { COOP_GUN_ITEM = 1 };
+typedef struct { s16 slot; u8 kind, hand; } CoopGun;
+static ObjectRecord *setup_objects[100];
+static int has[4][100], lines[4], roster_sent[8], roster_count, detached;
+static int setup_index(const ObjectRecord *obj)
+{
+    for (int i = 0; i < 100; i++) if (obj && setup_objects[i] == obj) return i;
+    return -1;
+}
+int netSetupObjectIndex(ObjectRecord *obj) { return setup_index(obj); }
+ObjectRecord *setupGetPtrToCommandByIndex(s32 index) { return index >= 0 && index < 100 ? setup_objects[index] : NULL; }
+bool bondinvHasPropInInv(PropRecord *prop) { return has[cur_player][setup_index(prop->obj)] > 0; }
+int bondinvAddPropToInv(PropRecord *prop) { has[cur_player][setup_index(prop->obj)]++; return TRUE; }
+u8 *bondinvGetActivatedTextObject(ObjectRecord *obj) { (void)obj; return (u8 *)"Picked up safe key 1.\n"; }
+#undef HUDMESSAGEBOTTOM
+#define HUDMESSAGEBOTTOM(text) ((void)(text), lines[cur_player]++)
+#define langGet(id) ((char *)"")
+#define getStringID(bank, id) 0
+#define propExecuteTickOperation(p, op) ((p)->flags &= (u8)~PROPFLAG_ENABLED)
+#define objDetach(p) ((p)->parent = NULL, detached++)
+static void coopSendGunTo(int to, int slot, u8 op, const CoopGun *g, const f32 *dir)
+{
+    (void)slot; (void)dir;
+    assert(to == 2 && op == NET_COOP_GUN_TAKEN && g->kind == COOP_GUN_ITEM && g->hand == setup_objects[g->slot]->type);
+    roster_sent[roster_count++] = g->slot;
+}
+/* INSERT_ITEMS */
+
 /* INSERT_GADGET */
 
 /* #356/#357: a background list (one of g_ActiveChrs) and a guard */
@@ -958,6 +989,104 @@ static void run_tank_sync(void)
     active_tail = NULL;
 }
 
+/* #446: a key each for Bunker II's safe locked both players out, and one who left took theirs along */
+static void party_items(struct player *players, PropRecord *props)
+{
+    static ObjectRecord key1, key2, paper, gun;
+    static PropRecord kp1, kp2, pp, gp, guard;
+    struct { ObjectRecord *obj; PropRecord *prop; int type, index; } all[] = {
+        { &key1, &kp1, PROPDEF_KEY, 32 }, { &key2, &kp2, PROPDEF_KEY, 25 }, { &paper, &pp, PROPDEF_PROP, 63 },
+        { &gun, &gp, PROPDEF_COLLECTABLE, 40 } };
+
+    for (int i = 0; i < 4; i++) {
+        all[i].obj->type = (u8)all[i].type;
+        all[i].obj->prop = all[i].prop;
+        all[i].prop->obj = all[i].obj;
+        all[i].prop->flags = PROPFLAG_ENABLED;
+        setup_objects[all[i].index] = all[i].obj;
+        g_playerPointers[i] = &players[i];
+        occupied[i] = 1;
+        spectator[i] = 0;
+    }
+    local_slot = 0; couch_slot = 1; is_host = 1; coop_active = 1; cur_player = 1;
+    g_GlobalTimer = 1000;
+    coopItemsReset();
+
+    /* the couch's player 2 takes a key: the pickup gave it to them already; player 1 has it too, with
+     * its line, and nobody else's copy here (their machines give it to them) */
+    has[1][32] = 1;
+    gevrCoopItemTaken(&key1, TICKOP_GIVETOPLAYER);
+    assert(has[0][32] == 1 && has[1][32] == 1 && !has[2][32] && !has[3][32]);
+    assert(lines[0] == 1 && !lines[1] && cur_player == 1);
+    /* a teammate's, over the net: both here have it, once, however often it is said */
+    gevrCoopItemTaken(&key2, TICKOP_GIVETOPLAYER);
+    gevrCoopItemTaken(&key2, TICKOP_GIVETOPLAYER);
+    assert(has[0][25] == 1 && has[1][25] == 1 && lines[0] == 2 && lines[1] == 1);
+    gevrCoopItemTaken(&paper, TICKOP_GIVETOPLAYER);   /* Aztec's launch protocol data */
+    assert(has[0][63] == 1 && has[1][63] == 1);
+    /* a gun, or a thing used up as it is taken, is not shared; nor is anything outside co-op */
+    gevrCoopItemTaken(&gun, TICKOP_GIVETOPLAYER);
+    assert(!has[0][40] && !has[1][40]);
+    coopItemsReset();
+    has[0][32] = has[1][32] = 0;
+    gevrCoopItemTaken(&key1, TICKOP_FREE);
+    coop_active = 0;
+    gevrCoopItemTaken(&key1, TICKOP_GIVETOPLAYER);
+    coop_active = 1;
+    assert(!has[0][32] && !has[1][32] && s_item_count == 0);
+
+    /* player 2 watches: nothing; back in play it has all of it within half a second, without a line */
+    spectator[1] = 1;
+    memset(has, 0, sizeof(has));
+    memset(lines, 0, sizeof(lines));
+    gevrCoopItemTaken(&key1, TICKOP_GIVETOPLAYER);
+    gevrCoopItemTaken(&paper, TICKOP_GIVETOPLAYER);
+    assert(has[0][32] == 1 && !has[1][32]);
+    coopItemsTick();
+    spectator[1] = 0;
+    g_GlobalTimer += COOP_ITEMS_CHECK_TICKS - 1;
+    coopItemsTick();
+    assert(!has[1][32]);
+    g_GlobalTimer += 1;
+    coopItemsTick();
+    assert(has[1][32] == 1 && has[1][63] == 1 && !lines[1] && has[0][32] == 1);
+    /* a new life starts with an empty inventory */
+    has[0][32] = has[0][63] = 0;
+    g_GlobalTimer += COOP_ITEMS_CHECK_TICKS;
+    coopItemsTick();
+    assert(has[0][32] == 1 && has[0][63] == 1 && has[1][32] == 1);
+
+    /* a player who joins: told of both, in the order taken; there, a guard still carries the key */
+    coopItemsSendRoster(2);
+    assert(roster_count == 2 && roster_sent[0] == 32 && roster_sent[1] == 63);
+    coopItemsReset();
+    memset(has, 0, sizeof(has));
+    memset(lines, 0, sizeof(lines));
+    is_host = 0;
+    guard.type = PROP_TYPE_CHR;
+    kp1.parent = &guard;
+    kp1.flags = pp.flags = PROPFLAG_ENABLED;
+    coopItemTakenBefore(32, PROPDEF_KEY);
+    coopItemTakenBefore(63, PROPDEF_KEY);   /* not what this setup has there */
+    coopItemTakenBefore(99, PROPDEF_KEY);
+    assert(detached == 1 && !kp1.parent && !(kp1.flags & PROPFLAG_ENABLED) && has[0][32] == 1 && !has[0][63]);
+    coopItemTakenBefore(63, PROPDEF_PROP);
+    coopItemTakenBefore(63, PROPDEF_PROP);
+    assert(!(pp.flags & PROPFLAG_ENABLED) && has[0][63] == 1 && detached == 1);
+    assert(!lines[0]);   /* no pickup line for each thing taken before */
+    coopItemsReset();   /* the next mission's setup has other things at these places */
+    memset(has, 0, sizeof(has));
+    g_GlobalTimer += COOP_ITEMS_CHECK_TICKS;
+    coopItemsTick();
+    assert(!has[0][32]);
+
+    couch_slot = -1; cur_player = 3;   /* a client still, as the caller has it */
+    for (int i = 0; i < 4; i++) players[i].prop = &props[i];
+    g_playerPointers[1] = NULL;
+    occupied[1] = 0;
+    spectator[3] = 1;
+}
+
 int main(void)
 {
     struct player players[4];
@@ -1071,6 +1200,8 @@ int main(void)
     rewind_written(&packet);
     coopReceiveGrant(&packet);
     assert(adds == before);
+
+    party_items(players, props);
 
     query.x = 80.0f;
     query.y = 0.0f;

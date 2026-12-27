@@ -89,6 +89,17 @@ auto_close = door_tick[door_tick.index("#else", door_tick.index("#elif defined(V
 assert "gevrCoopHoldScriptDoor(AiListp, obj);" in block(ai, "case AI_DoorOpen:\n                {")
 assert "coopHeldDoorTick();" in block(coop, "void netCoopHostTick(void)\n{")
 assert "coopHeldDoorReset();" in block(coop, "void netCoopStageLoaded(")
+# #446: a key or mission item goes to every player: from a pickup here, on another screen, from a
+# list (the host's), from the roster of a player who joins (before the guards it removes) and, for
+# a new life or a spectator back in play, twice a second; a mission starts with none
+for sender in ("void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {", "void netSendHostObjectPickup(ObjectRecord *obj, s32 tickop) {"):
+    assert "gevrCoopItemTaken(obj, tickop);" in block(core, sender), sender
+pickup_rx = core[core.index("if (action == NET_OBJECT_PICKUP) {"):core.index("} else if (action == NET_OBJECT_GLASS_BREAK)")]
+assert "gevrCoopItemTaken(obj, value);" in pickup_rx[pickup_rx.index("value == TICKOP_GIVETOPLAYER"):]
+assert "coopItemsTick();" in block(coop, "void netCoopReviveTick(void)\n{")
+assert "coopItemsReset();" in block(coop, "void netCoopStageLoaded(")
+roster = block(coop, "static void coopSendRoster(int slot)\n{")
+assert roster.index("coopItemsSendRoster(slot);") < roster.index("coopWriteRemove(&buf, s);")
 hold_rx = core[core.index("action == NET_OBJECT_DOOR_HOLD"):core.index("action == NET_OBJECT_DOOR_LOCK")]
 assert "slot == s_host_slot" in hold_rx and "PROPFLAG_DOOR_KEEPOPEN" in hold_rx
 parts = {
@@ -107,6 +118,9 @@ parts = {
         block(coop, "void gevrCoopGrantItem("),
         block(coop, "static void coopReceiveGrant("),
     )),
+    # #446: keys and mission items, everyone's when anyone takes one
+    "ITEMS": block(propobj, "void gevrItemOfTheParty(PropRecord *prop, s32 showstring)\n{") + "\n\n"
+             + coop[coop.index("#define COOP_ITEMS 96"):coop.index("static void coopBroadcastGrant(")],
     "GADGET": "\n\n".join((
         block(coop, "static s32 coopTagOf("),
         coop[coop.index("#define COOP_GADGET_USES"):coop.index("static void coopRememberGadgetUser(")],

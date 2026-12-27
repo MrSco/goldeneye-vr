@@ -107,6 +107,9 @@ static void netTakeSpecialItem(int slot, int item) { (void)slot; (void)item; }
 void propExecuteTickOperation(PropRecord *p, TICKOP op) { (void)p; (void)op; }
 void objDetach(PropRecord *p) { p->parent = NULL; }
 void gevrCoopObjectCollected(ObjectRecord *obj) { (void)obj; }
+/* a key or mission item anyone takes is everyone's (#446): net_coop.c hears of every pickup, and picks */
+static ObjectRecord *party_obj; static int party_calls, party_op;
+void gevrCoopItemTaken(ObjectRecord *obj, int tickop) { party_calls++; party_obj=obj; party_op=tickop; }
 void gevrNetDoorApply(PropRecord *p, PropRecord *by, s32 state) { (void)p; (void)by; (void)state; }
 void doorUpdateBbox(DoorRecord *door) { (void)door; }
 void doorBuildClippedVertices(DoorRecord *door) { (void)door; }
@@ -430,6 +433,12 @@ static void test_guard_guns(void)
     init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; setup.gun.weaponnum=ITEM_KEYYALE; before=sends;
     netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+1 && packet[11]==NET_OBJECT_PICKUP);
     setup.gun.weaponnum=ITEM_DOORDECODER; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+2);
+    /* #446: one kept by its player: net_coop.c hears of it there, and where the word of it arrives */
+    party_calls=0; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_GIVETOPLAYER);
+    assert(party_calls==1 && party_obj==(ObjectRecord *)&setup.gun && party_op==TICKOP_GIVETOPLAYER);
+    len=packet_size; memcpy(event,packet,len); init_objects(); host=1; local=s_local_slot=s_host_slot=2; party_calls=freed=0;
+    receive_world(event,len,NULL,NULL);
+    assert(party_calls==1 && party_obj==(ObjectRecord *)&setup.gun && party_op==TICKOP_GIVETOPLAYER && !freed);
     /* a late joiner loses a guard's gun the host took, as a plain one */
     init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; objFreePermanently((ObjectRecord *)&setup.gun,1);
     netSendWorldSnapshot(NULL); snap_len=packet_size; memcpy(snap,packet,snap_len);

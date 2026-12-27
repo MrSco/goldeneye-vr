@@ -132,6 +132,11 @@ static void coopHeader(struct netbuf *b, u8 type);
 static void coopHeaderSlot(struct netbuf *b, u8 type, int slot);
 static void coopGunReset(void);
 static void coopEquipReset(void);
+static void coopItemsReset(void);                                        /* keys and mission items (#446), below */
+static void coopItemsTick(void);
+static void coopItemsSendRoster(int to);
+static int coopItemTaken(s32 index);
+static void coopItemTakenBefore(s32 index, u8 type);
 static void coopGunHostTick(void);
 static void coopGunClientTick(void);
 static void coopSendEvent(u8 kind, s32 a, s32 b2, int nargs);
@@ -974,6 +979,7 @@ void netCoopStageLoaded(void)
     coopGunReset();
     gevrPlayerDropReset();
     coopEquipReset();
+    coopItemsReset();
     gevrHordeStageLoaded();
     s_last_send_us = 0;
     g_gevrCoopGuardTick = FALSE;
@@ -1614,7 +1620,7 @@ static void coopGunSendRoster(int to)
 {
     for (int i = 0; i < COOP_GUNS; i++) {
         const CoopGun *g = &s_guns[i];
-        if (g->slot < 0) continue;
+        if (g->slot < 0 || (g->kind == COOP_GUN_ITEM && coopItemTaken(g->slot))) continue;
         if (g->kind == COOP_GUN_GUN && (g->flags & COOP_GUN_TAKEN))
             coopSendGunTo(to, netGetLocalSlot(), NET_COOP_GUN_TAKEN, g, NULL);
         else if ((g->flags & COOP_GUN_SENT) && coopGunLive(g))
@@ -1969,7 +1975,11 @@ static void coopReceiveGun(int slot, int from_host, struct netbuf *b)
         fly.b4 = netbufReadF32(b);
     }
     if (b->error || netbufReadLeft(b) || guard < 0) return;
-    if (kind == COOP_GUN_GUN ? (guard >= COOP_MAX_SLOTS || hand > 1) : (!coopItemType(hand) || op == NET_COOP_GUN_TAKEN)) return;
+    if (kind == COOP_GUN_ITEM && op == NET_COOP_GUN_TAKEN) {
+        if (from_host && !netIsHost()) coopItemTakenBefore(guard, hand);
+        return;
+    }
+    if (kind == COOP_GUN_GUN ? (guard >= COOP_MAX_SLOTS || hand > 1) : !coopItemType(hand)) return;
     if (op == NET_COOP_GUN_SHOT) {
         f32 len;
         /* a teammate shot its copy: the host's is knocked, and the knock goes to everyone */
@@ -2964,8 +2974,8 @@ static void coopReceiveClock(struct netbuf *b)
 
 /*
  * Mission gadgets the whole party can carry (issues #128/#129). Guns stay
- * per headset. Keys and documents stay with whoever picked them up: a keyed
- * door still checks that headset's own inventory.
+ * per headset. Keys and mission items are shared by their setup object
+ * (gevrCoopItemTaken).
  */
 int gevrCoopSharedGadget(s32 item)
 {
@@ -3258,6 +3268,109 @@ static void coopGrantLocal(s32 item)
         bondinvAddInvItem(item);
     }
     set_cur_player(prev);
+}
+
+/*
+ * Keys and mission items are the party's (#446; owner, 2026-12-27): when anyone takes one,
+ * every player has it. A key each for Bunker II's safe, the one lock that takes two, left it
+ * locked for both, and a player who left took theirs along. A pickup already names its setup
+ * object to every machine (NET_OBJECT_PICKUP), so each gives it to its own players; who comes
+ * into the mission later has them from coopItemsTick (a new life starts with an empty
+ * inventory) and, on a machine that joins, from the roster (NET_COOP_GUN_TAKEN with ITEM).
+ * No mission asks for one of these to be given up again. Guns stay with whoever took them.
+ */
+#define COOP_ITEMS 96
+#define COOP_ITEMS_CHECK_TICKS 30
+extern void gevrItemOfTheParty(PropRecord *prop, s32 showstring);   /* propobj.c */
+static s16 s_items[COOP_ITEMS];   /* their setup indexes, in the order taken */
+static s32 s_item_count;
+static s32 s_items_checked;
+
+static void coopItemsReset(void)
+{
+    s_item_count = 0;
+    s_items_checked = 0;
+}
+
+static int coopItemTaken(s32 index)
+{
+    for (int i = 0; i < s_item_count; i++)
+        if (s_items[i] == index) return 1;
+    return 0;
+}
+
+/* this machine's own players; the others' machines see to theirs */
+static void coopItemGive(ObjectRecord *obj, s32 say)
+{
+    s32 prev = get_cur_playernum();
+
+    if (!obj || !obj->prop) return;
+    for (int i = 0; i < 4; i++) {
+        if (!g_playerPointers[i] || !netSlotIsLocalHuman(i) || netSlotIsSpectator(i)) continue;
+        set_cur_player(i);
+        gevrItemOfTheParty(obj->prop, say);
+    }
+    set_cur_player(prev);
+}
+
+static void coopItemShare(ObjectRecord *obj, s32 say)
+{
+    s32 index;
+
+    if (!netCoopActive() || !obj || !obj->prop || (obj->type != PROPDEF_KEY && obj->type != PROPDEF_PROP)) return;
+    index = netSetupObjectIndex(obj);
+    if (index < 0 || coopItemTaken(index)) return;
+    if (s_item_count >= COOP_ITEMS) {
+        sysLogPrintf(LOG_ERROR, "coop: more than %d keys and items taken", COOP_ITEMS);
+        return;
+    }
+    s_items[s_item_count++] = (s16)index;
+    COOP_LOG("setup object %d (type %d) was taken: every player has it", index, obj->type);
+    coopItemGive(obj, say);
+}
+
+void gevrCoopItemTaken(ObjectRecord *obj, int tickop)
+{
+    if (tickop == TICKOP_GIVETOPLAYER) coopItemShare(obj, TRUE);
+}
+
+/* every machine, twice a second: a player back from a new life, or in from watching, has them too */
+static void coopItemsTick(void)
+{
+    if (s_items_checked && (u32)(g_GlobalTimer - s_items_checked) < COOP_ITEMS_CHECK_TICKS) return;
+    s_items_checked = g_GlobalTimer;
+    for (int i = 0; i < s_item_count; i++) coopItemGive(setupGetPtrToCommandByIndex(s_items[i]), FALSE);
+}
+
+/* the host, in a player's roster, before the guards it removes (one may carry a taken key there) */
+static void coopItemsSendRoster(int to)
+{
+    for (int i = 0; i < s_item_count; i++) {
+        const ObjectRecord *obj = setupGetPtrToCommandByIndex(s_items[i]);
+        CoopGun g;
+
+        if (!obj) continue;
+        memset(&g, 0, sizeof(g));
+        g.kind = COOP_GUN_ITEM;
+        g.slot = s_items[i];
+        g.hand = obj->type;
+        coopSendGunTo(to, netGetLocalSlot(), NET_COOP_GUN_TAKEN, &g, NULL);
+    }
+}
+
+/* a player who joined late: this was taken before. Out of the world, and theirs too, without a line for each */
+static void coopItemTakenBefore(s32 index, u8 type)
+{
+    ObjectRecord *obj = setupGetPtrToCommandByIndex(index);
+
+    if (!obj || obj->type != type || !obj->prop || coopItemTaken(index)) return;
+    if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_CHR) {
+        propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
+        objDetach(obj->prop);
+    } else if (obj->prop->flags & PROPFLAG_ENABLED) {
+        propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
+    }
+    coopItemShare(obj, FALSE);
 }
 
 static void coopBroadcastGrant(s32 item)
@@ -3958,6 +4071,7 @@ void netCoopReviveTick(void)
 
     if (!netCoopActive() || gevrHordeDefeated()) return;
     coopRecordSetup();
+    coopItemsTick();
     /*
      * A player who watches is out of the fight, down or not (owner, 2026-12-08: "if the
      * player goes down. They don't have to wait to get brought back up or for the round to
@@ -4185,6 +4299,7 @@ static void coopSendRoster(int slot)
     int removes = 0, spawns = 0;
 
     coopGunSendRoster(slot);
+    coopItemsSendRoster(slot);
     gevrPlayerDropSendRoster(slot);
     coopSendScriptSnapshot(slot);
     coopSendPokes(slot, 1);

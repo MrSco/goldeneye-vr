@@ -39,9 +39,11 @@ are checked for every run): --level and --difficulty pick the mission.
               takes it, gone on the host; and the guards carry the same setup
               objects on both screens (Facility's Dr. Doak, spawned on the way,
               takes the decoder by a list only the host runs)
-  keys        Bunker II (--level 27, #446): the guards with the safe's two keys die, the host
-              takes one and the client the other: each has a name on its holder's watch and
-              goes into the hand when chosen there
+  keys        Bunker II (--level 27, #446): the host takes one of the safe's two keys and the
+              client the other: both have both, by name, and take the teammate's in the hand from
+              the watch; the client leaves and the host opens the safe
+  keysjoin    Bunker II: the host takes both keys, then the client joins: it has them, no guard
+              carries them on its screen, and it opens the safe
   launchdata  Aztec (--level 28, #446): the client takes the launch protocol data, chooses it on
               its watch and uses it on the launch computer; the host's script takes it
   shotpickup  a setup pickup (nearest the warp; --level 34: none lies near Dam's
@@ -569,7 +571,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'keys', 'launchdata', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'keys', 'keysjoin', 'launchdata', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
                              'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
                              'toys', 'watcherdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
@@ -1230,7 +1232,7 @@ def main():
         if not m:
             raise Stop(f'no guard carries key {index}')
         gx, gy, gz = (float(v) for v in m.groups())
-        away = where(client)
+        away = where(c)
         for dx, dz in ((400, 0), (-400, 0), (0, 400), (0, -400)):   # out of the key's reach as it falls
             if warp(host, gx + dx, gy, gz + dz, facing(gx + dx, gz + dz, gx, gz)):
                 hx, _, hz, _ = where(host)
@@ -1285,27 +1287,58 @@ def main():
         pause(9.5 + 0.6 * (line + 1))
         return int(cheat(c, 'inv', r'cheathook: inv: player \d+: \d+ things, item (-?\d+) in hand').group(1))
 
-    def keys():
-        invincible()
+    def the_safe():
+        """Bunker II's safe, its setup index"""
         safe = [i for i, d in locks(host).items() if d[0] == SAFE]
         if len(safe) != 1:
             raise Stop('no door takes two keys here (--level 27)')
+        return safe[0]
+
+    def has_both_keys(c, label):
+        things = inventory(c)
+        log(f'  {c.name} holds {things}')
+        held = sorted((setup, name, item) for name, item, setup in things if setup >= 0)
+        scheck(f'2. {label}', [h[0] for h in held] == [225, 232] and all(n not in ('', '-', '.') and item > 0 for _, n, item in held),
+               ', '.join(f"'{n}' item {item} (setup object {i})" for i, n, item in held) or 'none held')
+
+    def keys():
+        invincible()
+        safe = the_safe()
         guards_key(host, 232)
+        log(f'  shot {shot(client, "teammate_took_it")}')
         guards_key(client, 225)
         for c in copies:
-            things = inventory(c)
-            log(f'  {c.name} holds {things}')
-            named = [t for t in things if t[2] >= 0]
-            scheck(f'2. every key and card on the {c.name}\'s watch has a name and can be chosen',
-                   named and all(n not in ('', '-', '.') and item > 0 for n, item, _ in named),
-                   ', '.join(f"'{n}' item {item}" for n, item, _ in named) or 'none held')
-        for c, setup in ((host, 232), (client, 225)):
+            has_both_keys(c, f'the {c.name} has both keys, its own and its teammate\'s, each with its name')
+        for c, setup in ((host, 225), (client, 232)):
             item = [t[1] for t in inventory(c) if t[2] == setup][0]
             held = hold_from_watch(c, setup)
-            scheck(f'2. the {c.name} takes its key in the hand from the watch', held == item > 0, f'item {held} of {item}')
-        for c in copies:
-            log(f'  {c.name} tries the safe, a key each: {try_door(c, safe[0])}')
-            log(f'  shot {shot(c, f"safe_{c.name}")}')
+            scheck(f'2. the {c.name} takes its teammate\'s key in the hand from the watch', held == item > 0,
+                   f'item {held} of {item}')
+        leave()   # and the keys it took stay with the party
+        opened = try_door(host, safe)
+        log(f'  shot {shot(host, "safe_host")}')
+        scheck('2. the client has left with a key it took: the host opens the safe that takes both', opened == 'open', opened)
+
+    def keysjoin():
+        invincible()
+        safe = the_safe()
+        guards_key(host, 232)
+        guards_key(host, 225)
+        pause(2.0)
+        join(client)
+        wait('the client plays', lambda: client.intro == 4, 120,
+             step=lambda: client.press('start') if client.menu == 10 else menus(client))
+        level_at['client'] = 0
+        pause(6.0)   # the roster, twice
+        cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
+        has_both_keys(client, 'a player who joins late has the keys taken before')
+        same_carried('2. nor does a guard carry them there still')
+        opened = try_door(client, safe)
+        log(f'  shot {shot(client, "safe_client")}')
+        scheck('2. the joiner opens the safe that takes both', opened == 'open', opened)
+        pause(1.0)
+        seen = locks(host)[safe]
+        scheck('2. and it is open on the host too', seen[2] > 0 or seen[3] != 0, f'open {seen[2]:.2f} state {seen[3]}')
 
     def launchdata():
         """Aztec's launch computer (list 0x1004) wants the launch protocol data (tag 12) in the hand of
@@ -1325,6 +1358,8 @@ def main():
         name, item, setup = got[0]
         scheck('2. the launch protocol data has a name on the client\'s watch and can be chosen',
                name not in ('', '-', '.') and item > 0, f"'{name}' item {item}")
+        pause(0.5)
+        scheck('2. the host has it too', got[0] in inventory(host), f'{[t for t in inventory(host) if t[2] >= 0]}')
         held = hold_from_watch(client, setup)
         scheck('2. the client takes it in the hand from the watch', held == item > 0, f'item {held} of {item}')
         m = cheat(host, 'tag15', r'cheathook: tag 15: type 3 at (\S+) (\S+) (\S+)')
@@ -2610,7 +2645,7 @@ def main():
         scheck('5. pickups refused near a gun name only expected checks',
                all(w in ('out of reach', 'still flying') for w in why), ', '.join(why) or 'none refused')
 
-    SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'keys': keys, 'launchdata': launchdata, 'shotpickup': shotpickup,
+    SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'keys': keys, 'keysjoin': keysjoin, 'launchdata': launchdata, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
                  'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'hoststops': hoststops, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
@@ -2632,7 +2667,7 @@ def main():
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
         # padjoin: the host alone, its own pads joining (no second copy)
-        late = args.scenario in ('latejoin', 'padjoin', 'watcherdrop')
+        late = args.scenario in ('latejoin', 'keysjoin', 'padjoin', 'watcherdrop')
         if not late:
             join(client)
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),

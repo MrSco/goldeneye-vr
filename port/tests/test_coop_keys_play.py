@@ -1,12 +1,15 @@
 """Keys and mission items in online co-op, played by two hidden copies of the PC game (#446).
 
-tools/gevr_coop_playtest.py hosts and joins two missions:
-  keys        Bunker II: the host and the client each take one of the safe's two keys; each has its
-              name on its holder's watch and goes into the hand when chosen there with a pad
-  launchdata  Aztec: the client takes the launch protocol data, chooses it on its watch and uses
-              it on the launch computer, which the mission cannot be finished without
+tools/gevr_coop_playtest.py hosts and joins three missions:
+  keys        Bunker II: the host and the client each take one of the safe's two keys; both have
+              both, by name, and take the teammate's in the hand from the watch with a pad; the
+              client leaves and the host opens the safe
+  keysjoin    the host takes both keys, then the client joins: it has them and opens the safe
+  launchdata  Aztec: the client takes the launch protocol data (the host has it too), chooses it on
+              its watch and uses it on the launch computer, which the mission cannot be finished
+              without
 Before the fix every such thing on everyone's watch was "-" and could not be chosen, host and
-guest alike. About three minutes.
+guest alike, and with a key each the safe stayed locked for both. About five minutes.
 
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe (python tools/build_pc.py prints
 it); the ROM is GEVR_GE_ROM, or the main checkout's "007 - GoldenEye.z64". bondinv.c alone, with
@@ -28,7 +31,7 @@ def main():
         print("SKIP: set GEVR_PC_EXE_DIR to a PC build folder (Windows) to play online co-op")
         return 0
     failed = 0
-    for scenario, level in (("keys", "27"), ("launchdata", "28")):
+    for scenario, level in (("keys", "27"), ("keysjoin", "27"), ("launchdata", "28")):
         cmd = [sys.executable, str(ROOT / "tools" / "gevr_coop_playtest.py"), exe_dir, "--scenario", scenario, "--level", level]
         if os.environ.get("GEVR_GE_ROM"):
             cmd += ["--rom", os.environ["GEVR_GE_ROM"]]
