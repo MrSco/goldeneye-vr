@@ -8,11 +8,15 @@ those (port/src/gevr_kbm_model_data.c, gevrKbmRender); until 2026-12-21 it was t
 its parts jumping with what the stack held (owner: "they kind of glitch out").
 
   a. a virtual gamepad plays: the log says the page shows the 360 pad, the pad's white body is
-     on the page, and holding RT and A lights their rows (RT: Fire, A / X: Weapon) and not LT's
+     on the page, and holding RT, A and Y lights their rows (RT: Fire, A: Weapon, B / Y: Action)
+     and not LT's or X's (Prev weapon). With A and X apart the page has a seventh row: B / Y fell
+     off it, unseen, until the full suite of 2026-12-28 (V: View had, on the keyboard's page)
   b. the keyboard alone (no pad connected): the log says the page shows the keyboard and mouse,
      white caps stand on it, the picture is the same shot after shot at rest (those without
      GoldenEye's own static, which fades the page now and then), and holding W and
-     the left mouse button lights their rows (WASD: Move, L-Click: Fire) and not the right one's
+     the left mouse button lights their rows (WASD: Move, L-Click: Fire) and not the right one's;
+     its seventh row (V: View) is on the page
+  c. neither page ran out of room for a row (gevr_touch.c gevrPadRow says so)
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's) and the ROM (GEVR_GE_ROM);
 gevr_run_tests.py gives them.
@@ -32,8 +36,9 @@ SCREEN = '[Video]\nDefaultWidth=1280\nDefaultHeight=720\nDefaultFullscreen=0\n'
 INI = '[VR]\nFrameRate=60\nXblaVisualsMode=0\n'
 
 # The page's 320 x 240 at 3x in the 1280 x 720 window (4:3 in the middle): the pad stands
-# above the lists, whose rows start at 133 and step 13 (gevr_touch.c GEVR_TOUCH_ROW_*), the
-# left list at 36 and the right at 164.
+# above the lists, whose rows start at 133 and step 11, seven on a side (gevr_touch.c
+# GEVR_TOUCH_ROW_Y, GEVR_PAD_ROW_PITCH), the left list at 36 or before it and the right at 164 or
+# before it, as its widest line lets it.
 PAD = (440, 160, 840, 390)
 # Nothing but the page's green: even (a spread of 0.8) on a clean page, 10 and up in the static's
 # noise. The static outlasts a second: three shots 0.35 s apart were once all in it (2026-12-24)
@@ -41,14 +46,15 @@ BLANK = (860, 110, 1000, 170)
 RESTS, HELDS = 8, 6
 
 
-def row_box(right, row, width=30):
-    x = 160 + 3 * (164 if right else 36)
-    y = 3 * (133 + 13 * row)
+def row_box(right, row, width=36):
+    x = 160 + 3 * (158 if right else 30)
+    y = 3 * (133 + 11 * row)
     return (x, y + 3, x + 3 * width, y + 27)
 
 
-RT, LT, AX = row_box(True, 0, 16), row_box(False, 0, 16), row_box(True, 4)
-WASD, LCLICK, RCLICK = row_box(False, 0), row_box(True, 1), row_box(True, 2)
+RT, A, X, BY = (row_box(True, k) for k in (0, 4, 5, 6))
+LT = row_box(False, 0)
+WASD, LCLICK, RCLICK, VIEW = row_box(False, 0), row_box(True, 1), row_box(True, 2), row_box(True, 6)
 
 
 def script(pad):
@@ -71,7 +77,7 @@ def script(pad):
         lines.append(f'{t} shot rest_{k}')
         t += 600
     if pad:
-        lines += [f'{t} axis righttrigger 1.0 4500', f'{t} pad a 4500']
+        lines += [f'{t} axis righttrigger 1.0 4500', f'{t} pad a 4500', f'{t} pad y 4500']
         t += 900
         for k in range(HELDS):
             lines.append(f'{t} shot held_{k}')
@@ -93,6 +99,13 @@ def white(img, box):
     import numpy as np
     a = np.asarray(img.convert('RGB').crop(box)).astype(int)
     return int((a.min(axis=2) > 170).sum())
+
+
+def green(img, box):
+    """pixels of a row's letters, lit or not"""
+    import numpy as np
+    a = np.asarray(img.convert('RGB').crop(box)).astype(int)
+    return int((a[..., 1] > 100).sum())
 
 
 def clean(images):
@@ -137,7 +150,8 @@ def main():
     folders.append(folder)
     body = best(shots.get('rest', []), PAD)
     print(f'gamepad: pad white {body}, held RT {best(shots.get("held", []), RT)}, '
-          f'A / X {best(shots.get("held", []), AX)}, LT {best(shots.get("held", []), LT)} '
+          f'A {best(shots.get("held", []), A)}, X {best(shots.get("held", []), X)}, '
+          f'B / Y {best(shots.get("held", []), BY)}, LT {best(shots.get("held", []), LT)} '
           f'(at rest RT {best(shots.get("rest", []), RT)})')
     if 'watch controls: the 360 pad' not in log:
         failures.append('gamepad: the page never showed the 360 pad')
@@ -146,11 +160,12 @@ def main():
     else:
         if body < 15000:
             failures.append(f'gamepad: no white pad on the page ({body} white pixels; ~30000)')
-        if best(shots['held'], RT) < 40 or best(shots['held'], AX) < 20:
-            failures.append('gamepad: RT and A held, their rows did not light')
-        if best(shots['held'], LT) > 10 or best(shots['rest'], RT) > 10:
+        if best(shots['held'], RT) < 40 or best(shots['held'], A) < 20 or best(shots['held'], BY) < 20:
+            failures.append('gamepad: RT, A and Y held, their rows did not light')
+        if max(best(shots['held'], LT), best(shots['held'], X), best(shots['rest'], RT)) > 10:
             failures.append('gamepad: a row lit that was not held')
 
+    pad_log = log
     shots, log, folder = play(build, rom, pad=False)
     folders.append(folder)
     body = best(shots.get('rest', []), PAD)
@@ -171,6 +186,13 @@ def main():
             failures.append('keyboard: W and the left button held, their rows did not light')
         if best(held, RCLICK) > 10 or best(rest, WASD) > 10:
             failures.append('keyboard: a row lit that was not held')
+        view = max(green(im, VIEW) for im in rest)
+        if view < 15:
+            failures.append(f'keyboard: no V: View row on the page ({view} pixels)')
+    for name, text in (('gamepad', pad_log), ('keyboard', log)):
+        for line in text.splitlines():
+            if 'watch controls: no room' in line:
+                failures.append(f'{name}: {line[20:]}')
 
     if failures:
         print('FAIL: ' + '; '.join(failures))

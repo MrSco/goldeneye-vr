@@ -62,6 +62,8 @@
 /* the label lists under the controllers, in the page's 320 x 240 */
 #define GEVR_TOUCH_ROW_Y      133
 #define GEVR_TOUCH_ROW_PITCH  13
+#define GEVR_PAD_ROWS         7    /* a side's rows on the pad's and the keyboard's page: closer together past six */
+#define GEVR_PAD_ROW_PITCH    11   /* seven of these end where six of the others do, above the page's tabs */
 #define GEVR_TOUCH_LEFT_X     36
 #define GEVR_TOUCH_RIGHT_X    164
 #define GEVR_TOUCH_NAME_GAP   7
@@ -651,7 +653,7 @@ static s32 gevrTouchTextWidth(const char *text)
 }
 
 /* a list of rows under the left (phys 0) or right half of the page */
-static Gfx *gevrTouchDrawList(Gfx *gdl, s32 phys, const GevrTouchRow *rows, s32 n, s32 actionw)
+static Gfx *gevrTouchDrawList(Gfx *gdl, s32 phys, const GevrTouchRow *rows, s32 n, s32 actionw, s32 pitch)
 {
     s32 namew = 0;
     s32 i;
@@ -679,7 +681,7 @@ static Gfx *gevrTouchDrawList(Gfx *gdl, s32 phys, const GevrTouchRow *rows, s32 
         }
         for (i = 0; i < n; i++)
         {
-            const s32 y = GEVR_TOUCH_ROW_Y + i * GEVR_TOUCH_ROW_PITCH;
+            const s32 y = GEVR_TOUCH_ROW_Y + i * pitch;
 
             /* held: white and outlined, as the N64 controller's labels light */
             if (rows[i].lit)
@@ -728,7 +730,7 @@ Gfx *gevrTouchDrawLabels(Gfx *gdl)
     }
     for (phys = 0; phys < 2; phys++)
     {
-        gdl = gevrTouchDrawList(gdl, phys, rows, gevrTouchRows(phys, &pads[phys], rows), actionw);
+        gdl = gevrTouchDrawList(gdl, phys, rows, gevrTouchRows(phys, &pads[phys], rows), actionw, GEVR_TOUCH_ROW_PITCH);
     }
     return gdl;
 }
@@ -1000,7 +1002,7 @@ static void gevrPadBindWords(s32 player, const s32 *buttons, s32 nbuttons, char 
     }
 }
 
-static void gevrPadRow(GevrPadRow *rows, s32 *n, s32 max, const char *name, const char *action, s32 lit)
+static void gevrPadRow(GevrPadRow *rows, s32 *n, const char *name, const char *action, s32 lit)
 {
     s32 i;
 
@@ -1018,8 +1020,15 @@ static void gevrPadRow(GevrPadRow *rows, s32 *n, s32 max, const char *name, cons
             return;
         }
     }
-    if (*n >= max)
+    if (*n >= GEVR_PAD_ROWS)
     {
+        static s32 told;
+
+        if (!told)
+        {
+            told = 1;
+            sysLogPrintf(LOG_WARNING, "watch controls: no room for a row: %s, %s", name, action);
+        }
         return;
     }
     strncpy(rows[*n].name, name, sizeof(rows[*n].name) - 1);
@@ -1036,7 +1045,7 @@ static void gevrPadRow(GevrPadRow *rows, s32 *n, s32 max, const char *name, cons
  * The sticks are input.c inputFlatPadSticks's: the move stick walks and
  * strafes on the C buttons, the other is the game's stick.
  */
-static void gevrPadFlatRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2])
+static void gevrPadFlatRows(const GevrPadState *st, GevrPadRow rows[2][GEVR_PAD_ROWS], s32 n[2])
 {
     const s32 player = g_CurrentPlayer != NULL ? get_cur_playernum() : 0;
     const u32 bt = st->buttons;
@@ -1065,29 +1074,29 @@ static void gevrPadFlatRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n
         char act[32];
 
         gevrPadBindWords(player, k ? rt : lt, 1, act, sizeof(act));
-        gevrPadRow(r, &n[k], 6, k ? "RT" : "LT", act, st->triggers[k] >= 0.5f);
+        gevrPadRow(r, &n[k], k ? "RT" : "LT", act, st->triggers[k] >= 0.5f);
         gevrPadBindWords(player, k ? rb : lb, 1, act, sizeof(act));
-        gevrPadRow(r, &n[k], 6, k ? "RB" : "LB", act, (bt & PADBIT(k ? PAD_RSHOULDER : PAD_LSHOULDER)) != 0);
-        gevrPadRow(r, &n[k], 6, k ? "R stick" : "L stick", (k == 0) == moveLeft ? word : stick, x * x + y * y > 0.09f);
+        gevrPadRow(r, &n[k], k ? "RB" : "LB", act, (bt & PADBIT(k ? PAD_RSHOULDER : PAD_LSHOULDER)) != 0);
+        gevrPadRow(r, &n[k], k ? "R stick" : "L stick", (k == 0) == moveLeft ? word : stick, x * x + y * y > 0.09f);
         gevrPadBindWords(player, k ? rs : ls, 1, act, sizeof(act));
-        gevrPadRow(r, &n[k], 6, k ? "R click" : "L click", act, (bt & PADBIT(k ? PAD_RSTICK : PAD_LSTICK)) != 0);
+        gevrPadRow(r, &n[k], k ? "R click" : "L click", act, (bt & PADBIT(k ? PAD_RSTICK : PAD_LSTICK)) != 0);
     }
     {
         char act[32];
 
         gevrPadBindWords(player, dpad, 4, act, sizeof(act));
-        gevrPadRow(rows[0], &n[0], 6, "D-pad", act, (bt & (PADBIT(PAD_DUP) | PADBIT(PAD_DDOWN) | PADBIT(PAD_DLEFT) | PADBIT(PAD_DRIGHT))) != 0);
+        gevrPadRow(rows[0], &n[0], "D-pad", act, (bt & (PADBIT(PAD_DUP) | PADBIT(PAD_DDOWN) | PADBIT(PAD_DLEFT) | PADBIT(PAD_DRIGHT))) != 0);
         gevrPadBindWords(player, start, 1, act, sizeof(act));
-        gevrPadRow(rows[0], &n[0], 6, "Start", act, (bt & PADBIT(PAD_START)) != 0);
+        gevrPadRow(rows[0], &n[0], "Start", act, (bt & PADBIT(PAD_START)) != 0);
         gevrPadBindWords(player, back, 1, act, sizeof(act));
-        gevrPadRow(rows[0], &n[0], 6, "Back", act, (bt & PADBIT(PAD_BACK)) != 0);
+        gevrPadRow(rows[0], &n[0], "Back", act, (bt & PADBIT(PAD_BACK)) != 0);
     }
     for (k = 0; k < (s32) ARRAYCOUNT(face); k++)
     {
         char act[32];
 
         gevrPadBindWords(player, &face[k].button, 1, act, sizeof(act));
-        gevrPadRow(rows[1], &n[1], 6, face[k].name, act, (bt & PADBIT(face[k].button)) != 0);
+        gevrPadRow(rows[1], &n[1], face[k].name, act, (bt & PADBIT(face[k].button)) != 0);
     }
 }
 
@@ -1097,7 +1106,7 @@ static void gevrPadFlatRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n
  * controller's, A and B the right's, Start and Back its Menu. The Touch
  * lists' words, under the pad's names.
  */
-static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2])
+static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][GEVR_PAD_ROWS], s32 n[2])
 {
     s32 phys, i;
 
@@ -1137,15 +1146,16 @@ static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][6], s32 n[2
             {
                 name = "Start";
             }
-            gevrPadRow(rows[phys], &n[phys], 6, name, tr[i].action, tr[i].lit);
+            gevrPadRow(rows[phys], &n[phys], name, tr[i].action, tr[i].lit);
         }
     }
 }
 
 /* two lists under the page's drawing, their columns shared */
-static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][6], const s32 n[2])
+static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][GEVR_PAD_ROWS], const s32 n[2])
 {
-    GevrTouchRow tr[6];
+    GevrTouchRow tr[GEVR_PAD_ROWS];
+    const s32 pitch = n[0] > 6 || n[1] > 6 ? GEVR_PAD_ROW_PITCH : GEVR_TOUCH_ROW_PITCH;
     s32 actionw = 0;
     s32 phys, i;
 
@@ -1167,14 +1177,14 @@ static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][6], const s32 n[
             tr[i].action = rows[phys][i].action;
             tr[i].lit = rows[phys][i].lit;
         }
-        gdl = gevrTouchDrawList(gdl, phys, tr, n[phys], actionw);
+        gdl = gevrTouchDrawList(gdl, phys, tr, n[phys], actionw, pitch);
     }
     return gdl;
 }
 
 static Gfx *gevrPadDrawLabels(Gfx *gdl, const GevrPadState *st)
 {
-    GevrPadRow rows[2][6];
+    GevrPadRow rows[2][GEVR_PAD_ROWS];
     s32 n[2];
 #ifdef GEVR_FLAT
     const s32 vr = g_gevrStereo != 0;
@@ -1368,24 +1378,24 @@ static Gfx *gevrKbmDrawLabels(Gfx *gdl)
         { { CK_LTRIG }, 1 }, { { CK_CROUCH }, 1 },
     };
     const s32 player = gevrKbmPlayer();
-    GevrPadRow rows[2][6];
+    GevrPadRow rows[2][GEVR_PAD_ROWS];
     s32 n[2] = { 0, 0 };
     char name[16], act[32];
     s32 i, lit;
 
     memset(rows, 0, sizeof(rows));
-    gevrPadRow(rows[1], &n[1], 6, "Mouse", "Look", 0);
+    gevrPadRow(rows[1], &n[1], "Mouse", "Look", 0);
     for (i = 0; i < (s32) ARRAYCOUNT(buttons); i++)
     {
         gevrKbmNames(player, buttons[i].cks, buttons[i].n, 1, name, sizeof(name), &lit);
         if (name[0] && gevrPadCkWord(buttons[i].cks[0], act, sizeof(act)))
         {
-            gevrPadRow(rows[1], &n[1], 6, name, act, lit);
+            gevrPadRow(rows[1], &n[1], name, act, lit);
         }
     }
     for (i = 0; i < (s32) ARRAYCOUNT(keys); i++)
     {
-        const s32 side = n[0] < 6 ? 0 : 1;   /* past six, under the mouse's */
+        const s32 side = n[0] < 6 ? 0 : 1;   /* past six, under the mouse's (a seventh here would meet the page's round edge) */
 
         gevrKbmNames(player, keys[i].cks, keys[i].n, 0, name, sizeof(name), &lit);
         if (!name[0])
@@ -1405,7 +1415,7 @@ static Gfx *gevrKbmDrawLabels(Gfx *gdl)
         {
             gevrPadCkWord(keys[i].cks[0], act, sizeof(act));
         }
-        gevrPadRow(rows[side], &n[side], 6, name, act, lit);
+        gevrPadRow(rows[side], &n[side], name, act, lit);
     }
     return gevrPadDrawLists(gdl, rows, n);
 }
