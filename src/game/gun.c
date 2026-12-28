@@ -5759,12 +5759,33 @@ void used_to_load_1st_person_model_on_demand(GUNHAND hand)
 
     if (!g_CurrentPlayer->ptr_hand_weapon_buffer[hand]) return;
 
+#ifdef GEVR
+    {   /* the gun this hand changes to, and what it is thrown or dropped as: their XBLA models are
+         * read while the old one goes down (gevr_bean_ahead.c), not in the frame that needs them */
+        extern void gevrBeanAhead(const char *name);
+        extern PROP getPropForHeldItem(ITEM_IDS item);
+        const s32 next = g_CurrentPlayer->hands[hand].weapon_animation_trigger
+            ? g_CurrentPlayer->hands[hand].weapon_next_weapon : g_CurrentPlayer->field_2A44[hand];
+
+        if (next > ITEM_UNARMED && next < ITEM_IDS_MAX && next != g_CurrentPlayer->hand_item[hand])
+        {
+            const s32 prop = getPropForHeldItem(next);
+            gevrBeanAhead(get_ptr_item_text_call_line(next));
+            if (prop >= 0) gevrBeanAhead((const char *)PitemZ_entries[prop].filename);
+        }
+    }
+#endif
+
     if ((g_CurrentPlayer->hand_invisible[hand] < 0) && (g_CurrentPlayer->lock_hand_model[hand] == 0))
     {
         if ((g_CurrentPlayer->hand_invisible[hand] < -2) || (g_CurrentPlayer->hand_item[hand] == ITEM_UNARMED))
         {
             item             = g_CurrentPlayer->field_2A44[hand];
 #ifdef GEVR
+            {   /* still on its way from the drive: as in the frames before it, the hand waits without it */
+                extern int gevrBeanAheadHere(const char *name);
+                if (!gevrBeanAheadHere(get_ptr_item_text_call_line(item))) return;
+            }
             gevrGexHandSet(hand, NULL);   /* until gevrGexGunPrepare says otherwise */
 #endif
             ptr_item_text    = (s8 *)get_ptr_item_text_call_line(item);
@@ -5901,7 +5922,13 @@ ITEM_IDS get_next_weapon_in_cycle_for_hand(GUNHAND hand, s32 direction)
 
     }
     
-    if (g_CurrentPlayer->hands[hand].weapon_action_state == GUN_ANIM_STATE_SWITCH_SWAP) 
+    if (g_CurrentPlayer->hands[hand].weapon_action_state == GUN_ANIM_STATE_SWITCH_SWAP
+#ifdef GEVR
+        /* the hand is empty until its gun's file is here (gevr_bean_ahead.c), a second on a slow drive: each press
+         * made meanwhile moves on from the last one, not again from the gun that is awaited */
+        || g_CurrentPlayer->hands[hand].weapon_action_state == GUN_ANIM_STATE_SWITCH_HOLD
+#endif
+        )
     {
         return g_CurrentPlayer->hands[hand].weapon_next_weapon;
     }

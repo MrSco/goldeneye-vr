@@ -1,8 +1,49 @@
 #include "gevr_bean_logic.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+int (*gevrBeanHeldFile)(const char *path, uint8_t **bytes, long *size);
+
+uint8_t *gevrBeanReadFile(const char *path, long max, long *size)
+{
+	uint8_t *bytes = NULL;
+	FILE *f;
+
+	*size = 0;
+	if (gevrBeanHeldFile && gevrBeanHeldFile(path, &bytes, size)) {
+		if (bytes && *size > max) {
+			free(bytes);
+			bytes = NULL;
+		}
+		return bytes;
+	}
+	f = fopen(path, "rb");
+	if (!f) return NULL;
+	if (fseek(f, 0, SEEK_END) == 0 && (*size = ftell(f)) > 0 && *size <= max) {
+		rewind(f);
+		bytes = malloc((size_t)*size);
+		if (bytes && fread(bytes, 1, (size_t)*size, f) != (size_t)*size) {
+			free(bytes);
+			bytes = NULL;
+		}
+	}
+	fclose(f);
+	return bytes;
+}
+
+int gevrBeanFileThere(const char *path)
+{
+	const int held = gevrBeanHeldFile ? gevrBeanHeldFile(path, NULL, NULL) : 0;
+	FILE *f;
+
+	if (held) return held == 2;
+	f = fopen(path, "rb");
+	if (f) fclose(f);
+	return f != NULL;
+}
 
 static uint32_t be32(const uint8_t *p)
 {

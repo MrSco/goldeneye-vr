@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-bean-") as directory:
     render = Path(directory) / "render.exe"
     subprocess.run([
         shutil.which("gcc") or "cc", "-std=c11", "-O2", "-include", "stdarg.h", *sanitizers, "-fms-extensions", "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US",
+        "-DgevrControlOpen=fopen",   # gevr_control.c: test_background_files.py has it
         *["-I" + str(ROOT / path) for path in (".", "include", "src", "src/game", "port/include")],
         "-I" + directory, str(ROOT / "port/tests/gevr_bean_render_test.c"), "-lm", "-o", str(render),
     ], check=True)
@@ -81,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-bean-") as directory:
     subprocess.run([str(room_exe)], check=True)
     mapping = Path(directory) / "rooms.exe"
     subprocess.run([shutil.which("gcc") or "cc", "-std=c11", "-O2", "-include", "stdarg.h", *sanitizers, "-fms-extensions",
-                    "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US",
+                    "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US", "-DgevrControlOpen=fopen",
                     *["-I" + str(ROOT / path) for path in (".", "include", "src", "src/game", "port/include")],
                     str(ROOT / "port/tests/gevr_bean_room_mapping_test.c"),
                     str(ROOT / "port/src/gevr_romcheck.c"), str(ROOT / "port/src/gevr_rom_manifest.c"),

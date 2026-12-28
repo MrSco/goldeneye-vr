@@ -70,6 +70,8 @@ void sysLogPrintf(int level, const char *fmt, ...)
 
 void sysFatalError(const char *fmt, ...) { (void)fmt; abort(); }
 void pcReportStartup(void) { }
+void gevrLogCrash(void) { }              /* gevr_log.c, vr_settings.cpp: test_background_files.py has them */
+void gevrSavesAtCrash(int ms) { (void)ms; }
 
 /* gfx_pc.cpp's context log: faults when the test asks it to */
 int gevrGfxCrashContext(const void *fault)

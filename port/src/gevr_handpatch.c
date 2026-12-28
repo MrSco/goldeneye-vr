@@ -11,6 +11,7 @@
 #include <PR/gbi.h>
 #include <bondtypes.h>
 #include <bondconstants.h>
+#include "gevr_control.h"
 #include "system.h"
 #include "gevr_handpatch.h"
 
@@ -227,7 +228,7 @@ static void *hpAlloc(s32 slot, size_t size)
 
 static s32 hpMode(void)
 {
-	FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_handpatch.txt", "r");
+	FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_handpatch.txt", "r");
 	s32 mode = 1;
 
 	if (f != NULL) {

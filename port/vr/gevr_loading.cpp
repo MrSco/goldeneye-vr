@@ -22,6 +22,7 @@
 #include <atomic>
 #include <vector>
 #include "gevr_bitmap_font.h"
+#include "gevr_logo.h"
 
 #if defined(ANDROID) || defined(GEVR_GLES)   // GLES 3: Android (Quest, phones), iOS/tvOS (ANGLE)
 #include <GLES3/gl3.h>
@@ -58,7 +59,7 @@ const int kW = 1280, kH = 720;     // the window's shape: no letterbox on a TV o
 const int kW = 1280, kH = 960;     // the headset's screen quad: room for its tallest shape, 4:3
 #endif
 int s_h = kH;                      // the picture's height (frame): the headset's follows Screen shape
-const int kLogoW = 384, kLogoH = 128, kFadeSteps = 8;
+const int kLogoW = kGevrLogoW, kLogoH = kGevrLogoH, kFadeSteps = 8;
 const Uint32 kFadeMs = 220, kFrameMs = 33;
 
 GLuint s_tex, s_fbo;
@@ -74,21 +75,11 @@ SDL_threadID s_drawThread;         // the GL thread, the only one that draws
 Uint32 s_start, s_last;
 Uint32 s_pictures, s_longestGap;   // the log's: how smoothly this load's screen moved
 
-bool readLogo(std::vector<unsigned char> &px)
-{
-    SDL_RWops *rw = SDL_RWFromFile("gevr_logo.rgba", "rb");
-    if (!rw) return false;
-    px.resize((size_t)kLogoW * kLogoH * 4);
-    const bool read = SDL_RWread(rw, px.data(), 1, px.size()) == px.size();
-    SDL_RWclose(rw);
-    return read;
-}
-
 void makeLogos()
 {
-    std::vector<unsigned char> px;
-    if (!readLogo(px)) return;
-    std::vector<unsigned char> dim(px.size());
+    const unsigned char *px = gevrLogoPixels();
+    if (!px) return;
+    std::vector<unsigned char> dim((size_t)kLogoW * kLogoH * 4);
     for (int s = 1; s <= kFadeSteps; s++) {
         // the stored rows are top first: stood up here, so blits need no flip
         for (int y = 0; y < kLogoH; y++)
@@ -321,9 +312,8 @@ extern "C" SDL_Surface *gevrLoadingFirstFrame(void)
     SDL_Surface *frame = SDL_CreateRGBSurfaceWithFormat(0, kW, kH, 32, SDL_PIXELFORMAT_BGRA32);
     if (!frame) return nullptr;
     SDL_FillRect(frame, nullptr, SDL_MapRGB(frame->format, 0, 0, 0));
-    std::vector<unsigned char> pixels;
-    if (readLogo(pixels)) {
-        SDL_Surface *logo = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), kLogoW, kLogoH, 32,
+    if (const unsigned char *pixels = gevrLogoPixels()) {
+        SDL_Surface *logo = SDL_CreateRGBSurfaceWithFormatFrom(const_cast<unsigned char *>(pixels), kLogoW, kLogoH, 32,
             kLogoW * 4, SDL_PIXELFORMAT_RGBA32);
         if (logo) {
             SDL_Rect rect = { lx, kH - ly() - lh, lw, lh };

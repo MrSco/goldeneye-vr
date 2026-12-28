@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "gevr_control.h"
 #include "gevr_frame_timing.h"
 #include <string.h>
 #include <stdio.h>
@@ -93,7 +94,7 @@ void gevrFrameTimingTracePoll(const char *marker) {
         return;
     }
     if (recording.active || (++polls % 60)) return;
-    FILE *in=fopen(marker,"r");
+    FILE *in=gevrControlOpen(marker,"r");
     if(!in) return;
     char command[16], label[64]; unsigned warm=15, seconds=60, detail=1;
     const int fields=fscanf(in,"%15s %63s %u %u %u",command,label,&warm,&seconds,&detail);

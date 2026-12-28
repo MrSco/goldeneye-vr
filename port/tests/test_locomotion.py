@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-locomotion-") as temp:
                     *includes, "-c", str(ROOT / "port/src/gevr_locomotion.c"), "-o", str(obj)], check=True)
     timing = temp / "timing.o"
     subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-                    *includes, "-c", str(ROOT / "port/src/gevr_frame_timing.c"), "-o", str(timing)], check=True)
+                    *includes, "-DgevrControlOpen=fopen", "-c", str(ROOT / "port/src/gevr_frame_timing.c"), "-o", str(timing)], check=True)
     subprocess.run([shutil.which("g++") or "g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                     *includes, str(cpp), str(obj), str(timing), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

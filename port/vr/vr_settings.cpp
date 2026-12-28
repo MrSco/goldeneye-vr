@@ -18,6 +18,8 @@ extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
+#include <chrono>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -222,8 +224,9 @@ static void iniPrintf(std::string *out, const char *format, ...)
 
 extern "C" void vrSettingsSave(void);
 
-static void vrSettingsWrite(const std::string &text)
+static void vrSettingsWrite(const char *path, const void *data, size_t n)
 {
+    (void)path;   // VR_INI_PATH: the queue's key
     const char *tmpPath = "goldeneye-vr.ini.tmp";
     gevrEnsureWritable(tmpPath);
     gevrEnsureWritable(VR_INI_PATH);
@@ -244,9 +247,12 @@ static void vrSettingsWrite(const std::string &text)
         return;
     }
 
-    fwrite(text.data(), 1, text.size(), f);
-    fflush(f);
-    fclose(f);
+    const bool whole = fwrite(data, 1, n, f) == n;
+    if ((fclose(f) != 0 || !whole) && useTmp) {   // a full drive: the old file stays
+        vr_log("vrSettingsSave: could not write %s: %s", tmpPath, strerror(errno));
+        remove(tmpPath);
+        return;
+    }
 
     if (useTmp) {
         // one step over the old file (MoveFileEx on Windows): removing it first lost every
@@ -281,11 +287,15 @@ extern "C" void vrEnsurePlayerName(void)
 }
 
 namespace {
+struct GevrSave {
+    std::string path, data;
+    void (*write)(const char *path, const void *data, size_t n);
+};
 struct GevrSaveQueue {
     std::mutex lock;
     std::condition_variable changed;
-    std::string pending;
-    bool waiting = false, writing = false, started = false;
+    std::vector<GevrSave> pending;   // a file is in it once at most
+    bool writing = false, started = false;
 };
 // never destroyed: the writer thread may still wait on it while the process exits
 GevrSaveQueue &gevrSaveQueue() { static GevrSaveQueue *q = new GevrSaveQueue; return *q; }
@@ -296,13 +306,12 @@ void gevrSaveWriter()
     GevrSaveQueue &q = gevrSaveQueue();
     std::unique_lock<std::mutex> hold(q.lock);
     for (;;) {
-        q.changed.wait(hold, [&q] { return q.waiting; });
-        std::string text;
-        text.swap(q.pending);   // the newest save only: older ones it replaced are skipped
-        q.waiting = false;
+        q.changed.wait(hold, [&q] { return !q.pending.empty(); });
+        const GevrSave save = q.pending.front();
+        q.pending.erase(q.pending.begin());
         q.writing = true;
         hold.unlock();
-        vrSettingsWrite(text);
+        save.write(save.path.c_str(), save.data.data(), save.data.size());
         hold.lock();
         q.writing = false;
         q.changed.notify_all();
@@ -315,7 +324,7 @@ extern "C" void vrSettingsFlush(void)
     GevrSaveQueue &q = gevrSaveQueue();
     std::unique_lock<std::mutex> hold(q.lock);
     if (!q.started) return;
-    q.changed.wait(hold, [&q] { return !q.waiting && !q.writing; });
+    q.changed.wait(hold, [&q] { return q.pending.empty() && !q.writing; });
 }
 
 /* The game's builds (main.c): saves go to the writer thread. Tests and the
@@ -333,6 +342,43 @@ extern "C" void vrSettingsAsyncSaves(int on)
     }
     if (!on) vrSettingsFlush();
     s_asyncSaves = on != 0;
+}
+
+/*
+ * A small file (the settings, a save game) written by the save thread: data is copied, and one
+ * still waiting for the same path is replaced, so a file's newest text is the one written. At once
+ * where the game has not turned the thread on. vrSettingsFlush waits for these too.
+ */
+extern "C" void gevrSaveSoon(const char *path, const void *data, size_t n, void (*write)(const char *path, const void *data, size_t n))
+{
+    if (!s_asyncSaves) {
+        write(path, data, n);
+        return;
+    }
+    GevrSaveQueue &q = gevrSaveQueue();
+    std::lock_guard<std::mutex> hold(q.lock);
+    GevrSave *save = nullptr;
+    for (GevrSave &waiting : q.pending) if (waiting.path == path) save = &waiting;
+    if (!save) {
+        q.pending.push_back(GevrSave{ path, std::string(), write });
+        save = &q.pending.back();
+    }
+    save->data.assign((const char *)data, n);
+    q.changed.notify_all();
+}
+
+/* A crash: the save thread still runs, and what waits is worth a moment (crash.c). Locks nothing it could wait on. */
+extern "C" void gevrSavesAtCrash(int ms)
+{
+    GevrSaveQueue &q = gevrSaveQueue();
+    for (int waited = 0; q.started && waited < ms; waited += 5) {
+        if (q.lock.try_lock()) {
+            const bool idle = q.pending.empty() && !q.writing;
+            q.lock.unlock();
+            if (idle) return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 }
 
 // the player's file has been read (gevr_photo.c's saved faces wait for it)
@@ -834,15 +880,7 @@ extern "C" void vrSettingsSave(void)
     // no vrHapticsDumpCTable here: ~60 log lines, a file open each, took
     // ~115 ms of every save on the Apple TV HD (#269 #7); a debug log's Send has it
 
-    if (!s_asyncSaves) {
-        vrSettingsWrite(text);
-        return;
-    }
-    GevrSaveQueue &q = gevrSaveQueue();
-    std::lock_guard<std::mutex> hold(q.lock);
-    q.pending.swap(text);
-    q.waiting = true;
-    q.changed.notify_all();
+    gevrSaveSoon(VR_INI_PATH, text.data(), text.size(), vrSettingsWrite);
 }
 
 extern "C" void vrSettingsLoad(void)

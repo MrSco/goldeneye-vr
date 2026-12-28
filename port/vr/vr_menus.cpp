@@ -1,3 +1,6 @@
+#include "gevr_control.h"
+#include "gevr_log.h"
+#include "gevr_logo.h"
 #include "gevr_launcher_ui.h"
 #include "gevr_settings_ui.h"
 #include "gevr_file_list_ui.h"
@@ -460,7 +463,7 @@ void pollInjected(Injected &in)
 #else
     const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_input.txt";
 #endif
-    FILE *f = fopen(path, "r");
+    FILE *f = gevrControlOpen(path, "r");
     if (!f) return;
     int frames = 4;
     if (fscanf(f, "%x %d %d %d", &in.mask, &in.x, &in.y, &frames) >= 1) {
@@ -496,6 +499,7 @@ extern "C" void gevrRestartTo(const char *where)
     jmethodID m = env->GetMethodID(cls, "restartToLauncher", "()V");
     if (m != nullptr) {
         vr_log("launcher: restarting (to %s)", where);
+        gevrLogFlush(1000);   // the new process ends this one
         env->CallVoidMethod(activity, m);
     }
     if (env->ExceptionCheck()) {
@@ -524,6 +528,7 @@ extern "C" void gevrQuitApp(void)
     jmethodID m = env->GetMethodID(cls, "quitApp", "()V");
     if (m != nullptr) {
         vr_log("launcher: quitting app");
+        gevrLogFlush(1000);   // MainActivity ends the process
         env->CallVoidMethod(activity, m);
     }
     if (env->ExceptionCheck()) {
@@ -3170,7 +3175,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
     static unsigned tick;
     const char *path = s_netHookPath;
     if ((++tick % 15) != 0 || !romReady) return;
-    FILE *f = fopen(path, "r");
+    FILE *f = gevrControlOpen(path, "r");
     if (!f) return;
     char word[16] = "", arg[128] = "";
     const int n = fscanf(f, "%15s %127s", word, arg);
@@ -3233,7 +3238,7 @@ static void gevrNetHookGameProbe(void)
 {
     static unsigned tick;   // a quarter second, as the launcher's probe: no file check every frame
     if (!netIsActive() || (++tick % 15) != 0) return;
-    FILE *f = fopen(s_netHookPath, "r");
+    FILE *f = gevrControlOpen(s_netHookPath, "r");
     if (!f) return;
     char word[16] = "";
     int side = -1;
@@ -5061,19 +5066,12 @@ struct GevrLauncherRunState {
         flatLauncherInit(io);   // mouse, keyboard and pad in the window (PC, Android phone/tablet)
 #endif
 
-        {
-            SDL_RWops *rw = SDL_RWFromFile("gevr_logo.rgba", "rb");
-            if (rw) {
-                std::vector<unsigned char> px(384 * 128 * 4);
-                if (SDL_RWread(rw, px.data(), 1, px.size()) == px.size()) {
-                    glGenTextures(1, &iconTex);
-                    glBindTexture(GL_TEXTURE_2D, iconTex);
-                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 384, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                }
-                SDL_RWclose(rw);
-            }
+        if (const unsigned char *px = gevrLogoPixels()) {
+            glGenTextures(1, &iconTex);
+            glBindTexture(GL_TEXTURE_2D, iconTex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kGevrLogoW, kGevrLogoH, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         }
 
         glGenTextures(1, &tex);

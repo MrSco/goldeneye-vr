@@ -119,6 +119,7 @@ def main():
         if not cond:
             bad.append(what)
 
+    check("late pictures come" in run.stdout, "a picture still on its way from the drive: not played")
     check(got[-1][0] == 0, "image %s kept its paint after another image took its address" % rows[-1][0])
     worst = 1.0
     tiles = {}

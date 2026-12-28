@@ -3,6 +3,7 @@
 #endif
 #include <stdarg.h>
 #include "vr_log.h"
+#include "gevr_log.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <time.h>
@@ -28,36 +29,32 @@ void vr_log(const char* format, ...) {
         return;
     }
 #endif
-		FILE* logfile = fopen("vr_debug.txt", "a");
-		if (!logfile) {
-				return;
-		}
-
-		// Add timestamp
+		/* vr_debug.txt, through the log files' writer (gevr_log.c): this opened and closed the
+		 * file for each line, on the game's thread */
+		char line[4096];
 		time_t now;
 		time(&now);
 		struct tm* timeinfo = localtime(&now);
-		fprintf(logfile, "[%02d:%02d:%02d] ",
+		int at = snprintf(line, sizeof(line), "[%02d:%02d:%02d] ",
 				timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec);
-
-		// Write message
 		va_list args;
 		va_start(args, format);
-		vfprintf(logfile, format, args);
+		int n = vsnprintf(line + at, sizeof(line) - at - 1, format, args);
 		va_end(args);
+		if (n < 0) {
+				return;
+		}
+		if (n > (int)sizeof(line) - at - 2) {
+				n = (int)sizeof(line) - at - 2;
+		}
 #if defined(GEVR_PC) && !defined(GEVR_WEB)
 		{
 			/* a test script's "wait" lines (port/pc/pc_testinput.c) */
 			extern void pcTestInputLogLine(const char *line);
-			char line[1024];
-			va_start(args, format);
-			vsnprintf(line, sizeof(line), format, args);
-			va_end(args);
-			pcTestInputLogLine(line);
+			pcTestInputLogLine(line + at);
 		}
 #endif
 
-		fprintf(logfile, "\n");
-		fflush(logfile);
-		fclose(logfile);
+		line[at + n] = '\n';
+		gevrLogLine(GEVR_LOG_VR, line, (size_t)(at + n + 1));
 }

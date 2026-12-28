@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-frame-timing-") as temp:
     obj = temp / "timing.o"
     inc = ["-I" + str(ROOT / "port/include")]
     flags = ["-O2", "-Wall", "-Wextra", "-Werror"]
-    subprocess.run([gcc, "-std=c11", *flags, *inc, "-c",
+    subprocess.run([gcc, "-std=c11", *flags, *inc, "-DgevrControlOpen=fopen", "-c",
                     str(ROOT / "port/src/gevr_frame_timing.c"), "-o", str(obj)], check=True)
     exe = temp / "cpu.exe"
     subprocess.run([gcc, "-std=c11", *flags, *inc,

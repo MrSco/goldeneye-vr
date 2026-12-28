@@ -8,6 +8,7 @@
 #include <math.h>
 #include <assert.h>
 #include <stdio.h>
+#define gevrControlOpen fopen   /* gevr_control.c: test_background_files.py has it */
 #include <string.h>
 #define sysLogPrintf(...) ((void)0)
 #ifndef M_PI_F

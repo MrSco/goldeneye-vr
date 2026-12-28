@@ -8,6 +8,8 @@
 #include <SDL.h>
 #include <PR/ultratypes.h>
 #include "system.h"
+#include "gevr_log.h"
+extern void gevrSavesAtCrash(int ms);   /* port/vr/vr_settings.cpp */
 #include "platform.h"
 
 #define CRASH_LOG_FNAME "pd.crash.log"
@@ -139,6 +141,7 @@ static void crashReport(PEXCEPTION_POINTERS exinfo, HANDLE thread, int overflow)
 {
 	char *msg = s_crashMsg;
 
+	gevrLogCrash();   /* the log's writer done, this thread writes its own lines */
 	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p CODE=0x%08lx%s", exinfo->ExceptionRecord->ExceptionAddress,
 		exinfo->ExceptionRecord->ExceptionCode, overflow ? " (stack overflow)" : "");
 	if (!overflow) {
@@ -175,6 +178,7 @@ static void crashReport(PEXCEPTION_POINTERS exinfo, HANDLE thread, int overflow)
 			fclose(f);
 		}
 	}
+	gevrSavesAtCrash(1000);   /* a save underway */
 }
 
 struct crashJob {
@@ -407,6 +411,7 @@ static void crashHandler(s32 sig, siginfo_t *siginfo, void *ctx)
 	}
 #endif
 
+	gevrLogCrash();   /* the log's writer done, this thread writes its own lines */
 	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p SIGNAL=%d ADDR=%p", pc, sig, fault);
 	/* the display list the renderer was running, if it crashed drawing (gfx_pc.cpp) */
 	if (siginfo && siginfo->si_code > 0) {
@@ -420,6 +425,7 @@ static void crashHandler(s32 sig, siginfo_t *siginfo, void *ctx)
 
 	fflush(stderr);
 	fflush(stdout);
+	gevrSavesAtCrash(1000);
 
 	crashEndWithSignal(sig);
 }
@@ -468,6 +474,10 @@ static void crashChainHandler(int sig, siginfo_t *info, void *ctx)
 	if (++s_chainEntries > 4) {
 		signal(sig, SIG_DFL);   /* a loop: let the default end it */
 		return;
+	}
+	if (s_chainEntries == 1) {   /* gevr.log's last lines and a save underway, before the process ends */
+		gevrLogCrash();
+		gevrSavesAtCrash(1000);
 	}
 	if (s_dumpThread == 0 && info && info->si_code > 0) {   /* a fault, not a signal sent */
 		s_dumpThread = self;

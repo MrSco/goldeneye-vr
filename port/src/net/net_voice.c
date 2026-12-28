@@ -1,7 +1,7 @@
 #include <SDL.h>
 #include <opus.h>
 #include <stdio.h>
-#include "fs.h"
+#include "gevr_control.h"
 #include <math.h>
 #include <string.h>
 #include "net_voice.h"
@@ -471,7 +471,7 @@ void netVoiceTick(void) {
                 sysLogPrintf(LOG_NOTE, "voice: capture open, %d Hz %d ch %d frames, format 0x%04x",
                              have.freq, have.channels, have.samples, (unsigned)have.format);
                 s_micStats.since = 0;
-                if (!s_micStats.wav && fsFileSize("gevr_micdump.txt") >= 0) {
+                if (!s_micStats.wav && gevrControlThere("gevr_micdump.txt")) {
                     s_micStats.wav = fopen("gevr_mic.wav", "wb");
                     s_micStats.wavFrames = 0;
                     if (s_micStats.wav) micWavHeader(s_micStats.wav, 0);

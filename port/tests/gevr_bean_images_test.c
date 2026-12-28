@@ -36,6 +36,8 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
 	fputc('\n', stderr);
 }
 
+static int s_onTheWay;   /* gevr_bean_ahead.c has yet to read them */
+
 static uint32_t le32(const uint8_t *p)
 {
 	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
@@ -69,6 +71,42 @@ int main(int argc, char **argv)
 
 		data[i] = malloc(16);   /* stands for the image's loaded texels */
 		gevrBeanImageLoaded((int)le32(r), data[i], r[4] | r[5] << 8, r[6] | r[7] << 8, r[8]);
+	}
+	/* on a slow drive a picture is still on its way as its texture loads: the frame does not wait, the
+	 * cartridge's stays until it is here, a frame at a time, and not where another texture is by then */
+	{
+		const uint8_t *r = in + 4;
+		const uint8_t *rgba;
+		int w, h, first = 0, second = 1;
+		static uint8_t late[3][16];
+
+		#define LOAD(i, to) gevrBeanImageLoaded((int)le32(r + 12 * (i)), late[to], r[12 * (i) + 4] | r[12 * (i) + 5] << 8, \
+			r[12 * (i) + 6] | r[12 * (i) + 7] << 8, r[12 * (i) + 8])
+		while (first < (int)count && !gevrBeanRepaint(data[first], &rgba, &w, &h)) first++;
+		for (second = first + 1; second < (int)count && !gevrBeanRepaint(data[second], &rgba, &w, &h);) second++;
+		if (second < (int)count) {
+			s_onTheWay = 1;
+			LOAD(first, 0);
+			LOAD(second, 1);
+			LOAD(first, 2);
+			gevrBeanImagesLate();
+			assert(!gevrBeanRepaint(late[0], &rgba, &w, &h) && !gevrBeanRepaint(late[1], &rgba, &w, &h));
+			gevrBeanImageLoaded(4000, late[1], 16, 16, 0);   /* another texture's address now */
+			s_onTheWay = 0;
+			gevrBeanImagesLate();
+			gevrBeanImagesLate();
+			gevrBeanImagesLate();
+			assert(gevrBeanRepaint(late[0], &rgba, &w, &h) && gevrBeanRepaint(late[2], &rgba, &w, &h));
+			assert(!gevrBeanRepaint(late[1], &rgba, &w, &h));
+			s_onTheWay = 1;
+			LOAD(second, 1);
+			gevrBeanImagesForgetLate();   /* the level ends */
+			s_onTheWay = 0;
+			gevrBeanImagesLate();
+			assert(!gevrBeanRepaint(late[1], &rgba, &w, &h));
+			printf("late pictures come when they are here\n");
+		}
+		for (int i = 0; i < 3; i++) gevrBeanRepaintUnbind(late[i]);
 	}
 	/* an address reused by another image loses its paint */
 	if (count) {
@@ -114,3 +152,7 @@ int main(int argc, char **argv)
 }
 /* no Community Edition overlay in these fixtures (gevr_bean_ce.c) */
 const char *gevrBeanCeRoot(void) { return 0; }
+/* gevr_bean_ahead.c's thread, none here: every file is read where it is wanted (test_background_files.py has it) */
+void gevrBeanAheadFile(char (*places)[192], int n, int keep) { (void)places; (void)n; (void)keep; }
+void gevrBeanAheadForget(void) { }
+int gevrBeanAheadReady(const char *place) { (void)place; return !s_onTheWay; }

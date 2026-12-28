@@ -10,6 +10,17 @@
 #define GEVR_BEAN_MAXPAL  64
 #define GEVR_BEAN_MAXSECT 32
 
+/* A whole release file, malloc'd: from what gevr_bean_ahead.c's thread has read, else from the
+ * disk. NULL: not there, empty or over max bytes. */
+uint8_t *gevrBeanReadFile(const char *path, long max, long *size);
+int gevrBeanFileThere(const char *path);
+/* set by that thread's file: 0 when it does not know the path, else *bytes (NULL: not there); bytes NULL asks 1 no, 2 yes */
+extern int (*gevrBeanHeldFile)(const char *path, uint8_t **bytes, long *size);
+#define GEVR_BEAN_PLACES 8   /* the folders one file is looked for in, at most */
+void gevrBeanAheadFile(char (*places)[192], int n, int keep);   /* read it now, off this thread; keep: for every reader, not the first alone */
+int gevrBeanAheadReady(const char *place);                       /* 0: that first place's file is still on its way */
+void gevrBeanAheadForget(void);                                 /* the files may be others now */
+
 struct gevrCaffFile {
 	uint32_t asset;
 	uint32_t start;

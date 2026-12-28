@@ -176,7 +176,7 @@ def main():
         exe = directory / "mapping.exe"
         subprocess.run([
             compiler, "-std=c11", "-O2", "-fms-extensions", "-include", "stdarg.h", *sanitizers,
-            "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US",
+            "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US", "-DgevrControlOpen=fopen",
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             *[str(ROOT / "port/tests" / p) for p in ("gevr_bean_mapping_test.c", "gevr_bean_native_model.c")],
             *[str(ROOT / "port/src" / (p + ".c")) for p in ("gevr_bean_load", "gevr_bean_tex", "gevr_bean_logic",
@@ -213,7 +213,7 @@ def main():
         room_exe = directory / "rooms.exe"
         subprocess.run([
             compiler, "-std=c11", "-O2", "-fms-extensions", "-include", "stdarg.h", *sanitizers,
-            "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US",
+            "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US", "-DgevrControlOpen=fopen",
             *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
             str(ROOT / "port/tests/gevr_bean_room_mapping_test.c"),
             str(ROOT / "port/src/gevr_romcheck.c"), str(ROOT / "port/src/gevr_rom_manifest.c"),

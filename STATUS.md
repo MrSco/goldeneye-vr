@@ -42,8 +42,19 @@ to try before a push. #445: the Steam Frame's launcher lists ROMs from the Frame
 beside the APK (its system file window opens out of sight; [notes](docs/pc-platforms.md)): seen on
 an Android 11 emulator given Lepton's grant, not on a Frame. The headset's loading screens have the
 Screen shape's 16:9 as the menus and cutscenes do (were 4:3), and so has a cutscene's or the
-watch's first frame out of stereo play (seen on the Quest). Owed: a real Apple TV; co-op with a
-second real device on this build; a Steam Frame.
+watch's first frame out of stereo play (seen on the Quest). Three weak spots the full suite showed,
+fixed 2026-12-27: (1) a pad's tap inside a stutter is a press, each of two quick ones too
+(input.c, `struct taps`); (2) a guest whose own game stands still goes back to its host instead of
+hosting a second match (net_core.c netReturnToHost, scenario `gueststall`); (3) in play the game's
+thread asks nothing of the drive: logs (gevr_log.c), control files (gevr_control.c, use
+`gevrControlOpen` for a new one), saves (vr_settings.cpp gevrSaveSoon) and XBLA files
+(gevr_bean_ahead.c) have threads of their own, and Oddjob's hat mod is looked for only as a level
+loads; each press for another gun counts while one's file is awaited; test_game_thread_files.py
+plays it on a drive that takes 1.5 s an answer. A closed window says goodbye in a match, as Quit
+does. Known: a host that stands still over 10 s is still replaced; a browser's pad
+and a headset's controllers cannot tell of a tap inside a stop; an XBLA model the level did not load
+and nobody picked (Horde's later guards) is still read as it appears. Owed: a real Apple TV; co-op
+with a second real device on this build; a Steam Frame; an Xbox pad's trigger taps on Windows.
 
 **Next batch:** the mod-system branch's NET_MSG 76/77 clash
 with PLAYER_DROP / COOP_WOUND (renumber when merged); Floating follow-ups

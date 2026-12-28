@@ -401,8 +401,14 @@ static void gevrStageFrontBuild(void *world)
 {
     extern int gevrBeanWorldPrepare(void);
     extern void gevrBeanPrewarm(const char *name);
+    extern void gevrBeanFontPrepare(void), gevrBeanImagesAhead(void), gevrBondBodyPrewarm(void);
     *(s32 *)world = gevrBeanWorldPrepare();
     gevrBeanPrewarm("Csuit_lf_handZ");
+    /* what the level's first minutes read from the drive in the middle of a frame: the intro's Bond,
+     * the first words' letters, and (still being read as play begins) the screens, holes and icons */
+    gevrBondBodyPrewarm();
+    gevrBeanFontPrepare();
+    gevrBeanImagesAhead();
 }
 
 extern void gevrLoadingBegin(void);

@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-collision-slide-") as temp:
     temp = Path(temp)
     test, exe = temp / "test.c", temp / "test.exe"
     test.write_text(fixture)
-    subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+    subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DgevrControlOpen=fopen",
                     "-I" + str(root / "port/include"), str(test),
                     str(root / "port/src/gevr_collision_slide.c"),
                     str(root / "port/src/gevr_frame_timing.c"), "-lm", "-o", str(exe)], check=True)

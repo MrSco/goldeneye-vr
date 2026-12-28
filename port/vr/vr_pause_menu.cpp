@@ -16,6 +16,7 @@
 #include "gevr_online.h"   /* gevrInviteLink: what the header's code copies */
 extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clipboard (the browser's on the web) */
 #include "imgui/imgui_impl_opengl3.h"
+#include "gevr_logo.h"
 #include "vr_screen.h"
 #include "vr_log.h"
 #if defined(ANDROID) || defined(GEVR_GLES)   // GLES 3: Android, iOS (ANGLE)
@@ -137,12 +138,10 @@ void initialize() {
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glGenFramebuffers(1,&framebuffer);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
-    /* the header's logo, 384 x 128 (tools/make_icons.py), as the launcher's */
-    SDL_RWops*rw=SDL_RWFromFile("gevr_logo.rgba","rb");
-    if(rw){std::vector<unsigned char> px(384*128*4);if(SDL_RWread(rw,px.data(),1,px.size())==px.size()) {
-        glGenTextures(1,&icon);glBindTexture(GL_TEXTURE_2D,icon);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,384,128,0,GL_RGBA,GL_UNSIGNED_BYTE,px.data());
+    if(const unsigned char*px=gevrLogoPixels()) {   /* the header's logo, as the launcher's */
+        glGenTextures(1,&icon);glBindTexture(GL_TEXTURE_2D,icon);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,kGevrLogoW,kGevrLogoH,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    }SDL_RWclose(rw);}
+    }
 }
 // The in-game panel's frame. Returns a GEVR_PANEL_ action.
 int panelFrame() {

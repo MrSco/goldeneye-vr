@@ -35,6 +35,7 @@
 #include "platform.h"
 
 #include "gfx_pc.h"
+#include "gevr_control.h"
 #include "gevr_frame_timing.h"
 #include "gevr_screen_fit.h"
 #include "gfx_cc.h"
@@ -769,13 +770,28 @@ static void gevr_shaders_read(void) {
     fclose(f);
 }
 
+extern "C" int gevrFileReplace(const char *from, const char *to);   /* gevr_fsreplace.c */
+extern "C" void gevrSaveSoon(const char *path, const void *data, size_t n, void (*write)(const char *path, const void *data, size_t n));
+
+static void gevr_shaders_write(const char *path, const void *data, size_t n) {
+    const std::string tmp = std::string(path) + ".tmp";
+    FILE *f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    const bool whole = fwrite(data, 1, n, f) == n;
+    if (fclose(f) != 0 || !whole || !gevrFileReplace(tmp.c_str(), path)) remove(tmp.c_str());   /* the old list stays */
+}
+
 static void gevr_shader_note(uint64_t id0, uint32_t id1) {
     gevr_shaders_read();
     if (!s_shadersKnown.insert(std::make_pair(id0, id1)).second) return;
-    if (FILE *f = fopen(gevr_shader_list(), "a")) {
-        fprintf(f, "%016llx %08x\n", (unsigned long long)id0, (unsigned int)id1);
-        fclose(f);
+    /* the list again, by the save thread (vr_settings.cpp): this is the middle of a frame */
+    std::string text;
+    char line[32];
+    for (const auto &id : s_shadersKnown) {
+        snprintf(line, sizeof(line), "%016llx %08x\n", (unsigned long long)id.first, (unsigned int)id.second);
+        text += line;
     }
+    gevrSaveSoon(gevr_shader_list(), text.data(), text.size(), gevr_shaders_write);
 }
 
 extern "C" void gevrLoadingProgress(float progress);   /* port/vr/gevr_loading.cpp */
@@ -1432,8 +1448,7 @@ static void gevr_upload_native(uint32_t width, uint32_t height) {
     }
     /* re-check the trigger now and then, so it can be switched on mid-level */
     if (!enabled && (checks++ % 64) == 0) {
-        struct stat st;
-        enabled = stat("/sdcard/Android/data/com.gevr.port/files/gevr_texdump", &st) == 0;
+        enabled = gevrControlThere("/sdcard/Android/data/com.gevr.port/files/gevr_texdump") != 0;
         if (enabled) {
             mkdir("/sdcard/Android/data/com.gevr.port/files/texdump", 0777);
             sysLogPrintf(LOG_NOTE, "texdump: enabled");
@@ -2379,8 +2394,7 @@ static void gevr_texpack_frame(void) {
     // tools/texai texture dump, switched on by files/gevr_packdump (checked every 120 frames)
     static unsigned tdChecks;
     if (!s_tdOn && (tdChecks++ % 120) == 0) {
-        struct stat st;
-        if (stat(fsFullPath("$S/gevr_packdump"), &st) == 0) {
+        if (gevrControlThere(fsFullPath("$S/gevr_packdump"))) {
             s_tdOn = true;
             gevrtp::dumpStart(fsFullPath("$S/texture-dump"));
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
@@ -2463,7 +2477,7 @@ static void gevr_texpack_frame(void) {
                              (unsigned)s_tpPending.size());
             }
             s_gevrTcMisses = s_gevrTcEvictions = s_gevrTcHdUploads = s_gevrTcRefused = 0;
-            FILE *pf = fopen(fsFullPath("$S/gevr_texprobe.txt"), "r");
+            FILE *pf = gevrControlOpen(fsFullPath("$S/gevr_texprobe.txt"), "r");
             unsigned probe = 0;
             if (pf != nullptr) {
                 if (fscanf(pf, "%x", &probe) != 1) probe = 0;
@@ -5932,18 +5946,18 @@ static void gevr_mesh_frame(void) {
     static unsigned n;
     if ((n++ % 240) == 0) {
 #ifdef ANDROID
-        FILE* f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_nomesh.txt", "r");
+        FILE* f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_nomesh.txt", "r");
 #else
-        FILE* f = fopen("gevr_nomesh.txt", "r");   // the PC and Apple games' own folder
+        FILE* f = gevrControlOpen("gevr_nomesh.txt", "r");   // the PC and Apple games' own folder
 #endif
         const bool on = f == nullptr;
         if (f != nullptr) {
             fclose(f);
         }
 #ifdef ANDROID
-        FILE* skin = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_noskin.txt", "r");
+        FILE* skin = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_noskin.txt", "r");
 #else
-        FILE* skin = fopen("gevr_noskin.txt", "r");
+        FILE* skin = gevrControlOpen("gevr_noskin.txt", "r");
 #endif
         const bool skinOn = skin == nullptr;
         if (skin) fclose(skin);
@@ -6461,7 +6475,7 @@ static void gevrMaybeCrashTest(void) {
 #else
     const char* marker = "gevr_crashtest.txt";
 #endif
-    if (FILE* f = fopen(marker, "rb")) {
+    if (FILE* f = gevrControlOpen(marker, "rb")) {
         const int first = fgetc(f);
         const int tkill = first == 't';
         fclose(f);
@@ -6512,7 +6526,7 @@ static void gevrMaybeHackDataTest(void) {
 #else
     const char* path = "gevr_hackdata.txt";
 #endif
-    FILE* f = fopen(path, "rb");
+    FILE* f = gevrControlOpen(path, "rb");
     if (!f) return;
     char line[200];
     while (fgets(line, sizeof(line), f)) {
@@ -7704,8 +7718,8 @@ static void gevrMaybeDumpDl(const Gfx* commands) {
     static uint32_t sTick;
     if ((++sTick % 30) != 0) return;
     const char* marker = "/sdcard/Android/data/com.gevr.port/files/gevr_dumpdl.txt";
-    if (access(marker, F_OK) != 0) return;
-    unlink(marker);
+    if (!gevrControlThere(marker)) return;
+    if (unlink(marker) != 0) return;   /* gone since: this dump was made */
     int budget = 900;
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "dl-dump: begin, native %ux%u dims %ux%u", (unsigned)gfx_current_native_viewport.width,
                         (unsigned)gfx_current_native_viewport.height, (unsigned)gfx_current_dimensions.width, (unsigned)gfx_current_dimensions.height);

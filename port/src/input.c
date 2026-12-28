@@ -43,6 +43,7 @@
 #include <boss.h>
 #include <lv.h>
 #include "net/net_core.h"
+#include "gevr_log.h"
 
 void gevrMenuActivity(void);   /* front.c: the player did something; the attract timeout starts again */
 
@@ -2389,6 +2390,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                  * the system may end the app in the background */
                 extern void vrSettingsFlush(void);
                 vrSettingsFlush();
+                gevrLogFlush(1000);
             }
 #ifdef GEVR_IOS
             /*

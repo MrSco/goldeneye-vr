@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#define gevrControlOpen fopen   /* gevr_control.c: test_background_files.py has it */
 #include <string.h>
 #include "gevr_gexweapon.h"
 #include "gevr_gexgrip.h"

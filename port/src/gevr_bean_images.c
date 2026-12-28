@@ -300,11 +300,27 @@ static char lastName[64];
 static u8 *lastRgba;
 static int lastW, lastH;
 
-static const u8 *picture(const char *name, int *w, int *h)
+/* where a picture may be, in the order it is looked for */
+static int picturePlaces(const char *name, char (*places)[192])
 {
 	static const char *roots[] = { GEVR_BEAN_PACK_DIR "/files", "added-content/xbla/files", "xbla/files" };
-	char path[256];
-	FILE *f = NULL;
+	/* the release's pictures under texture/; its new ones (the monitors) by their own path */
+	const char *under = strncmp(name, "new/", 4) == 0 ? "" : "texture/";
+	int n = 0;
+
+	// the Community Edition first (gevr_bean_ce.c)
+	if (gevrBeanCeRoot()) {
+		snprintf(places[n++], sizeof(places[0]), "%s/%s%s/default.rba", gevrBeanCeRoot(), under, name);
+	}
+	for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+		snprintf(places[n++], sizeof(places[0]), "%s/%s%s/default.rba", roots[i], under, name);
+	}
+	return n;
+}
+
+static const u8 *picture(const char *name, int *w, int *h)
+{
+	char places[4][192];
 	long size = 0;
 	u8 *bytes = NULL;
 	struct gevrCaff caff;
@@ -317,31 +333,14 @@ static const u8 *picture(const char *name, int *w, int *h)
 	free(lastRgba);
 	lastRgba = NULL;
 	lastName[0] = 0;
-	// the Community Edition first (gevr_bean_ce.c)
-	/* the release's pictures under texture/; its new ones (the monitors) by their own path */
-	const char *under = strncmp(name, "new/", 4) == 0 ? "" : "texture/";
-	if (gevrBeanCeRoot()) {
-		snprintf(path, sizeof(path), "%s/%s%s/default.rba", gevrBeanCeRoot(), under, name);
-		f = fopen(path, "rb");
+	for (int i = 0, n = picturePlaces(name, places); i < n && !bytes; i++) {
+		bytes = gevrBeanReadFile(places[i], 16 * 1024 * 1024, &size);
 	}
-	for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]) && !f; i++) {
-		snprintf(path, sizeof(path), "%s/%s%s/default.rba", roots[i], under, name);
-		f = fopen(path, "rb");
-	}
-	if (!f) {
+	if (!bytes) {
 		return NULL;
 	}
-	if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0 && size <= 16 * 1024 * 1024) {
-		rewind(f);
-		bytes = malloc((size_t)size);
-		if (bytes && fread(bytes, 1, (size_t)size, f) != (size_t)size) {
-			free(bytes);
-			bytes = NULL;
-		}
-	}
-	fclose(f);
 	memset(&caff, 0, sizeof(caff));
-	if (bytes && gevrCaffOpen(&caff, bytes, (uint32_t)size)) {
+	if (gevrCaffOpen(&caff, bytes, (uint32_t)size)) {
 		for (uint32_t i = 0; i < caff.numfiles && !lastRgba; i++) {
 			uint32_t n = 0;
 			const uint8_t *b = gevrCaffBlob(&caff, (int)i, &n);
@@ -428,6 +427,47 @@ static u8 *makeTile(const struct imagerow *row, int tw, int th, int depth, int *
 	return out;
 }
 
+/* every place a row's picture may be in, each of its alternatives' in turn; how many */
+static int rowPlaces(const struct imagerow *row, char (*places)[192])
+{
+	char one[64];
+	int n = 0;
+
+	for (const char *alt = row->picture; alt && n + 4 <= GEVR_BEAN_PLACES; alt = strchr(alt, '|') ? strchr(alt, '|') + 1 : NULL) {
+		snprintf(one, sizeof(one), "%.*s", (int)strcspn(alt, "|#"), alt);
+		n += picturePlaces(one, places + n);
+	}
+	return n;
+}
+
+/* Pictures that were still on their way from the drive (gevr_bean_ahead.c) when their texture
+ * loaded: the cartridge's is drawn until they are here, rather than the frame waiting */
+#define LATE 64
+static struct { const void *data; int image, width, height, depth; } s_late[LATE];
+static int s_nlate;
+
+static int rowHere(const struct imagerow *row)
+{
+	char places[GEVR_BEAN_PLACES][192];
+	return rowPlaces(row, places) == 0 || gevrBeanAheadReady(places[0]);
+}
+
+/* once a frame: one that has come */
+void gevrBeanImagesLate(void)
+{
+	for (int i = 0; i < s_nlate; i++) {
+		if (!rowHere(&imageRows[rowOf[s_late[i].image] - 1])) continue;
+		gevrBeanImageLoaded(s_late[i].image, s_late[i].data, s_late[i].width, s_late[i].height, s_late[i].depth);
+		return;
+	}
+}
+
+/* the textures they are for are gone (a level's end) */
+void gevrBeanImagesForgetLate(void)
+{
+	s_nlate = 0;
+}
+
 void gevrBeanImageLoaded(int image, const void *data, int width, int height, int depth)
 {
 	const struct imagerow *row;
@@ -439,6 +479,7 @@ void gevrBeanImageLoaded(int image, const void *data, int width, int height, int
 	}
 	/* whatever was painted at this address belonged to a texture that has gone */
 	gevrBeanRepaintUnbind(data);
+	for (int i = 0; i < s_nlate; i++) if (s_late[i].data == data) s_late[i--] = s_late[--s_nlate];
 	if (image < 0 || image >= IMAGE_IDS || !gevrBeanIsAvailable() || !gevrRomRetailArt()) {
 		return;
 	}
@@ -450,6 +491,14 @@ void gevrBeanImageLoaded(int image, const void *data, int width, int height, int
 		return;
 	}
 	row = &imageRows[r];
+	if (s_nlate < LATE && !rowHere(row)) {
+		s_late[s_nlate].image = image;
+		s_late[s_nlate].data = data;
+		s_late[s_nlate].width = width;
+		s_late[s_nlate].height = height;
+		s_late[s_nlate++].depth = depth;
+		return;
+	}
 	rgba = makeTile(row, width, height, depth, &w, &h);
 	if (!rgba) {
 		missing[r] = 1;
@@ -490,6 +539,21 @@ const void *gevrBeanButtonTile(const char *button)
 	for (int y = 0; y < h; y++)
 		memcpy(copy + (size_t)y * w * 4, rgba + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
 	return gevrBeanTexBindRgba(key, copy, w, h);
+}
+
+/* The pictures play shows when it comes to them (a monitor's programme, a hole, a puff, an icon),
+ * read behind the level's first moments (gevr_bean_ahead.c): not the menus' portraits and stages */
+void gevrBeanImagesAhead(void)
+{
+	for (size_t r = 0; r < sizeof(imageRows) / sizeof(imageRows[0]); r++) {
+		const char *name = imageRows[r].picture;
+		char places[GEVR_BEAN_PLACES][192];
+
+		if (strncmp(name, "characters/", 11) == 0 || strncmp(name, "level/", 6) == 0 || strncmp(name, "attract/", 8) == 0) {
+			continue;
+		}
+		gevrBeanAheadFile(places, rowPlaces(&imageRows[r], places), 1);
+	}
 }
 
 void gevrBeanImagesReset(void)

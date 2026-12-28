@@ -147,6 +147,7 @@ std::string prefGet(const std::string &key, const std::string &def = "");
 long long prefGetInt(const std::string &key, long long def);
 void prefSet(const std::string &key, const std::string &value);   // "" removes it
 void prefSetInt(const std::string &key, long long value);
+void prefSetAll(const std::vector<std::pair<std::string, std::string>> &values);   // several in one write of the file
 
 /* ---- bounded zip extraction (ModArchive.unpack), miniz ---- */
 

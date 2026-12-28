@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "gevr_control.h"
 #include "chr.h"
 #include "chrai.h"
 #include "chraction.h"
@@ -254,7 +255,7 @@ static const char *figureDropSpec(void)
 #else
         static const char path[] = "/sdcard/Android/data/com.gevr.port/files/gevr_figure.txt";
 #endif
-        FILE *fp = fopen(path, "r");
+        FILE *fp = gevrControlOpen(path, "r");
         if (fp) {
             if (!fgets(line, sizeof(line), fp)) line[0] = '\0';
             fclose(fp);

@@ -56,6 +56,14 @@ static void *testRealloc(void *p, size_t size)
 /* PRODUCTION AND EXISTING ENGINE STUBS */
 
 const char *gevrBeanCeRoot(void) { return NULL; }
+/* gevr_bean_ahead.c's thread, none here: every file is read where it is wanted (test_background_files.py has it) */
+void gevrBeanAheadFile(char (*places)[192], int n, int keep) { (void)places; (void)n; (void)keep; }
+void gevrBeanAheadForget(void) { }
+int gevrBeanAheadReady(const char *place) { (void)place; return 1; }
+void gevrBeanImagesLate(void) { }
+void gevrBeanImagesForgetLate(void) { }
+/* gevr_bean_logic.c's readers, from the disk */
+int gevrBeanFileThere(const char *path) { FILE *f = fopen(path, "rb"); if (f) fclose(f); return f != NULL; }
 
 #define OWNERS 16 /* two hand buffers for eight players */
 struct nativeModel {

@@ -26,28 +26,22 @@ static int fits(unsigned offset, unsigned size, unsigned length) {
 static void loadFont(struct beanFont *f, int gothic) {
     static const char *roots[] = {GEVR_BEAN_PACK_DIR "/files", "added-content/xbla/files", "xbla/files"};
     char path[256];
-    FILE *file = NULL;
     struct gevrCaff c;
-    unsigned char *bytes;
+    unsigned char *bytes = NULL;
     const unsigned char *record = NULL;
     unsigned length = 0, glyphs, pointers, count;
-    long size;
+    long size = 0;
     f->tried = 1;
     const char *ce = gevrBeanCeRoot();  /* the Community Edition first (gevr_bean_ce.c) */
     if (ce) {
         snprintf(path, sizeof(path), "%s/misc/%s/default.dt", ce, gothic ? "doc0" : "alps3");
-        file = fopen(path, "rb");
+        bytes = gevrBeanReadFile(path, 16*1024*1024, &size);
     }
-    for (unsigned i=0; i<sizeof(roots)/sizeof(roots[0]) && !file; i++) {
+    for (unsigned i=0; i<sizeof(roots)/sizeof(roots[0]) && !bytes; i++) {
         snprintf(path, sizeof(path), "%s/misc/%s/default.dt", roots[i], gothic ? "doc0" : "alps3");
-        file = fopen(path, "rb");
+        bytes = gevrBeanReadFile(path, 16*1024*1024, &size);
     }
-    if (!file) return;
-    if (fseek(file, 0, SEEK_END) || (size=ftell(file)) < 0x54 || size > 16*1024*1024) { fclose(file); return; }
-    rewind(file);
-    bytes = malloc(size);
-    if (!bytes || fread(bytes, 1, size, file) != (size_t)size) { free(bytes); fclose(file); return; }
-    fclose(file);
+    if (!bytes) return;
     if (!gevrCaffOpen(&c, bytes, (unsigned)size)) { free(bytes); return; }
     for (unsigned i=0; i<c.numfiles; i++) {
         unsigned n;
@@ -80,6 +74,11 @@ static void loadFont(struct beanFont *f, int gothic) {
 done:
     gevrCaffClose(&c);
     free(bytes);
+}
+
+/* both, with the level (boss.c): its first words loaded them mid-frame */
+void gevrBeanFontPrepare(void) {
+    for (int i=0; i<2; i++) if (!fonts[i].tried) loadFont(&fonts[i], i);
 }
 
 void gevrBeanFontReset(void) {

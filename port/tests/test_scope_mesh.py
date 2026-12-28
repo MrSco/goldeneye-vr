@@ -34,6 +34,7 @@ prelude = '''#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#define gevrControlOpen fopen   /* gevr_control.c: test_background_files.py has it */
 #include <cmath>
 #include <cassert>
 #include <map>

@@ -1,6 +1,7 @@
 #include <ultra64.h>
 //#include <bondtypes.h>
 #include <deb.h>
+#include "gevr_control.h"
 #include "stan.h"
 #include "bg.h"
 #include "chrai.h"
@@ -3858,7 +3859,7 @@ StandTile *stanFindGroundAtCyl(coord3d *pos, f32 radius, u8 *rooms, StandTile *p
  */
 void gevrStanCylSelfTest(void)
 {
-    FILE *f = fopen(fsFullPath("$S/gevr_stancyl_selftest.txt"), "r");
+    FILE *f = gevrControlOpen(fsFullPath("$S/gevr_stancyl_selftest.txt"), "r");
     StandTile *tile;
     s32 tiles = 0, misses = 0, retailmisses = 0;
 

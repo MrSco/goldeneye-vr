@@ -1,3 +1,4 @@
+#include "gevr_control.h"
 #include "gevr_surface_probe.h"
 #include "fs.h"
 #include "system.h"
@@ -9,7 +10,7 @@ int gevrSurfaceProbeEnabled(void)
     u64 now = sysGetMicroseconds();
     if (now >= nextCheck)
     {
-        FILE *f = fopen(fsFullPath("$S/gevr_surfaceprobe.txt"), "r");
+        FILE *f = gevrControlOpen(fsFullPath("$S/gevr_surfaceprobe.txt"), "r");
         int nextEnabled = f != NULL;
         if (f != NULL) fclose(f);
         nextCheck = now + 1000000;

@@ -188,7 +188,7 @@ struct beanCache {
 	struct gevrBeanMesh *mesh;
 };
 
-static struct beanCache s_cache[48];
+static struct beanCache s_cache[128];   /* a level's models and the guns taken since: read once (48 were too few for the Dam) */
 static int s_ncache;
 
 static const char *const s_roots[] = {
@@ -562,41 +562,45 @@ void *gevrBeanPassMark(void *gdl, int pass)
     return g + 1;
 }
 
-static int openRel(const char *rel, char *out, int outlen)
+/* where a model's file may be, in the order it is looked for */
+static int filePlaces(const char *source, char (*places)[192])
 {
-	FILE *fp = fopen(rel, "rb");
-	if (!fp) {
-		return 0;
-	}
-	fclose(fp);
-	snprintf(out, outlen, "%s", rel);
-	return 1;
-}
-
-static int findFile(const char *source, char *out, int outlen)
-{
-	char rel[192];
 	const char *ce = gevrBeanCeRoot();
+	int k = 0;
 	// the Community Edition's overlay first (gevr_bean_ce.c)
-	if (ce) {
-		snprintf(rel, sizeof(rel), "%s/%s/default.bin", ce, source);
-		if (openRel(rel, out, outlen)) {
-			return 1;
-		}
-	}
+	if (ce) snprintf(places[k++], sizeof(places[0]), "%s/%s/default.bin", ce, source);
 	for (int i = 0; i < (int)(sizeof(s_roots) / sizeof(s_roots[0])); i++) {
 		const char *root = s_roots[i];
 		size_t n = strlen(root);
-		snprintf(rel, sizeof(rel), "%s/%s/default.bin", root, source);
-		if (openRel(rel, out, outlen)) {
+		snprintf(places[k++], sizeof(places[0]), "%s/%s/default.bin", root, source);
+		if (n < 6 || strcmp(root + n - 6, "/files") != 0)
+			snprintf(places[k++], sizeof(places[0]), "%s/files/%s/default.bin", root, source);
+	}
+	return k;
+}
+
+/* the files found, by their first place: asked for again at every change of gun, and a drive is slow to say yes */
+static struct { char first[192], path[192]; } s_found[192];
+static int s_nfound;
+
+static int findFile(const char *source, char *out, int outlen)
+{
+	char places[GEVR_BEAN_PLACES][192];
+	const int n = filePlaces(source, places);
+	for (int i = 0; i < s_nfound; i++) {
+		if (strcmp(s_found[i].first, places[0]) == 0) {
+			snprintf(out, outlen, "%s", s_found[i].path);
 			return 1;
 		}
-		if (n < 6 || strcmp(root + n - 6, "/files") != 0) {
-			snprintf(rel, sizeof(rel), "%s/files/%s/default.bin", root, source);
-			if (openRel(rel, out, outlen)) {
-				return 1;
-			}
+	}
+	for (int i = 0; i < n; i++) {
+		if (!gevrBeanFileThere(places[i])) continue;
+		if (s_nfound < (int)(sizeof(s_found) / sizeof(s_found[0]))) {
+			memcpy(s_found[s_nfound].first, places[0], sizeof(places[0]));
+			memcpy(s_found[s_nfound++].path, places[i], sizeof(places[0]));
 		}
+		snprintf(out, outlen, "%s", places[i]);
+		return 1;
 	}
 	return 0;
 }
@@ -4092,6 +4096,31 @@ void gevrBeanPrewarm(const char *name)
 	cachedLoad(path, 1, kind);
 }
 
+/* A model play is about to load (the gun a hand changes to, gun.c): its file read meanwhile, by
+ * gevr_bean_ahead.c's thread */
+void gevrBeanAhead(const char *name)
+{
+	char source[128], places[GEVR_BEAN_PLACES][192];
+	int n;
+	if (!name || !gevrBeanIsEnabled() || sourceForName(name, source, sizeof(source)) == BEAN_NONE)
+		return;
+	n = filePlaces(source, places);
+	for (int i = 0; i < s_ncache; i++)
+		for (int k = 0; k < n; k++)
+			if (strcmp(s_cache[i].path, places[k]) == 0) return;
+	gevrBeanAheadFile(places, n, 0);
+}
+
+/* 0 while that file is still on its way (a slow drive): the hand stays empty, not the picture still */
+int gevrBeanAheadHere(const char *name)
+{
+	char source[128], places[GEVR_BEAN_PLACES][192];
+	if (!name || !gevrBeanIsEnabled() || sourceForName(name, source, sizeof(source)) == BEAN_NONE)
+		return 1;
+	filePlaces(source, places);
+	return gevrBeanAheadReady(places[0]);
+}
+
 void gevrBeanModelApply(struct ModelFileHeader *header, const char *name)
 {
 	char source[128], path[192];
@@ -4367,9 +4396,11 @@ void gevrBeanReset(void)
 		s_cache[i].path[0] = 0;
 	}
 	s_ncache = 0;
+	s_nfound = 0;   /* a pack put in or taken out between two levels */
 	gevrBeanFontReset();
 	gevrBeanTexReset();
 	gevrBeanRepaintForget();
+	gevrBeanImagesForgetLate();
 	gevrBeanWorldReset();
 }
 
@@ -4378,6 +4409,8 @@ void gevrBeanInit(void)
 	char path[192];
 	blankInit();
 	s_want = VrBeanModels != 0;
+	s_nfound = 0;
+	gevrBeanAheadForget();
 	s_available = findFile("new/char/boilerbond", path, sizeof(path));
 }
 

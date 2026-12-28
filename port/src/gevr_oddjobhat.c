@@ -54,6 +54,7 @@
 #include <bondtypes.h>
 #include <bondconstants.h>
 
+#include "gevr_control.h"
 #include "system.h"
 #include "gevr_oddjobhat.h"
 #ifdef __ANDROID__
@@ -62,6 +63,7 @@
 #include "gevr_gexmodel.h"
 #include "gevr_gexweapon.h"
 #include "gevr_model.h"
+#include "boss.h"
 #include "chrobjdata.h"
 #include "image.h"
 #include "objecthandler.h"
@@ -215,25 +217,24 @@ static struct {
 	float prop[5];
 	float height;      /* the crown's height, times (on top of the file's own fix) */
 	float spread;      /* the flat screen: each hand's move outwards while both hold a hat */
-	long stamp;
+	long long stamp;
 	int frames;
 } s_tune = { { 133.0f, 0, 0, 0, 0, 0, 0 }, { 133.0f, 0, 0, 0, 0, 0, 0 }, { 200.0f, 0, 0, 0, 0 }, 1.0f, HAT_FLAT_SPREAD, -1, 0 };
 
 static u32 rd32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static float rdf(const u8 *p) { float v; memcpy(&v, p, 4); return v; }
 
-static const char *hatFile(void)
+/* The file as last looked for; NULL: none (the default). Looked for as a stage starts, behind its
+ * loading screen, and for the menus' rows, never in play: until 2026-12-28 a knife in the hand or
+ * lying about asked the disk every 2 s, and a slow one held the picture (test_game_thread_files.py). */
+static const char *s_file;
+
+static void hatLook(void)
 {
-	/* asked on every knife draw while the pack is missing (the default): look
-	 * again at most every 2 s, not two stat()s a draw */
-	static u64 nextLook;
 	struct stat st;
-	const u64 now = sysGetMicroseconds();
-	if (now < nextLook) return NULL;
-	for (unsigned i = 0; i < sizeof(s_files) / sizeof(s_files[0]); i++)
-		if (stat(s_files[i], &st) == 0 && st.st_size > 64) return s_files[i];
-	nextLook = now + 2000000;
-	return NULL;
+	s_file = NULL;
+	for (unsigned i = 0; i < sizeof(s_files) / sizeof(s_files[0]) && !s_file; i++)
+		if (stat(s_files[i], &st) == 0 && st.st_size > 64) s_file = s_files[i];
 }
 
 static void hatLoad(void)
@@ -244,7 +245,7 @@ static void hatLoad(void)
 	long size;
 	u8 *data, *p, *end;
 	if (s_hat.ok) return;
-	path = hatFile();
+	path = s_file;
 	if (!path || path == s_failed) return;
 	f = fopen(path, "rb");
 	if (!f) return;
@@ -315,9 +316,22 @@ bad:
 	sysLogPrintf(LOG_WARNING, "oddjob hat: %s is not a hat file from tools/gevr_oddjob_hat.py", path);
 }
 
+void gevrHatStageStart(void)
+{
+	if (s_hat.ok) return;
+	hatLook();
+	hatLoad();   /* with the row off too: it may be turned on in play */
+}
+
 int gevrHatAvailable(void)
 {
-	return s_hat.ok || hatFile() != NULL;
+	static u64 nextLook;
+	const u64 now = sysGetMicroseconds();
+	if (!s_hat.ok && bossGetStageNum() == LEVELID_TITLE && now >= nextLook) {
+		nextLook = now + 2000000;   /* the launcher's download may have come */
+		hatLook();
+	}
+	return s_hat.ok || s_file != NULL;
 }
 
 static void tuneCheck(void);
@@ -653,10 +667,7 @@ static void beanLoad(void)
 static int hatSource(void)
 {
 	extern int gevrBeanIsEnabled(void);
-	if (VrOddjobHat) {
-		hatLoad();
-		if (s_hat.ok) return SRC_PACK;
-	}
+	if (VrOddjobHat && s_hat.ok) return SRC_PACK;
 	if (netOddjobHatsActive()) {
 		if (gevrBeanIsEnabled()) {
 			beanLoad();
@@ -1011,8 +1022,7 @@ static void build(struct hatModel *m)
 
 static void tuneCheck(void)
 {
-	struct stat st;
-	long stamp;
+	long long stamp;
 	FILE *f;
 	char line[160];
 	{
@@ -1021,7 +1031,7 @@ static void tuneCheck(void)
 		if (now < nextLook) return;
 		nextLook = now + 1000000;
 	}
-	stamp = stat(HAT_TUNE, &st) == 0 ? (long)st.st_mtime : 0;
+	stamp = gevrControlStamp(HAT_TUNE);
 	if (stamp == s_tune.stamp) return;
 	s_tune.stamp = stamp;
 	f = stamp ? fopen(HAT_TUNE, "r") : NULL;

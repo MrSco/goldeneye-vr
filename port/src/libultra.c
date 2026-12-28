@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <PR/os_internal.h>
 #include <PR/rcp.h>
+#include "gevr_control.h"
 #include "platform.h"
 #include "gevr_sched.h"
 #include "system.h"
@@ -330,7 +331,7 @@ static void gevrPollInjectedInput(void)
 		return;
 	}
 	{
-		FILE *f = fopen(path, "r");
+		FILE *f = gevrControlOpen(path, "r");
 		unsigned mask = 0; int x = 0, y = 0, frames = 4, turn = 0, ms = 0;
 		if (!f) {
 			return;
@@ -478,6 +479,9 @@ static inline void osEepromSetPath(void)
 	}
 }
 
+extern void vrSettingsFlush(void);   /* port/vr/vr_settings.cpp: the save thread's files written */
+extern void gevrSaveSoon(const char *path, const void *data, size_t n, void (*write)(const char *path, const void *data, size_t n));
+
 static inline void osEeepromLoad(const char *fname)
 {
 	/* no save yet is a new one. A save that is there and cannot be read (another program has it
@@ -486,6 +490,9 @@ static inline void osEeepromLoad(const char *fname)
 	 * (front.c reads again at the file select): two seconds the first time, a scan or a sync done */
 	static s32 waited = 0;
 	const s32 most = waited ? 5 : 40;
+	if (eepromLoaded != 1) {
+		vrSettingsFlush();
+	}
 	for (s32 tries = 0; eepromLoaded != 1 && tries < most; tries++) {
 		waited = tries > 0 || waited;
 		if (tries) {
@@ -517,17 +524,15 @@ static inline void osEeepromLoad(const char *fname)
  * own, so replacing the file is allowed, and a write cut short no longer
  * leaves half a save.
  */
-static inline void osEeepromSave(const char *fname)
+static void osEeepromWrite(const char *path, const void *data, size_t size)
 {
-	char path[FS_MAXPATH + 1], tmp[FS_MAXPATH + 8];
+	char tmp[FS_MAXPATH + 8];
 	FILE *fp;
 
-	strncpy(path, fsFullPath(fname), FS_MAXPATH);
-	path[FS_MAXPATH] = '\0';
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	fp = fopen(tmp, "wb");
 	if (fp) {
-		s32 ok = fwrite(eeprom, 1, EEPROM_SIZE, fp) == EEPROM_SIZE;
+		s32 ok = fwrite(data, 1, size, fp) == size;
 		ok = fclose(fp) == 0 && ok;
 		/* rename() does not replace an existing file on Windows: every save there took the
 		 * in-place path below and warned "File exists" (gevrFileReplace = MoveFileEx;
@@ -540,16 +545,28 @@ static inline void osEeepromSave(const char *fname)
 		sysLogPrintf(LOG_WARNING, "could not replace EEPROM `%s`: %s", path, strerror(errno));
 		remove(tmp);
 	}
-	/* in place, as before */
-	fp = fopen(path, "wb");
+	/* in place, as before: over the old bytes, which need no new room on a full drive */
+	fp = fopen(path, "r+b");
+	if (!fp) fp = fopen(path, "wb");
 	if (fp) {
-		fwrite(eeprom, 1, EEPROM_SIZE, fp);
+		fwrite(data, 1, size, fp);
 		fclose(fp);
 		gevrCloudFileSaved(path);
 		gevrSyncFileSaved(path);
 	} else {
 		sysLogPrintf(LOG_ERROR, "could not save EEPROM to `%s`: %s", path, strerror(errno));
 	}
+}
+
+/* Off the game's thread (vr_settings.cpp gevrSaveSoon): the game saves in the middle of play (an
+ * objective, a mission's end), and a slow drive held its picture and sound for the new file */
+static inline void osEeepromSave(const char *fname)
+{
+	char path[FS_MAXPATH + 1];
+
+	strncpy(path, fsFullPath(fname), FS_MAXPATH);
+	path[FS_MAXPATH] = '\0';
+	gevrSaveSoon(path, eeprom, EEPROM_SIZE, osEeepromWrite);
 }
 
 s32 osEepromProbe(OSMesgQueue *mq)

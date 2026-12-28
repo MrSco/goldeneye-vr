@@ -77,6 +77,10 @@ static FILE *fsFileOpenRead(const char *name) { return fopen(name, "rb"); }
 static void fsFileFree(FILE *f) { fclose(f); }
 static void gevrCloudFileSaved(const char *path) { (void)path; cloudSaved++; }
 static void gevrSyncFileSaved(const char *path) { (void)path; syncSaved++; }
+/* vr_settings.cpp's save thread, at once (test_background_files.py has the thread) */
+static int flushed;
+static void vrSettingsFlush(void) { flushed++; }
+static void gevrSaveSoon(const char *path, const void *data, size_t n, void (*write)(const char *path, const void *data, size_t n)) { write(path, data, n); }
 /* SAVE */
 int main(int argc, char **argv)
 {
@@ -98,6 +102,7 @@ int main(int argc, char **argv)
 	snprintf(eepromPath, sizeof(eepromPath), "%%s/save folder/%%s", argv[1], argv[2]);
 	osEepromLongRead(NULL, 4, got, 8);
 	printf("READ %%02x loaded %%d slept %%d\n", got[0], eepromLoaded, slept);
+	printf("FLUSHED %%d\n", flushed);
 	printf("WRITE %%d\n", osEepromLongWrite(NULL, 4, word, 8));
 	if (argc > 3) {
 		/* the other program done with it */
@@ -124,7 +129,7 @@ def main():
     try:
         src = base / "eeprom_save_native.c"
         src.write_text(FIXTURE.replace("/* SAVE */", "\n".join(function(libultra, f) for f in (
-            "static inline void osEeepromLoad(", "static inline void osEeepromSave(", "s32 osEepromLongRead(", "s32 osEepromLongWrite("))),
+            "static inline void osEeepromLoad(", "static void osEeepromWrite(", "static inline void osEeepromSave(", "s32 osEepromLongRead(", "s32 osEepromLongWrite("))),
                        encoding="utf-8")
         exe = base / "eeprom_save_native.exe"
         subprocess.run([gcc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror", "-I" + str(ROOT / "port/include"),
@@ -149,6 +154,7 @@ def main():
         new = subprocess.run([str(exe), str(base), "new.bin"], capture_output=True, text=True).stdout
         made = folder / "new.bin"
         checks += [("READ 00 loaded 1 slept 0" in new and "WRITE 0" in new, f"no save yet is a new one, at once ({new.strip()[-60:]})"),
+                   ("FLUSHED 1" in new, "the first read waits for a save on its way to the drive"),
                    (made.exists() and made.read_bytes()[32:40] == b"\x33" * 8, "and it is written")]
         # there and unreadable, then readable again
         held = folder / "held.bin"

@@ -1,4 +1,5 @@
 #ifdef GEVR
+#include "gevr_control.h"
 #include "system.h"
 #include "gevr_romlayout.h"
 #endif
@@ -557,7 +558,7 @@ static void gevrLevelJumpProbe(void)
     {
         return;
     }
-    fp = fopen(path, "r");
+    fp = gevrControlOpen(path, "r");
     if (fp == NULL)
     {
         return;

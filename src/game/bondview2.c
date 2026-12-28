@@ -1,4 +1,5 @@
 #ifdef GEVR
+#include "gevr_control.h"
 #include "net_game.h"
 #include "net_coop.h"
 #include "net_horde.h"
@@ -1495,7 +1496,7 @@ static void gevrCheatProbe(s32 inlevel)
     {
         return;
     }
-    fp = fopen(path, "r");
+    fp = gevrControlOpen(path, "r");
     if (fp == NULL)
     {
         return;
@@ -3320,7 +3321,7 @@ static void gevrWarpProbe(s32 inlevel)
     {
         return;
     }
-    fp = fopen(path, "r");
+    fp = gevrControlOpen(path, "r");
     if (fp == NULL)
     {
         return;
@@ -4523,8 +4524,13 @@ static GevrItemPose *gevrItemPoseFind(s32 item)
     if ((sysGetMicroseconds() >= s_gevrItemPoseNextUs || set != lastSet) && !s_gevrGadgetFitting)
     {
         s_gevrItemPoseNextUs = sysGetMicroseconds() + 2000000;
-        FILE *f = fopen(s_gevrItemPoseFiles[set], "r");
+        /* opened only when it is another file or was written again, and never looked for on
+         * the disk here (gevr_control.c): this is the middle of a frame */
+        static long long read;
+        const long long stamp = gevrControlStamp(s_gevrItemPoseFiles[set]);
+        FILE *f = stamp != 0 && (stamp != read || set != lastSet) ? fopen(s_gevrItemPoseFiles[set], "r") : NULL;
 
+        read = stamp;
         lastSet = set;
 
         if (f != NULL)
@@ -6520,9 +6526,9 @@ static s32 gevrAimLogEnabled(void)
     {
         next = sysGetMicroseconds() + 1500000;
 #ifdef ANDROID
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_aimlog.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_aimlog.txt", "r");
 #else
-        FILE *f = fopen("gevr_aimlog.txt", "r");
+        FILE *f = gevrControlOpen("gevr_aimlog.txt", "r");
 #endif
         enabled = f != NULL;
         if (f != NULL) fclose(f);
@@ -7256,7 +7262,7 @@ void gevrHandChopTick(s32 ctrl)
     }
     if (ctrl == 0 && (s_read++ % 120) == 0)
     {
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_melee.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_melee.txt", "r");
         s32 same = -1, other = -1;
 
         if (f != NULL)
@@ -8052,7 +8058,7 @@ static s32 gevrStereoTwoHandTarget(f32 target[3])
 
     if ((tick++ % 120) == 0)
     {
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_twohand.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_twohand.txt", "r");
 
         if (f != NULL)
         {
@@ -8762,7 +8768,7 @@ s32 gevrStereoWatchHandMatrix(Mtxf *out)
 
     if ((tick++ % 120) == 0)
     {
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_watchhand.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_watchhand.txt", "r");
 
         if (f != NULL)
         {
@@ -9756,7 +9762,7 @@ static void gevrScopeTune(void)
     {
         return;
     }
-    f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_scope.txt", "r");
+    f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_scope.txt", "r");
     if (f == NULL)
     {
         return;
@@ -10548,6 +10554,23 @@ void gevrSoloBondBodyHead(s32 *bodyout, s32 *headout)
     *bodyout = body;
     *headout = head;
 }
+
+#ifdef GEVR
+/* The intro's Bond and the gun in his hand (solo_char_load), their XBLA models read and decoded
+ * behind the level's loading screen: the camera's cut to him did it in one frame */
+void gevrBondBodyPrewarm(void)
+{
+    extern void gevrBeanPrewarm(const char *name);
+    s32 body, head, prop;
+
+    if (getPlayerCount() != 1 || !g_CurrentPlayer) return;
+    gevrSoloBondBodyHead(&body, &head);
+    gevrBeanPrewarm((const char *)c_item_entries[body].filename);
+    gevrBeanPrewarm((const char *)c_item_entries[head].filename);
+    prop = getPropForHeldItem(starting_weapon[GUNRIGHT]);
+    if (prop >= 0) gevrBeanPrewarm((const char *)PitemZ_entries[prop].filename);
+}
+#endif
 
 void solo_char_load(void)
 {
@@ -22992,7 +23015,7 @@ static void gevrWeaponPanelTune(void)
     static u32 tick;
     if ((tick++ % 60) == 0)
     {
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_wpanel.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_wpanel.txt", "r");
         s32 open = 0;
         s32 index = -1;
         f32 dy = s_gevrWpTuneDy, fov = s_gevrWpTuneFov;
@@ -23482,7 +23505,7 @@ static void gevrGestureTuneRead(void)
     {
         return;
     }
-    f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_gesture.txt", "r");
+    f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_gesture.txt", "r");
     if (f == NULL)
     {
         return;
@@ -24110,7 +24133,7 @@ static void gevrReloadTuneRead(void)
     {
         return;
     }
-    f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_reload.txt", "r");
+    f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_reload.txt", "r");
     if (f == NULL)
     {
         return;

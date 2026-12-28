@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <ultra64.h>
 #ifdef GEVR
+#include "gevr_control.h"
 #include "net_horde.h"
 #endif
 #include <memp.h>
@@ -1162,7 +1163,7 @@ void bondviewLoadSetupIntroSection(void)
          * game's own behaviour.
          */
         {
-            FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_introcam.txt", "r");
+            FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_introcam.txt", "r");
             if (f != NULL)
             {
                 s32 forced = -1;

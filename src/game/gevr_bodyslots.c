@@ -28,6 +28,7 @@
 #include <math.h>
 #include <bondtypes.h>
 #include <bondconstants.h>
+#include "gevr_control.h"
 #include "system.h"
 #include "bondview.h"
 #include "matrixmath.h"
@@ -164,7 +165,7 @@ static void gevrBodyTuneRead(void)
     {
         return;
     }
-    f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_bodyslots.txt", "r");
+    f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_bodyslots.txt", "r");
     if (f == NULL)
     {
         return;

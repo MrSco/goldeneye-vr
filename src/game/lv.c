@@ -74,6 +74,7 @@
 #ifdef GEVR
 #include "gevr_ragdoll.h"
 #include "gevr_blood.h"
+#include "gevr_oddjobhat.h"
 #endif
 #ifdef GEVR
 extern bool netIsActive(void);
@@ -349,6 +350,7 @@ void lvlStageLoad(s32 stage)
 #ifdef GEVR
     gevrRagdollReset();
     gevrBloodReset();
+    gevrHatStageStart();
 #endif
     g_CurrentStageToLoad = stage;
 

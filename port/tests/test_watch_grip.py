@@ -84,6 +84,7 @@ fixture = r'''
 #include "game/bondview.h"
 #include <math.h>
 #include <stdio.h>
+#define gevrControlOpen fopen   /* gevr_control.c: test_background_files.py has it */
 #include <string.h>
 #include <assert.h>
 #include "game/matrixmath.h"

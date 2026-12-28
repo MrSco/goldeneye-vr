@@ -1,3 +1,4 @@
+#include "gevr_control.h"
 #if defined(ANDROID) || defined(GEVR_PCVR)
 #include "gevr_pause_menu.h"
 #endif
@@ -2312,7 +2313,7 @@ static void vr_scene_tick(XrTime time)
         static int s_setupHookFrames = 0;
         if (++s_setupHookFrames >= 144) {
             s_setupHookFrames = 0;
-            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+            if (FILE* f = gevrControlOpen("gevr_house_scan.txt", "rb")) {
                 char word[5] = { 0 };
                 const size_t n = std::fread(word, 1, sizeof(word), f);
                 std::fclose(f);
@@ -2344,7 +2345,7 @@ static void vr_scene_tick(XrTime time)
         }
         if (!gevrHouseScanRequested() && ++s_houseSwitchFrames >= 144) {
             s_houseSwitchFrames = 0;
-            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+            if (FILE* f = gevrControlOpen("gevr_house_scan.txt", "rb")) {
                 std::fclose(f);
                 LOGI("house: gevr_house_scan.txt asks for the room");
                 gevrHouseRequestScan();
@@ -3968,7 +3969,7 @@ static bool vr_pointer_grid_probe(void)
     static unsigned n;
     static bool on;
     if ((n++ % 72) == 0) {
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_ptrgrid", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_ptrgrid", "r");
         on = f != nullptr;
         if (f) fclose(f);
     }
@@ -7787,7 +7788,7 @@ static void vr_recenter_test_hook(XrTime t)
     if (s_reportIn > 0 && --s_reportIn == 0) vr_recenter_test_head("after");
     if (++s_frames < 144) return;
     s_frames = 0;
-    FILE* f = std::fopen("gevr_recenter.txt", "rb");
+    FILE* f = gevrControlOpen("gevr_recenter.txt", "rb");
     if (!f) return;
     char line[96] = { 0 };
     const size_t n = std::fread(line, 1, sizeof(line) - 1, f);
@@ -8198,7 +8199,7 @@ static void vr_quest_eye_dump(void)
 {
     static unsigned frames;
     if (++frames % 36) return;
-    FILE *trigger = fopen("gevr_eyedump.txt", "rb");
+    FILE *trigger = gevrControlOpen("gevr_eyedump.txt", "rb");
     if (!trigger) return;
     fclose(trigger);
     remove("gevr_eyedump.txt");
@@ -8363,7 +8364,7 @@ static void vr_pc_eye_dump(void)
 {
     static unsigned frames;
     if (++frames % 36) return;
-    FILE *trigger = fopen("gevr_eyedump.txt", "rb");
+    FILE *trigger = gevrControlOpen("gevr_eyedump.txt", "rb");
     if (!trigger) return;
     fclose(trigger);
     remove("gevr_eyedump.txt");

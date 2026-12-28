@@ -3171,7 +3171,6 @@ static void applyCeFixes(const char *path, uint8_t *file, uint32_t size)
 
 int gevrBeanLoad(const char *source, int keepparts, struct gevrBeanMesh **out)
 {
-	FILE *fp;
 	long size;
 	uint8_t *file = NULL;
 	struct gevrCaff caff;
@@ -3223,22 +3222,10 @@ int gevrBeanLoad(const char *source, int keepparts, struct gevrBeanMesh **out)
 	if (!source) {
 		return 0;
 	}
-	fp = fopen(source, "rb");
-	if (!fp) {
+	file = gevrBeanReadFile(source, 64 * 1024 * 1024, &size);
+	if (!file) {
 		return 0;
 	}
-	if (fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) <= 0 || size > 64 * 1024 * 1024) {
-		fclose(fp);
-		return 0;
-	}
-	rewind(fp);
-	file = malloc((size_t)size);
-	if (!file || fread(file, 1, (size_t)size, fp) != (size_t)size) {
-		fclose(fp);
-		free(file);
-		return 0;
-	}
-	fclose(fp);
 	applyCeFixes(source, file, (uint32_t)size);
 	memset(&caff, 0, sizeof(caff));
 	if (!gevrCaffOpen(&caff, file, (uint32_t)size)) {

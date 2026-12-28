@@ -87,6 +87,8 @@ void sysFatalError(const char *fmt, ...)
 }
 
 void pcReportStartup(void) { }
+void gevrLogCrash(void) { }              /* gevr_log.c, vr_settings.cpp: test_background_files.py has them */
+void gevrSavesAtCrash(int ms) { (void)ms; }
 int gevrGfxCrashContext(const void *fault) { (void)fault; return 0; }
 
 __attribute__((noinline)) static int deep(int n)

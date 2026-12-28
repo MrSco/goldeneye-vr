@@ -285,12 +285,16 @@ long long prefGetInt(const std::string &key, long long def)
     return v.empty() ? def : strtoll(v.c_str(), nullptr, 10);
 }
 
-void prefSet(const std::string &key, const std::string &value)
+void prefSet(const std::string &key, const std::string &value) { prefSetAll({ { key, value } }); }
+
+void prefSetAll(const std::vector<std::pair<std::string, std::string>> &values)
 {
     std::lock_guard<std::mutex> lock(s_prefsLock);
     auto m = prefsRead();
-    if (value.empty()) m.erase(key);
-    else m[key] = clean(value);
+    for (const auto &kv : values) {
+        if (kv.second.empty()) m.erase(kv.first);
+        else m[kv.first] = clean(kv.second);
+    }
     std::string text = "# GoldenEye VR's own state (the Quest keeps it in Android's SharedPreferences)\n";
     for (const auto &kv : m) text += kv.first + "=" + kv.second + "\n";
     writeFileAtomic(kPrefsFile, text);

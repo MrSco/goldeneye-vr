@@ -16,6 +16,7 @@
 #include <cstdarg>
 #include <cmath>
 
+#include "gevr_control.h"
 #include "vr_input.h"
 #include "vr_log.h"
 #include "vr_openxr.h"
@@ -800,7 +801,7 @@ static bool vr_fake_press(int hand, const char *button)
     if (now >= next) {
         static const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_vrpress.txt";
         next = now + 500;
-        if (FILE *f = fopen(path, "r")) {
+        if (FILE *f = gevrControlOpen(path, "r")) {
             char line[128];
             s_fakePressCount = 0;
             while (s_fakePressCount < 32 && fgets(line, sizeof(line), f)) {
@@ -2379,7 +2380,7 @@ static bool vr_fake_grip(int hand, float pos[3], float quat[4])
     if (now >= next) {
         next = now + std::chrono::seconds(1);
         s_fakeGripHave[0] = s_fakeGripHave[1] = s_fakeGripPress[0] = s_fakeGripPress[1] = false;
-        FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_fakegrip.txt", "r");
+        FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_fakegrip.txt", "r");
         if (f) {
             char line[256];
             while (fgets(line, sizeof(line), f)) {

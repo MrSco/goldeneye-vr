@@ -111,6 +111,7 @@
 #include <SDL.h>
 #include <PR/ultratypes.h>
 
+#include "gevr_control.h"
 #include "system.h"
 #ifdef GEVR_VISIONOS
 extern void vosKeyboardTestType(const char *utf8);   /* port/visionos/VosApp.swift */
@@ -452,7 +453,7 @@ static void tiLiveProbe(u32 now)
 	const s32 before = s_count;
 	FILE *f;
 
-	if ((++tick % 15) != 0 || (f = fopen(path, "r")) == NULL) return;
+	if ((++tick % 15) != 0 || (f = gevrControlOpen(path, "r")) == NULL) return;
 	tiReadLines(f, now);
 	fclose(f);
 	remove(path);

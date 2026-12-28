@@ -63,7 +63,7 @@ def main():
                 "-include", "stdarg.h", "-include", "stddef.h", "-include", "limits.h",
                 "-fms-extensions", "-fno-strict-aliasing", "-Wno-incompatible-pointer-types",
                 "-ffunction-sections", "-fdata-sections", *sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all"), "-fno-omit-frame-pointer", "-fno-pie", "-no-pie",
-                "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US",
+                "-DPLATFORM_64BIT=1", "-D_LANGUAGE_C", "-DGEVR", "-DVERSION_US", "-DgevrControlOpen=fopen",
                 *["-I" + str(ROOT / p) for p in (".", "include", "src", "src/game", "port/include")],
                 str(source),
                 # the hit and wreck paths gevr_bean.c carries, never run here

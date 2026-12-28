@@ -21,6 +21,9 @@ extern int VrOddjobHat;   /* vr_settings: Mods, saved as OddjobHat */
 /* the hat file is on the headset */
 int gevrHatAvailable(void);
 
+/* lvlStageLoad, first: looks for the file and reads it, so play never does */
+void gevrHatStageStart(void);
+
 /* gunfire.c, the flat screen only: how far each hand moves out while both
  * hold throwing knives, so the two hats' brims don't run into each other
  * (0 unless the held knife draws as the hat) */

@@ -40,6 +40,12 @@ void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4]);
 struct fontchar;
 void gevrBeanFontRepaint(struct fontchar *glyph, int gothic, int character);
 void gevrBeanFontReset(void);
+void gevrBeanFontPrepare(void);
+void gevrBeanAhead(const char *name);   /* a model play is about to load: its file read meanwhile */
+int gevrBeanAheadHere(const char *name);
+void gevrBeanImagesAhead(void);
+void gevrBeanImagesLate(void);
+void gevrBeanImagesForgetLate(void);
 /* Bean's font at the release's own spacing (gevr_bean_font.c): a glyph's
  * advance, its box left of the pen and above the baseline, and its size, in
  * GoldenEye's pixels with the release's H as tall as `cap`. 0 when Bean's

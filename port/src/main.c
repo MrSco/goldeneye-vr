@@ -129,6 +129,7 @@ static void *gevrSyncLaunchThread(void *arg)
 #endif
 static int gevrInitSystems(void);
 
+#include "gevr_log.h"
 #ifdef ANDROID
 #include <jni.h>
 #include <android/log.h>
@@ -317,6 +318,7 @@ Java_com_gevr_port_MainActivity_nativeDestroy(JNIEnv* env, jobject thiz) {
      * destroyTimeout before it was the same). MainActivity.onDestroy ends the
      * process right after this, which lets the device go. */
     audioPause();
+    gevrLogFlush(1000);
     g_initialized = 0;
 }
 

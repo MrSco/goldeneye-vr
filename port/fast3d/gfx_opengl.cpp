@@ -16,6 +16,7 @@
 #define _LANGUAGE_C
 #endif
 #include <PR/gbi.h>
+#include "gevr_control.h"
 #include "glad/glad.h"
 #include "gevr_mv_emu.h"
 #include "gfx_cc.h"
@@ -494,9 +495,9 @@ static void gevr_decal_switch_poll(void)
     static unsigned n;
     if ((n++ % 240) != 0) return;
 #ifdef GEVR_PC
-    FILE *f = fopen("gevr_decal.txt", "r");   /* the data folder (Apple's, the PC's) */
+    FILE *f = gevrControlOpen("gevr_decal.txt", "r");   /* the data folder (Apple's, the PC's) */
 #else
-    FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_decal.txt", "r");
+    FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_decal.txt", "r");
 #endif
     int mode = 0;
     float a = 0.0f, b = 0.0f;
@@ -533,9 +534,9 @@ static void gevr_zdebug_poll(void)
     unsigned frame = n++;
     if ((frame % 120) != 0) return;
 #ifdef GEVR_PC
-    FILE *f = fopen("gevr_zdebug.txt", "r");   /* the data folder (Apple's, the PC's) */
+    FILE *f = gevrControlOpen("gevr_zdebug.txt", "r");   /* the data folder (Apple's, the PC's) */
 #else
-    FILE *f = fopen("/sdcard/Android/data/com.gevr.port/files/gevr_zdebug.txt", "r");
+    FILE *f = gevrControlOpen("/sdcard/Android/data/com.gevr.port/files/gevr_zdebug.txt", "r");
 #endif
     int mode = 0;
     if (f) {
@@ -3594,7 +3595,7 @@ void gfx_vr_scope_render(void)
         if (hand == 0 || !taken[0]) {
             static unsigned tick;
             const char* trig = "/sdcard/Android/data/com.gevr.port/files/gevr_scopedump";
-            FILE* t = ((tick++ % 30) == 0) ? fopen(trig, "r") : NULL;
+            FILE* t = ((tick++ % 30) == 0) ? gevrControlOpen(trig, "r") : NULL;
             if (t != NULL) {
                 fclose(t);
                 remove(trig);

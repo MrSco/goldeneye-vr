@@ -491,10 +491,10 @@ public:
         if (!active && prefGetInt("debug_reports.run_pid", 0) != myPid()) return;
         long long elapsed = 0;
         const long long boot = bootTimeMs(&elapsed);
-        prefSetInt("debug_reports.foreground_run", active ? wallMs() : 0);
-        prefSetInt("debug_reports.foreground_boot", active ? boot : 0);
-        prefSetInt("debug_reports.foreground_elapsed", active ? elapsed : 0);
-        prefSetInt("debug_reports.run_pid", myPid());
+        prefSetAll({ { "debug_reports.foreground_run", std::to_string(active ? wallMs() : 0) },
+                     { "debug_reports.foreground_boot", std::to_string(active ? boot : 0) },
+                     { "debug_reports.foreground_elapsed", std::to_string(active ? elapsed : 0) },
+                     { "debug_reports.run_pid", std::to_string(myPid()) } });
     }
 
     /* A clean exit clears the foreground marker and, when this run did not

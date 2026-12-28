@@ -14,6 +14,7 @@
 #include <PR/ultratypes.h>
 #include "gevr_modpack.h"
 #include "gevr_fsreplace.h"
+#include "gevr_log.h"
 #include "platform.h"
 #include "system.h"
 
@@ -23,7 +24,7 @@
 #include <sys/stat.h>
 extern const char *sysGetDataPath(void);
 #define LOG_TAG "GoldenEye"
-static int gevrLogFd = -1;
+static s32 gevrLogIsOpen;
 static size_t gevrLogSize;
 #define GEVR_LOG_MAX (16 * 1024 * 1024)
 
@@ -34,9 +35,12 @@ static void gevrOpenLog(void)
     snprintf(current, sizeof(current), "%s/../gevr.log", data);
     snprintf(previous, sizeof(previous), "%s/../gevr.prev.log", data);
     rename(current, previous);
-    gevrLogFd = open(current, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    const int fd = open(current, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     struct stat st;
-    if (gevrLogFd >= 0 && fstat(gevrLogFd, &st) == 0) gevrLogSize = (size_t)st.st_size;
+    if (fd >= 0 && fstat(fd, &st) == 0) gevrLogSize = (size_t)st.st_size;
+    FILE *f = fd >= 0 ? fdopen(fd, "ab") : NULL;
+    gevrLogOpen(GEVR_LOG_MAIN, f);
+    gevrLogIsOpen = f != NULL;
 }
 #endif
 
@@ -47,7 +51,7 @@ static void gevrOpenLog(void)
 #ifdef GEVR_PC
 /* The Quest's gevr.log and gevr.prev.log, beside the exe: the crash report
  * (port/pc/pc_reports.cpp) sends the run before this one and this one. */
-static FILE *gevrLogFile;
+static s32 gevrLogIsOpen;
 static size_t gevrLogSize;
 #define GEVR_LOG_MAX (16 * 1024 * 1024)
 void pcCrashRecord(const char *summary, const char *trace);   /* port/pc/pc_reports.cpp */
@@ -61,17 +65,17 @@ static void gevrOpenLog(void)
     if (rename("gevr.log", "gevr.rot.log") == 0) {
         gevrFileReplace("gevr.rot.log", "gevr.prev.log");   /* one step: a held prev.log keeps the rot.log */
     }
-    gevrLogFile = fopen("gevr.log", "ab");
+    FILE *f = fopen("gevr.log", "ab");
+    gevrLogOpen(GEVR_LOG_MAIN, f);
+    gevrLogIsOpen = f != NULL;
 }
 
 /* Before the game starts itself again (pc_launcher.cpp pcRestartSelf): the
  * new run can only rotate the log once this one has let go of it. */
 void gevrLogClose(void)
 {
-    if (gevrLogFile) {
-        fclose(gevrLogFile);
-        gevrLogFile = NULL;
-    }
+    gevrLogIsOpen = 0;
+    gevrLogCloseAll();
 }
 #endif
 
@@ -136,6 +140,7 @@ static inline void sysLogSetPath(const char *fname)
     }
     if (f) {
         fclose(f);
+        gevrLogOpenPath(GEVR_LOG_ARG, logPath);
     }
 }
 
@@ -152,6 +157,7 @@ void sysInit(void)
 #if defined(ANDROID) || defined(GEVR_PC)
     gevrOpenLog();
 #endif
+    gevrLogStart();
 
     if (sysArgCheck("--log")) {
         sysLogSetPath(LOG_FNAME);
@@ -269,7 +275,7 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
         default: android_level = ANDROID_LOG_INFO; break;
     }
     __android_log_print(android_level, LOG_TAG, "%s%s", prefix[level], logmsg);
-    if (gevrLogFd >= 0 && gevrLogSize < GEVR_LOG_MAX) {
+    if (gevrLogIsOpen && gevrLogSize < GEVR_LOG_MAX) {
         char line[2304];
         time_t now = time(NULL);
         struct tm tm;
@@ -280,14 +286,15 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
         if (len > 0) {
             size_t count = (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1;
             if (gevrLogSize + count <= GEVR_LOG_MAX) {
-                ssize_t written = write(gevrLogFd, line, count);
-                if (written > 0) gevrLogSize += (size_t)written;
+                gevrLogLine(GEVR_LOG_MAIN, line, count);
+                gevrLogSize += count;
             }
         }
     }
 #else
 #ifdef GEVR_PC
-    if (gevrLogFile && gevrLogSize < GEVR_LOG_MAX) {
+    if (gevrLogIsOpen && gevrLogSize < GEVR_LOG_MAX) {
+        char line[2304];
         time_t now = time(NULL);
         struct tm tm;
 #ifdef _WIN32
@@ -295,19 +302,20 @@ void sysLogPrintf(s32 level, const char *fmt, ...)
 #else
         localtime_r(&now, &tm);
 #endif
-        int len = fprintf(gevrLogFile, "%04d-%02d-%02d %02d:%02d:%02d %s%s\n",
+        const int len = snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d %s%s\n",
             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
             prefix[level], logmsg);
-        fflush(gevrLogFile);
-        if (len > 0) gevrLogSize += (size_t)len;
+        if (len > 0) {
+            const size_t count = (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1;
+            gevrLogLine(GEVR_LOG_MAIN, line, count);
+            gevrLogSize += count;
+        }
     }
 #endif
     if (logPath[0]) {
-		FILE *f = fopen(logPath, "ab");
-		if (f) {
-			fprintf(f, "%s%s\n", prefix[level], logmsg);
-			fclose(f);
-		}
+		char line[2304];
+		const int len = snprintf(line, sizeof(line), "%s%s\n", prefix[level], logmsg);
+		if (len > 0) gevrLogLine(GEVR_LOG_ARG, line, (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1);
 	}
 
 	FILE *fout = (level == LOG_NOTE) ? stdout : stderr;
@@ -330,6 +338,7 @@ static void sysErrorExit(s32 recordCrash, const char *title, const char *fmt, va
 
     vsnprintf(errmsg, sizeof(errmsg), fmt, ap);
 
+    gevrLogCrash();   /* abort() below runs no exit handler */
     sysLogPrintf(LOG_ERROR, recordCrash ? "FATAL: %s" : "%s", errmsg);
 
     fflush(stdout);

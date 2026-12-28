@@ -1324,3 +1324,9 @@ int main(int argc, char **argv)
 }
 /* no Community Edition overlay in these fixtures (gevr_bean_ce.c) */
 const char *gevrBeanCeRoot(void) { return 0; }
+/* gevr_bean_ahead.c's thread, none here: every file is read where it is wanted (test_background_files.py has it) */
+void gevrBeanAheadFile(char (*places)[192], int n, int keep) { (void)places; (void)n; (void)keep; }
+void gevrBeanAheadForget(void) { }
+int gevrBeanAheadReady(const char *place) { (void)place; return 1; }
+void gevrBeanImagesLate(void) { }
+void gevrBeanImagesForgetLate(void) { }
