@@ -64,6 +64,13 @@ def green_pixels(path, box):
     return n
 
 
+def frames_a_second(log):
+    """50 from a mic that keeps its rate. SDL's pretend one on a busy machine doesn't: the game measures it (9131 Hz,
+    2026-12-28) and converts from the nearest real rate (8000), so that much more is sent a second"""
+    rate = re.search(r'voice: the mic runs at (\d+) Hz \((\d+)\)', log)
+    return 50 * (int(rate.group(1)) / int(rate.group(2)) if rate else 1)
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -92,9 +99,10 @@ def main():
     check('a. the input saw T', log.count('input: talk held') == 2 and log.count('input: talk let go') == 2)
     if len(ons) == 2 and len(offs) == 2:
         # 2 s held and the 0.25 s tail at 50 frames a second; a hidden window's frames come unevenly
-        check('a. held 2 s, it sends the while', 80 <= offs[0][0] <= 130, f'{offs[0][0]} frames')
+        second = frames_a_second(log)
+        check('a. held 2 s, it sends the while', 0.7 <= offs[0][0] / (2.25 * second) <= 1.17, f'{offs[0][0]} frames, {second:.0f} a second')
         check('a. let go, nothing until T again', ons[1] == offs[0][1], f'off at {offs[0][1]}, next on at {ons[1]}')
-        check('a. held 1.5 s', 55 <= offs[1][0] <= 100, f'{offs[1][0]} frames')
+        check('a. held 1.5 s', 0.63 <= offs[1][0] / (1.75 * second) <= 1.17, f'{offs[1][0]} frames')
     shots = folder / 'shots'
     box = (0.0, 0.70, 0.45, 1.0)
     before, talking, after = (green_pixels(shots / f'{n}.bmp', box) if (shots / f'{n}.bmp').exists() else -1
@@ -109,7 +117,8 @@ def main():
     ons = [int(n) for n in re.findall(r'voice: talk on \(toggle\) at packet (\d+)', log)]
     offs = [int(a) for a in re.findall(r'voice: talk off, (\d+) frames sent, at packet \d+', log)]
     check('b. a press turns it on, the next off', ons == [0] and len(offs) == 1, f'exit {code}; ons {ons}, offs {offs}')
-    check('b. on for the 3 s between the presses', bool(offs) and 120 <= offs[0] <= 175, f'{offs}')
+    check('b. on for the 3 s between the presses', bool(offs) and 0.8 <= offs[0] / (3 * frames_a_second(log)) <= 1.17,
+          f'{offs}, {frames_a_second(log):.0f} a second')
 
     # c. Open mic: as before
     folder = temp / 'open'

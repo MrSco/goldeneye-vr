@@ -11,13 +11,15 @@ import re
 import sys
 from pathlib import Path
 
+from gevr_sources import repo_files
+
 ROOT = Path(__file__).resolve().parents[2]
 CALL = re.compile(r'\bbullet_path_from_screen_center\(\s*&([\w.]+)\s*,\s*&([\w.]+)\s*,')
 
 
 def main():
     calls, bad = 0, []
-    for path in sorted((ROOT / 'src').rglob('*.c')) + sorted((ROOT / 'port/src').rglob('*.c')):
+    for path in repo_files('src/**/*.c', 'port/src/**/*.c'):
         text = path.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')
         for call in CALL.finditer(text):
             calls += 1
@@ -26,7 +28,7 @@ def main():
                 if '.' in name:   # a member: its struct's own declaration
                     member = name.split('.')[-1]
                     ok = any(re.search(rf'\bcoord3d\s+{member}\s*;', h.read_text(encoding='utf-8', errors='replace'))
-                             for h in (ROOT / 'src').rglob('*.h'))
+                             for h in repo_files('src/**/*.h'))
                 else:
                     ok = re.search(rf'\bcoord3d\s+(?:\w+\s*,\s*)*{name}\s*[;,=]', body)
                 if not ok:
