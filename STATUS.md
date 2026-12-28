@@ -44,8 +44,8 @@ and the laser; Open Games and LAN Games are a table with a ping column. Internet
 lobby service (goldeneyevr.com a4ee4ba, committed, **not deployed**): until then that column is not
 drawn. Report #100 was no crash: a stop of 0.97 s on a Quest 2 as the folders came back after a
 mission, the HD pack's 299 backdrop lines each a texture; now one picture (Quest 3: that frame 268 ms,
-now 31). 7934ddd7 is on the owner's Quest. The tests of all this pass on Linux; the web, server, iOS,
-tvOS and visionOS builds link. The full suite has not run since b7a9a936.
+now 31). 7934ddd7 is on the owner's Quest. The tests of all this pass on Linux and Windows; the web,
+server, iOS, tvOS and visionOS builds link. The full suite has not run since b7a9a936.
 
 **On t3/fix-coop-controls-ammo (local, not pushed), from the owner's Quest + Apple TV co-op
 test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Joining"
