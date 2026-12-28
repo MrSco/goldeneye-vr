@@ -709,6 +709,21 @@ def main():
             # the host's Hosting page (gevr_online.c, after its folder): START, the missions
             c.press('start', every=2.0)
 
+    def plays(c):
+        """c, who joined a match under way, gets through the menus and the intro. A START on its way as the
+        intro ends by itself opens the watch, and everything pressed after it is the watch's
+        (test_coop_keys_play, 2026-12-28: eight presses at a safe): c puts it away again"""
+        since = len(c.lines)
+        wait(f'the {c.name} plays', lambda: c.intro == 4, 120,
+             step=lambda: c.press('start') if c.menu == 10 else menus(c))
+        if time.time() - c._pressed < 3.0:
+            try:
+                wait(f'whether the {c.name} has its watch up', lambda: c.find(r'watch: open, game paused', since), 5)
+            except Stop:
+                return
+            c.script('0 pad start 120')
+            pause(3.0)
+
     def join(c):
         if args.scenario == 'hoststops':
             # as a player does: Multiplayer, Online, Join by Address or with a Code (typed)
@@ -1331,8 +1346,7 @@ def main():
         guards_key(host, 225)
         pause(2.0)
         join(client)
-        wait('the client plays', lambda: client.intro == 4, 120,
-             step=lambda: client.press('start') if client.menu == 10 else menus(client))
+        plays(client)
         level_at['client'] = 0
         pause(6.0)   # the roster, twice
         cheat(client, 'invincible', r'cheathook: invincible \(\d+\) on')
@@ -1423,8 +1437,7 @@ def main():
         warp(host, hx - math.sin(math.radians(hang)) * 1200, hy, hz - math.cos(math.radians(hang)) * 1200, hang)
         pause(2.0)
         join(client)
-        wait('the client plays', lambda: client.intro == 4, 120,
-             step=lambda: client.press('start') if client.menu == 10 else menus(client))
+        plays(client)
         level_at['client'] = 0
         pause(12.0)   # the roster, twice
         lies = client.findall(r"coop: guard (\d+): this copy lies where the host's does, (\S+) (\S+) (\S+)")
