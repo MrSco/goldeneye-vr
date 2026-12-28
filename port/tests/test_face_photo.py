@@ -55,6 +55,7 @@ def steps(picture):
 def again(side):
     return TO_FACE + [
         '20500 pick -', f'21000 mouse 300 {SIDE}', f'21300 mouse 301 {SIDE + 1}', '22000 pad a 100',
+        '22100 wait face: no picture chosen',
         f'23000 pick {side}', f'23500 mouse 300 {SIDE}', f'23800 mouse 301 {SIDE + 1}', '24500 pad a 100',
         '25300 pad b 100', f'26000 mouse 300 {DONE_SIDE}', f'26300 mouse 301 {DONE_SIDE + 1}', '27000 pad a 100',
         # a press on the figure dragged right 78 thousandths of the window: about 90 degrees, at any frame rate

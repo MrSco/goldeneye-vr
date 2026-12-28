@@ -38,10 +38,13 @@ from test_death_texture_memory import link, unlink  # noqa: E402
 from test_house_holes import read_bmp  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
+# Back on mode select the d-pad moves GoldenEye's own crosshair, by the time it is held: down to the last row
+# (Achievements), where it stops. Two 100 ms taps for the third were short of it on a busy machine (2026-12-27).
 # title -> file select (a) -> mode select (b) -> mission select (c), test_online_folder's presses
 SCRIPT = title_starts(4) + ['12500 wait after menu=5 sched', '13500 shot files', '14000 pad start 100',
           '14500 wait after menu=6 sched', '16500 shot mode', '18000 pad a 100', '20500 shot missions',
-          '21000 pad b 100', '23000 pad dpdown 100', '24000 pad dpdown 100', '25500 pad a 100', '28000 shot blank',
+          '21000 pad b 100', '23000 pad dpdown 2000', '25500 pad a 100',
+          '26000 wait after menu=27 sched', '28000 shot blank',
           '29000 quit']
 WIDTH, HEIGHT = 1280, 720
 # Points in fractions of the 16:9 window. GoldenEye's folder is pillarboxed in it; the

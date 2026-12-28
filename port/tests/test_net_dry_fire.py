@@ -45,8 +45,8 @@ INI = '[VR]\nFrameRate=60\nMpMode=2\nHordeStage=34\nHordeHouse=0\nHordeStartWave
 DRY = r'cheathook: drymag: item 4, magazine 0, pool (\d+)'
 SLOT = r'Connected! Assigned local slot: (\d+)'
 FIRES = 'net: copy 0 right hand fires'
+SHOT = 'trigger: hand 0 fires item 4 '
 LAST = ''.join(f'{t} click 80\n' for t in range(0, 4900, 700))   # a whole magazine and more
-PULLS = ''.join(f'{t} click 80\n' for t in (0, 600, 1200, 1800, 2400))
 
 
 def rule_native():
@@ -113,17 +113,23 @@ def main():
             (host.folder / 'gevr_script.txt').write_text(RESUME)
             time.sleep(4)
             # a. five shots with rounds in the magazine
-            mark = len(player.log())
-            (host.folder / 'gevr_script.txt').write_text(PULLS + '2600 shot pulls\n')
-            time.sleep(6)
-            shots = player.log()[mark:].count(FIRES)
-            check("a. the host's shots show on the joiner", shots == 5, f'{shots} of 5 pulls fired there')
+            # (one pull after the other's shot: of five on the clock a busy computer lost one, 2026-12-27)
+            mark, mine = len(player.log()), len(host.log())
+            for pull in range(5):
+                (host.folder / 'gevr_script.txt').write_text('0 click 80\n')
+                wait(lambda: host.log()[mine:].count(SHOT) > pull, 10, both)
+                time.sleep(0.5)
+            (host.folder / 'gevr_script.txt').write_text('0 shot pulls\n')
+            time.sleep(3)
+            shots, fired = player.log()[mark:].count(FIRES), host.log()[mine:].count(SHOT)
+            check("a. the host's shots show on the joiner", shots == fired == 5,
+                  f'5 pulls, {fired} shots on the host, {shots} on the joiner')
             # a2. and the last round of a magazine: it has emptied it by the time the move goes out
             # (2026-12-23: every seventh shot of a PP7 was heard and seen by nobody else)
             mark, mine = len(player.log()), len(host.log())
             (host.folder / 'gevr_script.txt').write_text(LAST)
             time.sleep(8)
-            fired = len(re.findall(r'trigger: hand 0 fires item 4 \(shot \d+; (\d+) in', host.log()[mine:]))
+            fired = host.log()[mine:].count(SHOT)
             last = re.search(r'trigger: hand 0 fires item 4 \(shot \d+; 0 in', host.log()[mine:]) is not None
             shots = player.log()[mark:].count(FIRES)
             check('a2. every shot shows, the last of the magazine too', last and shots == fired,

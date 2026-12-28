@@ -196,7 +196,7 @@ def main():
     check('c: Mode opens its list', 'folder: Mode list, 3 choices' in log, f'exit {code}')
     check('c: Horde chosen', 'folder: Mode is Horde' in log)
     check('c: Horde\'s Level opens its grid', re.search(r'folder: level grid, \d+ tiles(?!, Your House)', log) is not None)
-    check('c: B backs out of it, nothing picked', not picks(log, LEVEL))
+    check('c: B backs out of it, nothing picked', 'folder: level grid, ' in log and not picks(log, LEVEL))
 
     # d. Your House in Horde's grid
     code, log = run_house(build, rom, temp / 'house', HOUSE)

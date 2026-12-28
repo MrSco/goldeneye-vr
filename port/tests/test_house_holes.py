@@ -147,7 +147,8 @@ def stand(build, rom, folder, spot, holes, fire=False, breaches=None, way=None):
     """Bond looks at a guard standing still (firing at him if asked), or from his spot the given
     way (house x, z): the screenshot's path and the log"""
     cmd, env, flags = prepare(build, rom, folder,
-                              '5000 pad start 100\n6500 pad start 100\n' + (FIRE if fire else '') + '14000 shot look\n15000 quit\n',
+                              '5000 pad start 100\n6500 pad start 100\n10500 wait warphook: \n' + (FIRE if fire else '')
+                              + '14000 shot look\n15000 quit\n',
                               env_extra={'GEVR_HOUSE_STAND': ' '.join(str(v) for v in spot)})
     cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     if holes:
