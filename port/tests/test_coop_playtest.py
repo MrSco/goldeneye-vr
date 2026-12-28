@@ -10,6 +10,7 @@ read from the hidden windows' titles. About a minute.
 """
 # gevr_run_tests: only on windows (the frame rate is read from the hidden windows' titles (user32))
 # gevr_run_tests: hosts on the game's port
+# gevr_run_tests: alone (it measures the frame rate)
 import os
 import subprocess
 import sys

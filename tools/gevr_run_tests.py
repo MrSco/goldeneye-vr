@@ -38,6 +38,9 @@ A test that can only run on one platform has the line "# gevr_run_tests: only on
 pass nor a failure. Everything else runs on every platform and must pass there
 (owner, 2026-12-11).
 
+A test that measures the game's speed has the line ALONE_MARK: it runs by itself after the
+others (test_coop_playtest's 180 fps, with other games drawn beside it, was half that).
+
 A test that fails while this machine itself stood still is run again, and says so: see Stalls.
 """
 import argparse
@@ -49,11 +52,13 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
+ALONE_MARK = "# gevr_run_tests: alone"
 TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)
 STARTS_GAME = re.compile(r"find_build|GEVR_PC_BUILD|GEVR_PC_EXE_DIR|GEVR_PACKMESH_EXE|GEVR_WEB_BUILD_DIR|gradlew|^# gevr_run_tests: (hosts|timeout)", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
@@ -489,10 +494,12 @@ def main():
                 rc = "timeout"
         return test.stem, rc, time.monotonic() - start, log, folder
 
+    alone = [t for t in tests if ALONE_MARK in t.read_text(encoding="utf-8", errors="replace")]
+    beside = [t for t in tests if t not in alone]
     failed, reran = [], []
     print(f"{len(tests)} tests, {args.jobs} at a time; logs in {logs}")
     with ThreadPoolExecutor(args.jobs) as pool:
-        for name, rc, secs, log, folder, stopped in pool.map(run, tests):
+        for name, rc, secs, log, folder, stopped in chain(pool.map(run, beside), map(run, alone)):
             if stopped:
                 reran.append(name)
                 print(f"  again {name}: failed while this machine stood still (" +
