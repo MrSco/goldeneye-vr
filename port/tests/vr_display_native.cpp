@@ -65,6 +65,9 @@ float g_sessionRefreshPreference = 0.0f;
 int VrRefreshRate = 0;
 static int s_autoRefreshHz = 0;   // gevr_settings.c: Auto's rate on this headset, 0 none
 extern "C" int gevrAutoRefreshHz(void) { return s_autoRefreshHz; }
+static bool s_bean = false;       // gevr_settings.c: with Bean on, at most 120 Hz
+extern "C" int gevrWantedRefreshHz(void) { return s_bean && VrRefreshRate > 120 ? 120 : VrRefreshRate; }
+int g_refreshAsked = 0;
 std::vector<float> g_supportedRefreshRates;
 std::vector<float> offeredRates = {72, 80, 90, 120}, requests;
 XrResult enumCountResult = XR_SUCCESS, enumDataResult = XR_SUCCESS, requestResult = XR_SUCCESS;
@@ -275,7 +278,21 @@ static void refreshChecks() {
     vr_initialize(); g_vrState.sessionRunning = true;
     vr_request_refresh_rate();
     assert(requests.empty());
-    clean(); s_autoRefreshHz = 0; offeredRates = {72, 80, 90, 120};
+    clean(); s_autoRefreshHz = 0;
+    // 144 Hz (issue #447): a Quest 3 lists it to an app that asks for OpenXR 1.0.63 or later;
+    // Bean turned on in play takes the headset to 120 Hz, and off again back to 144
+    assert(XR_VERSION_MAJOR(vr_api_version()) == 1 && XR_VERSION_MINOR(vr_api_version()) == 0
+           && XR_VERSION_PATCH(vr_api_version()) >= 63);
+    offeredRates = {72, 80, 90, 96, 100, 120, 144, 180, 200, 207}; requests.clear();
+    vr_initialize(); g_vrState.sessionRunning = true;
+    VrRefreshRate = 144; vr_request_refresh_rate();
+    assert(requests.size() == 1 && requests.back() == 144);
+    vr_follow_refresh_rate(); assert(requests.size() == 1);
+    s_bean = true; vr_follow_refresh_rate(); vr_follow_refresh_rate();
+    assert(requests.size() == 2 && requests.back() == 120);
+    s_bean = false; vr_follow_refresh_rate(); vr_follow_refresh_rate();
+    assert(requests.size() == 3 && requests.back() == 144);
+    clean(); VrRefreshRate = 0; offeredRates = {72, 80, 90, 120};
 }
 static void failureChecks() {
     for (int failure = 0; failure < 7; ++failure) {

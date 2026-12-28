@@ -127,6 +127,8 @@ int gevrSettingSectionRows(int section, unsigned where, int *ids, int max);
  * mean at Auto (gevr_settings.c), by the class of headset (vr_openxr.cpp vr_headset_class) */
 enum { GEVR_HMD_OTHER, GEVR_HMD_QUEST2, GEVR_HMD_QUEST3, GEVR_HMD_PC };
 int gevrAutoRefreshHz(void);       /* the rate Auto asks for, 0 none (the runtime's) */
+int gevrWantedRefreshHz(void);     /* the rate chosen (0 Auto), held to 120 Hz on a standalone headset with Bean */
+const char *gevrRefreshWarning(void);   /* what the chosen rate costs with Bean on, NULL when nothing */
 float gevrAutoRenderScale(void);   /* Resolution's Auto at the next start, 0 the game config's */
 int gevrAutoAniso(void);           /* Anisotropic filtering's Auto: 2, 4 or 16 */
 

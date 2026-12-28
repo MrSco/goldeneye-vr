@@ -45,6 +45,7 @@ PHASES = [(15.0, 0x8, 0, 5000, True, 'forward'),
 # warm). Each segment's turn value tags it in the trace: 55+i, then -(55+i).
 COLD_SEGMENT = 7.0
 TARGET_PID = ''
+LOG = None   # the run's own streamed log
 
 
 class Unavailable(RuntimeError):
@@ -177,7 +178,7 @@ def launch():
     time.sleep(4)
     if not adb('shell', 'pidof', PACKAGE, check=False):
         raise Unavailable('App exited during startup')
-    # Launcher START, then title/menu A presses. Level hook selects Dam at mission select.
+    # Launcher START, then the menus' own buttons. Level hook selects Dam at mission select.
     # A headset waking from the desk can take a while to give the session focus;
     # START sent before it is dropped and the launcher never boots the game.
     focus_deadline = time.monotonic() + 30
@@ -185,16 +186,30 @@ def launch():
         wake()
         time.sleep(1)
     put('gevr_level.txt', 'dam 0')
-    press('1000', wait=4)
-    for _ in range(16):
-        if 'levelhook:' in recent():
+    # START skips the intro and the cast, A chooses in the folder's pages (menus 5 to 9), and
+    # START again leaves the briefing (10). With the saves elsewhere out of reach (Wi-Fi off)
+    # a notice asks first: its "Play anyway" is found by moving over the rows.
+    for _ in range(60):
+        text = recent()
+        menus = re.findall(r'after menu=(\d+)', text)
+        menu = int(menus[-1]) if menus else -1
+        if menu == 11:
             break
-        press('8000', wait=2)
+        if 'notice: your saves' in text and 'notice: answered' not in text:
+            press('0', y=-80, frames=1, ms=150)
+            press('0', y=80, frames=1, ms=150)
+            press('8000', frames=1, ms=400, wait=1.6)
+        elif 5 <= menu <= 9:
+            press('8000', frames=6, wait=1.4)
+        else:
+            press('1000')
         wake()
     else:
+        raise Unavailable('Dam did not start from the menus; unattended gameplay unavailable')
+    if 'levelhook:' not in (LOG.read_text(errors='replace') if LOG else recent()):
         raise Unavailable('Dam level hook did not fire; unattended gameplay unavailable')
-    press('1000', wait=8)
-    for _ in range(6):
+    time.sleep(6)
+    for _ in range(12):
         press('8000', wait=2)
         if re.search(r'intro-mode: \d+ -> 4', recent()):
             break
@@ -335,6 +350,18 @@ def cold_runs(args, config, folder, info):
                 (folder / f'pad{pad}.view.png').write_bytes(shot)
 
 
+def aapt2():
+    """The newest build-tools' aapt2 of this machine's Android SDK."""
+    sdk = next((Path(p) for p in (os.environ.get('ANDROID_HOME'), Path(os.environ.get('LOCALAPPDATA', '')) / 'Android/Sdk',
+                                  Path.home() / 'Library/Android/sdk', Path.home() / 'Android/Sdk')
+                if p and (Path(p) / 'build-tools').is_dir()), None)
+    found = [t / name for t in (sdk / 'build-tools').iterdir() for name in ('aapt2', 'aapt2.exe')
+             if (t / name).is_file()] if sdk else []
+    if not found:
+        raise Unavailable('No aapt2: set ANDROID_HOME to the Android SDK')
+    return str(max(found, key=lambda p: [int(n) for n in re.findall(r'\d+', p.parent.name)]))
+
+
 def run(args, out):
     assert re.fullmatch(r'[A-Za-z0-9_-]+', args.label)
     folder = out / args.label
@@ -380,8 +407,7 @@ def run(args, out):
     adb('shell', 'am', 'force-stop', PACKAGE)
     for marker in MARKERS:
         adb('shell', 'rm', '-f', f'{FILES}/{marker}')
-    aapt = Path(os.environ.get('ANDROID_HOME') or Path(os.environ.get('LOCALAPPDATA', '')) / 'Android/Sdk') / 'build-tools/36.0.0/aapt2.exe'
-    badging = subprocess.run([str(aapt), 'dump', 'badging', str(args.apk)], capture_output=True,
+    badging = subprocess.run([aapt2(), 'dump', 'badging', str(args.apk)], capture_output=True,
                              encoding='utf-8', errors='replace').stdout
     if "name='oculus.software.handtracking'" not in badging:
         print('warning: APK is not the benchmark variant; Quest may block the launch', flush=True)
@@ -393,6 +419,8 @@ def run(args, out):
             'pad': args.pad, 'scope_probe': args.scope_probe, 'body_batch': args.body_batch, 'rigid_min': args.rigid_min, 'room_draws': args.room_draws, 'pipeline': args.pipeline, 'spacewarp': args.spacewarp, 'node_mode': args.node_mode, 'simpleperf': args.simpleperf, 'texture_pack': args.texture_pack, 'xbla': args.xbla, 'msaa': args.msaa, 'aniso': args.aniso, 'scale': args.scale, 'cpu_level': args.cpu_level, 'cold': args.cold, 'phases': PHASES, 'warmup': WARMUP, 'measure': MEASURE, 'traces': []}
     log = (folder / 'device.log').open('wb')
     logger = subprocess.Popen(['adb', 'logcat', '-T', '1', '-v', 'threadtime'], stdout=log, stderr=log)
+    global LOG
+    LOG = folder / 'device.log'
     try:
         start(args, config, folder)
         if args.cold:
@@ -479,7 +507,7 @@ if __name__ == '__main__':
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--apk', type=Path)
     parser.add_argument('--label', default='baseline120')
-    parser.add_argument('--hz', type=int, choices=[72, 80, 90, 120], default=120)
+    parser.add_argument('--hz', type=int, choices=[72, 80, 90, 120, 144], default=120)
     parser.add_argument('--pad', type=int, default=0)
     parser.add_argument('--cold', type=lambda s: [int(p) for p in s.split(',')],
                         help='first-view cost: comma-separated route pads, each a fresh process '

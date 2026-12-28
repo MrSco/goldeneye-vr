@@ -236,7 +236,10 @@ static const char *blockedGripUse(void) { return forcedGripUse() ? "On for hand 
 static const char *blockedMsaa(void) { return vr_eye_msaa_supported() ? NULL : "Not on this headset"; }
 static const char *blockedDismember(void) { return VrRagdolls ? NULL : "Needs ragdolls"; }
 static const char *blockedBean(void) { return gevrBeanIsAvailable() ? NULL : "Needs Bean's files"; }
-static const char *blockedSpaceWarp(void) { return vr_spacewarp_supported() ? NULL : "Not on this headset"; }
+static int rateExpected(void);
+static const char *blockedSpaceWarp(void) {
+    return !vr_spacewarp_supported() ? "Not on this headset" : rateExpected() > 125 ? "Up to 120 Hz" : NULL;
+}
 static const char *blockedSlots(void) { return VrBodySlots ? NULL : "Needs body slots"; }
 static const char *blockedThrow(void) { return VrMotionThrowing ? NULL : "Needs motion throw"; }
 static const char *blockedTurnSpeed(void) { return VrUseSnapTurn > 0.0f ? "Smooth turning only" : NULL; }
@@ -561,10 +564,24 @@ int gevrAutoRefreshHz(void)
         default: return 0;
     }
 }
+static int refreshRates(int *rates);
+/* The rate asked of the headset: the one chosen, and no more than 120 Hz on a standalone headset
+ * while Bean is on. On Quest 3 at 144 Hz (2026-12-28, Dam, 2x, 1x) Bean missed 340 of 8,000
+ * frames, down to 105 fps, where the N64 art missed 95 and the HD pack 67; Bean at 120 Hz
+ * missed 4. SpaceWarp cannot carry it there (vr_openxr.cpp vr_spacewarp_setting_on). Read
+ * once a second, so turning Bean on or off in game takes the rate with it. */
+#define REFRESH_BEAN_MAX 120
+int gevrWantedRefreshHz(void)
+{
+    int rates[16], n;
+    if (VrRefreshRate <= REFRESH_BEAN_MAX || deviceClass() == GEVR_HMD_PC || !gevrBeanIsEnabled()) return VrRefreshRate;
+    for (n = refreshRates(rates); n > 0 && rates[n - 1] > REFRESH_BEAN_MAX; n--) {}
+    return n > 0 ? rates[n - 1] : REFRESH_BEAN_MAX;
+}
 /* the rate the game runs at: the one chosen, else Auto's, else the display's */
 static int rateExpected(void)
 {
-    const int hz = VrRefreshRate > 0 ? VrRefreshRate : gevrAutoRefreshHz();
+    const int hz = VrRefreshRate > 0 ? gevrWantedRefreshHz() : gevrAutoRefreshHz();
     return hz > 0 ? hz : (int)(g_gevrDisplayHz + 0.5f);
 }
 float gevrAutoRenderScale(void)
@@ -584,11 +601,16 @@ int gevrAutoAniso(void)
     }
 }
 
-/* The display rate: Auto, then the rates this headset offers */
+/* The display rate: Auto, then the rates this headset offers. A standalone headset's stop at
+ * 144 Hz: a Quest 3 lists 180, 200 and 207 too, 5 ms a frame, which the game cannot draw. */
+#define REFRESH_STANDALONE_MAX 144
 static int refreshRates(int *rates)
 {
     int n = vr_get_supported_refresh_rates(rates, 16);
-    return n < 0 ? 0 : n > 16 ? 16 : n;
+    n = n < 0 ? 0 : n > 16 ? 16 : n;
+    if (deviceClass() != GEVR_HMD_PC)
+        while (n > 0 && rates[n - 1] > REFRESH_STANDALONE_MAX) n--;
+    return n;
 }
 static int refreshPositions(void)
 {
@@ -615,7 +637,23 @@ static void refreshText(int i, char *b, int n)
         if (hz > 0) snprintf(b, n, "Auto (%d Hz)", hz);
         else snprintf(b, n, "Auto");
     }
+    else if (rates[i - 1] == VrRefreshRate && gevrWantedRefreshHz() != VrRefreshRate)
+        snprintf(b, n, "%d Hz (now %d)", VrRefreshRate, gevrWantedRefreshHz());
     else snprintf(b, n, "%d Hz", rates[i - 1]);
+}
+/* Bean's frames take longer than 120 Hz's 8.3 ms when turning in open levels (Dam on Quest 3:
+ * 197 missed frames in three minutes of turning at 120 Hz, 17 at 90), and 144 Hz's 6.9 ms in
+ * many. Never on PC VR, whose GPU is a desktop's. */
+const char *gevrRefreshWarning(void)
+{
+    if (deviceClass() == GEVR_HMD_PC || !gevrBeanIsEnabled()) return NULL;
+    if (gevrWantedRefreshHz() != VrRefreshRate)
+        return "Above 120 Hz is for the N64 art and the HD pack: Bean drops frames there, so the headset "
+               "runs at 120 Hz while Bean is on";
+    if (rateExpected() > 90 && !vr_spacewarp_setting_on())
+        return "Bean can stutter at 120 Hz while turning in open levels: 90 Hz, or SpaceWarp, holds nearly "
+               "every frame";
+    return NULL;
 }
 
 /* SpaceWarp: on or off as chosen; -1 (default) on with Bean at 120 Hz */
@@ -709,7 +747,8 @@ static const char *warnMsaa(void)
 {
     if (VrEyeMsaa <= msaaWarnAbove()) return NULL;
     if (deviceClass() == GEVR_HMD_QUEST3 && rateExpected() > 90 && !vr_spacewarp_setting_on())
-        return "Anti-aliasing above 2x at more than 90 Hz drops frames, most with Bean. Choose 90 Hz in "
+        return rateExpected() > 125 ? "Anti-aliasing above 2x at more than 120 Hz drops frames. Choose 90 Hz in Refresh"
+               : "Anti-aliasing above 2x at more than 90 Hz drops frames, most with Bean. Choose 90 Hz in "
                "Refresh or turn SpaceWarp on";
     if (deviceClass() == GEVR_HMD_QUEST3)
         return "Anti-aliasing above 2x with Resolution above 1x is near what the GPU holds, most with "
@@ -793,7 +832,8 @@ static const char *warnScale(void)
 #ifndef GEVR_PCVR
     {
         if (rateExpected() > 90 && !vr_spacewarp_setting_on())
-            return "Resolution above 1x at more than 90 Hz drops frames, most with Bean. Choose 90 Hz in "
+            return rateExpected() > 125 ? "Resolution above 1x at more than 120 Hz drops frames. Choose 90 Hz in Refresh"
+                   : "Resolution above 1x at more than 90 Hz drops frames, most with Bean. Choose 90 Hz in "
                    "Refresh or turn SpaceWarp on";
     }
 #endif
@@ -1218,12 +1258,15 @@ static const Row s_rows[] = {
       .blocked = blockedHouseScan },
     /* Refresh and SpaceWarp: the launcher's with the other graphics rows (Comfort & display >
      * Graphics), General having run out of room */
-    { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,
+    { .label = "Refresh", .tooltip = "The headset's display rate. Auto is the rate that suits this headset. Above "
+                                     "120 Hz is for the N64 art and the HD pack: with Bean on, a standalone "
+                                     "headset runs at 120 Hz.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN,
       .cpositions = refreshPositions, .cget = refreshGet, .cset = refreshSet, .ctext = refreshText, .headset = 1,
+      .warning = gevrRefreshWarning,
       .cdefault = -1 },   /* the built-in: Auto on a Quest, 90 Hz on PC VR (vr_settings_defaults.c) */
     { .label = "SpaceWarp", .headset = 1, .tooltip = "Draws half the frames and has the headset make the rest. "
-                                       "On by default with Bean at 120 Hz.", .kind = GEVR_SET_TOGGLE,
+                                       "On by default with Bean at 120 Hz. Not above 120 Hz.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN, .blocked = blockedSpaceWarp,
       .cpositions = swPositions, .cget = swGet, .cset = swSet, .ctext = swText, .cdefault = -1 },
     { .label = "Anti-aliasing", .headset = 1, .tooltip = "Smooths jagged edges. Changes right away; costs GPU time, which is short on battery.",

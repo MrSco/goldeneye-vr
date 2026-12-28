@@ -62,7 +62,7 @@ int main(void) {
     f=fopen("profile.marker.status","r");assert(f);assert(fgets(text,sizeof(text),f));fclose(f);
     assert(!strcmp(text,"test 1000000000 2000000000"));
     gevrFrameTimingInput(0,0,-80,0);
-    for(int i=0;i<8194;i++) {
+    for(int i=0;i<10242;i++) {
         gevrTimingTestClock=1000000000ull+i*1000ull;
         gevrFrameTimingBegin(gevrTimingTestClock);
         gevrFrameTimingSubmit(gevrTimingTestClock+1,1);
@@ -71,7 +71,7 @@ int main(void) {
     assert(!gevrFrameTimingTracing());
     f=fopen("profile.marker.test.csv","r");assert(f);
     assert(fgets(text,sizeof(text),f));
-    assert(strstr(text,"gevr-profile-v2") && strstr(text,"rows=8192") && strstr(text,"overflow=2"));
+    assert(strstr(text,"gevr-profile-v2") && strstr(text,"rows=10240") && strstr(text,"overflow=2"));
     static char header[8192], row[8192];
     assert(fgets(header,sizeof(header),f) && fgets(row,sizeof(row),f));fclose(f);
     assert(strstr(header,",tex_cache_allocs,") && !strstr(header,",allocations,"));
@@ -79,7 +79,7 @@ int main(void) {
     assert(strstr(header,"image_lifetime_ns,input_buttons,input_x,input_y,input_turn,collision,move_attempted,move_accepted,requested_x,requested_z,actual_x,actual_z,wait_ns,"));
     assert(strstr(row,",0,0,-80,0,0,0,0,0.0000,0.0000,0.0000,0.0000,"));   /* input, then collision columns */
     f=fopen("profile.marker.status","r");assert(f);assert(fgets(text,sizeof(text),f));fclose(f);
-    assert(!strcmp(text,"done test 8192 2"));
+    assert(!strcmp(text,"done test 10240 2"));
     remove("profile.marker.test.csv");remove("profile.marker.test.csv.gpu.csv");
     /* An export that cannot be written reports failure instead of vanishing. */
     gevrFrameTimingInput(0,0,0,0);

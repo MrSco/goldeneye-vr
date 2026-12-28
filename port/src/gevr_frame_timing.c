@@ -14,7 +14,7 @@ static int haveBody, haveCamera, sampledBody, sampledCamera;
 static uint64_t pending[GEVR_TIME_COUNT], serial;
 static unsigned depth, frameIndex;
 static struct { GevrFrameTimingSection section; uint64_t start, child, token; } spans[32];
-#define GEVR_TRACE_CAPACITY 8192
+#define GEVR_TRACE_CAPACITY 10240   /* a minute at 144 Hz */
 static GevrFrameTimingSample trace[GEVR_TRACE_CAPACITY];
 static struct { uint64_t ready, ns; unsigned kind; } gpuTrace[GEVR_TRACE_CAPACITY];
 static unsigned gpuRows, gpuOverflow;

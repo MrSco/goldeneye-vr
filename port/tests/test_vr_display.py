@@ -25,9 +25,9 @@ def function(signature, source=engine):
 
 
 parts = {
-    "REFRESH": ["static bool vr_cache_refresh_rates(void)",
+    "REFRESH": ["static XrVersion vr_api_version(void)", "static bool vr_cache_refresh_rates(void)",
                 'extern "C" int vr_get_supported_refresh_rates(int *rates, int capacity)',
-                "static void vr_request_refresh_rate(void)"],
+                "static void vr_request_refresh_rate(void)", "static void vr_follow_refresh_rate(void)"],
     "RESOURCES": ["static bool vr_create_swapchains()", "static bool vr_ensure_swapchain_images()",
                   "static GLsizei vr_eye_samples(void)",
                   "static bool vr_attach_eye_fbo(GLuint colorTexture, bool validate)", "static bool vr_create_eye_fbos()",
@@ -35,6 +35,11 @@ parts = {
     "LIFECYCLE": ['extern "C" bool openxr_initialize_vr(JavaVM* vm, jobject activity, ANativeWindow* window)',
                   'extern "C" void vr_shutdown()', 'extern "C" void vr_initialize()'],
 }
+# the version asked for is vr_api_version's, and a runtime that refuses it is asked for 1.0
+create = function("static bool vr_create_instance(const std::vector<const char*>& extensions)\n#endif")
+assert re.search(r"apiVersion\s*= vr_api_version\(\);", create) and "XR_ERROR_API_VERSION_UNSUPPORTED" in create
+# Bean turned on or off in play: the rate is looked at again as the game runs
+assert "vr_follow_refresh_rate();" in function("static void vr_stats_xr_frame(void)")
 fixture = (root / "port/tests/vr_display_native.cpp").read_text(encoding="utf-8")
 for marker, signatures in parts.items():
     fixture = fixture.replace(f"/* INSERT_{marker} */", "\n\n".join(map(function, signatures)))

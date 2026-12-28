@@ -14,6 +14,31 @@ Baseline observed on the connected Quest 3 on 2026-10-02, before this change:
 | Saved preference | DisplayHz=90 |
 | Refresh requests | 90 Hz at session start and at START |
 
+## 144 Hz (issue #447, 2026-12-28)
+
+Meta's runtime lists a Quest 3's newer rates only to an app that asks for OpenXR 1.0.63 or
+later (`vr_openxr.cpp vr_api_version`; the bundled header is 1.0.54). Asked so, the owner's
+Quest 3 lists 72, 80, 90, 96, 100, 120, 144, 180, 200 and 207 Hz. Refresh offers up to 144 on
+a standalone headset (`gevr_settings.c refreshRates`): 180 leaves 5.6 ms a frame.
+
+Dam for a minute each, 2x anti-aliasing, resolution 1x, SpaceWarp off (`quest_profile.py`):
+
+| Art, rate | Frames missed | The headset's worst second |
+| --- | --- | --- |
+| N64, 144 Hz | 95 of 8,192 (1.2%) | 135 fps |
+| HD + AI, 144 Hz | 67 of 8,192 (0.8%) | 140 fps |
+| Bean, 144 Hz | 340 of 8,011 (4.2%) | 105 fps, the GPU 96% busy |
+| Bean, 120 Hz | 4 of 7,133 (0.1%) | 120 fps |
+| Bean, 144 Hz, SpaceWarp on | not a steady run | 82 fps |
+
+- With Bean on, a standalone headset runs at 120 Hz whatever faster rate is chosen
+  (`gevrWantedRefreshHz`); the choice is kept, the row reads "144 Hz (now 120)" and says why,
+  and turning Bean on or off in play changes the display's rate within a second. PC VR runs
+  at the rate chosen.
+- SpaceWarp is not offered above 120 Hz. Half of 144 is 72 drawn frames to the game's 60
+  ticks; the twelve a second that repeat a tick have no motion vectors, and the runtime took
+  SpaceWarp down and set it up again at each.
+
 ## Required comparison
 
 Record the build, device/OS, saved render scale, DisplayHz, QGO profile, raw OpenXR

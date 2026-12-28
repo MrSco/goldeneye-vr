@@ -4816,13 +4816,10 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
             // filtering, and a flat game's window (gevr_settings.c): a warned value reads
             // in the warning colour, its cost in the tooltip
             gevrSettingsSection(settings, GEVR_LSEC_GRAPHICS, GEVR_SET_LAUNCHER);
-            // XBLA / Bean's frames take longer than 120 Hz's 8.3 ms when turning
-            // in open levels (Dam on Quest 3: 197 missed frames in three
-            // minutes of turning at 120 Hz, 17 at 90).
-            if ((gevrLauncherContext() & GEVR_CTX_VR) != 0 && gevrBeanIsEnabled() && VrRefreshRate > 90 && !vr_spacewarp_setting_on()) {
+            // Refresh's own warning in full: Bean at more than the headset holds
+            if (const char *slow = (gevrLauncherContext() & GEVR_CTX_VR) != 0 ? gevrRefreshWarning() : nullptr) {
                 ImGui::PushStyleColor(ImGuiCol_Text, bad);
-                ImGui::TextWrapped("Bean can stutter at 120 Hz while turning in open levels: "
-                                   "90 Hz, or SpaceWarp, holds nearly every frame.");
+                ImGui::TextWrapped("%s.", slow);
                 ImGui::PopStyleColor();
             }
             break;

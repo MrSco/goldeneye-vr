@@ -155,6 +155,37 @@ int main(void)
     check(gevrSettingPositions(id) == 4, "refresh: Auto and the headset's three rates");
     gevrSettingSet(id, 3); text(id, t);
     check(VrRefreshRate == 120 && s_applied && !strcmp(t, "120 Hz"), "refresh 120 applies the rate");
+    /* a Quest 3's list since the app asks for OpenXR 1.0.63 (#447): 144 Hz, and what no frame
+     * of the game fits, left out; a rate saved that the headset no longer lists reads Auto */
+    s_fastRates = 1; s_hmdClass = GEVR_HMD_QUEST3;
+    check(gevrSettingPositions(id) == 8, "refresh on a Quest 3: Auto and 72 to 144 Hz, seven rates");
+    gevrSettingSet(id, 7); text(id, t);
+    check(VrRefreshRate == 144 && !strcmp(t, "144 Hz"), "...the last of them 144 Hz");
+    check(!gevrSettingWarning(id) && gevrWantedRefreshHz() == 144, "...asked for as it is with the N64 or HD art");
+    check(gevrSettingBlocked(find("SpaceWarp")) && !strcmp(gevrSettingBlocked(find("SpaceWarp")), "Up to 120 Hz"),
+          "SpaceWarp is not offered at 144 Hz");
+    s_bean = 1; text(id, t);
+    check(gevrWantedRefreshHz() == 120 && VrRefreshRate == 144 && !strcmp(t, "144 Hz (now 120)")
+              && gevrSettingWarning(id) && strstr(gevrSettingWarning(id), "runs at 120 Hz"),
+          "with Bean on a Quest 3 runs at 120 Hz, keeps the choice and says so");
+    check(gevrSettingIndex(id) == 7, "...144 Hz still the row's value");
+    VrSpaceWarp = 0; gevrSettingSet(id, 6); text(id, t);
+    check(gevrWantedRefreshHz() == 120 && !strcmp(t, "120 Hz") && gevrSettingWarning(id)
+              && strstr(gevrSettingWarning(id), "stutter"), "120 Hz with Bean and no SpaceWarp warns of the stutter");
+    VrSpaceWarp = 1;
+    check(!gevrSettingWarning(id), "...not with SpaceWarp");
+    VrSpaceWarp = -1; gevrSettingSet(id, 7);
+    s_hmdClass = GEVR_HMD_PC; text(id, t);
+    check(gevrWantedRefreshHz() == 144 && !strcmp(t, "144 Hz") && !gevrSettingWarning(id), "PC VR runs Bean at the rate chosen");
+    s_hmdClass = GEVR_HMD_QUEST3; s_bean = 0;
+    gevrSettingSet(id, 8);
+    check(VrRefreshRate != 180, "...never 180 Hz");
+    s_hmdClass = GEVR_HMD_PC;
+    check(gevrSettingPositions(id) == 11, "refresh on PC VR: every rate the headset lists");
+    s_fastRates = 0; s_hmdClass = GEVR_HMD_OTHER;
+    VrRefreshRate = 144; text(id, t);
+    check(gevrSettingIndex(id) == 0, "a saved 144 Hz where the headset has none reads Auto");
+    gevrSettingSet(id, 3);
     id = find("SpaceWarp");
     VrSpaceWarp = -1; text(id, t);
     check(!strcmp(t, "On (auto)"), "SpaceWarp's default reads On (auto) at 120 Hz");

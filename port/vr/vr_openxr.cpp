@@ -514,6 +514,7 @@ static bool g_refreshRateSupported = false;
 static std::vector<float> g_supportedRefreshRates;
 static bool g_refreshRatesEnumerated = false;
 static float g_sessionRefreshPreference = 0.0f;
+static int g_refreshAsked = 0;      // gevrWantedRefreshHz() at the last request
 /*
  * Display refresh rate (VrRefreshRate, goldeneye-vr.ini; 0 = the runtime's).
  * The game runs at 60 Hz. At 72 Hz every sixth displayed frame
@@ -581,12 +582,14 @@ static void vr_request_refresh_rate(void)
     // Enumerate even in Auto so the launcher can offer the session's real rates.
     const bool haveRates = vr_cache_refresh_rates();
     float desired = 0.0f;
-    if (VrRefreshRate > 0) {
+    const int wanted = gevrWantedRefreshHz();   // the rate chosen, held to 120 Hz with Bean on a standalone headset
+    g_refreshAsked = wanted;
+    if (wanted > 0) {
         if (!haveRates) return;
         const auto rate = std::find_if(g_supportedRefreshRates.begin(), g_supportedRefreshRates.end(),
-                                      [](float hz) { return std::fabs(hz - float(VrRefreshRate)) < 0.5f; });
+                                      [wanted](float hz) { return std::fabs(hz - float(wanted)) < 0.5f; });
         if (rate == g_supportedRefreshRates.end()) {
-            LOGI("display: %d Hz not offered, leaving runtime rate unchanged", VrRefreshRate);
+            LOGI("display: %d Hz not offered, leaving runtime rate unchanged", wanted);
             return;
         }
         desired = *rate;
@@ -614,6 +617,12 @@ static void vr_request_refresh_rate(void)
     }
     g_sessionRefreshPreference = desired;
     LOGI("display: requested %.2f Hz%s", desired, desired == 0.0f ? " (Auto, no app preference)" : "");
+}
+
+/* Bean turned on or off in play changes the rate asked for (gevrWantedRefreshHz); once a second */
+static void vr_follow_refresh_rate(void)
+{
+    if (gevrWantedRefreshHz() != g_refreshAsked) vr_request_refresh_rate();
 }
 
 /* Each session's CPU level (goldeneye-vr.ini CpuLevel; files/gevr_cpulevel.txt
@@ -855,6 +864,20 @@ static std::vector<const char*> vr_enumerate_extensions()
 // INSTANCE - OpenXR Instance Creation
 // ============================================================================
 
+/* The OpenXR version asked for. Meta's runtime reads the patch number: an app that asks
+ * for less than 1.0.63 gets a Quest 3's old display rates only, 72 to 120 Hz (Meta,
+ * "Set Display Refresh Rates", 2026-11); from 63 it lists 144 Hz too (issue #447). The
+ * bundled header is 54. A patch changes no function, so nothing else moves; a runtime
+ * that refuses it gets the header's own (vr_create_instance). */
+static XrVersion vr_api_version(void)
+{
+#ifdef ANDROID
+    return XR_MAKE_VERSION(1, 0, XR_VERSION_PATCH(XR_CURRENT_API_VERSION) > 63 ? XR_VERSION_PATCH(XR_CURRENT_API_VERSION) : 63);
+#else
+    return XR_API_VERSION_1_0;
+#endif
+}
+
 #ifdef ANDROID
 static bool vr_create_instance(JavaVM* vm, jobject activity, const std::vector<const char*>& extensions)
 #else
@@ -883,7 +906,7 @@ static bool vr_create_instance(const std::vector<const char*>& extensions)
     ci.next = &androidInfo;
 #endif
     std::strncpy(ci.applicationInfo.applicationName, "GoldenEye", XR_MAX_APPLICATION_NAME_SIZE - 1);
-    ci.applicationInfo.apiVersion    = XR_API_VERSION_1_0;
+    ci.applicationInfo.apiVersion    = vr_api_version();
     ci.enabledExtensionCount         = (uint32_t)extensions.size();
     ci.enabledExtensionNames         = extensions.data();
 
@@ -895,6 +918,12 @@ static bool vr_create_instance(const std::vector<const char*>& extensions)
         return false;
     }
     XrResult result = xrCreateInstance(&ci, &g_vrState.instance);
+    if (result == XR_ERROR_API_VERSION_UNSUPPORTED && ci.applicationInfo.apiVersion != XR_API_VERSION_1_0) {
+        LOGI("OpenXR 1.0.%u refused: asking for this header's own version", XR_VERSION_PATCH(ci.applicationInfo.apiVersion));
+        ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
+        g_vrState.instance = XR_NULL_HANDLE;
+        result = xrCreateInstance(&ci, &g_vrState.instance);
+    }
     if (XR_FAILED(result)) {
         LOGE("xrCreateInstance failed: %d", (int)result);
         return false;
@@ -2693,12 +2722,19 @@ static float vr_spacewarp_display_hz(void)
  * steps 1, 1, 2 ticks a frame and nothing eases Bond between them, so stick
  * walking judders at a 15 Hz beat under a smooth head (crash report
  * c4cc34bf, Control at 90 Hz: "feels like it's skipping frames"). Read
- * every frame, so turning Bean on or off in game takes SpaceWarp with it. */
+ * every frame, so turning Bean on or off in game takes SpaceWarp with it.
+ *
+ * Never above 120 Hz, chosen or not: half of 144 is 72 drawn frames to 60
+ * ticks, and the twelve a second that repeat a tick carry no motion vectors
+ * (gfx_pc.cpp, fresh), so the runtime dropped SpaceWarp and set it up again
+ * at each one: Dam with Bean fell to 82 fps (2026-12-28), worse than off. */
+#define VR_SPACEWARP_MAX_HZ 125.0f
 #ifdef GEVR_VISIONOS
 extern "C" int vosHoldsFrames(void);   // port/visionos/vos_xr.mm
 #endif
 extern "C" int vr_spacewarp_setting_on(void)
 {
+    if (vr_spacewarp_display_hz() > VR_SPACEWARP_MAX_HZ) return 0;
     if (VrSpaceWarp >= 0) return VrSpaceWarp != 0;
 #ifdef GEVR_VISIONOS
     /* Vision Pro: while the runtime holds each picture over two or more panel
@@ -4953,6 +4989,7 @@ static void vr_stats_xr_frame(void)
             g_gevrDisplayHz = hz;
             lastHz = hz;
         }
+        vr_follow_refresh_rate();
     }
     char build[16];
     snprintf(build, sizeof(build), "%s", gevrBuildId);

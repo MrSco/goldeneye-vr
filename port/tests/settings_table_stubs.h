@@ -95,11 +95,13 @@ int gevrTexpackFillAvailable(void) { return 1; }
 void vr_screen_resize(float dist, float fov) { VrScreenDistance = dist; VrScreenFov = fov; }
 int vr_spacewarp_supported(void) { return 1; }
 int vr_spacewarp_setting_on(void) { return VrSpaceWarp < 0 ? VrRefreshRate == 120 : VrSpaceWarp; }
+static int s_fastRates;   /* a Quest 3's list, asked for as OpenXR 1.0.63 or later */
 int vr_get_supported_refresh_rates(int *rates, int capacity)
 {
-    static const int r[] = { 72, 90, 120 };
-    for (int i = 0; i < 3 && i < capacity; i++) rates[i] = r[i];
-    return 3;
+    static const int r[] = { 72, 90, 120 }, fast[] = { 72, 80, 90, 96, 100, 120, 144, 180, 200, 207 };
+    const int n = s_fastRates ? 10 : 3;
+    for (int i = 0; i < n && i < capacity; i++) rates[i] = s_fastRates ? fast[i] : r[i];
+    return n;
 }
 void vr_apply_refresh_rate(void) { s_applied++; }
 int vr_screen_curve_supported(void) { return 1; }
