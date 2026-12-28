@@ -214,11 +214,17 @@ void netDiscoveryAlsoSendTo(const char *ip) {
     }
 }
 
-/* a test's copies (127.x) share the port, where a packet to one address reaches one of them: to all */
-static void discoverySend(const void *packet, size_t size, struct sockaddr_in to) {
+/* where a beacon goes; a test's copies stay on the loopback (its socket is bound there on Windows) */
+static uint32_t discoveryEveryone(void) {
 #ifndef _WIN32
-    if (netTestLoopback()) to.sin_addr.s_addr = htonl(0x7fffffffu);   /* 127.255.255.255 */
+    if (netTestLoopback()) return htonl(0x7fffffffu);   /* 127.255.255.255 */
 #endif
+    return INADDR_BROADCAST;
+}
+
+/* a test's copies share one address and port, where a packet to it reaches one of them: to all, as a beacon */
+static void discoverySend(const void *packet, size_t size, struct sockaddr_in to) {
+    if (netTestLoopback()) to.sin_addr.s_addr = discoveryEveryone();
     sendto(s_disc_socket, (const char *)packet, (int)size, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
@@ -317,10 +323,7 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         memset(&broadcast_addr, 0, sizeof(broadcast_addr));
         broadcast_addr.sin_family = AF_INET;
         broadcast_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
-        broadcast_addr.sin_addr.s_addr = INADDR_BROADCAST;
-#ifndef _WIN32
-        if (netTestLoopback()) broadcast_addr.sin_addr.s_addr = htonl(0x7fffffffu);   /* 127.255.255.255 */
-#endif
+        broadcast_addr.sin_addr.s_addr = discoveryEveryone();
         
         sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                (struct sockaddr *)&broadcast_addr, sizeof(broadcast_addr));
