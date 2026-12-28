@@ -1,5 +1,8 @@
 #include <ultra64.h>
 #include "title2.h"
+#ifdef GEVR
+#include "gevr_texpack_preload.h"
+#endif
 
 
 f32 D_8002BB00 = 0; // Set but never read
@@ -44,13 +47,36 @@ Gfx* titleRenderFolderMenuBackgroundLines(Gfx* gdl, u8 *image, s32 xOffset, stru
 
     i = 0;
 
+#ifdef GEVR
+    /*
+     * Loaded whole, each line a rectangle of it: only the RDP's 4 KB of texture memory
+     * makes the lines textures of their own. Here that was 299 textures made in the one
+     * frame the screen came up, with an HD pack each with its mipmaps: 0.97 s on a
+     * Quest 2 as the folders came back after a mission (report #100). A pack's pictures
+     * of the lines are put together in gfx_pc.cpp (gevr_backdrop_import).
+     * Each rectangle is a whole line high: the cartridge's end a quarter short, which
+     * covers the line's one sample there and left black gaps on a finer screen.
+     */
+    gDPLoadTextureTile(
+        gdl++, image, G_IM_FMT_I, G_IM_SIZ_8b, GEVR_BACKDROP_W, GEVR_BACKDROP_H, 0, 0, GEVR_BACKDROP_W - 1, GEVR_BACKDROP_H - 1,
+        0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD
+    );
+    #define LINE_T(i) ((i) << 5)
+    #define LINE_BOTTOM(i) ((((i) + 1) + 0x10) << 2)
+#else
+    #define LINE_T(i) 0
+    #define LINE_BOTTOM(i) ((((((i) + 1) + 0x10)) << 2) - 1)
+#endif
+
     while ((i + 1) < 300) 
     {
+#ifndef GEVR
         // Load a 440 wide by 1 pixel tall 8-bit intensity texture.
         gDPLoadTextureBlock(
             gdl++, image, G_IM_FMT_I, G_IM_SIZ_8b, 440, 1, 0, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
             G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD
         );
+#endif
 
         gDPSetPrimColor(
             gdl++, 0, 0, topRed + (((bottomRed - topRed) * i) / 299.0f),
@@ -60,14 +86,14 @@ Gfx* titleRenderFolderMenuBackgroundLines(Gfx* gdl, u8 *image, s32 xOffset, stru
         if (xOffset < 0) 
         {
             gSPTextureRectangle(
-                gdl++, 0, (i + 0x10) << 2, (440 << 2) - 1, ((((i + 1) + 0x10)) << 2) - 1, G_TX_RENDERTILE, (-xOffset) << 5, 0,
+                gdl++, 0, (i + 0x10) << 2, (440 << 2) - 1, LINE_BOTTOM(i), G_TX_RENDERTILE, (-xOffset) << 5, LINE_T(i),
                 1 << 10, 1 << 10
             );
         } 
         else 
         {
             gSPTextureRectangle(
-                gdl++, xOffset << 2, (i + 0x10) << 2, (440 << 2) - 1, ((((i + 1) + 0x10)) << 2) - 1, G_TX_RENDERTILE, 0, 0,
+                gdl++, xOffset << 2, (i + 0x10) << 2, (440 << 2) - 1, LINE_BOTTOM(i), G_TX_RENDERTILE, 0, LINE_T(i),
                 1 << 10, 1 << 10
             );
         }
@@ -75,6 +101,8 @@ Gfx* titleRenderFolderMenuBackgroundLines(Gfx* gdl, u8 *image, s32 xOffset, stru
         i++;
         image += 440; // Advance the image data by 440 bytes, since each texel is 1 byte.
     }
+    #undef LINE_T
+    #undef LINE_BOTTOM
 
     D_8002BB08 = topBlue;
     D_8002BB04 = topGreen;

@@ -60,6 +60,7 @@ extern "C" {
 #include "ext_tex.h"
 }
 #include "gevr_texpack.h"
+#include "gevr_texpack_preload.h"
 #include "gevr_surface_probe.h"
 #include "gevr_surface_math.h"
 #include "gevr_static_mesh.h"
@@ -2228,10 +2229,120 @@ static bool gevr_texpack_fills_repaint(int tile, const LoadedTexture &lt) {
     return it->second;
 }
 
+/*
+ * The gun barrel behind the file select and in the eye intro (title2.c), loaded whole. The cartridge
+ * draws it a line at a time, each line a texture, so a pack has a picture for each of its 299 lines:
+ * they are put together here, a line the pack lacks from the cartridge's. Kept once made (2 MB for a
+ * 2x pack), so that coming back to the folders after a mission waits for no decoding.
+ */
+struct TpBackdrop {
+    std::vector<int> ids;           /* the pack's picture for each line, or -1 */
+    std::vector<uint8_t> native;    /* the cartridge's lines, for those */
+    std::vector<uint8_t> rgba;      /* put together, w x h */
+    uint32_t w = 0, h = 0;
+    bool waiting = false;           /* the cartridge's is shown until every line is decoded (gevr_texpack_frame) */
+    TextureCacheKey key = {};
+};
+static TpBackdrop s_tpBackdrop;
+
+static bool gevr_is_backdrop(int tile, const LoadedTexture &lt) {
+    return lt.load_type == 2 && lt.load_w == GEVR_BACKDROP_W && lt.load_h == GEVR_BACKDROP_H && lt.img_width == GEVR_BACKDROP_W
+        && rdp.texture_tile[tile].fmt == G_IM_FMT_I && rdp.texture_tile[tile].siz == G_IM_SIZ_8b;
+}
+
+/* the pack's pictures for the lines at `addr`, looked up as gevr_texpack_lookup would each; false with none */
+static bool gevr_backdrop_find(const uint8_t *addr) {
+    const uint8_t *base = (const uint8_t *)((uintptr_t)addr & ~(uintptr_t)3);
+    std::vector<int> ids(GEVR_BACKDROP_H);
+    bool any = false;
+    s_tpSwap = 3;
+    for (int y = 0; y < GEVR_BACKDROP_H; ++y) {
+        const uint32_t tex = tp_rice(base, addr - base + (intptr_t)y * GEVR_BACKDROP_W, GEVR_BACKDROP_W, 1, G_IM_SIZ_8b,
+                                     GEVR_BACKDROP_W);
+        ids[y] = tp_find(tex, G_IM_FMT_I, G_IM_SIZ_8b);
+        any = any || ids[y] >= 0;
+        if (s_tdOn && ids[y] < 0) {   /* tools/texai's dump names a texture by the line too */
+            gevr_packdump_note(tex, 0, false, G_IM_FMT_I, G_IM_SIZ_8b, GEVR_BACKDROP_W, 1, G_TX_CLAMP, G_TX_CLAMP, 0, 0);
+            if (s_td.pending) {
+                uint8_t line[GEVR_BACKDROP_W * 4];
+                for (int x = 0; x < GEVR_BACKDROP_W; ++x) memset(line + x * 4, addr[y * GEVR_BACKDROP_W + x], 4);
+                gevrtp::dump(s_td.name, line, GEVR_BACKDROP_W, 1, GEVR_BACKDROP_W * 4, s_td.line);
+                s_td.pending = false;
+            }
+        }
+    }
+    if (ids != s_tpBackdrop.ids) {
+        s_tpBackdrop.ids.swap(ids);
+        s_tpBackdrop.native.assign(addr, addr + GEVR_BACKDROP_W * GEVR_BACKDROP_H);
+        s_tpBackdrop.rgba.clear();
+    }
+    return any;
+}
+
+/* the lines put together; false while any is still being decoded (asking for it starts that) */
+static bool gevr_backdrop_ready(void) {
+    TpBackdrop &b = s_tpBackdrop;
+    if (!b.rgba.empty()) return true;
+    struct { const uint8_t *px; uint32_t w, h; } line[GEVR_BACKDROP_H] = {};
+    bool ready = true;
+    uint32_t w = GEVR_BACKDROP_W, h = 1;
+    for (int y = 0; y < GEVR_BACKDROP_H; ++y) {
+        if (b.ids[y] < 0) continue;
+        line[y].px = gevrtp::image(b.ids[y], &line[y].w, &line[y].h);
+        if (line[y].px != nullptr) {
+            w = std::max(w, line[y].w);
+            h = std::max(h, line[y].h);
+        } else if (!gevrtp::failed(b.ids[y])) {
+            ready = false;
+        }
+    }
+    if (!ready) return false;
+    b.w = std::min<uint32_t>(w, 2048);
+    b.h = std::min<uint32_t>(h, 6) * GEVR_BACKDROP_H;   /* 2048 at most, as a pack's own pictures */
+    b.rgba.resize((size_t)b.w * b.h * 4);
+    const uint32_t each = b.h / GEVR_BACKDROP_H;
+    int own = 0;
+    for (int y = 0; y < GEVR_BACKDROP_H; ++y) {
+        own += line[y].px == nullptr;
+        for (uint32_t r = 0; r < each; ++r) {
+            uint8_t *dst = &b.rgba[(size_t)(y * each + r) * b.w * 4];
+            if (line[y].px == nullptr) {
+                const uint8_t *src = &b.native[(size_t)y * GEVR_BACKDROP_W];
+                for (uint32_t x = 0; x < b.w; ++x) memset(dst + x * 4, src[x * GEVR_BACKDROP_W / b.w], 4);
+                continue;
+            }
+            const uint8_t *src = line[y].px + (size_t)(r * line[y].h / each) * line[y].w * 4;
+            if (line[y].w == b.w) {
+                memcpy(dst, src, (size_t)b.w * 4);
+            } else {
+                for (uint32_t x = 0; x < b.w; ++x) memcpy(dst + x * 4, src + (size_t)(x * line[y].w / b.w) * 4, 4);
+            }
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "texpack: the gun barrel's %d lines as one picture, %ux%u, %d of them the cartridge's",
+                 GEVR_BACKDROP_H, b.w, b.h, own);
+    return true;
+}
+
+/* the backdrop's miss: true with the pack's picture uploaded; else the cartridge's is */
+static bool gevr_backdrop_import(const LoadedTexture &lt, const TextureCacheKey &key) {
+    if (!gevr_backdrop_find(lt.addr) || !s_tpActive) return false;
+    if (!gevr_backdrop_ready()) {
+        s_tpBackdrop.key = key;
+        s_tpBackdrop.waiting = true;
+        s_tpBusy.store(1, std::memory_order_relaxed);
+        return false;
+    }
+    gfx_rapi->upload_texture_hd(s_tpBackdrop.rgba.data(), s_tpBackdrop.w, s_tpBackdrop.h);
+    s_gevrTcHdUploads++;
+    return true;
+}
+
 /* import_texture's miss: the pack's image if there is one and it's decoded. */
 static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const TextureCacheKey &key) {
     s_td.pending = false;
     if (!s_tpActive && !s_tdOn) return false;
+    if (gevr_is_backdrop(tile, lt)) return gevr_backdrop_import(lt, key);
     // LOD can also blend two independent full-size textures. Look up the tile
     // actually sampled by TEXEL1; the Dam's snowy cliff rock is tile 1.
     uint32_t hw, hh, iw, ih;
@@ -2381,6 +2492,20 @@ extern "C" void gevrTexpackStartEarly(void) {
     gevrtp::start(normal.c_str());
 }
 
+/* issue #52: the texture cache's traffic every 5 s, with a pack or without */
+static void gevr_texcache_log(void) {
+    static unsigned frames;
+    if (++frames < 300) return;
+    frames = 0;
+    if (s_gevrTcMisses || s_gevrTcEvictions || s_gevrTcHdUploads || s_gevrTcRefused) {
+        sysLogPrintf(LOG_NOTE, "texcache: %u entries; last 5 s: %u loads, %u evicted, %u pack uploads, %u refused; "
+                     "%u queued, %u decoding", (unsigned)gfx_texture_cache.map.size(), s_gevrTcMisses,
+                     s_gevrTcEvictions, s_gevrTcHdUploads, s_gevrTcRefused, (unsigned)s_tpUploads.size(),
+                     (unsigned)s_tpPending.size());
+    }
+    s_gevrTcMisses = s_gevrTcEvictions = s_gevrTcHdUploads = s_gevrTcRefused = 0;
+}
+
 /* Once a frame: start the pack, and swap in images as they finish decoding. */
 static void gevr_texpack_frame(void) {
     GevrProfileSection profile(GEVR_TIME_TEX_READY);
@@ -2417,6 +2542,7 @@ static void gevr_texpack_frame(void) {
             gfx_texture_cache_clear();   // what is already uploaded is looked at again
         }
     }
+    gevr_texcache_log();
     if (!s_tpActive) {
         /* a pack chosen and still indexing: what is drawn is the game's own until it is done */
         s_tpBusy.store(!s_tpIndexed && gevrTexpackState() == 1, std::memory_order_relaxed);
@@ -2479,21 +2605,28 @@ static void gevr_texpack_frame(void) {
         rendering_state.textures[0] = nullptr;   // unit 0 was rebound
         rdp.textures_changed[0] = true;
     }
+    if (s_tpBackdrop.waiting) {
+        auto it = gfx_texture_cache.map.find(s_tpBackdrop.key);
+        if (it == gfx_texture_cache.map.end()) {
+            s_tpBackdrop.waiting = false;   // left meanwhile: imported again when next drawn
+        } else if (gevr_backdrop_ready()) {
+            s_tpBackdrop.waiting = false;
+            gfx_flush();
+            gfx_rapi->select_texture(0, it->second.texture_id, false);
+            gfx_rapi->upload_texture_hd(s_tpBackdrop.rgba.data(), s_tpBackdrop.w, s_tpBackdrop.h);
+            s_gevrTcHdUploads++;
+            rendering_state.textures[0] = nullptr;   // unit 0 was rebound
+            rdp.textures_changed[0] = true;
+        }
+    }
     /* what the frame before drew asked for its images there (gevr_texpack_import): all in now */
-    s_tpBusy.store(!s_tpUploads.empty() || !s_tpPending.empty(), std::memory_order_relaxed);
+    s_tpBusy.store(!s_tpUploads.empty() || !s_tpPending.empty() || s_tpBackdrop.waiting, std::memory_order_relaxed);
     gevrtp::trim((size_t)160 << 20);
 
     {
         static unsigned frames;
         if (++frames >= 300) {
             frames = 0;
-            if (s_gevrTcMisses || s_gevrTcEvictions || s_gevrTcHdUploads || s_gevrTcRefused) {
-                sysLogPrintf(LOG_NOTE, "texcache: %u entries; last 5 s: %u loads, %u evicted, %u pack uploads, %u refused; "
-                             "%u queued, %u decoding", (unsigned)gfx_texture_cache.map.size(), s_gevrTcMisses,
-                             s_gevrTcEvictions, s_gevrTcHdUploads, s_gevrTcRefused, (unsigned)s_tpUploads.size(),
-                             (unsigned)s_tpPending.size());
-            }
-            s_gevrTcMisses = s_gevrTcEvictions = s_gevrTcHdUploads = s_gevrTcRefused = 0;
             FILE *pf = gevrControlOpen(fsFullPath("$S/gevr_texprobe.txt"), "r");
             unsigned probe = 0;
             if (pf != nullptr) {
@@ -5516,17 +5649,6 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
 static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint8_t tile, int16_t uls,
                                      int16_t ult, int16_t dsdx, int16_t dtdy, bool flip) {
     uint64_t saved_combine_mode = rdp.combine_mode;
-    // GE's one-row I8 strips end at y + 0.75 in native pixels. At native
-    // resolution this covers the row's sample; scaling that geometry to the
-    // cinema target exposes a quarter-row black gap. Preserve full row
-    // coverage for this exact strip shape, leaving general subpixel rects
-    // and COPY mode's separate inclusive-edge rule alone.
-    if ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_1CYCLE &&
-        !flip && rdp.texture_tile[tile].fmt == G_IM_FMT_I &&
-        rdp.texture_tile[tile].siz == G_IM_SIZ_8b &&
-        rdp.texture_tile[tile].height == 1 && (uly & 3) == 0 && lry - uly == 3) {
-        ++lry;
-    }
     if ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY) {
         // Per RDP Command Summary Set Tile's shift s and this dsdx should be set to 4 texels
         // Divide by 4 to get 1 instead

@@ -24,6 +24,8 @@ static void scan(const std::string &, std::vector<Entry> &entries,
 }
 """ + production[scan_end:]
 production += "\n} // namespace gevrtp\n" + loader[loader.index('extern "C" void gevrTexpackPreloadGlyph'):]
+# the backdrop's size, and the C interface the loader defines
+production = (ROOT / "port/include/gevr_texpack_preload.h").read_text().replace("#pragma once", "") + production
 renderer = (ROOT / "port/fast3d/gfx_pc.cpp").read_text()
 checksum = renderer[renderer.index("static int s_tpSwap = 3;"):renderer.index("/* the highest colour index")]
 

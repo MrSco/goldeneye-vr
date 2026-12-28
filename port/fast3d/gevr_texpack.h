@@ -29,6 +29,8 @@ int find(uint64_t key, uint8_t fmt, uint8_t siz, bool bean = false);
 // The decoded image (RGBA8, top row first) when it's ready; otherwise NULL, and
 // the decode is queued.
 const uint8_t *image(int id, uint32_t *w, uint32_t *h);
+// It could not be decoded, and never will be.
+bool failed(int id);
 // Entries whose decode finished (or failed) since the last call.
 int takeDone(int *ids, int max);
 // Free the least recently used images while more than budget bytes are held.

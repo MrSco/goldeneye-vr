@@ -477,6 +477,12 @@ const uint8_t *image(int id, uint32_t *w, uint32_t *h) {
     return nullptr;
 }
 
+bool failed(int id) {
+    if (!s_ready || id < 0 || id >= (int)s_entries.size()) return true;
+    std::lock_guard<std::mutex> lk(s_mu);
+    return s_entries[id].state == FAILED;
+}
+
 int takeDone(int *ids, int max) {
     if (!s_ready) return 0;
     std::lock_guard<std::mutex> lk(s_mu);
@@ -658,10 +664,10 @@ extern "C" void gevrTexpackPreloadFont(const unsigned char *data, unsigned int s
 
 extern "C" void gevrTexpackPreloadBackground(const unsigned char *data, unsigned int size) {
     if (!gevrtp::s_started || data == nullptr || size < 10) return;
-    // titleRenderFolderMenuBackgroundLines draws this one static image as
-    // 299 separate 440x1 I8 loads. Decode its RLE once at ROM binding so all
-    // those exact pack keys can be warmed long before file select opens.
-    constexpr size_t width = 440, rows = 299, total = width * rows;
+    // The cartridge draws this one static image as 299 separate 440x1 I8
+    // loads, and packs have a picture for each. Decode its RLE once at ROM
+    // binding so all those pack keys can be warmed long before file select opens.
+    constexpr size_t width = GEVR_BACKDROP_W, rows = GEVR_BACKDROP_H, total = width * rows;
     if (((data[0] << 8) | data[1]) != width || ((data[2] << 8) | data[3]) != rows) return;
     std::vector<uint8_t> pixels(total);
     size_t src = 10, dst = 0;
