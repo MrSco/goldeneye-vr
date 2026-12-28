@@ -1829,9 +1829,13 @@ def main():
             # what the client hears of it (owner 2026-12-23: a guest heard its own shots alone): his
             # cry when the host's shot hit him (its own shot's cry is its own), and his fall
             cries = client.findall(r'guard \d+ cries out, hit on the host', marks[1])
-            falls = client.findall(r'guard \d+ falls as on the host: his body lands at frames (-?\d+) and', marks[1])
+            # (two of the deaths a head hit picks from land without a sound in the game's own table:
+            # a sound still to come, or a death that has none; never one the client did not know)
+            falls = client.findall(r'guard \d+ falls (?:as on the host: (?:his body lands at frames (-?\d+) and'
+                                   r'|a death whose landing has no (sound))|by a death no table has)', marks[1])
             scheck(f"{shooter.name}'s hit: the client hears the guard cry out and fall",
-                   len(cries) == (shooter is host) and len(falls) == 1 and int(falls[0].group(1)) > 0,
+                   len(cries) == (shooter is host) and len(falls) == 1
+                   and (falls[0].group(2) is not None or int(falls[0].group(1) or -1) > 0),
                    f'{[m.group(0) for m in cries + falls]}')
 
     def tracers():

@@ -5928,8 +5928,20 @@ void gevrPuppetDied(ChrRecord *self)
     }
     self->act_die.thudframe1 = thud1 > now ? thud1 : -1.0f;
     self->act_die.thudframe2 = thud2 > now ? thud2 : -1.0f;
-    sysLogPrintf(LOG_NOTE, "guard %d falls as on the host: his body lands at frames %.0f and %.0f of his fall, now %.0f",
-                 self->chrnum, self->act_die.thudframe1, self->act_die.thudframe2, now);
+    if (!found)
+    {
+        sysLogPrintf(LOG_NOTE, "guard %d falls by a death no table has: his body lands unheard", self->chrnum);
+    }
+    else if (thud1 < 0.0f && thud2 < 0.0f)
+    {
+        /* the game's own: death_head and death_left_leg land without a sound */
+        sysLogPrintf(LOG_NOTE, "guard %d falls as on the host: a death whose landing has no sound", self->chrnum);
+    }
+    else
+    {
+        sysLogPrintf(LOG_NOTE, "guard %d falls as on the host: his body lands at frames %.0f and %.0f of his fall, now %.0f",
+                     self->chrnum, self->act_die.thudframe1, self->act_die.thudframe2, now);
+    }
 }
 
 /**
