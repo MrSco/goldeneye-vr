@@ -46,7 +46,7 @@ not run, and the last lines say so (release/full_suites.sh runs those on the Mac
 virtual machines have none).
 
 A test that fails while this machine itself stood still is run again, and says so: see Stalls,
-and driver_stop for its graphics driver; so is one whose screen went away (Linux: Screen).
+and game_stop for its graphics driver and its memory; so is one whose screen went away (Linux: Screen).
 """
 import argparse
 import os
@@ -368,21 +368,36 @@ class Stalls:
 
 
 DRIVER = re.compile(r"prl_|nvogl|atio|ig\w+icd|libgallium|libGLX|d3d1|dxgi", re.I)
+# the watchdog's word on memory: what the machine had left, and the game thread's own pages read back from the drive
+STARVED = re.compile(r"memory \(stall\): .*?system available (\d+) MB.*?game thread (\d+), state D\b")
 
 
-def driver_stop(folder):
-    """seconds the graphics driver held a game of this run, by the game's own watchdog, or 0: the virtual
-    machine's stood 5 s in one draw while the files, the memory and the other games went on (Windows on the
-    Mac, 2026-12-28, "no retrace for 5 s"). A game that hangs there by its own fault does so again."""
+def in_driver(stack):
+    """whether the game's thread stood in the graphics driver: that comes before anything of the game's. Linux
+    asks the thread itself, so its stack begins with the game's signal handler and libc's way into it"""
+    lines = stack.splitlines()
+    if len(lines) > 1 and "GoldenEyeVR" in lines[0] and "libc.so" in lines[1]:
+        lines = lines[2:]
+    return bool(DRIVER.search("\n".join(lines).split("GoldenEyeVR", 1)[0]))
+
+
+def game_stop(folder):
+    """seconds a game of this run stood by its machine's fault, by the game's own watchdog, or 0:
+    - in the graphics driver: the virtual machine's stood 5 s in one draw while the files, the memory and the
+      other games went on (Windows on the Mac, 2026-12-28, "no retrace for 5 s"). A game that hangs there by
+      its own fault does so again.
+    - for memory: under 512 MB left and its thread waiting on the drive (D), which had fetched 20 or more of its
+      pages back since it began (Linux, 2026-12-28: 19 s, with 300 of 8000 MB left; the other games went on, so
+      Stalls saw no time that all of them waited)"""
     longest = 0.0
     for at, folders, files in os.walk(folder):
         folders[:] = [f for f in folders if f != "texture-packs"]   # may be a link to the XBLA files
         if "gevr.log" not in files:
             continue
         text = (Path(at) / "gevr.log").read_text(encoding="utf-8", errors="replace")
-        for stack in re.findall(r"(?:^.*watchdog stack #\d+ .*\n)+", text, re.M):
-            if DRIVER.search(stack.split("GoldenEyeVR", 1)[0]):   # what it had called when it stood
-                longest = max([longest] + [int(ms) / 1000 for ms in re.findall(r"the game stood still, (\d+) ms", text)])
+        if (any(in_driver(stack) for stack in re.findall(r"(?:^.*watchdog stack #\d+ .*\n)+", text, re.M))
+                or any(int(left) < 512 and int(pages) >= 20 for left, pages in STARVED.findall(text))):
+            longest = max([longest] + [int(ms) / 1000 for ms in re.findall(r"the game stood still, (\d+) ms", text)])
     return longest
 
 
@@ -583,7 +598,7 @@ def main():
             start = time.monotonic()
             result = run_one(test, log, start)
             failed_here = result[1] not in (0, "timeout")
-            stop = (stalls.since(start) or driver_stop(result[4])) if failed_here else 0
+            stop = (stalls.since(start) or game_stop(result[4])) if failed_here else 0
             stop = f"{stop:.0f} s" if stop else "its screen went away" if failed_here and stalls.screen.went(start) else ""
             if not stop or len(stopped) == Stalls.AGAIN:
                 return result + (stopped,)

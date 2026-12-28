@@ -144,16 +144,25 @@ def main():
             runner.Stalls.memory_waits = staticmethod(real)
         assert (stalls.since(began) >= 2) == stop, (part, stalls.seen)
     assert runner.Stalls.memory_waits() >= 0
-    # a game that stood in the graphics driver, by its watchdog's stack; not one that stood in itself
+    # a game that stood in the graphics driver, by its watchdog's stack; not one that stood in itself. Linux's
+    # begins with the handler that says it. And one that waited for its memory on a machine with none left
     line = '2026-12-28 01:47:28 ERROR: watchdog stack #{} 0x7ff ({}+0x1)\n'
-    for modules, stop in ((('win32u.dll', 'prl_gldd.dll', 'GoldenEyeVR.exe'), 5.322),
-                          (('ntdll.dll', 'GoldenEyeVR.exe', 'prl_gldd.dll'), 0)):
+    memory = ('2026-12-28 13:43:57 ERROR: memory (stall): rss 469 MB, peak 469 MB, swapped 0 MB; system available {} MB, '
+              'swap free 5647 of 8191 MB; major faults 102 (game thread {}, state {}); pressure 10 s some 0.0% full 0.0\n')
+    game, libc, mesa = '/tmp/game/GoldenEyeVR', '/lib/libc.so.6', '/lib/libgallium-25.2.8.so'
+    for modules, said, stop in ((('win32u.dll', 'prl_gldd.dll', 'GoldenEyeVR.exe'), '', 5.322),
+                                (('ntdll.dll', 'GoldenEyeVR.exe', 'prl_gldd.dll'), '', 0),
+                                ((game, libc, libc, mesa, game), '', 5.322),
+                                ((game, libc, game, mesa), '', 0),
+                                ((game, libc, game), memory.format(308, 97, 'D'), 5.322),
+                                ((game, libc, game), memory.format(5200, 97, 'D'), 0),    # memory enough: its own reads
+                                ((game, libc, game), memory.format(308, 0, 'S'), 0)):     # it waited for something else
         with tempfile.TemporaryDirectory(prefix='gevr-run-stalls-') as temp:
             (Path(temp) / 'client').mkdir()
             (Path(temp) / 'client/gevr.log').write_text(
-                'input script: 11379 ms: the game stood still, 5322 ms left out\n'
+                'input script: 11379 ms: the game stood still, 5322 ms left out\n' + said
                 + ''.join(line.format(i, m) for i, m in enumerate(modules)))
-            assert runner.driver_stop(Path(temp)) == stop, modules
+            assert runner.game_stop(Path(temp)) == stop, (modules, said)
     if sys.platform == 'linux':
         screen_goes()
     print('PASS: a test that failed while the machine stood still is run again, and no other; one that asks runs alone')
