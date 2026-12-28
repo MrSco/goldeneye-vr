@@ -29,6 +29,14 @@ update), 2026-12-25, tag on 361dc5c6 ([notes](docs/releases/v0.6.7.md)).
 
 **Next numbers:** versionCode 156, TestFlight iOS 166 / visionOS 41 / tvOS 28.
 
+**The full suite on the branch below, 2026-12-28 (b7a9a936; since then only tests, their tools and a
+test's log line changed):** Linux 411 passed, 4 failed; Windows 427 passed, 3 failed; all 17 co-op
+scenarios; the server gate; 252 Java tests; the web, iOS, tvOS and visionOS apps build, and iOS and
+tvOS start in their simulators. Each failure was the test's or its machine's and passes now;
+test_skin_shader runs on Linux only (it needs WSL on Windows). The Linux VM's hidden screen was gone
+for part of the run, so those 97 tests ran again. 63b46a9e is on the owner's Quest: menus, Dam in
+stereo, no crash.
+
 **On t3/fix-coop-controls-ammo (local, not pushed), from the owner's Quest + Apple TV co-op
 test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Joining"
 (gevr_coop_playtest.py --scenario hoststops); X on a flat game's pad is Previous weapon; a pad's
@@ -37,8 +45,7 @@ slider's number; a gun put away gives its magazine to the hand that draws it nex
 Played on the PC build, the reload on the Quest (0.6.7 fails it, this passes); the tvOS
 simulator app builds. #446: keys, cards and mission items have their names in co-op and can be
 chosen (Aztec could not be finished), and one anyone takes is everyone's (Bunker II's safe takes
-two keys; [notes](docs/issue-94-coop.md)). This build is on the owner's Quest since 2026-12-27,
-to try before a push. #445: the Steam Frame's launcher lists ROMs from the Frame's Downloads or
+two keys; [notes](docs/issue-94-coop.md)). #445: the Steam Frame's launcher lists ROMs from the Frame's Downloads or
 beside the APK (its system file window opens out of sight; [notes](docs/pc-platforms.md)): seen on
 an Android 11 emulator given Lepton's grant, not on a Frame. The headset's loading screens have the
 Screen shape's 16:9 as the menus and cutscenes do (were 4:3), and so has a cutscene's or the
