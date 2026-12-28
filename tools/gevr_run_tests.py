@@ -37,6 +37,8 @@ A test that can only run on one platform has the line "# gevr_run_tests: only on
 (or linux): elsewhere it is not run and is listed as not for this platform, neither a
 pass nor a failure. Everything else runs on every platform and must pass there
 (owner, 2026-12-11).
+
+A test that fails while this machine itself stood still is run again, and says so: see Stalls.
 """
 import argparse
 import os
@@ -235,6 +237,55 @@ class GamePort:
             self.threads.release()
 
 
+class Stalls:
+    """The times this machine stood still while the tests ran, measured beside them.
+
+    Two virtual machines testing on one drive (the Mac, 2026-12-27) stopped each other's: opening a
+    file took up to 9 s, every game writing its log stood for as long, and a script's presses, 0.5 s
+    apart, then ran one a frame: 5 tests failed on nothing of the game's. So a small file is opened
+    and written four times a second, as the game's log is. A test that failed while that took LONG or
+    more is run again, twice at most, and its line says so; one that failed on a machine that kept
+    going is not, and one that fails every time fails."""
+    LONG = 2.0
+    AGAIN = 2
+
+    def __init__(self, step=0.25):
+        self.step = step
+        self.seen = []                 # (start, end) of each stop, monotonic
+        self.last = time.monotonic()   # the probe before this one ended
+        self.file = Path(tempfile.mkdtemp(prefix="gevr-stalls-")) / "probe.txt"
+        self.over = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def probe(self):
+        with open(self.file, "w") as f:
+            f.write("x" * 200)
+
+    def _loop(self):
+        while not self.over.wait(self.step):
+            try:
+                self.probe()
+            except OSError:   # a full disk: no stop
+                pass
+            now = time.monotonic()
+            if now - self.last - self.step >= self.LONG:
+                self.seen.append((self.last, now))
+            self.last = now
+
+    def since(self, start):
+        """seconds of the longest stop that touched the time from start to now, or 0"""
+        now, last = time.monotonic(), self.last
+        stops = [(a, b) for a, b in list(self.seen) + [(last, now)] if b > start]
+        longest = max([b - a - self.step for a, b in stops], default=0)
+        return longest if longest >= self.LONG else 0
+
+    def close(self):
+        self.over.set()
+        self.thread.join(1)
+        remove_run_folder(self.file.parent)
+
+
 # the asset files, by the variable each test reads (port/tests)
 ASSETS = {
     "GEVR_GE_ROM": "007 - GoldenEye.z64",
@@ -401,13 +452,27 @@ def main():
         return 1
 
     port = GamePort()   # the game's port: one hosting test at a time
+    stalls = Stalls()
 
     def run(test):
         log = logs / (test.stem + ".log")
         if GAME_PORT_MARK in test.read_text(encoding="utf-8", errors="replace"):
             with port:
-                return run_one(test, log, time.monotonic())
-        return run_one(test, log, time.monotonic())
+                return run_whole(test, log)
+        return run_whole(test, log)
+
+    def run_whole(test, log):
+        """run_one, and again if it failed while the machine stood still; the last run counts"""
+        stopped = []
+        while True:
+            start = time.monotonic()
+            result = run_one(test, log, start)
+            stop = stalls.since(start) if result[1] != 0 else 0
+            if not stop or len(stopped) == Stalls.AGAIN:
+                return result + (stopped,)
+            stopped.append(stop)
+            os.replace(log, log.with_name(f"{test.stem}.stalled{len(stopped)}.log"))
+            remove_run_folder(result[4])
 
     def run_one(test, log, start):
         folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
@@ -424,10 +489,14 @@ def main():
                 rc = "timeout"
         return test.stem, rc, time.monotonic() - start, log, folder
 
-    failed = []
+    failed, reran = [], []
     print(f"{len(tests)} tests, {args.jobs} at a time; logs in {logs}")
     with ThreadPoolExecutor(args.jobs) as pool:
-        for name, rc, secs, log, folder in pool.map(run, tests):
+        for name, rc, secs, log, folder, stopped in pool.map(run, tests):
+            if stopped:
+                reran.append(name)
+                print(f"  again {name}: failed while this machine stood still (" +
+                      ", ".join(f"{s:.0f} s" for s in stopped) + f"), logs {name}.stalled*.log")
             skips = skipped(log) if rc == 0 else []
             # a test that hosted on or joined the game's port without the mark ran beside
             # others that do (2026-12-18: a solo test reached another checkout's host, "ROM pack
@@ -454,6 +523,9 @@ def main():
             for line in tail:
                 print("        " + line[:200])
             print(f"        its temp folder is kept: {folder}")
+    stalls.close()
+    if reran:
+        print(f"{len(reran)} run again after this machine stood still: " + " ".join(reran))
     print(f"{len(tests) - len(failed)} passed, {len(failed)} failed" + (": " + " ".join(failed) if failed else ""))
     return min(len(failed), 100)
 
