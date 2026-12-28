@@ -41,6 +41,10 @@ pass nor a failure. Everything else runs on every platform and must pass there
 A test that measures the game's speed has the line ALONE_MARK: it runs by itself after the
 others (test_coop_playtest's 180 fps, with other games drawn beside it, was half that).
 
+A test that has Gradle build something has the line SDK_MARK: without an Android SDK it is
+not run, and the last lines say so (release/full_suites.sh runs those on the Mac itself, whose
+virtual machines have none).
+
 A test that fails while this machine itself stood still is run again, and says so: see Stalls.
 """
 import argparse
@@ -59,6 +63,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
 ALONE_MARK = "# gevr_run_tests: alone"
+SDK_MARK = "# gevr_run_tests: only with the Android SDK"
 TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)
 STARTS_GAME = re.compile(r"find_build|GEVR_PC_BUILD|GEVR_PC_EXE_DIR|GEVR_PACKMESH_EXE|GEVR_WEB_BUILD_DIR|gradlew|^# gevr_run_tests: (hosts|timeout)", re.M)
 SYSTEM_TEMP = tempfile.gettempdir()
@@ -333,6 +338,13 @@ def main_checkout():
     return Path(common).parent
 
 
+def android_sdk():
+    """whether this machine has an Android SDK, where test_quest1_flavor.gradle_env looks for it"""
+    if os.environ.get("ANDROID_HOME") or (Path.home() / "gevr-linux-deps" / "android-sdk").is_dir():
+        return True
+    return any((c / "android" / "local.properties").is_file() for c in (ROOT, main_checkout()))
+
+
 def test_env(build, problems, quick=False):
     """The variables the tests read, set where this machine has the thing (one given
     already stays); what is missing goes in problems"""
@@ -443,6 +455,13 @@ def main():
     tests = [t for t in tests if t not in elsewhere]
     if elsewhere:
         print(f"not for {this_platform()}, not run: " + " ".join(f"{t.stem} (only on {only_on(t)})" for t in elsewhere))
+    no_sdk = [t for t in tests if SDK_MARK in t.read_text(encoding="utf-8", errors="replace")]
+    if no_sdk and android_sdk():
+        no_sdk = []
+    tests = [t for t in tests if t not in no_sdk]
+    if not tests and no_sdk:
+        print("not run, no Android SDK here: " + " ".join(t.stem for t in no_sdk))
+        return 1
     if not tests:
         print("no tests match")
         return 1
@@ -467,17 +486,17 @@ def main():
         return run_whole(test, log)
 
     def run_whole(test, log):
-        """run_one, and again if it failed while the machine stood still; the last run counts"""
+        """run_one, and again if it failed while the machine stood still; the last run counts (a test
+        that never ended is not run again: it may be a hang)"""
         stopped = []
         while True:
             start = time.monotonic()
             result = run_one(test, log, start)
-            stop = stalls.since(start) if result[1] != 0 else 0
+            stop = stalls.since(start) if result[1] not in (0, "timeout") else 0
             if not stop or len(stopped) == Stalls.AGAIN:
                 return result + (stopped,)
-            stopped.append(stop)
+            stopped.append((stop, result[4]))
             os.replace(log, log.with_name(f"{test.stem}.stalled{len(stopped)}.log"))
-            remove_run_folder(result[4])
 
     def run_one(test, log, start):
         folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
@@ -503,7 +522,9 @@ def main():
             if stopped:
                 reran.append(name)
                 print(f"  again {name}: failed while this machine stood still (" +
-                      ", ".join(f"{s:.0f} s" for s in stopped) + f"), logs {name}.stalled*.log")
+                      ", ".join(f"{s:.0f} s" for s, _ in stopped) + f"), logs {name}.stalled*.log")
+                for _, kept in stopped:
+                    print(f"        that run's temp folder is kept: {kept}")
             skips = skipped(log) if rc == 0 else []
             # a test that hosted on or joined the game's port without the mark ran beside
             # others that do (2026-12-18: a solo test reached another checkout's host, "ROM pack
@@ -532,7 +553,10 @@ def main():
             print(f"        its temp folder is kept: {folder}")
     stalls.close()
     if reran:
-        print(f"{len(reran)} run again after this machine stood still: " + " ".join(reran))
+        print(f"{len(reran)} run again after this machine stood still (read their first logs): " + " ".join(reran))
+    if no_sdk:
+        print(f"{len(no_sdk)} not run, no Android SDK here (run them where there is one): " +
+              " ".join(t.stem for t in no_sdk))
     print(f"{len(tests) - len(failed)} passed, {len(failed)} failed" + (": " + " ".join(failed) if failed else ""))
     return min(len(failed), 100)
 

@@ -10,6 +10,7 @@ Quest's folder. Its APK now has the game's own file list on the Frame's Download
      it comes from the folder the game itself uses (vr_menus.cpp dataDirOverUsb)
 The list itself: test_launcher_ui.py and test_file_list_play.py.
 """
+# gevr_run_tests: only with the Android SDK
 import os
 import re
 import subprocess

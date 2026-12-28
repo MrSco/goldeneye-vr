@@ -23,6 +23,7 @@ asset, GoldenEyeVR-X.Y.Z-quest1.apk, which no Quest updater may take.
      with the v0.6.5 file: null with the one flag, its signer with both)
 """
 from pathlib import Path
+# gevr_run_tests: only with the Android SDK
 import os
 import re
 import shutil

@@ -9,11 +9,14 @@ And one that asks to run alone (ALONE_MARK) does, after all the others.
 Made-up tests, run by the runner itself: one fails the first time and passes the next, one
 always fails, one passes. On a machine that stops they are run 2, 3 and 1 times; on one that doesn't,
 once each, and the first is a failure. test_alone, first by name, passes only if the others are over.
-The probe is the real one but for the stop, made here.
+The stops are made up as well: a real one here must not count. A test that never ends is not run
+again, a run that failed in a stop keeps its folder, and test_sdk (SDK_MARK) runs only with an SDK.
 """
 import contextlib
 import io
 import os
+import re
+import shutil
 import sys
 import tempfile
 import time
@@ -24,10 +27,12 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import gevr_run_tests as runner  # noqa: E402
 
 TESTS = {
-    'test_alone': 'sys.exit(0 if len(list(Path(__file__).parent.glob("*.over"))) == 4 else 1)   # gevr_run_tests: alone',
+    'test_alone': 'sys.exit(0 if len(list(Path(__file__).parent.glob("*.over"))) == 5 + (Path(__file__).parent / "test_sdk.over").exists() else 1)   # gevr_run_tests: alone',
     'test_first_time': 'sys.exit(1 if runs == 1 else 0)',
     'test_never': 'sys.exit(1)',
     'test_fine': 'sys.exit(0)',
+    'test_hang': 'time.sleep(60)',
+    'test_sdk': 'sys.exit(0)   # gevr_run_tests: only with the Android SDK',
 }
 BODY = '''import sys, time
 from pathlib import Path
@@ -39,40 +44,48 @@ count.with_suffix('.over').write_text('')
 '''
 
 
-def play(stop):
+def play(stop, sdk):
     """the runner over the tests, the machine's probe blocked for stop seconds each time"""
     with tempfile.TemporaryDirectory(prefix='gevr-run-stalls-') as temp:
         folder = Path(temp) / 'port/tests'
         folder.mkdir(parents=True)
         for name, end in TESTS.items():
             (folder / f'{name}.py').write_text(BODY + end + '\n')
-        real, probe = (runner.ROOT, sys.argv, runner.Stalls.LONG, runner.test_env), runner.Stalls.probe
-
-        def slow(self):
-            probe(self)
-            time.sleep(stop)
+        real = runner.ROOT, sys.argv, runner.Stalls.LONG, runner.test_env, runner.android_sdk, runner.Stalls.probe
         out = io.StringIO()
         try:
-            runner.ROOT, runner.Stalls.LONG, runner.Stalls.probe = Path(temp), 0.3, slow
+            # (a busy machine may hold the probe's thread up itself: 20 s is no pause of that kind)
+            runner.ROOT, runner.Stalls.LONG = Path(temp), 0.3 if stop else 20
+            runner.Stalls.probe = lambda self: time.sleep(stop)
+            runner.android_sdk = lambda: sdk
             runner.test_env = lambda *_: dict(os.environ)   # no assets, no build
-            sys.argv = ['gevr_run_tests.py', '--quick', '--no-build', '--allow-skips', '-j', '3', '--logs', f'{temp}/logs']
+            sys.argv = ['gevr_run_tests.py', '--quick', '--no-build', '--allow-skips', '-j', '4', '--timeout', '4',
+                        '--logs', f'{temp}/logs']
             with contextlib.redirect_stdout(out):
                 code = runner.main()
         finally:
-            (runner.ROOT, sys.argv, runner.Stalls.LONG, runner.test_env), runner.Stalls.probe = real, probe
+            runner.ROOT, sys.argv, runner.Stalls.LONG, runner.test_env, runner.android_sdk, runner.Stalls.probe = real
         kept = sorted(p.name for p in (Path(temp) / 'logs').glob('*.stalled*.log'))
-        return code, {n: int((folder / f'{n}.runs').read_text()) for n in TESTS}, out.getvalue(), kept
+        folders = [Path(f) for f in re.findall(r'temp folder is kept: (.+)', out.getvalue())]
+        there = [f.is_dir() for f in folders]
+        for f in folders:
+            shutil.rmtree(f, ignore_errors=True)
+        ran = {n: int((folder / f'{n}.runs').read_text()) for n in TESTS if (folder / f'{n}.runs').exists()}
+        return code, ran, out.getvalue(), kept, there
 
 
 def main():
-    code, runs, out, kept = play(0.45)
-    assert runs == {'test_alone': 1, 'test_first_time': 2, 'test_never': 3, 'test_fine': 1}, (runs, out)
-    assert code == 1 and '  ok    test_first_time' in out and '  FAIL  test_never' in out, out
-    assert '2 run again after this machine stood still: test_first_time test_never' in out, out
+    code, runs, out, kept, there = play(0.45, sdk=True)
+    assert runs == {'test_alone': 1, 'test_first_time': 2, 'test_never': 3, 'test_fine': 1, 'test_hang': 1,
+                    'test_sdk': 1}, (runs, out)
+    assert there == [True] * 5, (there, out)   # first_time's first, never's three, the hang's
+    assert code == 2 and '  ok    test_first_time' in out and '  FAIL  test_never' in out, out
+    assert '2 run again after this machine stood still (read their first logs): test_first_time test_never' in out, out
     assert kept == ['test_first_time.stalled1.log', 'test_never.stalled1.log', 'test_never.stalled2.log'], kept
-    code, runs, out, kept = play(0)
+    code, runs, out, kept, there = play(0, sdk=False)
     assert set(runs.values()) == {1} and not kept, (runs, kept, out)
-    assert code == 2 and '  FAIL  test_first_time' in out and 'again' not in out, out
+    assert 'test_sdk' not in runs and '1 not run, no Android SDK here (run them where there is one): test_sdk' in out, out
+    assert code == 3 and '  FAIL  test_first_time' in out and 'again' not in out, out
     # a stop before a test began is not the test's
     stalls = runner.Stalls(step=0.05)
     now = time.monotonic()
