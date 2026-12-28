@@ -1504,6 +1504,35 @@ char *frontGetPlayersFavoriteWeaponInHand(int player,int hand) {
  * or a page puts it on its first row (frontPointerRelease): then until it moves again */
 static s32 s_frontPointing = FALSE;
 void frontPointerRelease(void) { s_frontPointing = FALSE; }
+
+/*
+ * Whether the laser or the mouse, at u, v, takes slot's crosshair now (hit: gevrVrScreenPointer's
+ * answer, 2 it moved). After a stick (pushed) has moved it, only once it has gone a little way
+ * from where it was then: a hand on the stick never holds its laser still, and the crosshair
+ * jumped back to it as the stick was let go.
+ */
+static s32 frontPointerTakes(s32 slot, s32 pushed, s32 hit, f32 u, f32 v)
+{
+    static struct { s32 held; f32 u, v; } s_was[MAX_PLAYER_COUNT];
+
+    if (pushed || hit == 0)
+    {
+        s_was[slot].held = pushed && hit != 0;
+        s_was[slot].u = u;
+        s_was[slot].v = v;
+        return 0;
+    }
+    if (hit != 2) return 0;
+    if (s_was[slot].held)
+    {
+        const f32 du = u - s_was[slot].u;
+        const f32 dv = v - s_was[slot].v;
+
+        if (du * du + dv * dv < 0.03f * 0.03f) return 0;
+        s_was[slot].held = 0;
+    }
+    return 1;
+}
 #endif
 
 void frontUpdateControlStickPosition(void) {
@@ -1595,11 +1624,12 @@ void frontUpdateControlStickPosition(void) {
             hit = 0;
         }
 
+        const s32 takes = frontPointerTakes(0, stickx != 0 || sticky != 0, hit, u, v);
         if (stickx != 0 || sticky != 0 || hit == 0)
         {
             pointing = FALSE;
         }
-        else if (hit == 2)
+        else if (takes)
         {
             pointing = TRUE;
         }
@@ -1622,6 +1652,22 @@ void frontUpdateControlStickPosition(void) {
 }
 
 
+
+#ifdef GEVR
+/*
+ * How wide the crosshair is drawn, of its own width, to come out round: less than all of it on
+ * a page that fills a wide screen (a match's, a split screen's lobby, the release's folder),
+ * not on one in the middle of it (menu_jump_constructor_handler's boxed pages).
+ */
+static int gevrBeanFolderStretched(void);
+static f32 frontCrosshairSqueeze(void)
+{
+    const f32 wide = portNativeAspect() * (f32)viGetY() / (f32)viGetX();
+    const s32 boxed = bossGetStageNum() == LEVELID_TITLE && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched();
+
+    return boxed || wide <= 1.0f ? 1.0f : 1.0f / wide;
+}
+#endif
 
 Gfx *frontDrawCursor(Gfx *DL)
 {
@@ -1649,6 +1695,9 @@ Gfx *frontDrawCursor(Gfx *DL)
 
     halfedxy[0] = image->width * 0.5f;
     halfedxy[1] = image->height * 0.5f;
+#ifdef GEVR
+    halfedxy[0] *= frontCrosshairSqueeze();
+#endif
 
     display_image_at_position(&DL, &xypos, &halfedxy, image->width, image->height, 0, 0, 1, 255, 255, 255, 220, (image->level > 0), 0);
 
@@ -6456,8 +6505,128 @@ static FrontPanelHit s_panelHits[MAX_PLAYER_COUNT][FRONT_PANEL_HITS];
 static s32 s_panelHitCount[MAX_PLAYER_COUNT];
 static s32 s_panelHitSlot = -1;
 static s32 s_panelPointing[MAX_PLAYER_COUNT];
-static f32 s_panelPointX[MAX_PLAYER_COUNT];   /* where it points, frame pixels (frontFolderOptionsDraw's crosshair) */
+static f32 s_panelPointX[MAX_PLAYER_COUNT];   /* where it points, frame pixels: the crosshair (frontCrosshairDraw) */
 static f32 s_panelPointY[MAX_PLAYER_COUNT];
+
+/*
+ * The crosshair on these screens, as on the folder's own pages: always there, whatever moves it
+ * (owner, 2026-12-28: "make the crosshair pointer consistant accorss screens"). It rests on the
+ * line the cursor is on (s_crossRest, a page's drawing says where) while the d-pad, the keys or
+ * the other stick step the lines; the player's stick moves it from there, and the laser, the
+ * mouse or a finger. A screen whose own is the stick (Select Character's strip, Handicap, Teams:
+ * GoldenEye's have no crosshair) gives no rest, and shows it only where the pointer is.
+ */
+extern s32 gevrOnlineFolderPoints(void);   /* gevr_online.c */
+static s32 frontPointerSlot(void);
+static Gfx *frontPanelEnd(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh);
+static s32 s_crossRest[2] = { -1, -1 };         /* the page being drawn */
+static struct
+{
+    s32 l, t, r, b;     /* the page's view, frame pixels */
+    s32 stick;          /* the stick moved it last */
+    s32 takes;          /* the page takes the stick */
+    u32 read;           /* the stick's reading last taken (input.c inputMenuStick) */
+    u64 at;             /* when the page was last drawn, us */
+} s_cross[MAX_PLAYER_COUNT];
+#define CROSS_GONE_US 250000
+
+static s32 frontCrosshairUp(s32 slot)
+{
+    return slot >= 0 && slot < MAX_PLAYER_COUNT && s_cross[slot].at != 0 && sysGetMicroseconds() - s_cross[slot].at < CROSS_GONE_US;
+}
+
+/* slot's page is up and its stick moves the crosshair (input.c inputStickMenuPush) */
+s32 frontCrosshairTakesStick(s32 slot) { return frontCrosshairUp(slot) && s_cross[slot].takes; }
+
+/* this machine's pointer is on a page that draws the crosshair for it: no other pointer there
+ * (input.c inputUpdateCursor). Not over another player's view */
+s32 frontCrosshairIsPointer(void)
+{
+    const s32 slot = frontPointerSlot();
+
+    return frontCrosshairUp(slot) && (!s_panelPointing[slot] || (s_panelPointX[slot] >= s_cross[slot].l && s_panelPointX[slot] < s_cross[slot].r
+                                                                 && s_panelPointY[slot] >= s_cross[slot].t && s_panelPointY[slot] < s_cross[slot].b));
+}
+
+/* the stick moved slot's crosshair last, not the laser or the mouse */
+s32 frontCrosshairOnStick(s32 slot) { return slot >= 0 && slot < MAX_PLAYER_COUNT && s_cross[slot].stick; }
+
+/* a page is up: a crosshair the stick left somewhere goes to its first line, as the folder's
+ * own pages put theirs; the laser's or the mouse's stays where that is */
+void frontCrosshairRest(s32 slot)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_cross[slot].stick) return;
+    s_cross[slot].stick = 0;
+    s_panelPointing[slot] = 0;
+}
+
+/* the stick pushed: the crosshair moved from where it is, at the speed of the folder's own
+ * (frontUpdateControlStickPosition), in a split view as much slower as it is narrower */
+static s32 frontCrosshairPush(s32 slot)
+{
+    extern void gevrMenuActivity(void);
+    extern u32 inputMenuStick(s32 slot, s32 *x, s32 *y);
+    const f32 time = g_GlobalTimerDelta > 0.0f ? g_GlobalTimerDelta : 1.0f;
+    s32 push[2];
+    f32 step[2];
+    f32 inset;
+    u32 read;
+    s32 i;
+
+    if (!frontCrosshairTakesStick(slot) || (read = inputMenuStick(slot, &push[0], &push[1])) == 0) return 0;
+    if (read == s_cross[slot].read) return 1;   /* asked twice this frame */
+    s_cross[slot].read = read;
+    for (i = 0; i < 2; i++)
+    {
+        const s32 dead = push[i] < -5 ? push[i] + 5 : push[i] > 5 ? push[i] - 5 : 0;
+        const s32 most = dead < -70 ? -70 : dead > 70 ? 70 : dead;
+
+        step[i] = most == 0 ? 0.0f : (most * 0.075f + (most > 0 ? 0.5f : -0.5f)) * time * (s_cross[slot].r - s_cross[slot].l) / 440.0f;
+    }
+    inset = (s_cross[slot].r - s_cross[slot].l) * (20.0f / 440.0f);
+    s_panelPointX[slot] += step[0];
+    s_panelPointY[slot] -= step[1];
+    if (s_panelPointX[slot] < s_cross[slot].l + inset) s_panelPointX[slot] = s_cross[slot].l + inset;
+    if (s_panelPointX[slot] > s_cross[slot].r - inset) s_panelPointX[slot] = s_cross[slot].r - inset;
+    if (s_panelPointY[slot] < s_cross[slot].t + inset) s_panelPointY[slot] = s_cross[slot].t + inset;
+    if (s_panelPointY[slot] > s_cross[slot].b - inset) s_panelPointY[slot] = s_cross[slot].b - inset;
+    gevrMenuActivity();   /* the file select's attract timeout starts again, as for a press */
+    return 1;
+}
+
+/* the crosshair on top of slot's page, over the view vx, vy, vw x vh; the page is drawn */
+static Gfx *frontCrosshairDraw(Gfx *DL, s32 slot, s32 vx, s32 vy, s32 vw, s32 vh)
+{
+    extern void gevrVrScreenPointerOwnCursor(void);
+    /* one size on the screen, a match's smaller frame or the title's; less over a quarter of it */
+    const f32 scale = viGetY() / 330.0f * (vw * 2 <= viGetX() ? 0.7f : 1.0f);
+    f32 at[2];
+    f32 half[2];
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return DL;
+    s_cross[slot].l = vx;
+    s_cross[slot].t = vy;
+    s_cross[slot].r = vx + vw;
+    s_cross[slot].b = vy + vh;
+    s_cross[slot].takes = s_crossRest[0] >= 0;
+    s_cross[slot].at = sysGetMicroseconds();
+    if (slot == frontPointerSlot()) gevrVrScreenPointerOwnCursor();   /* the laser draws no spot of its own */
+    if (!s_panelPointing[slot])
+    {
+        if (s_crossRest[0] < 0) return DL;
+        s_panelPointX[slot] = (f32)s_crossRest[0];
+        s_panelPointY[slot] = (f32)s_crossRest[1];
+    }
+    s_crossRest[0] = -1;
+    texSelect(&DL, crosshairimage, 4, 0, 0);
+    at[0] = floorFloat(s_panelPointX[slot] + 0.5f);
+    at[1] = floorFloat(s_panelPointY[slot] + 0.5f);
+    half[0] = crosshairimage->width * 0.5f * scale * frontCrosshairSqueeze();
+    half[1] = crosshairimage->height * 0.5f * scale;
+    display_image_at_position(&DL, at, half, crosshairimage->width, crosshairimage->height, 0, 0, 1, 255, 255, 255, 220,
+                              crosshairimage->level > 0, 0);
+    return DL;
+}
 
 /* slot's screen is being drawn: what it notes now replaces the last frame's */
 static void frontPanelHitsBegin(s32 slot)
@@ -6521,20 +6690,23 @@ static void frontPanelHitButtons(const char *text, s32 x, s32 y, s32 lineh, stru
  * on the title stage the folder's, 0, as the folder's pages and grids are slot 0's
  * (gevr_online.c), whatever slot a game being joined or hosted has given this machine
  * (a join under way, a migrated host: not always 0, and the folder's wheel and clicks
- * did nothing there, 2026-12-10).
+ * did nothing there, 2026-12-10). The pre-match lobby's folders there are each slot's
+ * own, as a match's.
  */
 static s32 frontPointerSlot(void)
 {
     extern int netGetLocalSlot(void);
+    extern s32 gevrInMatchLobby(void);
 
-    if (!netIsActive() || bossGetStageNum() == LEVELID_TITLE) return 0;
+    if (!netIsActive() || (bossGetStageNum() == LEVELID_TITLE && !gevrInMatchLobby())) return 0;
     return netGetLocalSlot();
 }
 
 /*
  * The pointer on slot's screen this frame: 0 when it is not pointing (none at
- * the screen, the stick or the pad used, another player's screen); else 1,
- * with *id what is under it (-1 nothing) and *click whether it chose there.
+ * the screen, the d-pad or the keys used); else 1, with *id what is under it
+ * (-1 nothing) and *click whether it chose there. The laser, the mouse and a
+ * finger are the first player's; the stick on the crosshair, each player's.
  */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
 {
@@ -6552,23 +6724,30 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     *id = -1;
     *click = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
-    if (slot != frontPointerSlot())
-    {
-        s_panelPointing[slot] = 0;
-        return 0;
-    }
-    hit = gevrVrScreenPointer(&u, &v);
+    u = v = 0.0f;
+    hit = slot == frontPointerSlot() ? gevrVrScreenPointer(&u, &v) : 0;
     sx = joyGetStickX(slot);
     sy = joyGetStickY(slot);
-    if (hit == 0 || joyGetButtons(slot, pad) || sx > 30 || sx < -30 || sy > 30 || sy < -30) s_panelPointing[slot] = 0;
-    else if (hit == 2) s_panelPointing[slot] = 1;
+    {
+        const s32 pushed = frontCrosshairPush(slot);
+        const s32 takes = frontPointerTakes(slot, pushed, hit, u, v);
+
+        if (joyGetButtons(slot, pad) || sx > 30 || sx < -30 || sy > 30 || sy < -30) s_panelPointing[slot] = s_cross[slot].stick = 0;
+        else if (pushed) s_panelPointing[slot] = s_cross[slot].stick = 1;
+        else if (takes)
+        {
+            s_panelPointing[slot] = 1;
+            s_cross[slot].stick = 0;
+        }
+        else if (hit == 0 && !s_cross[slot].stick) s_panelPointing[slot] = 0;
+    }
     if (!s_panelPointing[slot]) return 0;
     /* B (back) and START are the pad's: the screen's own handling takes them,
      * pointer or not (they did nothing while it pointed) */
     if (joyGetButtonsPressedThisFrame(slot, B_BUTTON | START_BUTTON)) return 0;
-    frontPointerToFrame(u, v, &px, &py);
-    s_panelPointX[slot] = px;
-    s_panelPointY[slot] = py;
+    if (!s_cross[slot].stick) frontPointerToFrame(u, v, &s_panelPointX[slot], &s_panelPointY[slot]);
+    px = s_panelPointX[slot];
+    py = s_panelPointY[slot];
     for (i = s_panelHitCount[slot] - 1; i >= 0; i--)   /* the last drawn is on top */
     {
         const FrontPanelHit *h = &s_panelHits[slot][i];
@@ -7385,6 +7564,7 @@ Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, vx, vy, vx + vw, vy + vh);
 
     s_charSelAnyone = 0;
+    DL = frontCrosshairDraw(DL, slot, vx, vy, vw, vh);
     s_panelHitSlot = -1;   /* the portraits' places are noted */
     s_charSelScale = 1.0f;
     s_charSelOffX = 0;
@@ -8740,6 +8920,8 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         texSelect(&DL, &entries[i], 1, 0, 2);
         if (i == cur)
         {
+            s_crossRest[0] = cx + (s32)(halfw * 0.6f);
+            s_crossRest[1] = cy;
             gDPSetCycleType(DL++, G_CYC_2CYCLE);
             gDPSetFogColor(DL++, 0xff, 0xff, 0xff, 0x0a);
             gDPSetRenderMode(DL++, G_RM_FOG_PRIM_A, G_RM_AA_OPA_SURF2);
@@ -8924,14 +9106,13 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
                             viGetX(), viGetY(), 0, 0);
     }
 
+    if (!folder) return frontPanelEnd(DL, vx, vy, vw, vh);
     DL = combiner_bayer_lod_perspective(DL);
     gDPPipeSync(DL++);
     gDPSetCycleType(DL++, G_CYC_1CYCLE);
     gDPSetTextureFilter(DL++, G_TF_BILERP);
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, vx, vy, vx + vw, vy + vh);
-    if (folder) return frontFolderTabsEnd(DL, NULL, 0, 0);   /* the folder's PREVIOUS, the pointer's cross */
-    s_panelHitSlot = -1;   /* the screen's places are noted */
-    return DL;
+    return frontFolderTabsEnd(DL, NULL, 0, 0);   /* the folder's PREVIOUS, the crosshair */
 }
 #endif
 
@@ -8964,6 +9145,7 @@ void frontPanelPadReset(s32 slot)
     s_panelStick[slot] = 0;
     s_panelHeld[slot] = 0;
     s_panelBlink[slot] = 0;
+    frontCrosshairRest(slot);
 }
 
 s32 frontPanelPad(s32 slot, s32 *dx, s32 *dy)
@@ -9181,6 +9363,7 @@ static Gfx *frontPanelFooter(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh, const char
 /* the state the frame's drawing leaves, as the Select Stage grid */
 static Gfx *frontPanelEnd(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
 {
+    DL = frontCrosshairDraw(DL, s_panelHitSlot, vx, vy, vw, vh);
     s_panelHitSlot = -1;   /* the screen's places are noted */
     DL = combiner_bayer_lod_perspective(DL);
     gDPPipeSync(DL++);
@@ -9685,7 +9868,12 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
         y = ty + (lay.pitch - lay.line) / 2;
         /* the row's target stops short of the scroll arrows' (frontScrollArrow: 3 past their box) */
         frontPanelHit(FRONT_HIT_ROW + i, left - 3, ty, count > lay.shown ? right - FRONT_SCROLL_W - 6 : right - 3, ty + lay.pitch);
-        if (lit) DL = microcode_constructor_related_to_menus(DL, left - 3, y - 1, right - 3, y + lay.line, 0x101010E0);
+        if (lit)
+        {
+            DL = microcode_constructor_related_to_menus(DL, left - 3, y - 1, right - 3, y + lay.line, 0x101010E0);
+            s_crossRest[0] = textright - 10;
+            s_crossRest[1] = ty + lay.pitch / 2;
+        }
         if (lay.compact)
         {
             /* one line: the value against the right, the label cut before it */
@@ -9730,6 +9918,11 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     /* the tabs: START above PREVIOUS (a list: PREVIOUS alone), PREVIOUS as BACK where it is cut */
     DL = microcode_constructor_related_to_menus(DL, right, vy, right + 1, vy + vh, 0x00000060);
     snprintf(value, sizeof(value), "%s|BACK", (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)));
+    if (start != NULL && cursor == count)
+    {
+        s_crossRest[0] = (right + vx + vw) / 2;
+        s_crossRest[1] = vy + vh / 2 - 12;
+    }
     if (start != NULL)
     {
         frontPanelHit(FRONT_HIT_OK, right, vy, vx + vw, vy + vh / 2);
@@ -9803,6 +9996,12 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+/* the crosshair rests at the end of the lit line's band, clear of its words, on the paper */
+static void frontFolderCrossRest(s32 bandright, s32 paperright, s32 y)
+{
+    s_crossRest[0] = bandright + 14 < paperright - 8 ? bandright + 14 : paperright - 8;
+    s_crossRest[1] = y;
+}
 static s32 s_lookViewBox[4];   /* the FACE page's figure, where it was drawn (l t r b, the folder's pixels) */
 static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the box as FRONT_HIT_VIEW */
 /* the next folder page's info line ends here, on the left (0: across the paper, centred) */
@@ -9940,6 +10139,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
             /* menu0E's band: around what the row says, not the whole line */
             textMeasure(&th, &tw, hasValue ? value : text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
             DL = microcode_constructor_related_to_menus(DL, FOLDER_LEFT, ty - 1, (hasValue ? valuex : labelx) + tw + 3, ty + 0xe, 50);
+            frontFolderCrossRest((hasValue ? valuex : labelx) + tw + 3, rowsright, ty + 7);
         }
         if (!s_folderUnnumbered)
         {
@@ -10087,6 +10287,7 @@ Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s3
             /* the mode select's band: 0x94 to past the words, 0x10 high */
             textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
             DL = microcode_constructor_related_to_menus(DL, FIRSTPAGE_NUM_X - 2, ty - 2, FIRSTPAGE_TEXT_X + tw + 5, ty + 0xE, 0x32);
+            frontFolderCrossRest(FIRSTPAGE_TEXT_X + tw + 5, FOLDER_RIGHT, ty + 6);
         }
         snprintf(num, sizeof(num), "%d.", i + 1);
         x = FIRSTPAGE_NUM_X;
@@ -10129,22 +10330,14 @@ static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 sta
     frontPanelHit(FRONT_HIT_BACK, (s32)TABS_LEFT_EDGE, (s32)PREVTAB_TAB_TOP, viGetX(), viGetY());
     DL = frontTabWord(DL, (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)), PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM,
                       s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] > PREVTAB_TAB_TOP, 0xFF);
-    s_panelHitSlot = -1;   /* the screen's places are noted */
-    if (s_panelPointing[0])
+    if (startlit)
     {
-        const f32 h = cursor_h_pos;
-        const f32 v = cursor_v_pos;
-        const s32 icon = folder_selection_screen_option_icon;
-
-        cursor_h_pos = s_panelPointX[0];
-        cursor_v_pos = s_panelPointY[0];
-        folder_selection_screen_option_icon = 0;
-        DL = frontDrawCursor(DL);
-        cursor_h_pos = h;
-        cursor_v_pos = v;
-        folder_selection_screen_option_icon = icon;
+        s_crossRest[0] = (s32)NEXTTAB_CURSOR_HPOS;   /* as the folder's own pages rest it on their tab */
+        s_crossRest[1] = (s32)STARTTAB_TAB_BOTTOM - 10;
     }
-    return DL;
+    s_panelHitSlot = -1;   /* the screen's places are noted */
+    if (!gevrOnlineFolderPoints()) s_crossRest[0] = -1;   /* the photo's page: the stick moves the picture */
+    return frontCrosshairDraw(DL, 0, 0, 0, viGetX(), viGetY());
 }
 
 /* every character's portrait into the texture cache (the four parts each, as
@@ -10273,6 +10466,11 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
 
         frontPanelHit(FRONT_HIT_ROW + i, l - 3, t - 3, l + w + 3, t + h + 3);
         if (i == chosen) DL = microcode_constructor_related_to_menus(DL, l - 2, t + h + 2, l + w + 2, t + h + 5, 50);
+        if (i == cursor)
+        {
+            s_crossRest[0] = l + w - 4;   /* the portrait's lower corner, off the face */
+            s_crossRest[1] = t + h - 4;
+        }
         DL = frontFolderPortrait(DL, chrs[i], l, t, w, h, i == cursor ? 0xFF : 0x90);
     }
 

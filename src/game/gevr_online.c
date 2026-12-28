@@ -291,7 +291,7 @@ static s32 onlineHackCampaign(void) { return VrCampaign != 0 || VrCampaignMod[0]
 static s32 onlinePracticeHorde(void) { return VrPracticeMode == NET_MODE_HORDE && !onlineHackCampaign(); }
 
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
-/* a page a pad's stick points at (input.c inputStickMenuPush): the photo's page moves the picture with it */
+/* a page whose crosshair the stick moves (front.c frontFolderTabsEnd): the photo's page moves the picture with it */
 s32 gevrOnlineFolderPoints(void) { return s_open && s_sheet != ONLINE_PHOTO; }
 static void onlineOpenSheet(s32 sheet);
 
@@ -341,13 +341,17 @@ static s32 onlinePointerStill(void)
 {
     f32 u, v;
 
-    if (s_pointerStill && (!gevrVrScreenPointer(&u, &v) || u - s_pointerAt[0] > 0.01f || s_pointerAt[0] - u > 0.01f
+    if (s_pointerStill && (frontCrosshairOnStick(0) || !gevrVrScreenPointer(&u, &v) || u - s_pointerAt[0] > 0.01f || s_pointerAt[0] - u > 0.01f
                            || v - s_pointerAt[1] > 0.01f || s_pointerAt[1] - v > 0.01f))
         s_pointerStill = 0;
     return s_pointerStill;
 }
 /* a page is up: the pointer as it is */
-static void onlinePointerHold(void) { s_pointerStill = gevrVrScreenPointer(&s_pointerAt[0], &s_pointerAt[1]) != 0; }
+static void onlinePointerHold(void)
+{
+    frontCrosshairRest(0);
+    s_pointerStill = gevrVrScreenPointer(&s_pointerAt[0], &s_pointerAt[1]) != 0;
+}
 
 static void onlineFolderOpenAt(s32 sheet, const char *why)
 {

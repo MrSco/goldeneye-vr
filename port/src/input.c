@@ -3287,6 +3287,37 @@ static void inputStickHolds(bool lclick, bool rclick, bool grip0, bool grip1, bo
     }
 }
 
+/*
+ * A stick on a page that has GoldenEye's crosshair (front.c frontCrosshairDraw: the folder's pages, the title's and
+ * a match's) moves it, as on the folder's own pages, and the page's lines see no stick: the d-pad, the keys and the
+ * other stick step them (owner, 2026-12-26: "a crosshair that they can use the analog stick to move around ... but
+ * they could still use the d-pad"). x and y: the stick, up positive. Whether the page took it.
+ */
+static struct { s8 x, y; } s_menuStick[MAX_PLAYER_COUNT];   /* each player's push, as the game reads a stick */
+static u32 s_menuStickRead = 1;
+static bool inputStickMenuPush(s32 player, f32 x, f32 y, const struct controllercfg *pcfg, s32 axis)
+{
+    extern s32 frontCrosshairTakesStick(s32 slot);
+    s32 sx, sy;
+    if (player < 0 || player >= MAX_PLAYER_COUNT || !frontCrosshairTakesStick(player) || gevrNativePauseOpen()) return false;
+    sx = inputAxisScale((s32)(x * 32767.0f), pcfg->deadzone[axis], pcfg->sens[axis]) / 256;
+    sy = inputAxisScale((s32)(y * 32767.0f), pcfg->deadzone[axis + 1], pcfg->sens[axis + 1]) / 256;
+    if (sx * sx + sy * sy > s_menuStick[player].x * s_menuStick[player].x + s_menuStick[player].y * s_menuStick[player].y) {
+        s_menuStick[player].x = (s8)sx;   /* two pads for one player: the one pushed further */
+        s_menuStick[player].y = (s8)sy;
+    }
+    return true;
+}
+
+/* slot's push on its crosshair (front.c frontCrosshairPush), up positive, and which reading of the pads it is
+ * from; 0 none */
+u32 inputMenuStick(s32 slot, s32 *x, s32 *y)
+{
+    *x = slot >= 0 && slot < MAX_PLAYER_COUNT ? s_menuStick[slot].x : 0;
+    *y = slot >= 0 && slot < MAX_PLAYER_COUNT ? s_menuStick[slot].y : 0;
+    return *x > 5 || *x < -5 || *y > 5 || *y < -5 ? s_menuStickRead : 0;
+}
+
 #ifdef GEVR_FLAT
 /* The player a read is for: in a split screen's level its own, else the current one */
 static struct player *inputReadPlayer(s32 player)
@@ -3316,63 +3347,7 @@ static struct player *inputReadPlayer(s32 player)
  * stepped the value: moving onto CHARACTER changed it, and the FAV rows
  * toggled on the way past (user, 2026-11-24).
  */
-static struct { s32 on, moved; f32 u, v; u64 at; } s_stickMenu = { 0, 0, 0.45f, 0.5f, 0 };
-
-/*
- * The folder's pages of rows and portraits (gevr_online.c) take a pointer, the mouse's or a finger's;
- * a pad's stick stepped the rows, as its d-pad does. Now it moves GoldenEye's crosshair there, as on the
- * folder's own pages (owner, 2026-12-26: "a crosshair that they can use the analog stick to move around
- * ... but they could still use the d-pad"). x and y: the stick, up positive. Whether it took the push:
- * the rows then see no stick. inputMenuPointer hands the place on; the mouse or the d-pad ends it.
- */
-static bool inputStickMenuPush(SDL_GameController *pad, f32 x, f32 y)
-{
-    extern s32 gevrOnlineFolderPoints(void);
-    extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
-    const f32 dead = 0.2f;
-    const f32 len = sqrtf(x * x + y * y);
-    const u64 now = sysGetMicroseconds();
-    f32 px, py, pw, ph, push, dt;
-
-    if (bossGetStageNum() != LEVELID_TITLE || !gevrOnlineFolderPoints() || gevrNativePauseOpen()
-        || !SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX)) {   /* the Siri Remote's ring steps the rows */
-        s_stickMenu.on = 0;
-        return false;
-    }
-    if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
-        || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP) || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) {
-        s_stickMenu.on = 0;
-        return true;
-    }
-    if (len <= dead) return true;
-    dt = (now - s_stickMenu.at) / 1000000.0f;
-    s_stickMenu.at = now;
-    if (dt > 0.1f) dt = 1.0f / 60.0f;   /* the push has just begun */
-    push = len >= 1.0f ? 1.0f : (len - dead) / (1.0f - dead);
-    push = (0.05f + 0.95f * push * push) * dt;   /* the whole stick crosses the picture in about a second */
-    flatPictureRect(&px, &py, &pw, &ph);
-    s_stickMenu.u += x / len * push;
-    s_stickMenu.v -= y / len * push * (pw > 0.0f && ph > 0.0f ? pw / ph : 1.0f);
-    s_stickMenu.u = s_stickMenu.u < 0.0f ? 0.0f : s_stickMenu.u > 1.0f ? 1.0f : s_stickMenu.u;
-    s_stickMenu.v = s_stickMenu.v < 0.0f ? 0.0f : s_stickMenu.v > 1.0f ? 1.0f : s_stickMenu.v;
-    s_stickMenu.on = s_stickMenu.moved = 1;
-    return true;
-}
-
-/* the pointer: hit (the mouse's or a finger's answer) at u, v, or the stick's crosshair when it has it */
-static s32 inputStickMenuPointer(s32 hit, f32 *u, f32 *v)
-{
-    if (hit == 2 || gevrNativePauseOpen()) s_stickMenu.on = 0;
-    if (!s_stickMenu.on) return hit;
-    *u = s_stickMenu.u;
-    *v = s_stickMenu.v;
-    hit = s_stickMenu.moved ? 2 : 1;
-    s_stickMenu.moved = 0;
-    if (hit == 2) gevrMenuActivity();
-    return hit;
-}
-
-static void inputFlatPadSticks(SDL_GameController *pad, const struct controllercfg *pcfg, bool menu,
+static void inputFlatPadSticks(s32 player, SDL_GameController *pad, const struct controllercfg *pcfg, bool menu,
                                bool rows, f32 lx, f32 ly, OSContPad *npad)
 {
     const bool swapped = pcfg->swapSticks == 0;   /* default swapSticks=1 means L=move, R=look */
@@ -3383,11 +3358,12 @@ static void inputFlatPadSticks(SDL_GameController *pad, const struct controllerc
     const f32 lookX = swapped ? lx : rx;
     const f32 lookY = swapped ? ly : ry;
     f32 sx = lookX, sy = lookY;
-    if (!menu) s_stickMenu.on = 0;
     if (menu && moveX * moveX + moveY * moveY >= lookX * lookX + lookY * lookY) {
         sx = moveX;
         sy = moveY;
-        if (inputStickMenuPush(pad, sx, sy)) sx = sy = 0.0f;
+        /* (the Siri Remote's ring is no stick: it steps the lines) */
+        if (SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX)
+            && inputStickMenuPush(player, sx, sy, pcfg, SDL_CONTROLLER_AXIS_LEFTX)) sx = sy = 0.0f;
     }
     if (menu) {
         if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
@@ -3592,6 +3568,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
     if (idx < 0 || (idx >= INPUT_MAX_CONTROLLERS && !slotPad) || !npad) {
         return -1;
     }
+
+    if (gevrPlayerIdx < MAX_PLAYER_COUNT) s_menuStick[gevrPlayerIdx].x = s_menuStick[gevrPlayerIdx].y = 0;
+    s_menuStickRead += 2;   /* odd: never 0, no reading */
 
     /* the front end's menus read this machine's player as the first; the pre-match
      * lobby's folders (mpmenu.c) read each local seat's pad by its slot, as a match does */
@@ -3893,7 +3872,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
             }
 #endif
-            inputFlatPadSticks(pad, pcfg, menu, rows, lx, ly, npad);
+            inputFlatPadSticks(gevrPlayerIdx, pad, pcfg, menu, rows, lx, ly, npad);
             if (!s_seated && !netIsActive() && inputPadActive(pad)) {
                 s_soloPadSlot = 0;
             }
@@ -3903,7 +3882,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (!(inputSoloSlots(idx) & (1 << k))) {
                 continue;
             }
-            inputFlatPadSticks(pads[k], &padsCfg[k], menu, rows,
+            inputFlatPadSticks(gevrPlayerIdx, pads[k], &padsCfg[k], menu, rows,
                                SDL_GameControllerGetAxis(pads[k], SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f,
                                -SDL_GameControllerGetAxis(pads[k], SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f, npad);
             if (inputPadActive(pads[k])) {
@@ -4075,7 +4054,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         if (pad) {
             const bool menu = bossGetStageNum() == LEVELID_TITLE || (me && (me->pause_state != 0 || (netIsActive() && me->mpmenuon)));
             extern s32 gevrMenuRowsOpen(s32 slot);
-            inputFlatPadSticks(pad, &padsCfg[pdev], menu, menu && gevrMenuRowsOpen(player),
+            inputFlatPadSticks(gevrPlayerIdx, pad, &padsCfg[pdev], menu, menu && gevrMenuRowsOpen(player),
                                SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f,
                                -SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f, npad);
         }
@@ -5261,9 +5240,12 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             right.x = slotSticks[1][0]; right.y = slotSticks[1][1];
         }
         // In menus either stick navigates (whichever is pushed further).
+        // On a page with GoldenEye's crosshair the left one moves that instead.
         XrVector2f look = right;
-        if (menu && left.x * left.x + left.y * left.y >= right.x * right.x + right.y * right.y)
+        if (menu && left.x * left.x + left.y * left.y >= right.x * right.x + right.y * right.y) {
             look = left;
+            if (inputStickMenuPush(gevrPlayerIdx, left.x, left.y, cfg, cfg->axisMap[0][0])) look.x = look.y = 0.0f;
+        }
         /* The game's own screens (Select Character, Select Stage: mpmenu.c, on the
          * head-locked HUD in stereo) take either stick, both ways, as the menus do:
          * the stage grid's rows go up and down. */
@@ -5567,7 +5549,7 @@ static s32 inputFingerMenuPointer(f32 *u, f32 *v)
 
 s32 inputTouchMenuPointer(f32 *u, f32 *v)
 {
-    return inputStickMenuPointer(inputFingerMenuPointer(u, v), u, v);
+    return inputFingerMenuPointer(u, v);
 }
 #endif
 
@@ -5611,7 +5593,7 @@ static void inputUpdateCursor(s32 frontEnd, s32 panel)
  * run 0..1 across the picture, v down. 0 = no mouse over the window (or held
  * for looking, or the panel has it), 1 = over it, 2 = and it moved.
  */
-static s32 inputMouseMenuPointer(f32 *u, f32 *v)
+s32 inputMenuPointer(f32 *u, f32 *v)
 {
     extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
     static s32 had = 0;
@@ -5680,17 +5662,6 @@ static s32 inputMouseMenuPointer(f32 *u, f32 *v)
         return 2;
     }
     return 1;
-}
-
-/* that, or on a page of the folder's rows the place a pad's stick has moved the crosshair to */
-s32 inputMenuPointer(f32 *u, f32 *v)
-{
-    const s32 hit = inputMouseMenuPointer(u, v);
-#ifdef GEVR_FLAT
-    return inputStickMenuPointer(hit, u, v);
-#else
-    return hit;
-#endif
 }
 #endif
 
@@ -5824,7 +5795,9 @@ void inputUpdate(void)
             }
         }
         if (!scripted) {
-            inputUpdateCursor(frontEnd, panel);
+            /* a match's own pages draw the crosshair where the mouse is, as the front end does */
+            const s32 cross = !gevrNativePauseOpen() && frontCrosshairIsPointer();
+            inputUpdateCursor(frontEnd || cross, panel && !cross);
         }
 #endif
 #ifdef GEVR_FLAT

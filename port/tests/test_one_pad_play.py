@@ -6,7 +6,7 @@ a. a mission: X is Previous weapon and A Next; A held and Fire tapped goes back 
    own way. Then the panel (Back): the left stick's crosshair chooses the Controls and
    Gamepad tabs with A, drags Look speed, and one d-pad tap is one step of the number shown;
 b. the folder: on Coop Campaign's rows the stick has the crosshair, A chooses what it is on, and
-   the d-pad steps the rows and puts it away.
+   the d-pad steps the rows, the crosshair going with them.
 
 Needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM); gevr_run_tests.py gives both.
 """
@@ -150,11 +150,13 @@ def folder(g):
         return found[-1] if found else ''
 
     def nudge(line):
-        """the stick down a little at a time until the crosshair is on the row that says so"""
-        for _ in range(20):
+        """the stick up to the top of the page, from wherever the pointer was, then down a little at a time
+        until the crosshair is on the row that says so"""
+        g.press('axis lefty -1 1200', 1.5)
+        for _ in range(45):
             if info() == line:
                 return True
-            g.press('axis lefty 0.5 120', 0.4)
+            g.press('axis lefty 0.32 100', 0.4)   # half a row
         return False
 
     open_games, code = 'Join a game someone else is hosting.', "Join a friend's game by its code."

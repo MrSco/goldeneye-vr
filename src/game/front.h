@@ -409,6 +409,12 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 #define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
+/* the crosshair on these pages (front.c frontCrosshairDraw): the stick moved it last; a page is
+ * up, one the stick left somewhere rests on its first line again; the pointer of this machine
+ * is on one (no other is drawn) */
+s32 frontCrosshairOnStick(s32 slot);
+void frontCrosshairRest(s32 slot);
+s32 frontCrosshairIsPointer(void);
 /* the mouse wheel over slot's screen this frame, as rows: -1 up, 1 down, 0 none */
 s32 frontPanelWheel(s32 slot);
 /* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:

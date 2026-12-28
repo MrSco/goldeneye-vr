@@ -48,6 +48,8 @@ static int s_active, s_local, s_stage = LEVELID_TITLE, s_wheel, s_ptrId = -1, s_
 static int netIsActive(void) { return s_active; }
 int netGetLocalSlot(void) { return s_local; }
 static s32 bossGetStageNum(void) { return s_stage; }
+static s32 s_lobby;
+s32 gevrInMatchLobby(void) { return s_lobby; }
 s32 inputMenuWheel(void) { return s_wheel; }
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
 static s32 s_mpOptShown[MAX_PLAYER_COUNT];
@@ -164,6 +166,9 @@ int main(void) {
     s_active = 1; s_local = 3;
     CHECK(frontPanelWheel(0) == -1, "c. the title stage, this machine slot 3 of a game: the folder's (slot 0) takes the wheel");
     CHECK(frontPanelWheel(3) == 0, "c. the title stage: nothing else does");
+    s_lobby = 1;
+    CHECK(frontPanelWheel(3) == -1 && frontPanelWheel(0) == 0, "c. the pre-match lobby on that stage: this machine's slot 3");
+    s_lobby = 0;
     s_stage = 33;
     CHECK(frontPanelWheel(3) == -1 && frontPanelWheel(0) == 0, "c. in a match: this machine's slot 3");
     s_wheel = -120;
