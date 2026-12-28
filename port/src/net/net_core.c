@@ -321,6 +321,18 @@ static void netApplyDamage(uint8_t target, uint8_t attacker, uint8_t weapon, flo
 static NetMsgPlayerState s_remote_players[GEVR_MAX_PLAYERS];
 static bool s_remote_active[GEVR_MAX_PLAYERS];
 static GevrPoseHistory s_avatar_history[GEVR_MAX_PLAYERS];
+#ifdef GEVR_PC
+/* test_remote_ik_sweep_play.py: a player whose copy stands still sends no pose, and past 300 ms
+ * gevrPoseSample lets go of the hands. The time of the packet that ends it is the arm log's clock. */
+static void netTestSilence(int slot) {
+    const GevrPoseHistory *h = &s_avatar_history[slot];
+    const uint64_t now = sysGetMicroseconds(), last = h->count ? h->time[h->count - 1] : now;
+    const char *env = now - last > 250000 ? getenv("GEVR_TEST_AVATAR_IK_LOG") : NULL;
+    if (env && env[0] == '1')
+        sysLogPrintf(LOG_NOTE, "avatar ik: player %d silent %llu us until %llu", slot,
+                     (unsigned long long)(now - last), (unsigned long long)now);
+}
+#endif
 static bool s_waiting_for_match_snapshot = false;
 /* this client came into a running match (not back after a host change): told so once its
  * stage is in (netTakeJoinedInProgress) */
@@ -7862,6 +7874,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if (buf.error || netbufReadLeft(&buf) != 0 || move.epoch!=s_combat_epoch || move.life_id!=s_hit_life[slot]) break;
                 if(s_remote_active[slot] && (int32_t)(move.tick-s_remote_moves[slot].tick)<=0)break;
                 if(!s_remote_active[slot])memset(&s_avatar_history[slot],0,sizeof(s_avatar_history[slot]));
+#ifdef GEVR_PC
+                netTestSilence(slot);
+#endif
                 gevrPosePush(&s_avatar_history[slot],&move.avatar,move.pos.f,move.epoch,move.life_id,sysGetMicroseconds());
                 {
                     const struct netplayermove *last = &s_remote_moves[slot];

@@ -22,7 +22,9 @@ smooth. A stands in front of B (gevr_warp.txt "front 1"), and from A's log:
      than three times what the tracked hand did plus a degree a game frame (as
      avatar_math_native.c's sweep allows the solver alone each frame; here over a
      window, for the network's late packets): no spinning, no flips;
-  c. both copies still running.
+  c. both copies still running;
+  d. a stop of B's own copy (0.45 s, once) is heard by A as a silence. Past 0.3 s of one the game lets
+     go of the hands (gevrPoseSample) and takes them again when B is heard: not judged in b.
 
 Twice: the cartridge's models, and with Bean's files (the skinned body). Shots of
 A's view every half second go to shots/ (and to GEVR_TEST_SHOTS_OUT, when set) for
@@ -50,6 +52,7 @@ NUM = r'(-?[\d.]+(?:e-?\d+)?)'
 IK = re.compile(r'avatar ik: player 1 side (\d) t (\d+) bones ' + ' '.join([NUM] * 2) + ' reach ' + ' '.join([NUM] * 3)
                 + ' grip ' + ' '.join([NUM] * 4) + ' elbow ' + ' '.join([NUM] * 3) + ' upper ' + ' '.join([NUM] * 4)
                 + ' forearm ' + ' '.join([NUM] * 4))
+SILENT = re.compile(r'avatar ik: player 1 silent (\d+) us until (\d+)')
 SWEEP_SECONDS = 19.1   # gevrPoseTestSweep's loop
 SHOTS = 40             # every half second, a loop and a bit
 
@@ -89,14 +92,21 @@ def frames(log):
 WINDOW = 0.1   # seconds
 STALL = 0.05   # a frame of this machine's own that took three or more
 SETTLE = 0.3   # after one, the arm eases onto where the hand has got to
+HELD = 0.3     # a player not heard from for so long is let go of (gevr_avatar_math.c POSE_STALL)
 JUDGED = 19.1  # seconds of the sweep between stalls, for a result: its whole loop's worth
+
+
+def silences(log):
+    """the times (from, to, s) in which the player's hands were let go of: their copy had stood still"""
+    return [(int(m[2]) * 1e-6 - int(m[1]) * 1e-6 + HELD, int(m[2]) * 1e-6) for m in SILENT.finditer(log)
+            if int(m[1]) * 1e-6 > HELD]
 
 
 class TooSlow(Exception):
     """this machine drew too little of the sweep to say anything of the arms"""
 
 
-def jumps(rows):
+def jumps(rows, silent=()):
     """the moments where the arm moved more than the hand warrants: (excess, t, hand, arm, what)
 
     Over each tenth of a second, not each frame: the networked hand stands still
@@ -108,11 +118,13 @@ def jumps(rows):
 
     Not in the SETTLE after a stall of the machine: the hand has leapt in one frame and
     the solver closes on it over the next ones, the hand still (2026-12-24, a frame of
-    0.24 s: 0.13 rad, less in each frame). Also returned: the seconds judged."""
+    0.24 s: 0.13 rad, less in each frame). Nor while the player is silent (silences) and in the SETTLE
+    after: the hands are let go of and taken again (2026-12-28, the player's first frames in the level:
+    0.32 rad in 0.1 s, the hand still). Also returned: the seconds judged."""
     steps = []
     for p, c in zip(rows, rows[1:]):
         dt = c[0] - p[0]
-        if dt > STALL:
+        if dt > STALL or any(a < c[0] and p[0] <= b for a, b in silent):
             steps.append(None)   # and past 250 ms the solver starts over (gevr_avatar.c)
             continue
         hand = max(math.dist(p[2], c[2]) / sum(c[1]), bent(p[2], c[2])) + turned(p[3], c[3])
@@ -188,6 +200,7 @@ def play(build, rom, root, bean, check, out):
             check('the host stands in front of the player', wait(lambda: host.has('warphook: front of slot 1 at'), 20, both))
             check('a. the host solves the player\'s arms', wait(lambda: IK.search(host.log()) is not None, 30, both))
             put(host, 'gevr_script.txt', '\n'.join(f'{n * 500} shot ik{n:02d}' for n in range(SHOTS)))
+            put(player, 'gevr_script.txt', '17000 stall 450')   # in the sweep's second loop: the first shows each reach
             time.sleep(SHOTS * 0.5 + 3)
         check('c. both copies still running', host.alive() and player.alive())
     finally:
@@ -200,10 +213,12 @@ def play(build, rom, root, bean, check, out):
         if shots.is_dir():
             shutil.copytree(shots, out, dirs_exist_ok=True)
 
-    arms = frames(host.log())
-    results = [jumps(arms[side]) for side in (0, 1)]
+    arms, silent = frames(host.log()), silences(host.log())
+    results = [jumps(arms[side], silent) for side in (0, 1)]
     if any(arms[side] and (len(arms[side]) < 600 or results[side][2] < JUDGED) for side in (0, 1)):
         raise TooSlow(', '.join(f'{len(arms[side])} frames, {results[side][2]:.1f} s between stalls' for side in (0, 1)))
+    check('d. a stop of the player\'s copy is heard as a silence', any(b - a + HELD > 0.42 for a, b in silent),
+          ', '.join(f'{b - a + HELD:.2f} s' for a, b in silent))
     for side, name in ((0, 'left'), (1, 'right')):
         rows = arms[side]
         span = rows[-1][0] - rows[0][0] if rows else 0
