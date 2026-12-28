@@ -37,6 +37,16 @@ test_skin_shader runs on Linux only (it needs WSL on Windows). The Linux VM's hi
 for part of the run, so those 97 tests ran again. 63b46a9e is on the owner's Quest: menus, Dam in
 stereo, no crash.
 
+**#447 and report #100, on the same branch since then (2026-12-28; [notes](docs/in-game-launcher.md)):**
+144 Hz on Quest 3 with the N64 and HD art, 120 with Bean; Menu sounds (Options > Audio) turns off
+every menu's clicks; GoldenEye's crosshair is on every menu page, for the stick, the mouse, a finger
+and the laser; Open Games and LAN Games are a table with a ping column. Internet pings come from the
+lobby service (goldeneyevr.com a4ee4ba, committed, **not deployed**): until then that column is not
+drawn. Report #100 was no crash: a stop of 0.97 s on a Quest 2 as the folders came back after a
+mission, the HD pack's 299 backdrop lines each a texture; now one picture (Quest 3: that frame 268 ms,
+now 31). 7934ddd7 is on the owner's Quest. The tests of all this pass on Linux; the web, server, iOS,
+tvOS and visionOS builds link. The full suite has not run since b7a9a936.
+
 **On t3/fix-coop-controls-ammo (local, not pushed), from the owner's Quest + Apple TV co-op
 test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Joining"
 (gevr_coop_playtest.py --scenario hoststops); X on a flat game's pad is Previous weapon; a pad's
