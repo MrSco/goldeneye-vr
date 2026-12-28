@@ -58,7 +58,9 @@ UDP socket), and an Apple device hosting on the local network never read its gue
 picture still in use (gfx_texture_cache_evict); the watch's Controls page has B / Y (Action) and V
 (View) again; a thrown grenade, knife or mine no longer writes past a variable. Open: one Linux
 test copy crashed in malloc a second after the file select came up with XBLA art (2026-12-28), a
-free block's four bytes overwritten; 140 checked runs since found nothing, and the next such crash
+free block's four bytes overwritten; 140 checked runs since found nothing, 45 play tests with the
+memory checker only the grenade's write and a room's unpacking a byte past its block (both fixed),
+and the next such crash
 logs its registers (crash.c). Known: a host that stands still over 10 s is still replaced; a browser's pad
 and a headset's controllers cannot tell of a tap inside a stop; an XBLA model the level did not load
 and nobody picked (Horde's later guards) is still read as it appears. Owed: a real Apple TV; co-op
