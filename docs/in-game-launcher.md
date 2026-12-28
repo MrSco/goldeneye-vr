@@ -1092,6 +1092,38 @@ and options live in the game's menus. One release at the end.
      pause panel's players header. Ini `MuteOthers`, synced
      (`test_mute_everyone_play.py`, `pause_ui_native.cpp`).
 
+## The menus' own pages, enhanced (issue #447, owner 2026-12-28)
+
+The issue asked for the old launcher's server browser back beside the game's
+menus. Owner: "we don't want to put the lobby back in the launcher... we want
+less and less in that launcher menu and more in the native game... we could
+just enhance the screens in native menus to be better".
+
+- **Open Games and LAN Games are a table** (`front.c` frontFolderTableDraw,
+  `gevr_online.c` onlineGamesDraw), on the folder's own paper: Game, Mode, Map,
+  Status, Players. The page's own rows (Servers, Hide Button Reload) stay
+  above it. Every column has the width its words need, measured over the whole
+  list so that it does not move as the pages turn; the game's name has the
+  rest, and the map gives way to it. Status is Lobby, Warmup, Playing or Open,
+  or what stops this player: Full, Watch (only to watch), No ROM (another
+  campaign's). At the foot: the lit game's name and map in full, its weapons
+  and what A does, the page and its arrows. Eight games a page. Play or Watch
+  has the game's name for its title. (`test_games_table.py`)
+- **GoldenEye's crosshair is on every page** with lines or portraits
+  (`front.c` frontCrosshairDraw, frontPanelPointer; `input.c`
+  inputStickMenuPush): the folder's pages, a split screen's lobby and a running
+  match's folder, each player their own. It rests beside the lit line and goes
+  with it as the d-pad, the keys or the other stick step; the left stick moves
+  it at the folder's speed, and so do the mouse, a finger and a headset's
+  laser; A or the trigger takes what is under it, or the lit line where there
+  is nothing. Round and one size on the screen, whatever the page is drawn in.
+  Select Character's strip has the stick to itself, as GoldenEye's does.
+  (`test_menu_crosshair.py`, `test_menu_crosshair_play.py`)
+- **Menu sounds** (Options > Audio, ini `MenuSounds`, on as GoldenEye's) turns
+  off every menu's clicks and beeps, the panel's too; the game's own sounds and
+  the music play on. A new click in a menu file goes through
+  `gevr_menusound.h`. (`test_menu_sounds.py`)
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.

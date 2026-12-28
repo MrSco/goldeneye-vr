@@ -1224,6 +1224,58 @@ static void onlineGameValue(char *out, s32 size, const GevrOnlineGame *g)
         snprintf(out, size, "%s%d/%d %s", watch, g->players, g->maxPlayers, g->where);
 }
 
+/* a listed game in a line: "CTF, Streets, Custom. 3 of 8 players" */
+static void onlineGameWhat(char *out, s32 size, const GevrOnlineGame *g)
+{
+    if (g->map[0])
+        snprintf(out, size, "%s%s%s%s%s. %d of %d players%s%s", g->mode, g->mode[0] ? ", " : "", g->map, g->weapons[0] ? ", " : "",
+                 g->weapons, g->players, g->maxPlayers, g->dedicated ? ", a server" : "", g->otherCampaign >= 0 ? ", another campaign" : "");
+    else snprintf(out, size, "%s. %d of %d players", g->where, g->players, g->maxPlayers);
+}
+
+/* the listed game row id is for (Open Games', LAN Games'), whether there is one */
+static s32 onlineRowGame(s32 id, GevrOnlineGame *g)
+{
+    if (s_sheet == ONLINE_LIST) return id >= 0 && id < ROW_QUICKPLAY && gevrOnlineGameGet(id, g);
+    return s_sheet == ONLINE_LAN && id >= ROW_LANGAME && gevrOnlineLanGet(id - ROW_LANGAME, g);
+}
+
+/* Open Games and LAN Games: the games in columns (front.c frontFolderTableDraw), the one the
+ * cursor is on in full at the foot */
+static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, const FrontOptionRow *shown, s32 count, s32 cursor,
+                            const char *info)
+{
+    static GevrOnlineGame games[ONLINE_ROWS];
+    static char players[ONLINE_ROWS][8];
+    FrontGameRow cells[ONLINE_ROWS];
+    s32 pinned = count;
+    s32 i;
+
+    memset(cells, 0, sizeof(cells));
+    for (i = 0; i < count; i++)
+    {
+        GevrOnlineGame *g = &games[i];
+
+        if (!onlineRowGame(rows[i].id, g)) continue;
+        if (i < pinned) pinned = i;
+        snprintf(players[i], sizeof(players[i]), "%d/%d", g->players, g->maxPlayers);
+        cells[i].cell[FRONT_GAME_NAME] = g->name[0] ? g->name : "?";
+        cells[i].cell[FRONT_GAME_MODE] = g->mode;
+        cells[i].cell[FRONT_GAME_MAP] = g->map[0] ? g->map : g->where;   /* an older host's: "Dam - Slappers Only" */
+        cells[i].cell[FRONT_GAME_STATUS] = g->status;
+        cells[i].cell[FRONT_GAME_PLAYERS] = players[i];
+        if (i == cursor)
+        {
+            /* in full: the columns cut a long one */
+            char above[96];
+
+            snprintf(above, sizeof(above), "%s, %s", cells[i].cell[FRONT_GAME_NAME], cells[i].cell[FRONT_GAME_MAP]);
+            frontFolderInfoAbove(above);
+        }
+    }
+    return frontFolderTableDraw(DL, title, shown, cells, count, pinned, cursor, info);
+}
+
 /* A listed game chosen (A or a click) asks Play or Watch (owner, 2026-12-08, a PC joining a
  * Horde round: "It should let me join as a spectator or as a player"; the click had joined
  * it, and Watch was only Enter on the info line). The game is kept by its code (a LAN game
@@ -1697,7 +1749,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (at < 0) snprintf(info, infosize, "%s", "That game has gone.");
             else if (!g.canJoin) snprintf(info, infosize, "%s", "No place to play in it now. Watch: see it all.");
-            else snprintf(info, infosize, "%s", "Play: a place in the game. Watch: see it all, play later.");
+            else snprintf(info, infosize, "%s", "Play: join in. Watch: see it all, play later.");
             break;
         }
         case ONLINE_STOPASK:
@@ -3106,6 +3158,19 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                           g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "", gevrHint("{A}: Play or watch"));
         }
     }
+    if (s_sheet == ONLINE_JOINAS)
+    {
+        /* what was chosen, under its name */
+        GevrOnlineGame g;
+
+        if (onlineJoinAsFind(&g) >= 0)
+        {
+            char what[96];
+
+            onlineGameWhat(what, sizeof(what), &g);
+            frontFolderInfoAbove(what);
+        }
+    }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "%s", gevrHint("{A}: the next page."));
     if (s_sheet == ONLINE_FAVORITES && cursor < count && rows[cursor].id >= ROW_FAV)
         snprintf(info, sizeof(info), "%s", rows[cursor].id - ROW_FAV < onlineFavStages()
@@ -3227,7 +3292,10 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         s_pickLogged = count;
         return frontFolderFirstPageDraw(DL, shown, count, cursor, info);
     }
-    return frontFolderOptionsDraw(DL, s_sheet == ONLINE_CHOICES ? onlineListTitle() : titles[s_sheet], shown, count, cursor, start,
+    if (s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) return onlineGamesDraw(DL, titles[s_sheet], rows, shown, count, cursor, info);
+    /* Play or Watch: the game's name, as the list had it */
+    return frontFolderOptionsDraw(DL, s_sheet == ONLINE_CHOICES ? onlineListTitle()
+                                      : s_sheet == ONLINE_JOINAS && s_joinAsName[0] ? s_joinAsName : titles[s_sheet], shown, count, cursor, start,
                                   s_sheet == ONLINE_HOST && gevrOnlineJoining(), info);
 }
 #endif

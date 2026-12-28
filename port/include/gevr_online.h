@@ -32,6 +32,7 @@ typedef struct {
     char map[40];        /* the map ("Streets"), a co-op mission, Horde's map */
     char weapons[40];    /* the weapon set, a co-op game's difficulty; "" none */
     char note[72];       /* "(warmup)", ", 2 play flat"... */
+    char status[12];     /* the table's: "Lobby", "Warmup", "Playing", "Full", "Watch" (no place to play), "No ROM" */
     int players;
     int maxPlayers;
     int dedicated;

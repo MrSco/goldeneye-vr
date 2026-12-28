@@ -53,7 +53,8 @@ s32 gevrInMatchLobby(void) { return s_lobby; }
 s32 inputMenuWheel(void) { return s_wheel; }
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
 static s32 s_mpOptShown[MAX_PLAYER_COUNT];
-''' + function(front, 'static s32 frontPointerSlot(') + '\n' + function(front, 's32 frontPanelWheel(') + '\n' + \
+static s32 s_folderPinned;   /* the games table's rows above its columns */
+''' + function(front, 'static s32 frontPointerSlot(void)\n{') + '\n' + function(front, 's32 frontPanelWheel(') + '\n' + \
     function(front, 's32 frontMpOptionsScroll(') + '\n' + function(front, 's32 frontPanelScrollBy(') + '\n' + \
     function(front, 's32 frontFolderScrollBy(') + r'''
 /* the pointer: pointing at s_ptrId (none: -1) on its slot's screen, s_ptrClick a click */
@@ -114,6 +115,16 @@ int main(void) {
         draw(0, cursor, 9, 8);
         CHECK(s_mpOptScroll[0] == 0 && cursor == 7, "a. the wheel up on the tab: rows 1 to 8 (from %d), the cursor on the 8th (%d)",
               s_mpOptScroll[0] + 1, cursor);
+        /* the games table (issue #447): two rows of its own above, twelve games, eight a page */
+        s_folderPinned = 2;
+        s_mpOptScroll[0] = 0;
+        s_mpOptShown[0] = 8;
+        cursor = frontFolderScrollBy(1, 1, 14);
+        CHECK(cursor == 10, "a. the table's wheel down from a row above the games: onto the second page's first (%d)", cursor);
+        s_mpOptScroll[0] = 8;
+        CHECK(frontFolderScrollBy(1, cursor, 14) == cursor, "a. on the last page it stays");
+        CHECK(frontFolderScrollBy(-1, 13, 14) == 5, "a. up from the last game: the first page's fourth (%d)", frontFolderScrollBy(-1, 13, 14));
+        s_folderPinned = 0;
     }
 
     /* b. the in-match folder of slot 2 online, in a match: twelve rows and the START tab, five shown */

@@ -3590,6 +3590,12 @@ static std::vector<const GevrOnlineLobby *> gevrOnlineListed()
     return out;
 }
 
+// The games table's Status: what stops this player, else how far the game is
+static void gameStatus(GevrOnlineGame *out, const char *phase) {
+    const char *says = out->otherCampaign >= 0 && !out->canSwitch ? "No ROM" : out->canJoin ? phase : out->canWatch ? "Watch" : "Full";
+    snprintf(out->status, sizeof(out->status), "%s", says);
+}
+
 extern "C" const char *gevrOnlineMessage(void) { return s_mp.onlineMessage.c_str(); }
 extern "C" int gevrOnlineGameCount(void) { return (int)gevrOnlineListed().size(); }
 
@@ -3624,6 +3630,7 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->watchOnly = gevrPlayRefused(game.vrOnly, game.handOnly);
     out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed && !out->watchOnly;
     out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1 && gevrWatchAllowed(game.spectators);
+    gameStatus(out, game.phase == "lobby" ? "Lobby" : game.phase == "warmup" ? "Warmup" : game.phase == "in_progress" ? "Playing" : "Open");
     return 1;
 }
 
@@ -3794,6 +3801,7 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
     out->watchOnly = gevrPlayRefused(srv.vr_only, srv.hand_only);
     out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed() && !out->watchOnly;
     out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1 && gevrWatchAllowed(srv.spectators);
+    gameStatus(out, srv.phase == NET_PHASE_WARMUP ? "Warmup" : srv.phase == NET_PHASE_IN_PROGRESS ? "Playing" : "Open");
     return 1;
 }
 

@@ -111,6 +111,9 @@ PARK = 370 - LIFT
 # nine, Host Options' and the long lists' ten a page
 ROWS = [387 + 61 * k for k in range(8)]
 LROWS = [387 - LIFT + 61 * k for k in range(10)]
+# the games lists' table (front.c frontFolderTableDraw): from LROWS' first, 0x10 apart; the page's
+# own rows, the columns' names, then the games
+TROWS = [LROWS[0] + round(48.5 * k) for k in range(11)]
 
 
 # gevr_online.c's sheets (its enum), for a step that waits for its page: the folder logs "folder:

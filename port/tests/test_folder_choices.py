@@ -25,7 +25,7 @@ from pathlib import Path
 
 from test_boot_straight import run
 from test_mpfolder_restored import TO_LIST, fake_lobby, game, start
-from test_online_folder import LROWS, ROWS, TO_PRACTICE, script
+from test_online_folder import LROWS, TROWS, ROWS, TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,8 +38,8 @@ def point(at, y):
 
 
 # a, d. Open Games: Servers (the first row), A; down, A; then Hide Button Reload (the second), A
-SERVERS = TO_LIST + point(25000, ROWS[0]) + ['26500 shot servers', '27200 pad dpdown 100',
-                                              '27800 pad a 100', '29000 shot list'] + point(29500, ROWS[1]) + ['31500 quit']
+SERVERS = TO_LIST + point(25000, TROWS[0]) + ['26500 shot servers', '27200 pad dpdown 100',
+                                              '27800 pad a 100', '29000 shot list'] + point(29500, TROWS[1]) + ['31500 quit']
 # b, c. Practice (nine rows: lifted): Bot Skill (the fifth row), A; down, A; Length (the seventh), A
 PRACTICE = TO_PRACTICE + point(21000, LROWS[4]) + ['22500 shot skills', '23200 pad dpdown 100',
                                                    '23800 pad a 100'] + point(25000, LROWS[6]) + ['26500 shot lengths',
