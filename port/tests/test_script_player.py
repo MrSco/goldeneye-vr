@@ -11,20 +11,27 @@ played on the hidden PC build:
      2026-12-18: the first intro still up at 6000 ms, every press a screen short);
   e. "packready": the script stops until the texture pack has the pictures drawn in place (at
      once with no pack; with the HD+AI pack not before it is switched on), as
-     test_gadget_watch_play and test_watch_bezel_play wait before their shots of pack art.
+     test_gadget_watch_play and test_watch_bezel_play wait before their shots of pack art;
+  f. a press shorter than the frame it falls in still reaches the game: a key, a click and a pad's
+     button, each with the game standing still ("stall") as soon as it has that frame's input
+     (test_dam_boat_play's E was lost so in a 0.6 s frame on the full suite, 2026-12-27);
+  g. commands after a stop of seconds keep their spacing: three clicks and three trigger pulls on
+     Dam, each three after a 4 s stop, are six shots (the clock went on through a stop: the clicks
+     then ran a frame apart, one long click; six tests failed so that day).
 
-Needs a PC build and the ROM for a to c and e, found as test_split_playtest.py finds them, and
+Needs a PC build and the ROM for a to c and e to g, found as test_split_playtest.py finds them, and
 the HD+AI pack (GEVR_HD_PACK) for e.
 Nothing goes online (GEVR_TEST_LOOPBACK).
 """
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from test_boot_straight import run
+from test_boot_straight import prepare, run
 from test_death_texture_memory import link, unlink
 from test_split_playtest import find_build, find_rom
 
@@ -77,6 +84,30 @@ def main():
           and shot is not None and int(shot.group(1)) - int(waited.group(1)) >= 100
           and 'timed out' not in game and game.count('after menu=1 sched') == 1,   # the game's line alone: the
           f'{waited.group(0) if waited else "no wait logged"}; exit {code}')         # player never echoes a text
+
+    # f. each press is over by the time the game asks for its pad
+    presses = {'a key': 'key E 100', 'a click': 'click 100', "a pad's button": 'pad b 100'}
+    code, log = run(build, rom, temp / 'stall', '1000 wait after menu=1 sched\n' + ''.join(
+        f'{at} {press}\n{at} stall 600\n' for at, press in zip((2000, 4000, 6000), presses.values())) + '8000 quit\n')
+    game = (temp / 'stall' / 'gevr.log').read_text(errors='replace') if (temp / 'stall' / 'gevr.log').exists() else ''
+    parts = re.split(r'input script: \d+ ms: command 24\n', game)   # TI_STALL's number
+    for name, part in zip(presses, parts[1:] + [''] * 3):
+        check(f'f. {name} pressed for less than its frame reaches the game', 'input: pad0 buttons' in part, f'exit {code}')
+
+    # g. (the flat game's own first weapon, a silenced PP7: a round a pull, seven in it)
+    cmd, env, flags = prepare(build, rom, temp / 'stop', '0 axis leftx 0 1\n3000 wait intro-mode\n5000 pad start 100\n'
+                              '8000 pad start 100\n8100 wait intro-mode: 0 -> 4\n9000 capture\n'
+                              '12000 stall 4000\n12200 click 80\n12900 click 80\n13600 click 80\n16000 stall 4000\n'
+                              '16200 axis righttrigger 1 80\n16900 axis righttrigger 1 80\n17600 axis righttrigger 1 80\n'
+                              '19000 shot fired\n20000 quit\n')
+    with open(temp / 'stop' / 'out.txt', 'wb') as out:
+        code = subprocess.run(cmd + ['--no-launcher', '--boot-stage', '33'], cwd=temp / 'stop', env=env, stdout=out,
+                              stderr=subprocess.STDOUT, creationflags=flags, timeout=180).returncode
+    game = (temp / 'stop' / 'gevr.log').read_text(errors='replace')
+    parts = re.split(r'input script: \d+ ms: command 24\n', game)
+    shots = [part.count('trigger: hand 0 fires item') for part in parts[1:]]
+    check('g. three clicks after a 4 s stop are three shots, and three trigger pulls', shots == [3, 3],
+          f'shots after each stop: {shots}; exit {code}')
 
     # e. packready: no pack, at once; the HD+AI pack chosen, not before it is switched on (its
     # index built) and its pictures are in, and the commands after it keep their spacing

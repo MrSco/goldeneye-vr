@@ -82,11 +82,20 @@
  *                            queued for upload (gfx_pc.cpp gevrTexpackBusy). Uploads
  *                            are paced, and a busy computer's frames come far apart:
  *                            a shot of pack art waits for it. At once with no pack.
+ *   15000 stall 400          the game stands still for 400 ms once it has this
+ *                            frame's input, as on a computer whose drive or
+ *                            processor stops it (test_script_player.py)
  *
- * The clock is the wall clock, and a busy computer's frames come far apart, so
+ * The clock is the wall clock but for the time the game stands still: a frame
+ * counts for 250 ms at most (the game's own clock leaves a stop out as well,
+ * gevr_engine_shim.c nextRetraceUs). With it all counted, a 5 s stop had the next
+ * commands run one a frame: a press, a move and an A meant to be half a second
+ * apart (2026-12-27). A busy computer's frames come far apart all the same, so
  * the player keeps a script's order and its presses whole (tiHold): commands
- * due at different times never run in one frame, a press of a button (or the
- * mouse's) waits until the game has had a frame with it up, a shot waits for
+ * due at different times never run in one frame, a press (a key, the mouse's
+ * button, a pad's button or axis) is down until the game has shown a frame with
+ * it (it may poll its input twice between two), the next press of the same key
+ * or button waits until it has shown one without it, a shot waits for
  * the one before it to be written, and quit (restart, crash) for the shots.
  *
  * '#' starts a comment. gevr_script.txt adds lines to a running script
@@ -149,10 +158,16 @@ static void windowDump(const char *name)
 }
 
 #define TI_MAX 512
+#define TI_FRAME_MS 250   /* the most a frame adds to the script's clock */
 
+#ifdef GEVR_FLAT
+extern int g_gevrFlatPresentRedraw;   /* gfx_pc.cpp: the frame being shown is drawn between two of the game's */
+#else
+#define g_gevrFlatPresentRedraw 0
+#endif
 extern int gevrTexpackBusy(void);   /* gfx_pc.cpp: a picture drawn still shows the game's own ("packready") */
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH, TI_PACKREADY };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH, TI_PACKREADY, TI_STALL };
 
 struct ticmd {
 	u32 at;
@@ -167,18 +182,24 @@ static struct ticmd s_cmds[TI_MAX];
 static s32 s_count;
 static s32 s_next;
 static s32 s_active = -1;   /* -1: not read yet */
-static u64 s_start;          /* SDL_GetTicks64 at the first frame */
+static u64 s_start;          /* SDL_GetTicks64 at the first frame, and later by each stop since */
 static s32 s_started;
-static u32 s_leftUntil, s_rightUntil;
+struct tipress {
+	u32 until;              /* pressed until then (SDL ms from s_start); 0: never yet */
+	u32 shown;              /* s_shown as it last went down or up */
+	s32 down;               /* as the last poll gave it to the game */
+};
+static u32 s_shown;            /* the game's frames shown so far: each asks for its shot (pcTestInputTakeShot) */
+static struct tipress s_left, s_right;
 static s32 s_moveDx, s_moveDy, s_moveFrames;
-static u32 s_keyUntil[SDL_NUM_SCANCODES];
+static struct tipress s_key[SDL_NUM_SCANCODES];
+static u32 s_stall;                          /* the game stands still so long after this frame's input (ms) */
 static u32 s_ownPresses;                     /* key and click commands run (pcTestInputOwnPresses) */
 static char s_shotPending[48];
 static char s_burstPending[48];
 static s32 s_burstCount;
 static s32 s_burstBusy;        /* a burst taken and not yet written (pcTestInputBurstDone) */
 static u32 s_heldSince;        /* when the command at s_next first had to wait (tiHold), +1; 0: none */
-static s32 s_leftSent, s_rightSent;   /* the buttons the last frame gave the game */
 /* "wait" texts: the lines seen with each since the script was read, and its waits so far */
 #define TI_MAXWAITS 32
 static struct {
@@ -195,9 +216,8 @@ static s32 s_fingerDown;                   /* the script's finger is on the wind
 #define TI_PADS 4
 static s32 s_wantPads;                   /* the virtual gamepads the script drives, a bit each */
 static SDL_Joystick *s_pad[TI_PADS];
-static u32 s_padUntil[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];
-static u8 s_padSent[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];   /* the button as the last frame set it */
-static u32 s_axisUntil[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
+static struct tipress s_padButton[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];
+static struct tipress s_axis[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
 static f32 s_axisValue[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
 
 /* "pad", "pad2".."pad4" (and "axis"...): the virtual gamepad a command names, or -1 */
@@ -334,6 +354,7 @@ static void tiReadLines(FILE *f, u32 base)
 			c->b = ++s_waitText[i].waits;   /* the k-th wait on it takes its k-th line */
 		}
 		else if (!strcmp(word, "packready")) { c->kind = TI_PACKREADY; }
+		else if (!strcmp(word, "stall")) { c->kind = TI_STALL; c->a = n >= 3 ? atoi(arg) : 400; }
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "touch")) {
@@ -453,10 +474,10 @@ s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes)
 	now = (u32)(SDL_GetTicks64() - s_start);
 	*buttons = 0;
 	for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
-		if (now < s_padUntil[pad][i]) *buttons |= 1u << i;
+		if (now < s_padButton[pad][i].until) *buttons |= 1u << i;
 	}
 	for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
-		axes[i] = now < s_axisUntil[pad][i] ? s_axisValue[pad][i] : 0.0f;
+		axes[i] = now < s_axis[pad][i].until ? s_axisValue[pad][i] : 0.0f;
 	}
 	return 1;
 }
@@ -481,6 +502,36 @@ void pcTestInputBurstDone(void)
 	s_burstBusy = 0;
 }
 
+/* No frame has been shown since the press last went down or up. A second at most: where nothing
+ * asks for shots (Vision Pro), or while a level loads, it goes by the clock. */
+static s32 tiUnshown(const struct tipress *p, u32 now)
+{
+	return s_shown != 0 && p->until != 0 && p->shown == s_shown && now - p->until < 1000;
+}
+
+static void tiPress(struct tipress *p, s32 ms, u32 now)
+{
+	p->until = now + (u32)(ms > 0 ? ms : 0);
+	p->shown = s_shown;
+}
+
+/* This poll's state of a press, for the game. */
+static s32 tiPoll(struct tipress *p, u32 now)
+{
+	const s32 down = now < p->until || ((p->down || now == p->until) && tiUnshown(p, now));
+
+	if (p->down && !down) p->shown = s_shown;
+	p->down = down;
+	return down;
+}
+
+/* Pressed again now, it would be one press with the last: that one still down though its time is up, or
+ * its release not yet in a frame shown. */
+static s32 tiPressRunsOn(const struct tipress *p, u32 now)
+{
+	return now >= p->until && (p->down || tiUnshown(p, now));
+}
+
 /*
  * Whether the command due next must wait for a later frame: the script's
  * order and presses kept whole on a busy computer, where frames come far
@@ -496,12 +547,13 @@ static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
 	if (first >= 0 && (s64)c->at != first) return 1;
 	switch (c->kind) {
 	case TI_PAD:
-		/* a press of a button held into a slow frame: the game has a frame with it up first */
-		return s_padSent[c->pad][c->a] && now >= s_padUntil[c->pad][c->a];
+		return tiPressRunsOn(&s_padButton[c->pad][c->a], now);
+	case TI_KEY:
+		return c->a > 0 && c->a < SDL_NUM_SCANCODES && tiPressRunsOn(&s_key[c->a], now);
 	case TI_CLICK:
-		return s_leftSent && now >= s_leftUntil;
+		return tiPressRunsOn(&s_left, now);
 	case TI_RCLICK:
-		return s_rightSent && now >= s_rightUntil;
+		return tiPressRunsOn(&s_right, now);
 	case TI_SHOT:
 	case TI_BURST:
 		/* the shot before it written first (one is kept at a time) */
@@ -557,14 +609,20 @@ static s32 tiHold(const struct ticmd *c, s64 first, u32 now)
  */
 void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 {
-	u32 now;
+	static u64 last;
+	const u64 ticks = SDL_GetTicks64();
+	u32 now, stood = 0;
 
 	if (!pcTestInputActive()) return;
 	if (!s_started) {
 		s_started = 1;
-		s_start = SDL_GetTicks64();
+		s_start = last = ticks;
 	}
-	now = (u32)(SDL_GetTicks64() - s_start);
+	if (ticks - last > TI_FRAME_MS) stood = (u32)(ticks - last) - TI_FRAME_MS;
+	s_start += stood;
+	last = ticks;
+	now = (u32)(ticks - s_start);
+	if (stood >= 1000) sysLogPrintf(LOG_NOTE, "input script: %u ms: the game stood still, %u ms left out", now, stood);
 	tiLiveProbe(now);
 
 	for (s64 first = -1; s_next < s_count && s_cmds[s_next].at <= now; ) {
@@ -580,8 +638,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		switch (c->kind) {
 		case TI_CAPTURE: *lock = 1; break;
 		case TI_RELEASE: *lock = 0; break;
-		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
-		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
+		case TI_CLICK: tiPress(&s_left, c->a, now); s_ownPresses++; break;
+		case TI_RCLICK: tiPress(&s_right, c->a, now); break;
 		case TI_WHEEL: {
 			/* as a mouse sends it: input.c's event loop reads the notches */
 			SDL_Event e;
@@ -601,7 +659,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 #endif
 			if (c->a > 0 && c->a < SDL_NUM_SCANCODES) {
 				SDL_Event e;
-				s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100);
+				tiPress(&s_key[c->a], c->b > 0 ? c->b : 100, now);
 				/* and the press as an event, as a keyboard sends it: a text box's Return
 				 * and Backspace (input.c inputTextHandler) read the press, not the key held */
 				memset(&e, 0, sizeof(e));
@@ -618,7 +676,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_WINDOWDUMP: windowDump(c->name); break;
 		case TI_WAIT: break;   /* tiHold waited for its line */
 		case TI_PACKREADY: break;   /* tiHold waited for the pack */
-		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
+		case TI_STALL: s_stall = c->a > 0 ? (u32)c->a : 0; break;
+		case TI_PAD: tiPress(&s_padButton[c->pad][c->a], c->b, now); break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
 		case TI_MOUSE: s_mouseX = c->a; s_mouseY = c->b; break;
 		case TI_TOUCH: {
@@ -666,7 +725,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			inputTextReplace(s_whole[c->a], 0);
 #endif
 			break;
-		case TI_AXIS: s_axisUntil[c->pad][c->a] = now + (u32)c->b; s_axisValue[c->pad][c->a] = c->value; break;
+		case TI_AXIS: tiPress(&s_axis[c->pad][c->a], c->b, now); s_axisValue[c->pad][c->a] = c->value; break;
 		case TI_UNPLUG: {
 			SDL_Joystick *js = s_pad[c->pad];
 			s_wantPads &= ~(1 << c->pad);
@@ -680,8 +739,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 						break;
 					}
 				}
-				for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) s_padUntil[c->pad][i] = 0;
-				for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) s_axisUntil[c->pad][i] = 0;
+				memset(s_padButton[c->pad], 0, sizeof(s_padButton[c->pad]));
+				memset(s_axis[c->pad], 0, sizeof(s_axis[c->pad]));
 			}
 			sysLogPrintf(LOG_NOTE, "input script: virtual gamepad %d unplugged", c->pad + 1);
 			break;
@@ -729,11 +788,10 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		}
 		if (!s_pad[k]) continue;
 		for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
-			s_padSent[k][i] = now < s_padUntil[k][i];
-			SDL_JoystickSetVirtualButton(s_pad[k], i, s_padSent[k][i]);
+			SDL_JoystickSetVirtualButton(s_pad[k], i, (Uint8)tiPoll(&s_padButton[k][i], now));
 		}
 		for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
-			const f32 v = now < s_axisUntil[k][i] ? s_axisValue[k][i] : 0.0f;
+			const f32 v = tiPoll(&s_axis[k][i], now) ? s_axisValue[k][i] : 0.0f;
 			if (i == SDL_CONTROLLER_AXIS_TRIGGERLEFT || i == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
 				/* a trigger's whole raw range is 0..1 to the game controller: released is -32768 */
 				SDL_JoystickSetVirtualAxis(s_pad[k], i, (Sint16)(v * 65535.0f - 32768.0f));
@@ -743,6 +801,10 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		}
 	}
 
+	/* at once: SDL shows a virtual pad's button from its next update on, and the panel, which polls
+	 * a second time in the frame (flat_launcher.cpp), had it down and up again between two of them */
+	if (s_wantPads) SDL_JoystickUpdate();
+
 	*mdx = *mdy = 0;
 	if (s_moveFrames > 0) {
 		*mdx = s_moveDx;
@@ -750,10 +812,13 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		s_moveFrames--;
 	}
 	*buttons = 0;
-	s_leftSent = now < s_leftUntil;
-	s_rightSent = now < s_rightUntil;
-	if (s_leftSent) *buttons |= SDL_BUTTON_LMASK;
-	if (s_rightSent) *buttons |= SDL_BUTTON_RMASK;
+	if (tiPoll(&s_left, now)) *buttons |= SDL_BUTTON_LMASK;
+	if (tiPoll(&s_right, now)) *buttons |= SDL_BUTTON_RMASK;
+	for (s32 i = 0; i < SDL_NUM_SCANCODES; i++) tiPoll(&s_key[i], now);
+	if (s_stall) {
+		SDL_Delay(s_stall);
+		s_stall = 0;
+	}
 }
 
 /*
@@ -766,18 +831,24 @@ u32 pcTestInputOwnPresses(void)
 	return s_ownPresses;
 }
 
-/* A key the script holds (an SDL scancode). */
+/*
+ * A key the script holds (an SDL scancode), as the last poll set it: not by the
+ * clock now. A frame that stood still after its input had a short press run
+ * out before the game asked (the Dam boat's E in a 0.6 s frame, 2026-12-27).
+ */
 s32 pcTestInputKey(s32 scancode)
 {
 	if (s_active <= 0 || scancode <= 0 || scancode >= SDL_NUM_SCANCODES || !s_started) return 0;
-	return (u32)(SDL_GetTicks64() - s_start) < s_keyUntil[scancode];
+	return s_key[scancode].down;
 }
 
-/* The shot the script asked for, once: its name, or NULL. */
+/* The shot the script asked for, once: its name, or NULL. Each frame shown asks; one drawn
+ * between two of the game's own is no sign that the game has read its input since. */
 const char *pcTestInputTakeShot(void)
 {
 	static char name[48];
 
+	if (!g_gevrFlatPresentRedraw) s_shown++;
 	if (!s_shotPending[0]) return NULL;
 	memcpy(name, s_shotPending, sizeof(name));
 	s_shotPending[0] = '\0';
@@ -836,5 +907,5 @@ s32 pcTestInputTakePick(char *out, s32 outLen)
 /* The scripted left button, for the launcher (input.c reads it through pcTestInputFrame). */
 s32 pcTestInputLeftDown(void)
 {
-	return s_started && (u32)(SDL_GetTicks64() - s_start) < s_leftUntil;
+	return s_started && s_left.down;
 }
