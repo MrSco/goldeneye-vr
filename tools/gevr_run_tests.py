@@ -45,7 +45,8 @@ A test that has Gradle build something has the line SDK_MARK: without an Android
 not run, and the last lines say so (release/full_suites.sh runs those on the Mac itself, whose
 virtual machines have none).
 
-A test that fails while this machine itself stood still is run again, and says so: see Stalls.
+A test that fails while this machine itself stood still is run again, and says so: see Stalls,
+and driver_stop for its graphics driver.
 """
 import argparse
 import os
@@ -255,13 +256,19 @@ class Stalls:
     apart, then ran one a frame: 5 tests failed on nothing of the game's. So a small file is opened
     and written four times a second, as the game's log is. A test that failed while that took LONG or
     more is run again, twice at most, and its line says so; one that failed on a machine that kept
-    going is not, and one that fails every time fails."""
+    going is not, and one that fails every time fails.
+
+    One out of memory stops a game too, waiting for its own pages to come back, while the probe, small
+    and always in use, goes on (2026-12-28: 5 s in a frame, 206 MB left of 8 GB). Linux counts the time
+    every program waited so: LONG of it within WINDOW is a stop as well."""
     LONG = 2.0
     AGAIN = 2
+    WINDOW = 10.0
 
     def __init__(self, step=0.25):
         self.step = step
         self.seen = []                 # (start, end) of each stop, monotonic
+        self.waits = [(time.monotonic(), self.memory_waits())]   # the last WINDOW's
         self.last = time.monotonic()   # the probe before this one ended
         self.file = Path(tempfile.mkdtemp(prefix="gevr-stalls-")) / "probe.txt"
         self.over = threading.Event()
@@ -272,8 +279,25 @@ class Stalls:
         with open(self.file, "w") as f:
             f.write("x" * 200)
 
+    @staticmethod
+    def memory_waits():
+        """seconds all programs together have waited for memory since the machine started (Linux)"""
+        try:
+            return int(re.search(r"full .*total=(\d+)", Path("/proc/pressure/memory").read_text()).group(1)) / 1e6
+        except (OSError, AttributeError):
+            return 0.0
+
+    def _memory(self):
+        now = time.monotonic()
+        self.waits = [w for w in self.waits if now - w[0] <= self.WINDOW] + [(now, self.memory_waits())]
+        waited = self.waits[-1][1] - self.waits[0][1]
+        if waited >= self.LONG:
+            self.seen.append((now - waited - self.step, now))
+            self.waits = self.waits[-1:]   # counted
+
     def _loop(self):
         while not self.over.wait(self.step):
+            self._memory()
             try:
                 self.probe()
             except OSError:   # a full disk: no stop
@@ -294,6 +318,25 @@ class Stalls:
         self.over.set()
         self.thread.join(1)
         remove_run_folder(self.file.parent)
+
+
+DRIVER = re.compile(r"prl_|nvogl|atio|ig\w+icd|libgallium|libGLX|d3d1|dxgi", re.I)
+
+
+def driver_stop(folder):
+    """seconds the graphics driver held a game of this run, by the game's own watchdog, or 0: the virtual
+    machine's stood 5 s in one draw while the files, the memory and the other games went on (Windows on the
+    Mac, 2026-12-28, "no retrace for 5 s"). A game that hangs there by its own fault does so again."""
+    longest = 0.0
+    for at, folders, files in os.walk(folder):
+        folders[:] = [f for f in folders if f != "texture-packs"]   # may be a link to the XBLA files
+        if "gevr.log" not in files:
+            continue
+        text = (Path(at) / "gevr.log").read_text(encoding="utf-8", errors="replace")
+        for stack in re.findall(r"(?:^.*watchdog stack #\d+ .*\n)+", text, re.M):
+            if DRIVER.search(stack.split("GoldenEyeVR", 1)[0]):   # what it had called when it stood
+                longest = max([longest] + [int(ms) / 1000 for ms in re.findall(r"the game stood still, (\d+) ms", text)])
+    return longest
 
 
 # the asset files, by the variable each test reads (port/tests)
@@ -492,7 +535,7 @@ def main():
         while True:
             start = time.monotonic()
             result = run_one(test, log, start)
-            stop = stalls.since(start) if result[1] not in (0, "timeout") else 0
+            stop = stalls.since(start) or driver_stop(result[4]) if result[1] not in (0, "timeout") else 0
             if not stop or len(stopped) == Stalls.AGAIN:
                 return result + (stopped,)
             stopped.append((stop, result[4]))

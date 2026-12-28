@@ -32,7 +32,7 @@ TESTS = {
     'test_never': 'sys.exit(1)',
     'test_fine': 'sys.exit(0)',
     'test_hang': 'time.sleep(60)',
-    'test_sdk': 'sys.exit(0)   # gevr_run_tests: only with the Android SDK',
+    'test_sdk': 'sys.exit(0)   # gevr_run_tests: only with ' + 'the Android SDK',   # in two: the runner looks for it here too
 }
 BODY = '''import sys, time
 from pathlib import Path
@@ -93,6 +93,29 @@ def main():
     assert stalls.since(now - 5) > 7 and stalls.since(now) == 0, stalls.seen
     stalls.close()
     assert not stalls.file.parent.exists()
+    # every program waiting for memory, 0.3 s a second, is one; 0.1 s a second is a busy machine
+    for part, stop in ((0.3, True), (0.1, False)):
+        real, began = runner.Stalls.memory_waits, time.monotonic()
+        runner.Stalls.memory_waits = staticmethod(lambda: (time.monotonic() - began) * 10 * part)
+        try:   # ten times as fast as it happens
+            stalls = runner.Stalls(step=0.05)
+            stalls.WINDOW = 1.0
+            time.sleep(1.5)
+            stalls.close()
+        finally:
+            runner.Stalls.memory_waits = staticmethod(real)
+        assert (stalls.since(began) >= 2) == stop, (part, stalls.seen)
+    assert runner.Stalls.memory_waits() >= 0
+    # a game that stood in the graphics driver, by its watchdog's stack; not one that stood in itself
+    line = '2026-12-28 01:47:28 ERROR: watchdog stack #{} 0x7ff ({}+0x1)\n'
+    for modules, stop in ((('win32u.dll', 'prl_gldd.dll', 'GoldenEyeVR.exe'), 5.322),
+                          (('ntdll.dll', 'GoldenEyeVR.exe', 'prl_gldd.dll'), 0)):
+        with tempfile.TemporaryDirectory(prefix='gevr-run-stalls-') as temp:
+            (Path(temp) / 'client').mkdir()
+            (Path(temp) / 'client/gevr.log').write_text(
+                'input script: 11379 ms: the game stood still, 5322 ms left out\n'
+                + ''.join(line.format(i, m) for i, m in enumerate(modules)))
+            assert runner.driver_stop(Path(temp)) == stop, modules
     print('PASS: a test that failed while the machine stood still is run again, and no other; one that asks runs alone')
 
 
