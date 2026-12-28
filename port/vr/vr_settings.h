@@ -56,6 +56,7 @@ extern float VrMasterVolume;   // the whole output, 0..1, under audio.c's fixed 
 extern float VrMusicVolume;
 extern float VrVoiceVolume;
 extern float VrSfxVolume;
+extern int VrMenuSounds;       // the menus' clicks and beeps, the watch's too (gevr_menusound.h)
 extern char VrPlayerName[16];  // multiplayer name, up to 15 characters (launcher "Your name")
 extern char VrGuestName[3][16]; // online split-screen guest names (seats 2..4)
 extern int VrMpOutfit[4], VrMpHead[4];   // the look over each seat's character (gevr_look.c): 0 its own, else 1 + a list index

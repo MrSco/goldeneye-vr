@@ -103,6 +103,7 @@ extern int netVoiceCaptureFailed(void);
 #include "gevr_photohead.h"   /* gevrPhotoIdOfPlayer: a player's photo on their portrait */
 #include "assets/obseg/text/LtitleE.h"
 #include "../../port/vr/gevr_pause_menu.h"
+#include "gevr_menusound.h"   /* the Menu sounds setting over this file's sndPlaySfx */
 #include "glass.h"
 #include <stdlib.h>
 #include <string.h>

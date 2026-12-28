@@ -62,6 +62,7 @@ extern int VrAlly, VrAllyWeapon, VrAllyAggression, VrAllyHealth, VrAllyDamage, V
 /* Multiplayer's Fun and Audio: the host's preferences offline, the match's online */
 extern int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 extern float VrMasterVolume, VrMusicVolume, VrSfxVolume, VrVoiceVolume;
+extern int VrMenuSounds;
 extern int netVoiceIsMuted(void);
 extern void netVoiceSetMuted(int muted);
 extern int netVoiceMuteOthers(void);
@@ -1082,6 +1083,9 @@ static void voiceModeSet(int i)
 }
 static void voiceModeText(int i, char *b, int n) { snprintf(b, n, "%s", netVoiceModeName(i)); }
 
+/* Menu sounds: beside the volumes, on both their pages */
+#define MENU_SOUNDS_TIP "The clicks, page turns and beeps of the menus and the watch, as you move and choose."
+
 #define TOGGLE(sec, lab, var, tip) \
     { .label = lab, .tooltip = tip, .kind = GEVR_SET_TOGGLE, .section = sec, .where = GEVR_SET_BOTH, .ivar = &var, .def = NAN }
 #define CHOICE(sec, lab, var, vals, nm, tip) \
@@ -1404,6 +1408,8 @@ static const Row s_rows[] = {
     { .label = "Sound effects", .tooltip = "Guns, steps and everything else but music and voices, solo and online.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_AUDIO, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH, .fvar = &VrSfxVolume,
       .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 1.0f, .fset = setSfxVolume },
+    { .label = "Menu sounds", .tooltip = MENU_SOUNDS_TIP, .kind = GEVR_SET_TOGGLE,
+      .section = GEVR_SEC_AUDIO, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH, .ivar = &VrMenuSounds, .def = NAN },
 
     /* Game rules */
     TOGGLE(GEVR_SEC_RULES, "Mines stick", VrMinesStickToGuards, "Thrown mines stick to guards (solo)."),
@@ -1510,6 +1516,8 @@ static const Row s_rows[] = {
     { .label = "Sound effects", .tooltip = "Guns, steps and everything else but music and voices, solo and online.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .fvar = &VrSfxVolume,
       .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 1.0f, .fset = setSfxVolume },
+    { .label = "Menu sounds", .tooltip = MENU_SOUNDS_TIP, .kind = GEVR_SET_TOGGLE,
+      .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .ivar = &VrMenuSounds, .def = NAN },
     { .label = "Voices", .tooltip = "The other players' voices.", .kind = GEVR_SET_RANGE, .section = GEVR_SEC_RULES,
       .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .fvar = &VrVoiceVolume,
       .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 1.0f },

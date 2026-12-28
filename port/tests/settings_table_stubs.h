@@ -80,6 +80,7 @@ int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;
 int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 float VrMasterVolume = 1, VrMusicVolume = 1, VrSfxVolume = 1, VrVoiceVolume = 1;
+int VrMenuSounds = 1;
 static int s_bean, s_saves, s_net, s_host, s_permSpec, s_coop, s_horde, s_netSpeed, s_netFast, s_applied;
 static int s_cfg[64], s_muted, s_sfxApplied;
 static unsigned short s_music = 32767;

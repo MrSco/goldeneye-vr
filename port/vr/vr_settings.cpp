@@ -563,6 +563,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MusicVolume=%.2f\n", VrMusicVolume);
     iniPrintf(f, "VoiceVolume=%.2f\n", VrVoiceVolume);
     iniPrintf(f, "SfxVolume=%.2f\n", VrSfxVolume);
+    iniPrintf(f, "; Menu sounds: 0 silences the menus' clicks and beeps, the watch's too.\n");
+    iniPrintf(f, "MenuSounds=%d\n", VrMenuSounds ? 1 : 0);
     iniPrintf(f, "; Your name in multiplayer, up to 15 characters.\n");
     iniPrintf(f, "PlayerName=%s\n", VrPlayerName);
     for (int g = 0; g < 3; g++) {
@@ -1286,6 +1288,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "VoiceTalk") == 0) VrVoiceTalk = ival < 0 || ival > 2 ? 0 : ival;
             else if (strcmp(key, "TalkGesture") == 0) VrTalkGesture = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "MuteOthers") == 0) VrMuteOthers = ival != 0;
+            else if (strcmp(key, "MenuSounds") == 0) VrMenuSounds = ival != 0;
             else if (strcmp(key, "MpStage") == 0) VrMpStage = ival;
             else if (strcmp(key, "MpWeaponSet") == 0) VrMpWeaponSet = ival;
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;

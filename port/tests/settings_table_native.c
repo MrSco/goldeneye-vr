@@ -356,10 +356,10 @@ int main(void)
         VrPlayMode = 0;
         VrMixedReality = 0;
         static const char *const play[] = { "Play mode", "Third person", "  Distance", "  Height", "  Shoulder", "Diorama", "Show stats",
-                                            "Speedrun timer", "Ghost race", "Master volume", "Music", "Sound effects" };
+                                            "Speedrun timer", "Ghost race", "Master volume", "Music", "Sound effects", "Menu sounds" };
         const int flat = gevrSettingShown(find("Diorama"));   /* a flat game's row */
         int ids[48], n = gevrSettingSectionRows(GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER, ids, 48);
-        check(n == 11 + flat, "Play: the play mode, third person and its camera, a flat screen's Diorama, stats, the speedrun timer and ghost race, the volumes");
+        check(n == 12 + flat, "Play: the play mode, third person and its camera, a flat screen's Diorama, stats, the speedrun timer and ghost race, the volumes, the menus' sounds");
         for (int i = 0; i < n; i++) {
             GevrSettingInfo info;
             gevrSettingInfo(ids[i], &info);
@@ -434,8 +434,12 @@ int main(void)
         check(GEVR_LSEC_MP_FUN >= GEVR_SEC_COUNT && gevrSettingSectionRows(GEVR_LSEC_MP_FUN, GEVR_SET_INGAME, ids, 48) == 0,
               "an LSEC asked of the in-game screen is its own section number");
         n = gevrSettingSectionRows(GEVR_SEC_AUDIO, GEVR_SET_INGAME, ids, 48);
-        check(n == 3 && ids[0] == find("Master volume") && ids[1] == find("Music") && ids[2] == find("Sound effects"),
-              "in game, Audio: the Play tab's volumes (solo too)");
+        check(n == 4 && ids[0] == find("Master volume") && ids[1] == find("Music") && ids[2] == find("Sound effects") && ids[3] == find("Menu sounds"),
+              "in game, Audio: the Play tab's volumes and Menu sounds (solo too)");
+        check(gevrSettingIndex(ids[3]) == 1, "the menus sound unless turned off");
+        gevrSettingSet(ids[3], 0); text(ids[3], t);
+        check(VrMenuSounds == 0 && !strcmp(t, "Off"), "Menu sounds off");
+        gevrSettingSet(ids[3], 1);
         n = gevrSettingSectionRows(GEVR_SEC_RULES, GEVR_SET_INGAME, ids, 48);
         for (int i = 0; i < n; i++) {
             gevrSettingInfo(ids[i], &info);
@@ -573,7 +577,7 @@ int main(void)
     {
         int ids[48];
         check(gevrSettingSectionRows(GEVR_LSEC_MP_FUN, GEVR_SET_LAUNCHER, ids, 48) == 7, "Fun: five switches, hit immunity, gun size");
-        check(gevrSettingSectionRows(GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER, ids, 48) == 7, "Audio: the mic, Talk, Mute everyone, three volumes, the voice mode (music and effects on Play too)");
+        check(gevrSettingSectionRows(GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER, ids, 48) == 8, "Audio: the mic, Talk, Mute everyone, three volumes, Menu sounds, the voice mode (music, effects and Menu sounds on Play too)");
         int dk = -1, immunity = -1, gun = -1, music = -1, sfx = -1;
         for (int id = 0; id < gevrSettingCount(); id++) {
             GevrSettingInfo info;

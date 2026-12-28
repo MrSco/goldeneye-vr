@@ -45,6 +45,7 @@
 #include "gevr_photohead.h"
 
 #ifdef GEVR
+#include "gevr_menusound.h"   /* the Menu sounds setting over this file's sndPlaySfx */
 /* The front end's music and effects: the player's Music and Sound effects
  * (gevr_settings.c, MusicVolume and SfxVolume in the ini). The N64 game ran
  * its menus at full volume and applied the save's volumes only in a level,
@@ -2280,7 +2281,7 @@ Gfx *constructor_menu01_nintendo(Gfx *DL)
 void init_menu02_rarelogo(void)
 {
     setupRarewareLogoData(ptr_logo_and_walletbond_DL, 0x78000);
-    sndPlaySfx(g_musicSfxBufferPtr, RARELOGO_SFX, 0);
+    (sndPlaySfx)(g_musicSfxBufferPtr, RARELOGO_SFX, 0);   /* the intro's: past Menu sounds */
 }
 
 void update_menu02_rareware(void) {
@@ -12049,7 +12050,7 @@ void init_menu0D_missioncomplete(void)
     load_briefing_text_for_stage();
     if (g_NewCheatUnlocked)
     {
-        sndPlaySfx(g_musicSfxBufferPtr, RARELOGO_SFX, 0);
+        (sndPlaySfx)(g_musicSfxBufferPtr, RARELOGO_SFX, 0);   /* the prize's: past Menu sounds */
     }
 }
 

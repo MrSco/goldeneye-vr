@@ -216,3 +216,10 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
         ini.write_text("RemoteVrArms=7\n", encoding="utf-8")
         subprocess.run([str(exe), "remote_arms_read", "1"], cwd=temp, check=True)
         print("PASS: RemoteVrArms persists and clamps cleanly")
+        for on in ("0", "1"):   # Menu sounds (#447), on for a file from before it
+            subprocess.run([str(exe), "menu_sounds_write", on], cwd=temp, check=True)
+            assert f"MenuSounds={on}" in ini.read_text(encoding="utf-8")
+            subprocess.run([str(exe), "menu_sounds_read", on], cwd=temp, check=True)
+        ini.write_text("SfxVolume=0.50\n", encoding="utf-8")
+        subprocess.run([str(exe), "menu_sounds_read", "1"], cwd=temp, check=True)
+        print("PASS: Menu sounds persists, on by default")

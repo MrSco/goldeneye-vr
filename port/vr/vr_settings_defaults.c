@@ -46,6 +46,7 @@ float VrMasterVolume      = 1.0f;   /* the whole output (0..1), under audio.c's 
 float VrMusicVolume       = 1.0f;   /* music volume (0..1) */
 float VrVoiceVolume       = 1.0f;   /* multiplayer voice chat volume (0..1) */
 float VrSfxVolume         = 1.0f;   /* multiplayer sound effects volume (0..1) */
+int  VrMenuSounds         = 1;      /* the menus' clicks and beeps, the watch's too (gevr_menusound.h) */
 char VrPlayerName[16]     = "";     /* multiplayer name; the launcher makes one up when empty */
 char VrGuestName[3][16]   = { "", "", "" }; /* online split-screen seats 2..4; empty -> "<PlayerName> (2)..(4)" */
 int VrMpOutfit[4] = { 0 }, VrMpHead[4] = { 0 };

@@ -26,6 +26,7 @@
 #include "net_match.h"   /* NET_COOP_RESULT_* */
 #include "net_game.h"
 #include "gevr_touch.h"  /* the Controls page's Touch controllers */
+#include "gevr_menusound.h"   /* the Menu sounds setting over this file's sndPlaySfx */
 #include <string.h>      /* memcpy: each player's watch (#399) */
 /*
 #include "gevr_footsteps.h"
