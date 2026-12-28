@@ -76,6 +76,7 @@ typedef int comp_socket;
 #define COMP_INVALID (-1)
 #define comp_close close
 #endif
+#include "gevr_udp.h"
 #if defined(__APPLE__) && !defined(GEVR_COMPANION_TEST_RELAY_PORT)
 #include <dns_sd.h>
 #include <poll.h>
@@ -1367,6 +1368,7 @@ static comp_socket compOpenSocket(void)
 
     if (s == COMP_INVALID)
         return s;
+    gevrUdpNoReset(s);
     memset(&any, 0, sizeof(any));
     any.sin_family = AF_INET;
     any.sin_port = 0;

@@ -807,6 +807,7 @@ extern "C" {
 #endif
 
 #if defined(ENET_IMPLEMENTATION) && !defined(ENET_IMPLEMENTATION_DONE)
+	#include "../gevr_udp.h"
 	#define ENET_IMPLEMENTATION_DONE 1
 
 	#ifdef _MSC_VER
@@ -4631,7 +4632,15 @@ extern "C" {
 			if (msgHdr.msg_flags & MSG_TRUNC)
 				return -2;
 
-			if (address != NULL) {
+			/* GEVR: Apple's systems give an IPv4 sender as IPv4 on a socket bound to an IPv4 address (a host's,
+			 * "0.0.0.0"): read as IPv6 it was nobody's, and a host's answers went nowhere (test_net_dead_port.py) */
+			if (address != NULL && sin.sin6_family == AF_INET) {
+				const struct sockaddr_in* sin4 = (const struct sockaddr_in*)&sin;
+				memset(address, 0, sizeof(address->ipv4.zeros));
+				address->ipv4.ffff = 0xFFFF;
+				address->ipv4.ip = sin4->sin_addr;
+				address->port = ENET_NET_TO_HOST_16(sin4->sin_port);
+			} else if (address != NULL) {
 				address->ipv6 = sin.sin6_addr;
 				address->port = ENET_NET_TO_HOST_16(sin.sin6_port);
 			}
@@ -4772,7 +4781,9 @@ extern "C" {
 		}
 
 		ENetSocket enet_socket_create(ENetSocketType type) {
-			return socket(PF_INET6, type == ENET_SOCKET_TYPE_DATAGRAM ? SOCK_DGRAM : SOCK_STREAM, 0);
+			SOCKET made = socket(PF_INET6, type == ENET_SOCKET_TYPE_DATAGRAM ? SOCK_DGRAM : SOCK_STREAM, 0);
+			if (type == ENET_SOCKET_TYPE_DATAGRAM) gevrUdpNoReset(made);   /* GEVR */
+			return made;
 		}
 
 		int enet_socket_set_option(ENetSocket socket, ENetSocketOption option, int value) {

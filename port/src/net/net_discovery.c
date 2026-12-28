@@ -30,6 +30,7 @@ typedef int socklen_t;
 #define SOCKET int
 #define INVALID_SOCKET -1
 #endif
+#include "gevr_udp.h"
 
 #pragma pack(push, 1)
 typedef struct {
@@ -117,6 +118,7 @@ bool netDiscoveryInit(void) {
     
     s_disc_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s_disc_socket == INVALID_SOCKET) return false;
+    gevrUdpNoReset(s_disc_socket);
     
     /* Enable broadcast */
     int broadcast_enable = 1;
