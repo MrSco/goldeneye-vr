@@ -51,7 +51,15 @@ thread asks nothing of the drive: logs (gevr_log.c), control files (gevr_control
 (gevr_bean_ahead.c) have threads of their own, and Oddjob's hat mod is looked for only as a level
 loads; each press for another gun counts while one's file is awaited; test_game_thread_files.py
 plays it on a drive that takes 1.5 s an answer. A closed window says goodbye in a match, as Quit
-does. Known: a host that stands still over 10 s is still replaced; a browser's pad
+does. Found by the same suite: a Windows host heard a player rejoin late or never while it still
+sent to the address they had left (each closed port's answer hid a packet; gevr_udp.h, for every
+UDP socket), and an Apple device hosting on the local network never read its guests
+(external/enet.h); test_net_dead_port.py plays both. A full texture cache no longer drops a
+picture still in use (gfx_texture_cache_evict); the watch's Controls page has B / Y (Action) and V
+(View) again; a thrown grenade, knife or mine no longer writes past a variable. Open: one Linux
+test copy crashed in malloc a second after the file select came up with XBLA art (2026-12-28), a
+free block's four bytes overwritten; 140 checked runs since found nothing, and the next such crash
+logs its registers (crash.c). Known: a host that stands still over 10 s is still replaced; a browser's pad
 and a headset's controllers cannot tell of a tap inside a stop; an XBLA model the level did not load
 and nobody picked (Horde's later guards) is still read as it appears. Owed: a real Apple TV; co-op
 with a second real device on this build; a Steam Frame; an Xbox pad's trigger taps on Windows.
