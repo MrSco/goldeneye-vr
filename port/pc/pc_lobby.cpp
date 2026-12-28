@@ -13,9 +13,10 @@
  *       heartbeat, so the list shows the mode and the map the host changed in the lobby)
  *   phase|warmup|players   stop   leave
  *   list|version[|inputClass[|hideFlat[|transport]]]
- *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators|scenario, LIST_END
+ *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators|scenario|ping, LIST_END
  *       (spectators: the row's allowSpectators, 1 or 0; -1 an older service did not say;
- *        scenario: a deathmatch's scenario, -1 not said)
+ *        scenario: a deathmatch's scenario, -1 not said;
+ *        ping: about the way to the host in ms, -1 not known, -2 a service that says none)
  *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport|code
  *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
@@ -385,7 +386,8 @@ private:
                          + "|" + (jsonGetBool(row, "handReloadOnly", false) ? "1" : "0")
                          + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1))
                          + "|" + (!jsonGet(row, "allowSpectators", &field) ? "-1" : jsonGetBool(row, "allowSpectators", true) ? "1" : "0")
-                         + "|" + std::to_string(jsonGetInt(row, "scenario", -1)));
+                         + "|" + std::to_string(jsonGetInt(row, "scenario", -1))
+                         + "|" + (!jsonGet(row, "ping", &field) ? "-2" : std::to_string(jsonInt(field, -1))));
                 }
             }
             push("LIST_END");

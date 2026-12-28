@@ -476,8 +476,8 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
                             const char *start, s32 startdim, const char *info);
 /* a list of games as a table on the same paper: rows[pinned] on have cells (a NULL first
  * one: a plain row, More), in columns under their names; the rows before stay above the
- * columns as the list turns its pages */
-enum { FRONT_GAME_NAME, FRONT_GAME_MODE, FRONT_GAME_MAP, FRONT_GAME_STATUS, FRONT_GAME_PLAYERS, FRONT_GAME_COLS };
+ * columns as the list turns its pages. No row with a ping: no such column */
+enum { FRONT_GAME_NAME, FRONT_GAME_MODE, FRONT_GAME_MAP, FRONT_GAME_STATUS, FRONT_GAME_PLAYERS, FRONT_GAME_PING, FRONT_GAME_COLS };
 typedef struct { const char *cell[FRONT_GAME_COLS]; } FrontGameRow;
 Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, const FrontGameRow *games, s32 count,
                           s32 pinned, s32 cursor, const char *info);

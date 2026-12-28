@@ -2518,6 +2518,7 @@ struct GevrOnlineLobby {
     int buttonPlayers = -1; // how many reload with the button; -1: the service did not say
     int spectators = -1;    // the host's "Allow spectators"; -1: the service did not say
     int scenario = -1;      // a deathmatch's scenario (the host's "match" command); -1 or 255: not said, or PvE
+    int ping = -2;          // about the way to its host in ms (the service's estimate); -1: not known, -2: the service says none
 };
 
 // Which campaigns' ROMs are installed (the main frame's header checks, about once a
@@ -3401,8 +3402,9 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 }
             }
         } else if (f[0] == "LOBBY" && f.size() >= 8) {
-            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers[|spectators[|scenario]]]]]]
+            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers[|spectators[|scenario[|ping]]]]]]]
             GevrOnlineLobby game{f[1], f[2], f[7], atoi(f[3].c_str()), atoi(f[4].c_str()), atoi(f[5].c_str()), atoi(f[6].c_str())};
+            if (f.size() >= 17) game.ping = atoi(f[16].c_str());
             if (f.size() >= 16) game.scenario = atoi(f[15].c_str());
             if (f.size() >= 15) game.spectators = f[14] == "1" ? 1 : f[14] == "0" ? 0 : -1;
             if (f.size() >= 14) {
@@ -3619,6 +3621,8 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->players = game.players;
     out->maxPlayers = game.maxPlayers;
     out->dedicated = game.dedicated;
+    out->ping = game.ping;
+    out->pingAbout = 1;
     const int localNeed = gevrLocalNeed();
     // another campaign's party: the game plays the campaign it booted (Restart Game to change it)
     const bool same = game.campaign == VrCampaign;
@@ -3797,6 +3801,7 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
              srv.phase == NET_PHASE_WARMUP ? "Warmup" : srv.phase == NET_PHASE_IN_PROGRESS ? "In progress" : "", flat);
     out->players = srv.player_count;
     out->maxPlayers = srv.max_players;
+    out->ping = srv.ping_ms == NET_LAN_PING_UNKNOWN ? -1 : srv.ping_ms;
     out->otherCampaign = -1;   // a beacon does not say: a join of another campaign's game is turned away by the host
     out->watchOnly = gevrPlayRefused(srv.vr_only, srv.hand_only);
     out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed() && !out->watchOnly;

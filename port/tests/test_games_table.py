@@ -1,9 +1,10 @@
 """Open Games as a table (issue #447; src/game/front.c frontFolderTableDraw, gevr_online.c
-onlineGamesDraw): Game, Mode, Map, Status and Players in columns, on the folder's own paper.
+onlineGamesDraw): Game, Mode, Map, State, Players and Ping in columns, on the folder's own paper.
 Played on the hidden PC build against a fake lobby service with eleven games, long names, full
 ones and ones to watch only among them; on a 4:3 screen and a 16:9 one, at once:
 
-  a. the columns stand in order inside the paper, each with room for its words;
+  a. the columns stand in order inside the paper, each with room for its words; a lobby service
+     that says no ping (one from before it) gets no column for it;
   b. in the picture nothing written in one column runs into the next, and every column of
      every game says something (a map cut to "." was the first draft's bug);
   c. eight games a page: the pad's down goes from the page's own rows onto the games and past
@@ -17,13 +18,14 @@ Needs a PC build and the ROM. Nothing goes online (127.0.0.1).
 import re
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 from test_boot_straight import run
-from test_mpfolder_restored import TO_LIST, fake_lobby, game, start
+from test_mpfolder_restored import TO_LIST, FakeLobby, QuietServer, game, start
 from test_online_folder import TROWS, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
@@ -43,8 +45,21 @@ GAMES = [
 ]
 FIRST_GAME = 3   # TROWS: Servers, Hide Button Reload, the columns' names, then the games
 UP, DOWN = (648, 869), (731, 869)   # the foot's arrows, window thousandths
-PAPER = (0x30, 0x17c)
-COLS = ('game', 'mode', 'map', 'status', 'players')
+PAPER = (0x2c, 0x17e)
+COLS = ('game', 'mode', 'map', 'state', 'players', 'ping')
+PINGS = (25, 105, 45, None, 5, 250, 999, 60, 35, 80, 120)   # the service's estimates, one not known
+
+
+class OldService(FakeLobby):
+    """the lobby service from before the ping"""
+    def reply(self, body, status=200):
+        super().reply(re.sub(r', "ping": (\d+|null)', '', body), status)
+
+
+def service(handler):
+    server = QuietServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, {'GEVR_LOBBY_URL': f'http://127.0.0.1:{server.server_address[1]}/v1/lobbies'}
 
 
 def hover(at, x, y):
@@ -101,10 +116,10 @@ def main():
         if not ok:
             failed.append(name)
 
-    server, env = fake_lobby()
-    start(GAMES)
+    (server, env), (old, oldenv) = service(FakeLobby), service(OldService)
+    start([dict(g, ping=ping) for g, ping in zip(GAMES, PINGS)])
 
-    def play(tag, shape, lines):
+    def play(tag, shape, lines, env=env):
         folder = temp / tag
         code, log = run(build, rom, folder, script(lines),
                         {'goldeneye-vr.ini': f'[VR]\nFrameRate=60\nScreenShape={shape}\nMpHideButton=0\nMpServerFilter=0\n'}, env_extra=env)
@@ -114,27 +129,29 @@ def main():
         return code, log, {p.stem: p for p in (folder / 'shots').glob('*.bmp')}
 
     try:
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(3) as pool:
             pads = pool.submit(play, 'pads43', 0, PADS)
             keys = pool.submit(play, 'keys169', 1, KEYS)
-            pads, keys = pads.result(), keys.result()
+            before = pool.submit(play, 'old43', 0, TO_LIST + ['26200 shot table', '27000 quit'], oldenv)
+            pads, keys, before = pads.result(), keys.result(), before.result()
     finally:
         server.shutdown()
+        old.shutdown()
 
-    for tag, (code, log, shots), want in (('4:3', pads, 4), ('16:9', keys, 2)):
+    for tag, (code, log, shots), want, cols in (('4:3', pads, 4, 6), ('16:9', keys, 2, 6), ('an older service', before, 1, 5)):
         lines = columns(log)
         check(f'{tag}: ran to the end', code == 0 and len(shots) == want and lines, f'exit {code}, shots {sorted(shots)}, {lines[:1]}')
         if not lines or 'table' not in shots:
             continue
         at, end = lines[0][6], lines[0][7]
         room = [b - a for a, b in zip(at, at[1:] + [end])]
-        check(f'a. {tag}: five columns in order inside the paper', len(at) == 5 and at == sorted(at) and PAPER[0] <= at[0] and end <= PAPER[1], f'{at} to {end}')
-        check(f'a. {tag}: each has room', room[0] >= 0x56 and min(room[1:4]) >= 0x28 and room[4] >= 0x18, f'{dict(zip(COLS, room))}')
+        check(f'a. {tag}: {cols} columns in order inside the paper', len(at) == cols and at == sorted(at) and PAPER[0] <= at[0] and end <= PAPER[1], f'{at} to {end}')
+        check(f'a. {tag}: each has room', room[0] >= 0x4c and min(room[1:4]) >= 0x32 and min(room[4:]) >= 0x18, f'{dict(zip(COLS, room))}')
         im = Image.open(shots['table']).convert('L')
         for k, g in enumerate(GAMES[:8]):
             row = FIRST_GAME + k
-            run_in = {COLS[c]: ink(im, at[c] - 4, at[c] - 2, row) for c in range(1, 5)}
-            said = {COLS[c]: ink(im, at[c], at[c] + 24, row) for c in range(5) if not (c == 1 and 'scenario' not in g and g['stage'] < 0x7F)}
+            run_in = {COLS[c]: ink(im, at[c] - 4, at[c] - 2, row) for c in range(1, cols)}
+            said = {COLS[c]: ink(im, at[c], min(at[c] + 24, (at + [end])[c + 1]), row) for c in range(cols) if not (c == 1 and 'scenario' not in g and g['stage'] < 0x7F)}
             check(f'b. {tag}: {g["name"][:14]}: no column runs into the next', min(run_in.values()) > 95, f'{run_in}')
             check(f'b. {tag}: {g["name"][:14]}: every column says something', max(said.values()) < 140, f'{said}')
 

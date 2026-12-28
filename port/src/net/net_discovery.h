@@ -11,6 +11,8 @@ extern "C" {
 
 #define GEVR_DISCOVERY_PORT 27008
 #define GEVR_MAX_LAN_SERVERS 8
+#define NET_LAN_PING_UNKNOWN 0xFFFFu
+#define NET_LAN_PINGS 5          /* the least of the last this many is shown: each waits for both games' next frame */
 
 typedef struct {
     char     host_ip[32];
@@ -29,6 +31,10 @@ typedef struct {
     uint8_t  spectators;    /* the host's "Allow spectators"; 0xFF: an older host did not say */
     uint8_t  scenario;      /* a deathmatch's scenario; 0xFF: co-op, Horde, or an older host */
     uint32_t last_seen_ms;
+    uint32_t host_id;       /* the beacon's, which its ping asks for */
+    uint16_t ping_ms;       /* the way there and back; NET_LAN_PING_UNKNOWN: no answer (yet, or an older host) */
+    uint16_t pings[NET_LAN_PINGS];
+    uint8_t  pings_heard;
 } NetDiscoveredServer;
 
 bool netDiscoveryInit(void);

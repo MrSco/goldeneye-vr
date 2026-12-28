@@ -10286,22 +10286,23 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
  * its arrows at the foot. No numbers: the columns read across.
  */
 #define FOLDER_TABLE_PITCH 0x10
-#define FOLDER_TABLE_LEFT  0x30     /* wider than the other pages' lines: nearly the whole paper */
-#define FOLDER_TABLE_RIGHT 0x17c
-#define FOLDER_TABLE_GAP   7        /* between columns */
-#define FOLDER_TABLE_NAME  0x56     /* the least the name has; the map gives way */
+#define FOLDER_TABLE_LEFT  0x2c     /* wider than the other pages' lines: nearly the whole paper */
+#define FOLDER_TABLE_RIGHT 0x17e
+#define FOLDER_TABLE_GAP   6        /* between columns */
+#define FOLDER_TABLE_NAME  0x4c     /* the least the name has; the map gives way */
 
 Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, const FrontGameRow *games, s32 count,
                           s32 pinned, s32 cursor, const char *info)
 {
-    static const char *const heads[FRONT_GAME_COLS] = { "Game", "Mode", "Map", "Status", "Players" };
+    static const char *const heads[FRONT_GAME_COLS] = { "Game", "Mode", "Map", "State", "Players", "Ping" };
     char text[96];
     const s32 top = FOLDER_ROWS_Y - FOLDER_LIFT;
     const s32 foot = FOLDER_FOOT_Y - FOLDER_ABOVE;
     s32 left[FRONT_GAME_COLS];
     s32 wide[FRONT_GAME_COLS];
     s32 most[FRONT_GAME_COLS];   /* the widest cell */
-    s32 head = 0;
+    s32 head = 0;                /* Players' name */
+    s32 cols = FRONT_GAME_PING;  /* the ping's column only where one is said */
     s32 shown;
     s32 scroll;
     s32 turns;
@@ -10327,11 +10328,12 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
     DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
     /* every page's games measured, so the columns stay put as the list turns */
-    for (c = 0; c < FRONT_GAME_COLS; c++)
+    for (i = pinned; i < count; i++) if (games[i].cell[FRONT_GAME_PING] != NULL) cols = FRONT_GAME_COLS;
+    for (c = 0; c < cols; c++)
     {
         most[c] = 0;
         textMeasure(&th, &wide[c], (char *)heads[c], ptrFontBankGothicChars, ptrFontBankGothic, 0);
-        head = wide[c];   /* the last: Players' */
+        if (c == FRONT_GAME_PLAYERS) head = wide[c];
         for (i = pinned; i < count; i++)
         {
             if (games[i].cell[0] == NULL || games[i].cell[c] == NULL) continue;
@@ -10339,13 +10341,13 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
             if (tw > most[c]) most[c] = tw;
         }
     }
-    /* the last column is written from the right: its name reaches over the end of Status's column,
+    /* the numbers are written from the right: Players' name reaches over the end of State's column,
      * whose own name is shorter than what it says */
     if (head > most[FRONT_GAME_PLAYERS]) wide[FRONT_GAME_STATUS] += head - most[FRONT_GAME_PLAYERS];
     wide[FRONT_GAME_PLAYERS] = most[FRONT_GAME_PLAYERS];
-    for (c = 0; c < FRONT_GAME_COLS; c++) if (most[c] > wide[c]) wide[c] = most[c];
+    for (c = 0; c < cols; c++) if (most[c] > wide[c]) wide[c] = most[c];
     x = FOLDER_TABLE_RIGHT - 2;
-    for (c = FRONT_GAME_COLS - 1; c > FRONT_GAME_NAME; c--) x -= wide[c] + FOLDER_TABLE_GAP;
+    for (c = cols - 1; c > FRONT_GAME_NAME; c--) x -= wide[c] + FOLDER_TABLE_GAP;
     left[FRONT_GAME_NAME] = FOLDER_TABLE_LEFT + 2;
     wide[FRONT_GAME_NAME] = x - left[FRONT_GAME_NAME];
     if (wide[FRONT_GAME_NAME] < FOLDER_TABLE_NAME)
@@ -10353,7 +10355,7 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
         wide[FRONT_GAME_MAP] -= FOLDER_TABLE_NAME - wide[FRONT_GAME_NAME];
         wide[FRONT_GAME_NAME] = FOLDER_TABLE_NAME;
     }
-    for (c = FRONT_GAME_MODE; c < FRONT_GAME_COLS; c++) left[c] = left[c - 1] + wide[c - 1] + FOLDER_TABLE_GAP;
+    for (c = FRONT_GAME_MODE; c < cols; c++) left[c] = left[c - 1] + wide[c - 1] + FOLDER_TABLE_GAP;
 
     for (i = 0; i < count; i++)
     {
@@ -10373,12 +10375,12 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
                 s_crossRest[0] = FOLDER_TABLE_LEFT - 14;   /* before the row: every part of it is read */
                 s_crossRest[1] = ty + 7;
             }
-            for (c = 0; c < FRONT_GAME_COLS; c++)
+            for (c = 0; c < cols; c++)
             {
                 if (games[i].cell[c] == NULL) continue;
                 frontPanelFit(text, sizeof(text), games[i].cell[c], wide[c], ptrFontZurichBoldChars, ptrFontZurichBold);
                 x = left[c];
-                if (c == FRONT_GAME_PLAYERS)
+                if (c >= FRONT_GAME_PLAYERS)
                 {
                     textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
                     x += wide[c] - tw;
@@ -10405,9 +10407,14 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
         /* the columns' names, a line under them */
         const s32 ty = top + pinned * FOLDER_TABLE_PITCH;
 
-        for (c = 0; c < FRONT_GAME_COLS; c++)
+        for (c = 0; c < cols; c++)
         {
-            x = c == FRONT_GAME_PLAYERS ? left[c] + wide[c] - head : left[c];
+            x = left[c];
+            if (c >= FRONT_GAME_PLAYERS)
+            {
+                textMeasure(&th, &tw, (char *)heads[c], ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                x += wide[c] - tw;
+            }
             y = ty + 2;
             DL = frontPrintText(DL, &x, &y, (s8 *)heads[c], ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
         }
@@ -10426,10 +10433,14 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows
         const s32 now[4] = { scroll, count - pinned, wide[FRONT_GAME_NAME], shown };
 
         if (now[1] > 0 && (now[0] != s_logged[0] || now[1] != s_logged[1] || now[2] != s_logged[2] || now[3] != s_logged[3]))
-            sysLogPrintf(LOG_NOTE, "folder: table rows %d to %d of %d, page %d of %d, under %d; columns at %d %d %d %d %d to %d", scroll + 1,
+        {
+            s32 n = 0;
+
+            for (c = 0; c < cols; c++) n += snprintf(text + n, sizeof(text) - n, " %d", left[c]);
+            sysLogPrintf(LOG_NOTE, "folder: table rows %d to %d of %d, page %d of %d, under %d; columns at%s to %d", scroll + 1,
                          scroll + shown < count - pinned ? scroll + shown : count - pinned, count - pinned, scroll / shown + 1,
-                         (count - pinned + shown - 1) / shown, pinned, left[0], left[1], left[2], left[3], left[4],
-                         left[FRONT_GAME_PLAYERS] + wide[FRONT_GAME_PLAYERS]);
+                         (count - pinned + shown - 1) / shown, pinned, text, left[cols - 1] + wide[cols - 1]);
+        }
         for (c = 0; c < 4; c++) s_logged[c] = now[c];
     }
     if (s_folderAbove[0]) DL = frontFolderFootLine(DL, s_folderAbove, foot, 1, turns ? FOLDER_RIGHT - 0x50 : FOLDER_RIGHT);

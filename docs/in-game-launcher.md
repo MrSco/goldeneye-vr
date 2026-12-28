@@ -1101,14 +1101,27 @@ just enhance the screens in native menus to be better".
 
 - **Open Games and LAN Games are a table** (`front.c` frontFolderTableDraw,
   `gevr_online.c` onlineGamesDraw), on the folder's own paper: Game, Mode, Map,
-  Status, Players. The page's own rows (Servers, Hide Button Reload) stay
+  State, Players, Ping. The page's own rows (Servers, Hide Button Reload) stay
   above it. Every column has the width its words need, measured over the whole
   list so that it does not move as the pages turn; the game's name has the
-  rest, and the map gives way to it. Status is Lobby, Warmup, Playing or Open,
+  rest, and the map gives way to it. State is Lobby, Warmup, Playing or Open,
   or what stops this player: Full, Watch (only to watch), No ROM (another
   campaign's). At the foot: the lit game's name and map in full, its weapons
   and what A does, the page and its arrows. Eight games a page. Play or Watch
   has the game's name for its title. (`test_games_table.py`)
+- **Ping** is a column as in Dab's Mod's list: milliseconds, `--` where it is
+  not known.
+  - *Open Games*: the lobby service estimates it for each player who asks, from
+    each side's measured round trip to Cloudflare and the distance between the
+    two (goldeneyevr.com `services/lobbies/src/ping.ts`), and sends it as
+    `ping`. Dab's sum (me to the lobby and the lobby to the host) would mislead
+    here: every lobby of ours lives in one place. The foot says "about". It
+    works for hosts of any version. A service that sends no `ping` leaves the
+    column out.
+  - *LAN Games*: measured. The list sends a small packet to each host it hears
+    and takes the least of the last five answers (`net_discovery.c`
+    discoveryPing). A host from before this does not answer: `--`.
+    (`test_games_table.py`, `test_online_folder.py`)
 - **GoldenEye's crosshair is on every page** with lines or portraits
   (`front.c` frontCrosshairDraw, frontPanelPointer; `input.c`
   inputStickMenuPush): the folder's pages, a split screen's lobby and a running

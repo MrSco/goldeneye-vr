@@ -592,6 +592,10 @@ def main():
     check('f. the address is a recent server', 'MpCustomServers=127.0.0.1' in (ini.read_text() if ini.exists() else ''))
     code, log, hostlog = with_host(build, rom, temp / 'lan', LAN)
     check('g. LAN Games: the hosting copy listed, A joins it', 'online: join LAN game' in log and JOINED in log, f'exit {code}')
+    # its ping is measured (net_discovery.c), and has the table's last column
+    ping = re.search(r'lan: .* answers in (\d+) ms', log)
+    check('g. LAN Games: the hosting copy\'s ping', ping and int(ping.group(1)) < 1000 and re.search(r'columns at(?: \d+){6} to', log),
+          ping.group(0) if ping else 'no answer')
     for name, lines in (("j. typing, a pad's B: out of the box, then the sheet, then the folder", TYPED_B),
                         ('k. typing, PREVIOUS clicked: out of the box and back a sheet; B out of the folder', TYPED_CLICK)):
         code, log = run(build, rom, temp / name[0], script(lines))

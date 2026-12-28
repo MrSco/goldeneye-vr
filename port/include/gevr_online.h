@@ -35,6 +35,8 @@ typedef struct {
     char status[12];     /* the table's: "Lobby", "Warmup", "Playing", "Full", "Watch" (no place to play), "No ROM" */
     int players;
     int maxPlayers;
+    int ping;            /* the way to its host and back, ms; -1 not known, -2 nobody says (an older lobby service) */
+    int pingAbout;       /* an estimate (the lobby service's), not measured (a LAN game's) */
     int dedicated;
     int canJoin;         /* room for this screen's players, and this campaign */
     int canWatch;        /* room for a spectator, and this campaign */

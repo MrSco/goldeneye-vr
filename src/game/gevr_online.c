@@ -1247,6 +1247,7 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
 {
     static GevrOnlineGame games[ONLINE_ROWS];
     static char players[ONLINE_ROWS][8];
+    static char pings[ONLINE_ROWS][8];
     FrontGameRow cells[ONLINE_ROWS];
     s32 pinned = count;
     s32 i;
@@ -1264,12 +1265,21 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
         cells[i].cell[FRONT_GAME_MAP] = g->map[0] ? g->map : g->where;   /* an older host's: "Dam - Slappers Only" */
         cells[i].cell[FRONT_GAME_STATUS] = g->status;
         cells[i].cell[FRONT_GAME_PLAYERS] = players[i];
+        if (g->ping >= -1)
+        {
+            /* as Dab's Mod's list: "--" not known; an estimate says so at the foot (Dab's "~" took a map's room) */
+            if (g->ping >= 0) snprintf(pings[i], sizeof(pings[i]), "%d", g->ping > 999 ? 999 : g->ping);
+            else snprintf(pings[i], sizeof(pings[i]), "--");
+            cells[i].cell[FRONT_GAME_PING] = pings[i];
+        }
         if (i == cursor)
         {
             /* in full: the columns cut a long one */
-            char above[96];
+            char above[128];
+            char ping[32] = "";
 
-            snprintf(above, sizeof(above), "%s, %s", cells[i].cell[FRONT_GAME_NAME], cells[i].cell[FRONT_GAME_MAP]);
+            if (g->ping >= 0) snprintf(ping, sizeof(ping), ". Ping %s%d ms", g->pingAbout ? "about " : "", g->ping);
+            snprintf(above, sizeof(above), "%s, %s%s", cells[i].cell[FRONT_GAME_NAME], cells[i].cell[FRONT_GAME_MAP], ping);
             frontFolderInfoAbove(above);
         }
     }

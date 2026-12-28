@@ -83,7 +83,24 @@ typedef struct {
     uint8_t scenario_tag;
     uint8_t scenario;
 } NetDiscoveryBeaconScenario;
+/*
+ * A LAN game's ping (issue #447; Dab's Mod's LAN list has "the finder's own round trip to the
+ * host"): a player with LAN Games open asks each game it hears once a beacon, and the host
+ * sends the packet back. Additive, no bump: an older host never answers (its row says "--").
+ * As long as a beacon, so that an older build's reader, which ends its frame at a shorter
+ * packet, passes over it as it does over another game's.
+ */
+#define NET_LAN_PING_MAGIC 0x50564547u   /* 'GEVP' */
+typedef struct {
+    uint32_t magic;
+    uint32_t to;         /* the ask: the host's beacon id; the answer: the asker's */
+    uint32_t from;
+    uint32_t stamp;      /* the asker's clock, microseconds: comes back as it went */
+    uint8_t  answer;
+    uint8_t  fill[sizeof(NetDiscoveryBeacon) - 17];
+} NetDiscoveryPing;
 #pragma pack(pop)
+_Static_assert(sizeof(NetDiscoveryPing) == sizeof(NetDiscoveryBeacon), "an older build passes over a ping");
 
 extern int VrMpVrOnly;   /* the host's "VR players only" (vr_settings_defaults.c) */
 extern int VrMpHandReloadOnly;   /* the host's "Hand reload only" */
@@ -97,6 +114,8 @@ static uint32_t s_last_broadcast_ms = 0;
 
 static NetDiscoveredServer s_servers[GEVR_MAX_LAN_SERVERS];
 static int s_server_count = 0;
+static uint32_t s_now_ms;             /* the last update's clock */
+static uint32_t s_looked_ms;          /* the list was last read then: only a list on the screen pings */
 
 /* This run's id, stamped on our beacons: our own game came back in the Join
  * list (user). Random per run, so it holds on any number of interfaces. */
@@ -195,8 +214,54 @@ void netDiscoveryAlsoSendTo(const char *ip) {
     }
 }
 
+/* a test's copies (127.x) share the port, where a packet to one address reaches one of them: to all */
+static void discoverySend(const void *packet, size_t size, struct sockaddr_in to) {
+#ifndef _WIN32
+    if (netTestLoopback()) to.sin_addr.s_addr = htonl(0x7fffffffu);   /* 127.255.255.255 */
+#endif
+    sendto(s_disc_socket, (const char *)packet, (int)size, 0, (struct sockaddr *)&to, sizeof(to));
+}
+
+static void discoveryAsk(const NetDiscoveredServer *srv, struct sockaddr_in to) {
+    NetDiscoveryPing ask;
+    memset(&ask, 0, sizeof(ask));
+    ask.magic = PD_LE32(NET_LAN_PING_MAGIC);
+    ask.to = PD_LE32(srv->host_id);
+    ask.from = PD_LE32(s_self_id);
+    ask.stamp = PD_LE32((uint32_t)sysGetMicroseconds());
+    discoverySend(&ask, sizeof(ask), to);
+}
+
+/* an ask for this host is sent back; an answer to this player is that game's ping */
+static void discoveryPing(const NetDiscoveryPing *got, struct sockaddr_in sender) {
+    if (PD_LE32(got->to) != s_self_id) return;
+    if (!got->answer) {
+        if (!s_broadcasting) return;
+        NetDiscoveryPing answer = *got;
+        answer.to = got->from;
+        answer.from = got->to;
+        answer.answer = 1;
+        discoverySend(&answer, sizeof(answer), sender);
+        return;
+    }
+    const uint32_t us = (uint32_t)sysGetMicroseconds() - PD_LE32(got->stamp);
+    if (us > 5000000u) return;   /* not an answer to anything asked lately */
+    for (int i = 0; i < s_server_count; i++) {
+        NetDiscoveredServer *srv = &s_servers[i];
+        if (srv->host_id != PD_LE32(got->from)) continue;
+        const uint16_t was = srv->ping_ms;
+        srv->pings[srv->pings_heard++ % NET_LAN_PINGS] = (uint16_t)(us < 1000 ? 1 : (us + 500) / 1000);
+        srv->ping_ms = NET_LAN_PING_UNKNOWN;
+        for (int k = 0; k < srv->pings_heard && k < NET_LAN_PINGS; k++)
+            if (srv->pings[k] < srv->ping_ms) srv->ping_ms = srv->pings[k];
+        if (srv->pings_heard >= 2 * NET_LAN_PINGS) srv->pings_heard -= NET_LAN_PINGS;
+        if (was == NET_LAN_PING_UNKNOWN) sysLogPrintf(LOG_NOTE, "lan: %s answers in %u ms", srv->server_name, (unsigned)srv->ping_ms);
+    }
+}
+
 void netDiscoveryUpdate(uint32_t current_time_ms) {
     if (s_disc_socket == INVALID_SOCKET) return;
+    s_now_ms = current_time_ms;
     
     /* 1. Broadcast beacon if hosting */
     /* the port the host's socket holds, read at each beacon: 27007, or the fallback when another
@@ -278,6 +343,7 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         uint16_t version = PD_LE16(b->version);
         uint16_t port = PD_LE16(b->port);
         const bool outside = netTestLoopback() && (ntohl(sender_addr.sin_addr.s_addr) >> 24) != 127;
+        if (magic == NET_LAN_PING_MAGIC && !outside) discoveryPing((const NetDiscoveryPing *)buffer, sender_addr);
         if (magic == GEVR_NET_MAGIC && version == GEVR_NET_VERSION && PD_LE32(b->host_id) != s_self_id && !outside) {
             char sender_ip[32];
             inet_ntop(AF_INET, &sender_addr.sin_addr, sender_ip, sizeof(sender_ip));
@@ -293,10 +359,17 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
             
             if (found_idx < 0 && s_server_count < GEVR_MAX_LAN_SERVERS) {
                 found_idx = s_server_count++;
+                memset(&s_servers[found_idx], 0, sizeof(s_servers[found_idx]));
+                s_servers[found_idx].ping_ms = NET_LAN_PING_UNKNOWN;
             }
             
             if (found_idx >= 0) {
                 NetDiscoveredServer *srv = &s_servers[found_idx];
+                if (srv->host_id != PD_LE32(b->host_id)) {   /* another game at that address now */
+                    srv->host_id = PD_LE32(b->host_id);
+                    srv->ping_ms = NET_LAN_PING_UNKNOWN;
+                    srv->pings_heard = 0;
+                }
                 snprintf(srv->host_ip, sizeof(srv->host_ip), "%s", sender_ip);
                 srv->port = port;
                 snprintf(srv->server_name, sizeof(srv->server_name), "%s", b->name);
@@ -336,6 +409,7 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
                 else
                     srv->scenario = 0xFF;   /* an older host: not said */
                 srv->last_seen_ms = current_time_ms;
+                if (current_time_ms - s_looked_ms < 2000) discoveryAsk(srv, sender_addr);
             }
         }
         
@@ -359,5 +433,6 @@ int netDiscoveryGetServerCount(void) {
 
 const NetDiscoveredServer *netDiscoveryGetServer(int index) {
     if (index < 0 || index >= s_server_count) return NULL;
+    s_looked_ms = s_now_ms;
     return &s_servers[index];
 }

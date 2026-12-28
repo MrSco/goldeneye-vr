@@ -38,7 +38,7 @@ std::string fakeHttp(const char *method, const std::string &url, const std::stri
         return R"({"ok":true})";
     }
     if (m == "GET")
-        return R"({"lobbies":[{"code":"ABCDEFGH","name":"A","stage":1,"weapons":2,"players":2,"maxPlayers":4,"phase":"warmup","flatPlayers":1,"vrOnly":false,"campaign":1,"dedicated":true,"handReloadOnly":true,"buttonPlayers":0,"allowSpectators":false,"scenario":13},)"
+        return R"({"lobbies":[{"code":"ABCDEFGH","name":"A","stage":1,"weapons":2,"players":2,"maxPlayers":4,"phase":"warmup","flatPlayers":1,"vrOnly":false,"campaign":1,"dedicated":true,"handReloadOnly":true,"buttonPlayers":0,"allowSpectators":false,"scenario":13,"ping":45},)"
                R"({"code":"BCDEFGHJ","name":"B","stage":1,"weapons":2,"players":1,"maxPlayers":4,"vrOnly":true}]})";
     return "{}";
 }
@@ -207,8 +207,8 @@ int main()
             else std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         CHECK(listed.size() == 4);
-        CHECK(listed.size() == 4 && listed[1] == "LOBBY|ABCDEFGH|A|1|2|2|4|warmup|1|0|1|1|1|0|0|13");   // Goldfinger 64's co-op on a dedicated server, hand reload only, no watchers, CTF
-        CHECK(listed.size() == 4 && listed[2] == "LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|1|0|0|0|-1|-1|-1");  // an older Worker's row: player-hosted, watchers and scenario not said
+        CHECK(listed.size() == 4 && listed[1] == "LOBBY|ABCDEFGH|A|1|2|2|4|warmup|1|0|1|1|1|0|0|13|45");   // Goldfinger 64's co-op on a dedicated server, hand reload only, no watchers, CTF
+        CHECK(listed.size() == 4 && listed[2] == "LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|1|0|0|0|-1|-1|-1|-2");  // an older Worker's row: player-hosted, watchers, scenario and ping not said
         // Host migration mid-match: resume with in_progress and 1 player must heartbeat as warmup
         // (the lobby service refuses in_progress with fewer than 2 players), then flip back at 2+.
         while (!c.event().empty()) {}

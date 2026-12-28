@@ -260,7 +260,8 @@ final class LobbyClient {
                             + row.optInt("campaign", 0) + "|" + (row.optBoolean("dedicated", false) ? "1" : "0") + "|"
                             + (row.optBoolean("handReloadOnly", false) ? "1" : "0") + "|" + row.optInt("buttonPlayers", -1) + "|"
                             + (!row.has("allowSpectators") ? "-1" : row.optBoolean("allowSpectators", true) ? "1" : "0") + "|"
-                            + row.optInt("scenario", -1));
+                            + row.optInt("scenario", -1) + "|"
+                            + (!row.has("ping") ? -2 : row.optInt("ping", -1)));   // about the way to the host in ms: -1 not known, -2 a service that says none
                 }
                 events.add("LIST_END");
                 break;
