@@ -18,11 +18,15 @@ ways in child processes:
   record still comes, the process still ends;
 - a stack overflow: the handler runs on its own stack.
 
+And in a test's copy (GEVR_TEST_LOOPBACK) the log has the registers with the memory they point at,
+never in a player's: a crash in malloc (2026-12-28) left nothing that said what overwrote the block.
+
 Linux only (the Windows handler is SEH); elsewhere it says so and passes.
 """
 # gevr_run_tests: only on linux (the Linux crash handler; test_crash_windows.py is Windows')
 from pathlib import Path
 import os
+import platform
 import re
 import shutil
 import signal
@@ -94,6 +98,13 @@ __attribute__((noinline)) void crashTestNullWrite(void)
     *p = 42;
 }
 
+/* a fault with a good address and a bad one at hand */
+__attribute__((noinline)) void crashTestNear(unsigned long long *near)
+{
+    unsigned long long *volatile far = (unsigned long long *)0x4141414141ull;
+    *far = *near + (unsigned long long)(size_t)near;
+}
+
 int main(int argc, char **argv)
 {
     s_logfd = 1;   /* the game log: stdout */
@@ -105,6 +116,10 @@ int main(int argc, char **argv)
         char *volatile a = malloc(64);
         free(a);
         free(a);
+    } else if (!strcmp(mode, "known")) {
+        unsigned long long *volatile a = malloc(256);
+        for (int i = 0; i < 32; i++) a[i] = 0xfeedfacecafebeefull;
+        crashTestNear(a + 8);
     } else if (!strcmp(mode, "overflow")) {
         return deep(0);
     }
@@ -191,6 +206,21 @@ def main():
             assert "FATAL: Crashed" in run.stdout, "%s: no FATAL line in the log\n%s" % (label, run.stdout)
             print("  ok   %s: signal %d, record %r, %d trace lines" % (
                 label, expected, first[:60], trace.count("\n")))
+        if platform.machine() == "x86_64":
+            for test in (True, False):
+                env = {k: v for k, v in os.environ.items() if k != "GEVR_TEST_LOOPBACK"}
+                run = subprocess.run([str(exe), "known"], cwd=temp, env={**env, **({"GEVR_TEST_LOOPBACK": "1"} if test else {})},
+                                     capture_output=True, text=True, timeout=20)
+                assert run.returncode == -signal.SIGSEGV, run.stdout + run.stderr
+                lines = re.findall(r"^crash: (r\w+) [0-9a-f]{16}:(.*)$", run.stdout, re.M)
+                if test:
+                    assert len(lines) == 16, "every register\n" + run.stdout
+                    assert any(rest.split().count("feedfacecafebeef") >= 8 for _, rest in lines), \
+                        "the memory a register points at\n" + run.stdout
+                    assert any(not rest for _, rest in lines), "and none for one that points nowhere\n" + run.stdout
+                else:
+                    assert not lines and "feedface" not in run.stdout, "a player's log has no memory of theirs\n" + run.stdout
+            print("  ok   the registers and what they point at, in a test's copy alone")
     print("test_crash_linux: passed")
 
 

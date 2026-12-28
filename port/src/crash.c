@@ -257,6 +257,7 @@ static long __stdcall crashHandler(PEXCEPTION_POINTERS exinfo)
 #include <setjmp.h>
 #include <stdint.h>
 #include <fcntl.h>
+#include <sys/uio.h>
 
 static struct sigaction prevSigAction[5];
 static const int s_crashSignals[5] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE };
@@ -362,6 +363,43 @@ static void crashStackTrace(char *msg, s32 sig, void *pc, void *fault)
 	}
 }
 
+/*
+ * A test's copy only (GEVR_TEST_LOOPBACK, tools/gevr_run_tests.py): the registers and the 96 bytes
+ * each points at, from 32 before. A game crashed once in malloc with four bytes of a free block
+ * overwritten (2026-12-28), and nothing in the log said what lay around them. Not in a player's
+ * report, whose memory is theirs. The kernel copies the bytes, so a register that points nowhere
+ * is no second fault.
+ */
+static void crashLogRegisters(const ucontext_t *ucontext)
+{
+	const char *test = getenv("GEVR_TEST_LOOPBACK");
+	if (!test || !test[0] || !strcmp(test, "0")) {
+		return;
+	}
+#if defined(__x86_64__)
+	static const struct { const char *name; s32 reg; } regs[] = {
+		{ "rax", REG_RAX }, { "rbx", REG_RBX }, { "rcx", REG_RCX }, { "rdx", REG_RDX }, { "rsi", REG_RSI },
+		{ "rdi", REG_RDI }, { "rbp", REG_RBP }, { "rsp", REG_RSP }, { "r8", REG_R8 }, { "r9", REG_R9 },
+		{ "r10", REG_R10 }, { "r11", REG_R11 }, { "r12", REG_R12 }, { "r13", REG_R13 }, { "r14", REG_R14 },
+		{ "r15", REG_R15 },
+	};
+	for (u32 i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		const uintptr_t at = (uintptr_t)ucontext->uc_mcontext.gregs[regs[i].reg];
+		uint64_t words[12];
+		struct iovec to = { words, sizeof(words) }, from = { (void *)((at & ~(uintptr_t)7) - 32), sizeof(words) };
+		char line[12 * 17 + 1] = "";
+		if (at >= 4096 && process_vm_readv(getpid(), &to, 1, &from, 1, 0) == (ssize_t)sizeof(words)) {
+			for (s32 w = 0, n = 0; w < 12; w++) {
+				n += snprintf(line + n, sizeof(line) - (size_t)n, " %016llx", (unsigned long long)words[w]);
+			}
+		}
+		sysLogPrintf(LOG_ERROR, "crash: %s %016llx:%s", regs[i].name, (unsigned long long)at, line);
+	}
+#else
+	(void)ucontext;
+#endif
+}
+
 /* the signal's own ending: the default action, as without this handler */
 static void crashEndWithSignal(s32 sig)
 {
@@ -413,6 +451,9 @@ static void crashHandler(s32 sig, siginfo_t *siginfo, void *ctx)
 
 	gevrLogCrash();   /* the log's writer done, this thread writes its own lines */
 	sysLogPrintf(LOG_ERROR, "FATAL: Crashed: PC=%p SIGNAL=%d ADDR=%p", pc, sig, fault);
+	if (ctx) {
+		crashLogRegisters((const ucontext_t *)ctx);
+	}
 	/* the display list the renderer was running, if it crashed drawing (gfx_pc.cpp) */
 	if (siginfo && siginfo->si_code > 0) {
 		s_crashInContext = 1;
