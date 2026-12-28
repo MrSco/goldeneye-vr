@@ -1179,6 +1179,26 @@ static bool gfx_frame_memory_reuse(GfxFrameMemory &slot, const uint8_t *lo, cons
     return drop;
 }
 
+/*
+ * Room for one more: the entry unused the longest goes, but never one of `bound`, the two pictures
+ * the renderer holds pointers to. The second picture can stay bound while thousands of others pass
+ * through the first; once erased, the next draw wrote its sampler settings into freed memory
+ * (gfx_sp_tri) and its texture id was handed to another picture. On its own, without the
+ * renderer's state, for port/tests/test_frame_texture_cache.py.
+ */
+static void gfx_texture_cache_evict(TextureCacheMap &map, std::list<TextureCacheMapIter> &lru,
+                                    std::vector<uint32_t> &free_ids, TextureCacheNode *const bound[2]) {
+    auto oldest = lru.begin();
+    while (oldest != lru.end() && (&*oldest->it == bound[0] || &*oldest->it == bound[1])) {
+        ++oldest;
+    }
+    if (oldest != lru.end()) {
+        free_ids.push_back(oldest->it->second.texture_id);
+        map.erase(oldest->it);
+        lru.erase(oldest);
+    }
+}
+
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
 #ifdef GEVR
     if (s_gevrCapDecode) return false;   // a capture's decode: the pixels, the cache untouched
@@ -1207,14 +1227,11 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     }
 
     if (gfx_texture_cache.map.size() >= TEXTURE_CACHE_MAX_SIZE) {
-        // Remove the texture that was least recently used
-        it = gfx_texture_cache.lru.front().it;
-        gfx_texture_cache.free_texture_ids.push_back(it->second.texture_id);
+        gfx_texture_cache_evict(gfx_texture_cache.map, gfx_texture_cache.lru, gfx_texture_cache.free_texture_ids,
+                                rendering_state.textures);
 #ifdef GEVR
         s_gevrTcEvictions++;
 #endif
-        gfx_texture_cache.map.erase(it);
-        gfx_texture_cache.lru.pop_front();
     }
 #ifdef GEVR
     s_gevrTcMisses++;
@@ -5238,6 +5255,7 @@ void gfx_texture_cache_invalidate_ext(u8 type, u16 id, u32 texnum)
         }
     }
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
+    rendering_state.textures[0] = rendering_state.textures[1] = nullptr;   // they may be among the erased
 }
 
 static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt) {

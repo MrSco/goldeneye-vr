@@ -20,6 +20,11 @@ Every place the game starts texture memory over must reach the cache:
 Builds the production record (gfx_pc.cpp gfx_frame_memory_note / _reuse) and erase
 with the production cache types (gfx_pc.h), plays the blood run for 600 frames, and
 checks in the source that each of the above reaches the cache.
+
+And when the cache is full (gfx_texture_cache_evict): the entry unused the longest goes, but never
+one the renderer still points to. The second picture stays bound while others pass through the
+first; it was erased as the oldest, the next draw wrote its sampler settings into the freed entry,
+and its texture id went to another picture.
 """
 from pathlib import Path
 import re
@@ -45,6 +50,7 @@ def main():
     types = types[:types.index("};", types.index("struct TextureCacheMapIter {")) + 2]
     gfx = text("port/fast3d/gfx_pc.cpp")
     record = gfx[gfx.index("struct GfxFrameMemory {"):gfx.index("static bool gfx_texture_cache_lookup(")]
+    assert "static void gfx_texture_cache_evict(" in record
     erase = function(gfx, "static size_t gfx_texture_cache_erase_range(")
 
     fixture = r"""
@@ -130,7 +136,32 @@ int main() {
     /* a new stage's buffers elsewhere: the read one's last range is what goes */
     gfx_frame_memory_note(quiet, 2, half[0] + 8);
     assert(gfx_frame_memory_reuse(quiet[0], half[1], half[2], &lo, &hi) && lo == half[0] && hi == half[1]);
-    puts("frame texture cache: 600 frames of the blood run keep at most 5 entries; quiet buffers drop nothing");
+    /* a full cache: the second picture bound since the start, the first ever another one */
+    map.clear(); lru.clear(); freeIds.clear();
+    static uint8_t pictures[200];
+    TextureCacheNode *bound[2] = { nullptr, nullptr };
+    draw(mask(&pictures[0]));
+    bound[1] = &*map.find(mask(&pictures[0]));
+    const uint32_t kept = bound[1]->second.texture_id;
+    for (int i = 1; i < 200; i++) {
+        if (map.size() >= 8) {
+            gfx_texture_cache_evict(map, lru, freeIds, bound);
+            assert(map.size() == 7 && lru.size() == 7);
+        }
+        draw(mask(&pictures[i]));
+        bound[0] = &*map.find(mask(&pictures[i]));
+        assert(map.find(mask(&pictures[0])) != map.end() && &*map.find(mask(&pictures[0])) == bound[1]);
+        if (i > 1) assert(map.find(mask(&pictures[i - 1])) != map.end());   /* the oldest goes, not the newest */
+    }
+    assert(freeIds.size() == 200 - 8);
+    for (uint32_t id : freeIds) assert(id != kept);   /* never handed to another picture */
+    /* nothing but the bound two: nothing goes */
+    map.clear(); lru.clear(); freeIds.clear();
+    draw(mask(&pictures[0])); draw(mask(&pictures[1]));
+    bound[0] = &*map.find(mask(&pictures[0])); bound[1] = &*map.find(mask(&pictures[1]));
+    gfx_texture_cache_evict(map, lru, freeIds, bound);
+    assert(map.size() == 2 && lru.size() == 2 && freeIds.empty());
+    puts("frame texture cache: 600 frames of the blood run keep at most 5 entries; quiet buffers drop nothing; a full one keeps the bound two");
     return 0;
 }
 """.replace("/* TYPES */", types).replace("/* ERASE */", erase).replace("/* RECORD */", record)
@@ -140,6 +171,16 @@ int main() {
     miss = lookup[lookup.index("if (it != gfx_texture_cache.map.end())"):]
     miss = miss[miss.index("\n    }\n"):]
     assert "gfx_frame_memory_note(s_tcFrameMemory, 2, key.texture_addr);" in miss, "a miss notes where it read"
+    # the renderer's own two pointers are what the eviction spares, and nothing erases one and keeps it
+    assert re.search(r"gfx_texture_cache_evict\(gfx_texture_cache\.map, gfx_texture_cache\.lru, "
+                     r"gfx_texture_cache\.free_texture_ids,\s*rendering_state\.textures\);", lookup)
+    assert "gfx_texture_cache.map.erase" not in lookup
+    for name in re.findall(r"\n(?:static )?void (gfx_texture_cache_\w+)\([^;{]*\)\s*\{", gfx):
+        body = gfx[gfx.index(f"void {name}("):]
+        body = body[:body.index("\n}\n")]
+        if "gfx_texture_cache.map.erase" in body or "gfx_texture_cache_erase_range(gfx_texture_cache" in body:
+            assert re.search(r"rendering_state\.textures\[\w+\] = (?:rendering_state\.textures\[1\] = )?nullptr", body), \
+                f"{name} erases entries and leaves the renderer's pointers to them"
     frame = function(gfx, "void gfx_texture_cache_frame_memory(int index, const uint8_t *lo, const uint8_t *hi) {")
     assert "gfx_texture_cache_delete_range(dropLo, dropHi);" in frame
     assert "void gfx_texture_cache_frame_memory(int index, const uint8_t *lo, const uint8_t *hi);" in text("port/fast3d/gfx_api.h")
