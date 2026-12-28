@@ -123,7 +123,7 @@ def main():
     code, runs, out, kept, there = play(0, sdk=False)
     assert set(runs.values()) == {1} and not kept, (runs, kept, out)
     assert 'test_sdk' not in runs and '1 not run, no Android SDK here (run them where there is one): test_sdk' in out, out
-    assert code == 3 and '  FAIL  test_first_time' in out and 'again' not in out, out
+    assert code == 3 and '  FAIL  test_first_time' in out and 'stood still' not in out, out
     # a stop before a test began is not the test's
     stalls = runner.Stalls(step=0.05)
     now = time.monotonic()
