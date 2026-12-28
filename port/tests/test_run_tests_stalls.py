@@ -9,6 +9,7 @@ And one that asks to run alone (ALONE_MARK) does, after all the others.
 Made-up tests, run by the runner itself: one fails the first time and passes the next, one
 always fails, one passes. On a machine that stops they are run 2, 3 and 1 times; on one that doesn't,
 once each, and the first is a failure. test_alone, first by name, passes only if the others are over.
+The screen the games draw to may go too (Linux): screen_goes.
 The stops are made up as well: a real one here must not count. A test that never ends is not run
 again, a run that failed in a stop keeps its folder, and test_sdk (SDK_MARK) runs only with an SDK.
 """
@@ -17,8 +18,10 @@ import io
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -74,6 +77,41 @@ def play(stop, sdk):
         return code, ran, out.getvalue(), kept, there
 
 
+def screen_goes():
+    """a made-up X server ends as the first test runs: with a new one after it, that test is run again;
+    with none, the last line says since when the games drew off screen"""
+    for back in (True, False):
+        real, display = runner.Screen.__init__.__defaults__, os.environ.get('DISPLAY')
+        with tempfile.TemporaryDirectory(prefix='gevr-run-screen-') as temp:
+            servers = [subprocess.Popen(['sleep', '60']) for _ in range(2)]
+            lock = Path(temp) / '.X77-lock'
+            lock.write_text(f'{servers[0].pid:10d}\n')
+
+            def end():
+                servers[0].kill()
+                servers[0].wait()
+                if back:
+                    lock.write_text(f'{servers[1].pid:10d}\n')
+            timer = threading.Timer(0.4, end)
+            try:
+                runner.Screen.__init__.__defaults__, runner.Screen.BACK = (temp,), 1.0
+                os.environ['DISPLAY'] = ':77'
+                timer.start()
+                code, runs, out, kept, there = play(0, sdk=False)
+            finally:
+                runner.Screen.__init__.__defaults__, runner.Screen.BACK = real, 10.0
+                if display is None:
+                    del os.environ['DISPLAY']
+                else:
+                    os.environ['DISPLAY'] = display
+                timer.join()
+                for s in servers:
+                    s.kill()
+                    s.wait()
+        assert runs['test_first_time'] == 2 and 'test_first_time: failed while this machine stood still (its screen went away)' in out, out
+        assert ('; no screen since' in out.splitlines()[-1]) == (not back), out
+
+
 def main():
     code, runs, out, kept, there = play(0.45, sdk=True)
     assert runs == {'test_alone': 1, 'test_first_time': 2, 'test_never': 3, 'test_fine': 1, 'test_hang': 1,
@@ -116,6 +154,8 @@ def main():
                 'input script: 11379 ms: the game stood still, 5322 ms left out\n'
                 + ''.join(line.format(i, m) for i, m in enumerate(modules)))
             assert runner.driver_stop(Path(temp)) == stop, modules
+    if sys.platform == 'linux':
+        screen_goes()
     print('PASS: a test that failed while the machine stood still is run again, and no other; one that asks runs alone')
 
 

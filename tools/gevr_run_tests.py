@@ -46,7 +46,7 @@ not run, and the last lines say so (release/full_suites.sh runs those on the Mac
 virtual machines have none).
 
 A test that fails while this machine itself stood still is run again, and says so: see Stalls,
-and driver_stop for its graphics driver.
+and driver_stop for its graphics driver; so is one whose screen went away (Linux: Screen).
 """
 import argparse
 import os
@@ -248,6 +248,51 @@ class GamePort:
             self.threads.release()
 
 
+class Screen:
+    """The X server the games draw to (Linux, DISPLAY :N), by the process its lock file names.
+
+    2026-12-28: the virtual screen of the test machine ended in mid-run. Four games died with it (two
+    failures on nothing of the game's), and as nothing started it again, the 210 tests after them drew
+    off screen, which SDL falls back to, and nobody was told. A test that fails as the screen goes is
+    run again, and the run's last line says if it never came back."""
+    BACK = 10.0   # seconds a new one may take
+
+    def __init__(self, locks="/tmp"):
+        at = re.fullmatch(r"(?:unix)?:(\d+)(?:\.\d+)?", os.environ.get("DISPLAY", ""))
+        self.lock = Path(locks) / f".X{at.group(1)}-lock" if at and sys.platform == "linux" else None
+        self.pid = self.server()
+        self.gone = []   # when, monotonic
+        self.missing = None   # the time of day it went, while there is none
+
+    def server(self):
+        """its process, or None: no screen of this kind here, or it is gone"""
+        try:
+            pid = int(self.lock.read_text())
+            return pid if Path(f"/proc/{pid}").is_dir() else None
+        except (AttributeError, OSError, ValueError):
+            return None
+
+    def look(self):
+        now = self.server()
+        if self.pid and now != self.pid:
+            self.gone.append(time.monotonic())
+            self.missing = time.strftime("%H:%M:%S")
+        if now:
+            self.missing = None
+        self.pid = now
+
+    def went(self, start):
+        """whether it went since start; if so, once a new one is there"""
+        self.look()
+        if not any(at > start for at in self.gone):
+            return False
+        end = time.monotonic() + self.BACK
+        while self.missing and time.monotonic() < end:
+            time.sleep(0.2)
+            self.look()
+        return True
+
+
 class Stalls:
     """The times this machine stood still while the tests ran, measured beside them.
 
@@ -271,6 +316,7 @@ class Stalls:
         self.waits = [(time.monotonic(), self.memory_waits())]   # the last WINDOW's
         self.last = time.monotonic()   # the probe before this one ended
         self.file = Path(tempfile.mkdtemp(prefix="gevr-stalls-")) / "probe.txt"
+        self.screen = Screen()
         self.over = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
@@ -298,6 +344,7 @@ class Stalls:
     def _loop(self):
         while not self.over.wait(self.step):
             self._memory()
+            self.screen.look()
             try:
                 self.probe()
             except OSError:   # a full disk: no stop
@@ -535,7 +582,9 @@ def main():
         while True:
             start = time.monotonic()
             result = run_one(test, log, start)
-            stop = stalls.since(start) or driver_stop(result[4]) if result[1] not in (0, "timeout") else 0
+            failed_here = result[1] not in (0, "timeout")
+            stop = (stalls.since(start) or driver_stop(result[4])) if failed_here else 0
+            stop = f"{stop:.0f} s" if stop else "its screen went away" if failed_here and stalls.screen.went(start) else ""
             if not stop or len(stopped) == Stalls.AGAIN:
                 return result + (stopped,)
             stopped.append((stop, result[4]))
@@ -565,7 +614,7 @@ def main():
             if stopped:
                 reran.append(name)
                 print(f"  again {name}: failed while this machine stood still (" +
-                      ", ".join(f"{s:.0f} s" for s, _ in stopped) + f"), logs {name}.stalled*.log")
+                      ", ".join(s for s, _ in stopped) + f"), logs {name}.stalled*.log")
                 for _, kept in stopped:
                     print(f"        that run's temp folder is kept: {kept}")
             skips = skipped(log) if rc == 0 else []
@@ -600,7 +649,8 @@ def main():
     if no_sdk:
         print(f"{len(no_sdk)} not run, no Android SDK here (run them where there is one): " +
               " ".join(t.stem for t in no_sdk))
-    print(f"{len(tests) - len(failed)} passed, {len(failed)} failed" + (": " + " ".join(failed) if failed else ""))
+    unseen = f"; no screen since {stalls.screen.missing}, the games after it drew off screen" if stalls.screen.missing else ""
+    print(f"{len(tests) - len(failed)} passed, {len(failed)} failed" + (": " + " ".join(failed) if failed else "") + unseen)
     return min(len(failed), 100)
 
 
