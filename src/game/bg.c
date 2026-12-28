@@ -2643,6 +2643,11 @@ void roomsHandleStateDebugging(void)
 }
 
 
+/* The unpacker fills its bit buffer a byte at a time and may take a byte or two
+ * past the last code it uses. On the N64 that was the next word of the pool; the
+ * rooms are unpacked from blocks of their own here, so each block carries them. */
+#define RZ_READ_AHEAD 4
+
 u32 bgDecompress(u8* source, u8 *target)
 {
     u8 buffer[HUFT_SCRATCH_BYTES];
@@ -2680,7 +2685,7 @@ s32 bgLoadRoomVtxData(s32 roomnum, u8 *dst, s32 len)
         return 0;
     }
 
-    scratch = malloc(alignedsize);
+    scratch = malloc(alignedsize + RZ_READ_AHEAD);
     if (!scratch) {
         return -1;
     }
@@ -2742,7 +2747,7 @@ s32 bgLoadRoomPrimaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         return 0;
     }
 
-    scratch = malloc(size);
+    scratch = malloc(size + RZ_READ_AHEAD);
     if (!scratch) {
         return -1;
     }
@@ -2818,7 +2823,7 @@ s32 bgLoadRoomSecondaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         return 0;
     }
 
-    scratch = malloc(size);
+    scratch = malloc(size + RZ_READ_AHEAD);
     if (!scratch) {
         return -1;
     }
