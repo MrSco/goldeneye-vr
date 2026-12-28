@@ -6839,7 +6839,7 @@ void generate_player_thrown_grenade(s32 hand)
     Mtxf spA0_a;
     struct WeaponObjRecord *wor;
     s32 new_prop_type;
-    s32 sp94; // sp148
+    struct coord3d sp94; // sp148   /* the shot's start: was the first word of one, the rest over its neighbours */
     struct coord3d base_speed_vec; // sp136
     struct PropRecord* player_prop; // sp132
     struct coord3d *bondprevpos;  // sp128
@@ -6947,7 +6947,7 @@ void generate_player_thrown_knife(s32 hand)
     Mtxf spA0_a;
     s32 padding;
     s32 new_prop_type;
-    s32 sp94;
+    struct coord3d sp94;   /* the shot's start: was the first word of one, the rest over its neighbours */
     struct coord3d base_speed_vec;
     Mtxf sp40_f;
     struct PropRecord* player_prop;
@@ -7063,7 +7063,7 @@ void generate_player_thrown_object(s32 hand)
     Mtxf spA0_a;
     struct WeaponObjRecord *wor;
     s32 new_prop_type;
-    s32 sp94; // sp148
+    struct coord3d sp94; // sp148   /* the shot's start: was the first word of one, the rest over its neighbours */
     struct coord3d base_speed_vec; // sp136
     struct PropRecord* player_prop; // sp132
     struct coord3d *bondprevpos;  // sp128
