@@ -14,6 +14,11 @@ SDL_Window *wnd = (SDL_Window *)1;
 static int s_capture;
 extern "C" int inputIsBindingCapture(void) { return s_capture; }
 extern "C" void flatSwapWindow(void) {}
+// input.c's: the pad's button, a tap since the panel's last frame too (test_pad_taps.py has those)
+extern "C" void inputPanelFrame(void) {}
+extern "C" int inputPanelPadButton(SDL_GameController *pad, int button) { return SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)button); }
+extern "C" int inputPanelKey(int, int held) { return held; }
+extern "C" void inputPanelForget(void) {}
 void flatLauncherFeedInput(ImGuiIO &io);
 void flatLauncherDrawPointer(void);
 extern "C" void gevrFeedPauseInput(int opening);

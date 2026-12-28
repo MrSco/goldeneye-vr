@@ -309,6 +309,15 @@ void inputMouseEnable(s32 enabled);
 
 // call this every frame
 void inputUpdate(void);
+// the game's tick took the samples polled so far (src/joy.c): a press kept for it is done
+void inputSamplesTaken(void);
+// the panel's own presses, a tap between two of its frames too: call inputPanelFrame once a
+// frame it is up, then ask (a pad's SDL_CONTROLLER_BUTTON_*, a key's SDL_SCANCODE_*)
+struct _SDL_GameController;
+void inputPanelFrame(void);
+s32 inputPanelPadButton(struct _SDL_GameController *pad, s32 button);
+s32 inputPanelKey(s32 scancode, s32 held);
+void inputPanelForget(void);   // as it opens: nothing pressed before is its
 
 // call this before configSave()
 void inputSaveBinds(void);

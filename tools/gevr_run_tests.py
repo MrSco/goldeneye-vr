@@ -34,7 +34,7 @@ A test whose source has the line "# gevr_run_tests: timeout N" may take N second
 than --timeout's, if longer (test_campaign_level_sweep plays every stage of eight runs).
 
 A test that can only run on one platform has the line "# gevr_run_tests: only on windows"
-(or linux): elsewhere it is not run and is listed as not for this platform, neither a
+(or linux, darwin): elsewhere it is not run and is listed as not for this platform, neither a
 pass nor a failure. Everything else runs on every platform and must pass there
 (owner, 2026-12-11).
 
@@ -61,7 +61,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
-PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux)\b", re.M)
+PLATFORM_MARK = re.compile(r"^# gevr_run_tests: only on (windows|linux|darwin)\b", re.M)
 ALONE_MARK = "# gevr_run_tests: alone"
 SDK_MARK = "# gevr_run_tests: only with the Android SDK"
 TIMEOUT_MARK = re.compile(r"^# gevr_run_tests: timeout (\d+)", re.M)

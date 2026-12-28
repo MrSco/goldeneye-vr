@@ -27,6 +27,10 @@
 #include "flat_stick_pointer.h"
 #include <PR/ultratypes.h>
 extern "C" s32 inputIsBindingCapture(void);
+extern "C" void inputPanelFrame(void);   // input.c: the panel's own presses
+extern "C" s32 inputPanelPadButton(SDL_GameController *pad, s32 button);
+extern "C" void inputPanelForget(void);
+extern "C" s32 inputPanelKey(s32 scancode, s32 held);
 #ifdef GEVR_PC_FLAT
 extern "C" s32 videoGetFullscreen(void);
 extern "C" void videoSetFullscreen(s32 fs);
@@ -148,6 +152,7 @@ extern "C" void gevrFeedPauseInput(int opening)
     }
     if (opening) {
         s_clickCount = 0;   // presses from before it opened
+        inputPanelForget();
         s_stick = FlatStickPointer();
         s_enterHeldAtOpen = true;   // its Enter, still down, would press the focused Resume (5.25 report)
         s_faceAHeldAtOpen = s_faceBHeldAtOpen = s_escHeldAtOpen = true;   // cleared below once up
@@ -259,7 +264,7 @@ static bool captureHeld(bool scripted, Uint32 mouse)
         if (!SDL_IsGameController(i) || !pcTestInputPadAllowed(i)) continue;
         SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));   // input.c's
         for (SDL_GameControllerButton b : kButtons) {
-            if (pad && SDL_GameControllerGetButton(pad, b)) return true;
+            if (pad && inputPanelPadButton(pad, b)) return true;
         }
     }
     return false;
@@ -285,6 +290,7 @@ void flatLauncherFeedInput(ImGuiIO &io)
         u32 b = 0;
         pcTestInputFrame(&dx, &dy, &b, &lock);
     }
+    inputPanelFrame();   // what was tapped since the last frame counts as held in this one (input.c)
 
     // the mouse, from the window onto the canvas
     int mx = 0, my = 0;
@@ -414,7 +420,7 @@ void flatLauncherFeedInput(ImGuiIO &io)
                         || sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER)) {
             return false;
         }
-        return keys && keys[sc] && SDL_GetKeyboardFocus() == wnd;
+        return inputPanelKey(sc, keys && keys[sc]) && SDL_GetKeyboardFocus() == wnd;
     };
     io.AddKeyEvent(ImGuiKey_UpArrow, key(SDL_SCANCODE_UP));
     io.AddKeyEvent(ImGuiKey_DownArrow, key(SDL_SCANCODE_DOWN));
@@ -465,27 +471,27 @@ void flatLauncherFeedInput(ImGuiIO &io)
                 faceA = faceA || centre;
             } else {
                 tvSwipeTrack(lx, ly);
-                faceA = faceA || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A);
+                faceA = faceA || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_A);
             }
-            faceB = faceB || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B);
+            faceB = faceB || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_B);
             SDL_GameControllerClose(pad);
             continue;
         }
 #endif
-        up = up || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP);
-        down = down || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-        left = left || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-        right = right || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        up = up || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP);
+        down = down || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        left = left || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        right = right || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
         if (lx * lx + ly * ly > stick.lx * stick.lx + stick.ly * stick.ly) {
             stick.lx = lx;
             stick.ly = ly;
         }
         const float ry = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
         if (fabsf(ry) > fabsf(stick.ry)) stick.ry = ry;
-        faceA = faceA || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A);
-        faceB = faceB || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B);
-        l1 = l1 || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-        r1 = r1 || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        faceA = faceA || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_A);
+        faceB = faceB || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_B);
+        l1 = l1 || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        r1 = r1 || inputPanelPadButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         SDL_GameControllerClose(pad);   // drop this reference; input.c keeps its own
     }
 #ifdef GEVR_TVOS
@@ -588,7 +594,7 @@ bool flatLauncherStickClick(int hand)
         if (!SDL_IsGameController(i) || !pcTestInputPadAllowed(i)) continue;
         SDL_GameController *pad = SDL_GameControllerOpen(i);
         if (!pad) continue;
-        down = SDL_GameControllerGetButton(pad, hand ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0;
+        down = inputPanelPadButton(pad, hand ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0;
         SDL_GameControllerClose(pad);   // input.c keeps its own reference
     }
     return down;

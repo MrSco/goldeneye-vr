@@ -567,9 +567,210 @@ static SDL_JoystickID s_promptPad = -1;
 /* buttons pressed since the last poll: a click whose press and release fall
  * between two polls (a quick tap, a browser's synthetic click) is still held for
  * one (inputUpdateMouse) */
-static u32 s_mousePressLatch;
-/* the same for keys: pressed since the last poll (events), and this poll's set */
-static u8 s_keyPressLatch[SDL_NUM_SCANCODES], s_keyPressSeen[SDL_NUM_SCANCODES];
+/*
+ * The same for keys and for a pad's buttons and triggers. What a device holds is asked once
+ * a poll, and a tap can begin and end between two polls: at 20 frames a second a quick one
+ * does, and in a stutter (a slow drive, a level's guards all at once) any does. So a press is
+ * kept from its event (inputEventFilter) for one whole poll, and until the game's tick has
+ * taken that poll's sample (inputSamplesTaken: a frame may poll twice for one tick).
+ * Everything asks inputPadButton, inputPadTrigger and inputKeyPressed, not SDL's state.
+ * One pressed again since a poll that had it pressed is shown let go for one sample first:
+ * two quick taps are two presses, not one long one.
+ * The panel polls in its own frames, so it keeps its own (inputPanelFrame).
+ * Pads were left out until 2026-12-27: a quick press of A, START or the trigger inside a
+ * stutter did nothing.
+ */
+enum { TAP_GAME, TAP_PANEL, TAP_READERS };
+#define TAP_TRIGGER(trig) (1u << (30 + (trig)))        /* beside the buttons' bits, as VK_JOY1_LTRIG's */
+struct taps {        /* up to 32 buttons, a bit each, as one reader has them */
+    u32 latch;       /* pressed since its last poll */
+    u32 again;       /* those of them an event told of */
+    u32 seen;        /* this poll's: pressed, whatever the device holds */
+    u32 gap;         /* this poll's: let go, whatever it holds */
+    u32 was;         /* what this poll's sample has pressed */
+};
+static struct taps s_mouseTaps, s_keyTaps[TAP_READERS][(SDL_NUM_SCANCODES + 31) / 32];
+static u32 s_mouseHeld, s_keysHeld[(SDL_NUM_SCANCODES + 31) / 32];      /* by the events */
+static struct padtaps {
+    SDL_JoystickID id;
+    s32 used;
+    struct taps by[TAP_READERS];                       /* bits: SDL_CONTROLLER_BUTTON_*, TAP_TRIGGER */
+    u32 held;
+} s_padTaps[16];
+static s32 s_samplesTaken, s_tapPolls, s_panelPolls;
+
+static s32 inputTrigFireAxis(s32 slot, s32 trig);
+
+static struct padtaps *inputPadTaps(SDL_JoystickID id, s32 add)
+{
+    for (s32 i = 0; i < 16; i++) if (s_padTaps[i].used && s_padTaps[i].id == id) return &s_padTaps[i];
+    for (s32 i = 0; add && i < 16; i++) {
+        if (s_padTaps[i].used) continue;
+        memset(&s_padTaps[i], 0, sizeof(s_padTaps[i]));
+        s_padTaps[i].id = id;
+        s_padTaps[i].used = 1;
+        return &s_padTaps[i];
+    }
+    return NULL;
+}
+
+/* A press for one reader, on Android from the system's thread: again before latch, or a poll
+ * between the two takes the press now and lets it go for nothing the next time */
+static void tapsPress(struct taps *t, u32 bit, s32 event)
+{
+    if (event) __atomic_fetch_or(&t->again, bit, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&t->latch, bit, __ATOMIC_RELEASE);
+}
+
+/* The presses since a reader's last poll become this one's; held: what the device holds now;
+ * keep: the last poll's sample was not used yet, so its presses are this one's too */
+static void tapsPoll(struct taps *t, u32 held, s32 keep)
+{
+    const u32 now = __atomic_exchange_n(&t->latch, 0u, __ATOMIC_ACQUIRE);
+    u32 later = __atomic_exchange_n(&t->again, 0u, __ATOMIC_ACQUIRE) & t->was;
+
+    if (keep) {
+        later &= ~t->gap;
+        if (later) __atomic_fetch_or(&t->again, later, __ATOMIC_RELAXED);
+        later |= t->gap;
+    } else {
+        t->gap = later;
+        t->seen = 0;
+    }
+    later &= now;
+    if (later) __atomic_fetch_or(&t->latch, later, __ATOMIC_RELAXED);   /* the next sample's */
+    t->seen |= now & ~later;
+    t->was = (held | t->seen) & ~t->gap;
+}
+
+/* 1: tapped, pressed whatever is held; -1: let go between two presses; 0: as it is held */
+static s32 tapsSay(const struct taps *t, u32 bit)
+{
+    return t->gap & bit ? -1 : (t->seen & bit) != 0;
+}
+
+/* A pad's press; event: from SDL's (each told once), not the Xbox triggers' watcher's (one SDL may tell of too) */
+static void inputPadTap(SDL_JoystickID id, u32 bit, s32 event)
+{
+    struct padtaps *t = inputPadTaps(id, 1);
+    for (s32 r = 0; t && r < TAP_READERS; r++) tapsPress(&t->by[r], bit, event);
+    if (t && event) __atomic_fetch_or(&t->held, bit, __ATOMIC_RELAXED);
+}
+
+static void inputPadLetGo(SDL_JoystickID id, u32 bit)
+{
+    struct padtaps *t = inputPadTaps(id, 0);
+    if (t) __atomic_fetch_and(&t->held, ~bit, __ATOMIC_RELAXED);
+}
+
+/* A trigger's event: a pull is one from the event that takes it past where it fires (inputKeyPressed) */
+static void inputTriggerMoved(SDL_JoystickID id, s32 trig, s32 pulled)
+{
+    const struct padtaps *t = inputPadTaps(id, 1);
+    if (!t || !pulled) inputPadLetGo(id, TAP_TRIGGER(trig));
+    else if (!(t->held & TAP_TRIGGER(trig))) inputPadTap(id, TAP_TRIGGER(trig), 1);
+}
+
+static void inputKeyMoved(u32 scancode, s32 down)
+{
+    const u32 word = scancode / 32, bit = 1u << (scancode % 32);
+    if (scancode >= SDL_NUM_SCANCODES) return;
+    for (s32 r = 0; down && r < TAP_READERS; r++) tapsPress(&s_keyTaps[r][word], bit, 1);
+    if (down) s_keysHeld[word] |= bit;
+    else s_keysHeld[word] &= ~bit;
+}
+
+static void inputMouseMoved(u32 bit, s32 down)
+{
+    if (down) tapsPress(&s_mouseTaps, bit, 1);
+    if (down) s_mouseHeld |= bit;
+    else s_mouseHeld &= ~bit;
+}
+
+static void inputTapsPoll(s32 reader, s32 keep)
+{
+    for (s32 i = 0; i < 16; i++) tapsPoll(&s_padTaps[i].by[reader], __atomic_load_n(&s_padTaps[i].held, __ATOMIC_RELAXED), keep);
+    for (s32 w = 0; w < (SDL_NUM_SCANCODES + 31) / 32; w++) tapsPoll(&s_keyTaps[reader][w], s_keysHeld[w], keep);
+    if (reader == TAP_GAME) tapsPoll(&s_mouseTaps, s_mouseHeld, keep);
+}
+
+static s32 inputPadTapped(SDL_GameController *pad, s32 reader, u32 bit)
+{
+    const struct padtaps *t = pad ? inputPadTaps(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)), 0) : NULL;
+    return t ? tapsSay(&t->by[reader], bit) : 0;
+}
+
+/* a pad's button: held, or tapped since the last poll */
+static s32 inputPadButton(SDL_GameController *pad, s32 button)
+{
+    s32 tap;
+    if (button < 0 || button >= SDL_CONTROLLER_BUTTON_MAX) return 0;
+    tap = inputPadTapped(pad, TAP_GAME, 1u << button);
+    return tap ? tap > 0 : SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)button) != 0;
+}
+
+/* a pad's trigger, 0 left and 1 right: how far it is pulled, all the way for a pull that is over */
+static s32 inputPadTrigger(SDL_GameController *pad, s32 trig)
+{
+    const s32 tap = inputPadTapped(pad, TAP_GAME, TAP_TRIGGER(trig));
+    if (tap) return tap > 0 ? 32767 : 0;
+    return SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)(SDL_CONTROLLER_AXIS_TRIGGERLEFT + trig));
+}
+
+/* joy.c, as the game's tick takes the samples polled so far */
+void inputSamplesTaken(void)
+{
+    s_samplesTaken = 1;
+}
+
+/* Once a poll: what was pressed since the last counts as held for this one, however short
+ * the tap (a browser running at 20 frames a second missed them), and for the next while no
+ * tick has taken it (three polls at most: a level's load takes none) */
+static void inputTapsUpdate(void)
+{
+    const s32 keep = !s_samplesTaken && ++s_tapPolls < 3;
+
+    if (!keep) s_tapPolls = 0;
+    s_samplesTaken = 0;
+    inputTapsPoll(TAP_GAME, keep);
+    /* a closed panel has no frames: what was pressed then is not the next one's */
+    if (++s_panelPolls > 3) inputTapsPoll(TAP_PANEL, 0);
+}
+
+/* The panel's, as it opens: what was pressed before is the game's alone */
+void inputPanelForget(void)
+{
+    inputTapsPoll(TAP_PANEL, 0);
+    for (s32 i = 0; i < 16; i++) s_padTaps[i].by[TAP_PANEL].latch = 0;
+    for (s32 w = 0; w < (SDL_NUM_SCANCODES + 31) / 32; w++) s_keyTaps[TAP_PANEL][w].latch = 0;
+}
+
+/* The panel's (flat_launcher.cpp): once a frame it is up, before it asks */
+void inputPanelFrame(void)
+{
+    s_panelPolls = 0;
+    inputTapsPoll(TAP_PANEL, 0);
+}
+
+s32 inputPanelPadButton(SDL_GameController *pad, s32 button)
+{
+    s32 tap;
+    if (button < 0 || button >= SDL_CONTROLLER_BUTTON_MAX) return 0;
+    tap = inputPadTapped(pad, TAP_PANEL, 1u << button);
+    return tap ? tap > 0 : SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)button) != 0;
+}
+
+/* a key: tapped, or held as SDL's state has it */
+static s32 inputKeyHeld(s32 reader, s32 scancode, s32 held)
+{
+    const s32 tap = scancode < 0 || scancode >= SDL_NUM_SCANCODES ? 0 : tapsSay(&s_keyTaps[reader][scancode / 32], 1u << (scancode % 32));
+    return tap ? tap > 0 : held != 0;
+}
+
+s32 inputPanelKey(s32 scancode, s32 held)
+{
+    return inputKeyHeld(TAP_PANEL, scancode, held);
+}
 
 static s32 mouseLocked = 0;
 #ifdef GEVR_FLAT
@@ -1256,9 +1457,9 @@ static u32 inputJoinOwnHeld(void)
 static u32 inputJoinPadHeld(SDL_GameController *pad)
 {
     u32 b = 0;
-    if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A)) b |= JOINP_JOIN;
-    if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START)) b |= JOINP_JOIN | JOINP_GO;
-    if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B)) b |= JOINP_LEAVE;
+    if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_A)) b |= JOINP_JOIN;
+    if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_START)) b |= JOINP_JOIN | JOINP_GO;
+    if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_B)) b |= JOINP_LEAVE;
     return b;
 }
 
@@ -1823,7 +2024,7 @@ static void inputOnlineTickDropIn(void)
                 continue;
             }
             const s32 id = (s32)inputControllerGetId(pad);
-            const s32 pressed = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START) != 0;
+            const s32 pressed = inputPadButton(pad, SDL_CONTROLLER_BUTTON_START) != 0;
             const s32 fresh = pressed && !s_onlinePadHeld[k];
             s_onlinePadHeld[k] = pressed ? 1 : 0;
             if (!fresh || joined || s_onlinePending != JOIN_NONE || inputOnlineDevSeated(id)) continue;
@@ -1919,7 +2120,7 @@ static void inputCouchTickDropIn(void)
             continue;
         }
         const s32 id = (s32)inputControllerGetId(pad);
-        const s32 pressed = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START) != 0;
+        const s32 pressed = inputPadButton(pad, SDL_CONTROLLER_BUTTON_START) != 0;
         const s32 fresh = pressed && !s_couchPadHeld[k];
         s_couchPadHeld[k] = pressed;
         if (!fresh || inputJoinFind(id) >= 0) continue;   /* a seated pad's START is its pause */
@@ -2006,10 +2207,11 @@ static s32 inputSoloSlots(s32 idx)
 static s32 inputPadActive(SDL_GameController *pad)
 {
     for (s32 b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) {
-        if (SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)b)) return 1;
+        if (inputPadButton(pad, b)) return 1;
     }
     for (s32 a = 0; a < SDL_CONTROLLER_AXIS_MAX; ++a) {
-        const s32 v = SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)a);
+        const s32 v = a >= SDL_CONTROLLER_AXIS_TRIGGERLEFT ? inputPadTrigger(pad, a - SDL_CONTROLLER_AXIS_TRIGGERLEFT)
+                                                          : SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)a);
         if (v > 12000 || v < -12000) return 1;
     }
     return 0;
@@ -2238,6 +2440,8 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
         case SDL_CONTROLLERDEVICEREMOVED: {
             SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
+            struct padtaps *taps = inputPadTaps(event->cdevice.which, 0);
+            if (taps) taps->used = 0;   /* its id is no other pad's, plugged in again either */
             // every slot holding it, not just the first
             for (s32 idx = 0; ctrl && idx < INPUT_MAX_CONTROLLERS; ++idx) {
                 if (pads[idx] == ctrl) {
@@ -2268,10 +2472,21 @@ static int inputEventFilter(void *data, SDL_Event *event)
             mouseFromTouch = event->motion.which == SDL_TOUCH_MOUSEID;
             break;
 
-        case SDL_MOUSEBUTTONUP:
-            mouseFromTouch = event->button.which == SDL_TOUCH_MOUSEID;
-            break;
 #endif
+        case SDL_MOUSEBUTTONUP:
+#ifdef GEVR_FLAT
+            mouseFromTouch = event->button.which == SDL_TOUCH_MOUSEID;
+#endif
+            inputMouseMoved(SDL_BUTTON(event->button.button), 0);
+            break;
+
+        case SDL_KEYUP:
+            inputKeyMoved((u32)event->key.keysym.scancode, 0);
+            break;
+
+        case SDL_CONTROLLERBUTTONUP:
+            if (event->cbutton.button < SDL_CONTROLLER_BUTTON_MAX) inputPadLetGo(event->cbutton.which, 1u << event->cbutton.button);
+            break;
 
         case SDL_MOUSEBUTTONDOWN:
 #ifdef GEVR_FLAT
@@ -2282,7 +2497,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
             }
             s_promptDevice = INPUT_DEVICE_KBM;
-            s_mousePressLatch |= SDL_BUTTON(event->button.button);
+            inputMouseMoved(SDL_BUTTON(event->button.button), 1);
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
@@ -2299,7 +2514,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                 lastKey = VK_KEYBOARD_BEGIN + event->key.keysym.scancode;
             }
             s_promptDevice = INPUT_DEVICE_KBM;
-            if ((u32)event->key.keysym.scancode < SDL_NUM_SCANCODES) s_keyPressLatch[event->key.keysym.scancode] = 1;
+            if (!event->key.repeat) inputKeyMoved((u32)event->key.keysym.scancode, 1);
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;   /* the join page's player 1, if it chose Multiplayer */
             if (!event->key.repeat) s_ownPresses++;
@@ -2321,6 +2536,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
 #endif
             s_promptDevice = INPUT_DEVICE_PAD;
             s_promptPad = event->cbutton.which;
+            if (event->cbutton.button < SDL_CONTROLLER_BUTTON_MAX) inputPadTap(event->cbutton.which, 1u << event->cbutton.button, 1);
             if (!lastKey) {
                 lastKey = VK_JOY1_BEGIN + event->cbutton.button;
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
@@ -2342,6 +2558,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
                 const s32 idx = inputControllerGetIndex(ctrl);
                 const s32 tidx = event->caxis.axis - SDL_CONTROLLER_AXIS_TRIGGERLEFT;
+                inputTriggerMoved(event->caxis.which, tidx, event->caxis.value > inputTrigFireAxis(idx, tidx));
                 const u8 nowDown = event->caxis.value > TRIG_THRESHOLD ? 1 : 0;
                 const s32 slot = (idx >= 0 && idx < INPUT_MAX_CONTROLLERS) ? idx : 0;
                 if (nowDown && !trigDown[slot][tidx] && !lastKey) {
@@ -3120,8 +3337,8 @@ static bool inputStickMenuPush(SDL_GameController *pad, f32 x, f32 y)
         s_stickMenu.on = 0;
         return false;
     }
-    if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
-        || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP) || SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) {
+    if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+        || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP) || inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) {
         s_stickMenu.on = 0;
         return true;
     }
@@ -3171,17 +3388,17 @@ static void inputFlatPadSticks(SDL_GameController *pad, const struct controllerc
         if (inputStickMenuPush(pad, sx, sy)) sx = sy = 0.0f;
     }
     if (menu) {
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) sx = 1.0f;
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP)) sy = 1.0f;
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) sy = -1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) sx = 1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP)) sy = 1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) sy = -1.0f;
     }
     if (menu && rows) {
         const f32 ax = moveX < 0.0f ? -moveX : moveX, ay = moveY < 0.0f ? -moveY : moveY;
         const f32 bx = lookX < 0.0f ? -lookX : lookX, by = lookY < 0.0f ? -lookY : lookY;
         sx = ax > ay ? moveX : 0.0f;
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
-        if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) sx = 1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) sx = -1.0f;
+        if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) sx = 1.0f;
         sy = bx > by ? lookX : lookY;
         if (ay > 0.5f && ay > ax) npad->button |= moveY > 0.0f ? U_CBUTTONS : D_CBUTTONS;
     }
@@ -3655,13 +3872,13 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     lx = (f32)rdx;
                     ly = (f32)rdy;
                 } else {
-                    centre = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A);
+                    centre = inputPadButton(pad, SDL_CONTROLLER_BUTTON_A);
                 }
                 if (centre) {
                     npad->button |= menu ? A_BUTTON : Z_TRIG;
                 }
                 const u64 now = sysGetMicroseconds();
-                if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X)) {
+                if (inputPadButton(pad, SDL_CONTROLLER_BUTTON_X)) {
                     if (!playSince) playSince = now;
                     if (now - playSince >= 500000) npad->button |= START_BUTTON;
                 } else if (playSince) {
@@ -3786,7 +4003,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
                 /* player 1's pad's Back, or (solo) any pad's */
                 if ((k == 0 ? pad != NULL : (inputSoloSlots(idx) & (1 << k)) != 0)
-                        && SDL_GameControllerGetButton(pads[k], SDL_CONTROLLER_BUTTON_BACK)) {
+                        && inputPadButton(pads[k], SDL_CONTROLLER_BUTTON_BACK)) {
                     back = true;
                 }
             }
@@ -5268,8 +5485,7 @@ static s32 s_mousePeekDX, s_mousePeekDY;
 static inline void inputUpdateMouse(void)
 {
     s32 mx, my;
-    mouseButtons = SDL_GetMouseState(&mx, &my) | s_mousePressLatch;
-    s_mousePressLatch = 0;
+    mouseButtons = (SDL_GetMouseState(&mx, &my) & ~s_mouseTaps.gap) | s_mouseTaps.seen;
 
     if (mouseWheel > 0) {
         mouseButtons |= WHEEL_UP_MASK;
@@ -5480,15 +5696,46 @@ s32 inputMenuPointer(f32 *u, f32 *v)
 
 static void inputTriggerTick(void);   /* below, with the trigger feedback */
 
+#if defined(GEVR_PC) && defined(_WIN32) && !defined(GEVR_HEADLESS)
+/* An Xbox pad's trigger pulls between two of SDL's own looks at it (port/pc/pc_xinput_taps.c) */
+static void inputXInputTaps(void)
+{
+    extern void pcXInputPulls(SDL_Joystick *const *js, const s32 (*fire)[2], s32 n, u32 *pulls);
+    SDL_Joystick *js[INPUT_MAX_CONTROLLERS];
+    s32 fire[INPUT_MAX_CONTROLLERS][2];
+    u32 pulls[INPUT_MAX_CONTROLLERS];
+    s32 slot[INPUT_MAX_CONTROLLERS];
+    s32 n = 0;
+
+    for (s32 i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
+        SDL_Joystick *pad = pads[i] ? SDL_GameControllerGetJoystick(pads[i]) : NULL;
+        s32 known = pad == NULL;
+        for (s32 k = 0; k < n; k++) known |= js[k] == pad;   /* one pad may hold several slots */
+        if (known) continue;
+        js[n] = pad;
+        slot[n] = i;
+        for (s32 t = 0; t < 2; t++) fire[n][t] = inputTrigFireAxis(i, t);
+        n++;
+    }
+    pcXInputPulls(js, fire, n, pulls);
+    for (s32 k = 0; k < n; k++) {
+        for (s32 t = 0; t < 2; t++) {
+            if (!(pulls[k] & (1u << t))) continue;
+            inputPadTap(SDL_JoystickInstanceID(js[k]), TAP_TRIGGER(t), 0);
+            if (!lastKey && inputIsBindingCapture()) lastKey = VK_JOY1_LTRIG + t + slot[k] * INPUT_MAX_CONTROLLER_BUTTONS;   /* the bind asked for */
+        }
+    }
+}
+#endif
+
 void inputUpdate(void)
 {
     SDL_GameControllerUpdate();
     inputTriggerTick();
-    /* the keys pressed since the last poll count as held for this one, however
-     * short the tap (a browser running at 20 frames a second missed them) */
-    memcpy(s_keyPressSeen, s_keyPressLatch, sizeof(s_keyPressSeen));
-    memset(s_keyPressLatch, 0, sizeof(s_keyPressLatch));
-
+#if defined(GEVR_PC) && defined(_WIN32) && !defined(GEVR_HEADLESS)
+    inputXInputTaps();
+#endif
+    inputTapsUpdate();
 
     if (mouseEnabled) {
 #ifdef GEVR_PC_FLAT
@@ -6151,17 +6398,17 @@ int inputPadVrState(float sticks[4], float triggers[2], unsigned int *buttons)
         s[1] *= k;
     }
     {
-        const s32 dx = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
-            - SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-        const s32 dy = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP)
-            - SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        const s32 dx = inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)
+            - inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        const s32 dy = inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP)
+            - inputPadButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         if (dx || dy) {
             sticks[0] = (f32)dx;
             sticks[1] = (f32)dy;
         }
     }
-    triggers[0] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.f;
-    triggers[1] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.f;
+    triggers[0] = inputPadTrigger(pad, 0) / 32767.f;
+    triggers[1] = inputPadTrigger(pad, 1) / 32767.f;
     for (i = 0; i < 2; i++) {
         /* a gun's bump on a DualSense (inputTrigFireAxis): the headset's
          * trigger presses at half a pull, so the bump's far side is half */
@@ -6172,7 +6419,7 @@ int inputPadVrState(float sticks[4], float triggers[2], unsigned int *buttons)
     }
     *buttons = 0;
     for (i = 0; i < (s32)(sizeof(map) / sizeof(map[0])); i++) {
-        if (SDL_GameControllerGetButton(pad, map[i].b)) {
+        if (inputPadButton(pad, map[i].b)) {
             *buttons |= map[i].bit;
         }
     }
@@ -6219,11 +6466,11 @@ int inputWatchPadState(int player, float sticks[4], float triggers[2], unsigned 
         s[0] *= k;
         s[1] *= k;
     }
-    triggers[0] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.f;
-    triggers[1] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.f;
+    triggers[0] = inputPadTrigger(pad, 0) / 32767.f;
+    triggers[1] = inputPadTrigger(pad, 1) / 32767.f;
     *buttons = 0;
     for (i = 0; i < SDL_CONTROLLER_BUTTON_MAX && i < 30; i++) {
-        if (SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)i)) {
+        if (inputPadButton(pad, i)) {
             *buttons |= 1u << i;
         }
     }
@@ -6851,7 +7098,7 @@ s32 inputKeyPressed(u32 vk)
 #endif
         const u8 *state = SDL_GetKeyboardState(NULL);
         const u32 sc = vk - VK_KEYBOARD_BEGIN;
-        return state[sc] || (sc < SDL_NUM_SCANCODES && s_keyPressSeen[sc]);
+        return inputKeyHeld(TAP_GAME, (s32)sc, state[sc]);
     }
 
     if (vk >= VK_MOUSE_BEGIN && vk < VK_JOY_BEGIN) {
@@ -6868,8 +7115,7 @@ s32 inputKeyPressed(u32 vk)
         }
         vk = vk % INPUT_MAX_CONTROLLER_BUTTONS;
         if (vk == 30 || vk == 31) {
-            const s32 trig = SDL_CONTROLLER_AXIS_TRIGGERLEFT + vk - 30;
-            return SDL_GameControllerGetAxis(pads[idx], trig) > inputTrigFireAxis(idx, (s32)vk - 30);
+            return inputPadTrigger(pads[idx], (s32)vk - 30) > inputTrigFireAxis(idx, (s32)vk - 30);
         }
 #ifdef GEVR_TVOS
         /* the Siri Remote's click and Play/Pause: inputReadController's own
@@ -6879,7 +7125,7 @@ s32 inputKeyPressed(u32 vk)
             return 0;
         }
 #endif
-        return SDL_GameControllerGetButton(pads[idx], vk);
+        return inputPadButton(pads[idx], vk);
     }
 #endif
 
@@ -7909,8 +8155,8 @@ s32 inputTextPadDone(void)
     s32 i;
 
     for (i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
-        if (pads[i] && (SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_B) ||
-                        SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_BACK))) {
+        if (pads[i] && (inputPadButton(pads[i], SDL_CONTROLLER_BUTTON_B) ||
+                        inputPadButton(pads[i], SDL_CONTROLLER_BUTTON_BACK))) {
             now |= 1U << i;
         }
     }

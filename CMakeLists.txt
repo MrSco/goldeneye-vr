@@ -368,8 +368,11 @@ elseif(GEVR_HEADLESS OR GEVR_PC)
     GIT_TAG release-2.32.8
     GIT_SHALLOW TRUE
     # a lost or changed microphone crashed the voice capture thread on Windows
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/sdl2_wasapi_capture_fix.cmake)
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/sdl2_wasapi_capture_fix.cmake
+    # a pad's tap shorter than a frame, where SDL only asks what is held now
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/sdl2_pad_taps.cmake)
   FetchContent_MakeAvailable(SDL2)
+  target_include_directories(SDL2-static PRIVATE "${CMAKE_SOURCE_DIR}/port/ios")   # gevr_mfi_taps.h
   if(GEVR_VISIONOS)
     # SDL_sysurl.m's iOS 9 fallback (openURL:) is gated on this, and visionOS has none
     target_compile_definitions(SDL2-static PRIVATE SDL_PLATFORM_VISIONOS=1)
@@ -457,7 +460,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX ".*(preprocess|pdmain|pdsched|communityart|mp
 # GoldenEye. port/src/gevr_romload.c stands in for them; see that file for what
 # a GoldenEye replacement has to do.
 list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
-# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04; src/game/gevr_killfeed.c, gevr_pressstart.c 2026-12-05; port/src/gevr_achievements.c, gevr_achievements_card.c, src/game/gevr_achievements_game.c 2026-12-13; port/src/gevr_pad360_model_data.c 2026-12-21; port/src/gevr_kbm_model_data.c 2026-12-21; ROM hack pack loader and converter (touching this line makes the glob re-run)
+# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04; src/game/gevr_killfeed.c, gevr_pressstart.c 2026-12-05; port/src/gevr_achievements.c, gevr_achievements_card.c, src/game/gevr_achievements_game.c 2026-12-13; port/src/gevr_pad360_model_data.c 2026-12-21; port/src/gevr_kbm_model_data.c 2026-12-21; port/src/gevr_log.c, gevr_control.c, gevr_bean_ahead.c, port/pc/pc_xinput_taps.c 2026-12-27; ROM hack pack loader and converter (touching this line makes the glob re-run)
 # port/src/gevr_remote_arms.c added 2026-12-18 (floating VR third-person arms, #423).
 # port/src/gevr_fsreplace.c added 2026-12-18 (one file over another: Windows' rename() refuses an existing one).
 # src/game/gevr_ally.c added 2026-10-17 (refresh the game source glob).

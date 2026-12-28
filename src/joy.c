@@ -518,6 +518,11 @@ void joyConsumeSamplesWrapper(void)
     joyConsumeSamples(&g_ContData[CONTDATA_REGULAR]);
 #ifdef GEVR
     gevrReadSlotPads();
+    {
+        extern void inputSamplesTaken(void);   /* port/src/input.c: a tap is kept until here */
+
+        inputSamplesTaken();
+    }
 #endif
 
     if (g_ContRecordFunc)

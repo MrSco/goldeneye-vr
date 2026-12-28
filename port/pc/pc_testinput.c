@@ -51,6 +51,9 @@
  *   34000 axis leftx 0.8 900 a virtual gamepad's axis (leftx, lefty, rightx,
  *                            righty, lefttrigger, righttrigger), -1..1 with
  *                            y down positive as SDL has it, for 900 ms
+ *   34000 padtap a          a button pressed and let go again between two of the game's polls, as
+ *                            SDL sees a tap that falls inside a stutter; lefttrigger and
+ *                            righttrigger too (padtap2 to padtap4: the other gamepads)
  *   36000 unplug 2           virtual gamepad 2 unplugged (SDL's detach: input.c sees
  *                            it removed); its next pad2/axis2 line plugs it in again,
  *                            a new device as a real pad's reconnect is (#393)
@@ -167,12 +170,13 @@ extern int g_gevrFlatPresentRedraw;   /* gfx_pc.cpp: the frame being shown is dr
 #endif
 extern int gevrTexpackBusy(void);   /* gfx_pc.cpp: a picture drawn still shows the game's own ("packready") */
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH, TI_PACKREADY, TI_STALL };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL, TI_WAIT, TI_TOUCH, TI_PACKREADY, TI_STALL, TI_PADTAP };
 
 struct ticmd {
 	u32 at;
 	s32 kind;
-	s32 a, b, c;            /* click: ms; move: dx, dy, frames; key: scancode, ms; pad: button, ms; axis: axis, ms */
+	s32 a, b, c;            /* click: ms; move: dx, dy, frames; key: scancode, ms; pad: button, ms; axis: axis, ms;
+	                         * padtap: button, or 100 + axis */
 	f32 value;              /* axis */
 	s32 pad;                /* pad, axis: which virtual gamepad, 0-3 */
 	char name[48];          /* shot */
@@ -219,6 +223,7 @@ static SDL_Joystick *s_pad[TI_PADS];
 static struct tipress s_padButton[TI_PADS][SDL_CONTROLLER_BUTTON_MAX];
 static struct tipress s_axis[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
 static f32 s_axisValue[TI_PADS][SDL_CONTROLLER_AXIS_MAX];
+static s32 s_padTap[TI_PADS];            /* a tap for this frame: padtap's button or axis, +1 */
 
 /* "pad", "pad2".."pad4" (and "axis"...): the virtual gamepad a command names, or -1 */
 static s32 tiPadWord(const char *word, const char *stem)
@@ -373,6 +378,18 @@ static void tiReadLines(FILE *f, u32 base)
 			c->b = n >= 4 ? atoi(extra) : 100;
 			if (c->a == SDL_CONTROLLER_BUTTON_INVALID) {
 				sysLogPrintf(LOG_ERROR, "input script: no pad button called %s", arg);
+				continue;
+			}
+			s_wantPads |= 1 << c->pad;
+		}
+		else if (tiPadWord(word, "padtap") >= 0) {
+			const SDL_GameControllerAxis axis = SDL_GameControllerGetAxisFromString(arg);
+			c->kind = TI_PADTAP;
+			c->pad = tiPadWord(word, "padtap");
+			c->a = axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT
+					? 100 + axis : (s32)SDL_GameControllerGetButtonFromString(arg);
+			if (c->a == SDL_CONTROLLER_BUTTON_INVALID) {
+				sysLogPrintf(LOG_ERROR, "input script: no pad button or trigger called %s", arg);
 				continue;
 			}
 			s_wantPads |= 1 << c->pad;
@@ -678,6 +695,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_PACKREADY: break;   /* tiHold waited for the pack */
 		case TI_STALL: s_stall = c->a > 0 ? (u32)c->a : 0; break;
 		case TI_PAD: tiPress(&s_padButton[c->pad][c->a], c->b, now); break;
+		case TI_PADTAP: s_padTap[c->pad] = c->a + 1; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
 		case TI_MOUSE: s_mouseX = c->a; s_mouseY = c->b; break;
 		case TI_TOUCH: {
@@ -804,6 +822,16 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	/* at once: SDL shows a virtual pad's button from its next update on, and the panel, which polls
 	 * a second time in the frame (flat_launcher.cpp), had it down and up again between two of them */
 	if (s_wantPads) SDL_JoystickUpdate();
+	for (s32 k = 0; k < TI_PADS; k++) {
+		const s32 tap = s_padTap[k] - 1;
+		s_padTap[k] = 0;
+		if (tap < 0 || !s_pad[k]) continue;
+		for (s32 down = 1; down >= 0; down--) {
+			if (tap >= 100) SDL_JoystickSetVirtualAxis(s_pad[k], tap - 100, down ? 32767 : -32768);
+			else SDL_JoystickSetVirtualButton(s_pad[k], tap, (Uint8)down);
+			SDL_JoystickUpdate();
+		}
+	}
 
 	*mdx = *mdy = 0;
 	if (s_moveFrames > 0) {

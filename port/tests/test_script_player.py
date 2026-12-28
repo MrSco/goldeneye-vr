@@ -17,9 +17,13 @@ played on the hidden PC build:
      (test_dam_boat_play's E was lost so in a 0.6 s frame on the full suite, 2026-12-27);
   g. commands after a stop of seconds keep their spacing: three clicks and three trigger pulls on
      Dam, each three after a 4 s stop, are six shots (the clock went on through a stop: the clicks
-     then ran a frame apart, one long click; six tests failed so that day).
+     then ran a frame apart, one long click; six tests failed so that day);
+  h. a pad's press that begins and ends between two of the game's polls ("padtap"), as a quick tap in
+     a stutter does on a real pad, is a press once: a button reaches the game, three pulls of the
+     trigger on Dam are three shots, Back opens the panel and B, which the panel reads, closes it
+     (input.c inputPadTap; only the keyboard's and the mouse's were kept until 2026-12-27).
 
-Needs a PC build and the ROM for a to c and e to g, found as test_split_playtest.py finds them, and
+Needs a PC build and the ROM for a to c and e to h, found as test_split_playtest.py finds them, and
 the HD+AI pack (GEVR_HD_PACK) for e.
 Nothing goes online (GEVR_TEST_LOOPBACK).
 """
@@ -99,15 +103,27 @@ def main():
                               '8000 pad start 100\n8100 wait intro-mode: 0 -> 4\n9000 capture\n'
                               '12000 stall 4000\n12200 click 80\n12900 click 80\n13600 click 80\n16000 stall 4000\n'
                               '16200 axis righttrigger 1 80\n16900 axis righttrigger 1 80\n17600 axis righttrigger 1 80\n'
-                              '19000 shot fired\n20000 quit\n')
+                              '19000 shot fired\n'
+                              '19500 pad b 100\n'      # a full magazine again
+                              '23000 padtap righttrigger\n24000 padtap righttrigger\n25000 padtap righttrigger\n'
+                              '26000 padtap back\n28000 shot panel\n28500 padtap b\n30500 quit\n')
     with open(temp / 'stop' / 'out.txt', 'wb') as out:
         code = subprocess.run(cmd + ['--no-launcher', '--boot-stage', '33'], cwd=temp / 'stop', env=env, stdout=out,
                               stderr=subprocess.STDOUT, creationflags=flags, timeout=180).returncode
     game = (temp / 'stop' / 'gevr.log').read_text(errors='replace')
     parts = re.split(r'input script: \d+ ms: command 24\n', game)
-    shots = [part.count('trigger: hand 0 fires item') for part in parts[1:]]
+    fires = 'trigger: hand 0 fires item'
+    parts[-1], _, tapped = parts[-1].partition('wrote shots/fired.bmp')
+    shots = [part.count(fires) for part in parts[1:]]
     check('g. three clicks after a 4 s stop are three shots, and three trigger pulls', shots == [3, 3],
           f'shots after each stop: {shots}; exit {code}')
+    check('h. three pulls of the trigger between two polls are three shots', tapped.count(fires) == 3,
+          f'{tapped.count(fires)} shots; exit {code}')
+    # the mouse, taken for looking at 9 s, is the panel's while it is up
+    mouse = re.findall(r'input: mouse (.*)', tapped)
+    check('h. a tap of Back opens the panel, and one of B closes it', mouse == ["free: the panel's pointer", 'held for looking'],
+          f'the mouse since: {mouse}')
+    check('h. a button tapped between two polls reaches the game', 'input: pad0 buttons' in tapped)
 
     # e. packready: no pack, at once; the HD+AI pack chosen, not before it is switched on (its
     # index built) and its pictures are in, and the commands after it keep their spacing

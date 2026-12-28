@@ -79,7 +79,7 @@ enum { LEVELID_TITLE = 90 };
 static s32 stage = LEVELID_TITLE, points = 1, panel, active;
 static u64 now = 1000000;
 static int SDL_GameControllerHasAxis(SDL_GameController *p, int a) { (void)a; return p->rightStick; }
-static int SDL_GameControllerGetButton(SDL_GameController *p, int b) { return p->dpad[b]; }
+static int inputPadButton(SDL_GameController *p, int b) { return p->dpad[b]; }
 static u64 sysGetMicroseconds(void) { return now; }
 static s32 bossGetStageNum(void) { return stage; }
 static s32 gevrNativePauseOpen(void) { return panel; }
