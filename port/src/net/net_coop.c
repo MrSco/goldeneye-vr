@@ -4463,6 +4463,15 @@ static void coopApplyAi(ChrRecord *chr, const CoopAi *a)
     chr->sleep = 0;   /* its AI runs at the next tick */
 }
 
+/* A client on its way back to the same host (net_core.c netReturnToHost): its guards stand
+ * where they are, with the names they have, until the host's roster comes */
+void netCoopHostSilent(void)
+{
+    if (!netCoopActive()) return;
+    s_pending_spawns = 0;
+    for (int i = 0; i < COOP_MAX_SLOTS; i++) s_puppet[i].valid = false;
+}
+
 /* A client whose host left (net_core.c netHostLost): elected, or rejoining another */
 void netCoopHostLost(int oldhost, int elected)
 {

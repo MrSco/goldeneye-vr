@@ -3875,7 +3875,8 @@ static bool gevrOnlineFrontTick()
 /* A client whose host left: to the elected one, the way this machine came in - the internet
  * lobby (the new host resumes it; a join before its first heartbeat is refused and asked again)
  * or the LAN beacon under the game's name, skipping the old host's while it lingers. The ICE
- * peer, once connected, connects ENet itself (net_ice.cpp). */
+ * peer, once connected, connects ENet itself (net_ice.cpp). A client whose own game stood still
+ * goes back to the same host first (net_core.c netReturnToHost): the same lobby, or its address. */
 static void gevrMigrationRejoinTick(Uint32 now)
 {
     static Uint32 attemptMs = 0;
@@ -3912,6 +3913,7 @@ static void gevrMigrationRejoinTick(Uint32 now)
             rejoinAnswered = false;
             if (!gevrIceStartClientFor(f)) rejoinId.clear();
         } else if (f[0] == "ANSWER" && f.size() >= 3 && !rejoinId.empty() && f[1] == rejoinId) {
+            netMigrationHostAnswered();   // the host itself wrote it: it is there
             if (netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str())) {
                 rejoinAnswered = true;
             } else {
@@ -3961,6 +3963,11 @@ static void gevrMigrationRejoinTick(Uint32 now)
                                 std::to_string(GEVR_NET_VERSION) + inputField).c_str());
                 vr_log("launcher: rejoining lobby %s after the host change", netGetLobbyCode());
             }
+        } else if (uint16_t oldPort = 0; netMigrationReturning(&oldIp, &oldPort)) {
+            // this game stood still, not the host: to it, where it was
+            attemptMs = now;
+            vr_log("launcher: going back to the host at %s:%u", oldIp, static_cast<unsigned>(oldPort));
+            netConnect(oldIp, oldPort);
         } else {
             netDiscoveryInit();
             for (int i = 0; i < netDiscoveryGetServerCount(); ++i) {

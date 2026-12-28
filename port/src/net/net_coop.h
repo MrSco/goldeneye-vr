@@ -67,6 +67,7 @@ void netCoopSendTo(int slot, const unsigned char *data, unsigned int size);   /*
 void gevrCoopOutroSkipPress(int following, unsigned short pressed);
 void netCoopPlayerJoined(int slot, int returning);   /* the host: a player loaded in (STAGE_READY) */
 void netCoopHostLost(int oldhost, int elected);      /* netHostLost */
+void netCoopHostSilent(void);               /* netReturnToHost: a guest between two links to the same host */
 void netCoopBecameHost(void);               /* netHostTakeOver: the AI resumes here */
 
 /* Doors the host's guards, scripts and timers move or lock (net_core.c) */

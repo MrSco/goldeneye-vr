@@ -243,6 +243,8 @@ void netGetLocalBuild(char *out, size_t size);   /* this player's build, as netG
 bool netTakeHostTakeover(void);             /* once: this headset was elected host; set the transport, then netHostTakeOver */
 bool netHostTakeOver(uint16_t port);   /* port 0 as netHostStart's */
 bool netMigrationWantsRejoin(const char **old_host_ip);   /* a client still looking for the new host */
+void netMigrationHostAnswered(void);   /* the host it goes back to is there: no new one is elected */
+bool netMigrationReturning(const char **ip, uint16_t *port);   /* a guest that stood still, on its way back to the same host */
 bool netMigrationConnecting(void);          /* its ENet connection is under way */
 void netMigrationGiveUp(void);
 

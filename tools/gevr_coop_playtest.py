@@ -106,6 +106,10 @@ are checked for every run): --level and --difficulty pick the mission.
               match over and plays on 45 s against armed guards (reports #62/#63)
   hostleavemenu the host's game ends at the briefing: the client takes the match over,
               starts the mission itself and plays 20 s (report #63)
+  gueststall  the client's game stands still while the host plays on: for 8 s (its place and its
+              link are kept: it is in the match again at once), then for 40 s (the host has let
+              its place go: the client goes back to it by itself). It is never the host, and
+              the same guards live on both screens after each
   hoststops   the client joins from the folder's pages, then the host presses B at the menus
               and stops hosting: the client, the host now, presses B too and gets the
               Hosting page, whose B stops the hosting: back on
@@ -572,7 +576,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'keys', 'keysjoin', 'launchdata', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'keys', 'keysjoin', 'launchdata', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'hostleave', 'hostleavemenu', 'gueststall', 'hoststops', 'chaselist', 'faraway', 'padjoin', 'guardaim', 'control', 'camera', 'playerdrop', 'hackhost', 'hackguest',
                              'cutscene', 'cutscenehostleave', 'hacklist', 'tracers', 'guardtracers', 'blood', 'diorama',
                              'toys', 'watcherdrop'),
                     help='what to play (guns: the checks b. to d.; see above)')
@@ -2130,7 +2134,8 @@ def main():
              lambda: host.find(r'notice: Client Agent DISCONNECTED', mark), 20)
         pause(0.5)
         log(f'  shot {shot(host, "leave_host")}')
-        scheck('10. the host is told the client left', True)
+        scheck('10. the host is told the client left, by its goodbye, not after its silence',
+               not host.find(r'notice: Client Agent LOST CONNECTION', mark))
 
     def hostleave():
         # reports #62/#63: the host's game ends mid-mission (gone, not a clean quit) and the
@@ -2174,6 +2179,59 @@ def main():
         pause(20.0)
         log(f'  shot {shot(client, "hostleavemenu_client")}')
         scheck('12. the new host starts the mission and plays on 20 s', client.alive())
+
+    def gueststall():
+        # 2026-12-27: a guest whose game froze for over six seconds was told YOU ARE THE HOST
+        # NOW and played on alone, while the real host's match went on without it
+        for c in copies:
+            cheat(c, 'invincible', r'cheathook: invincible \(\d+\) on')
+        alone = r'takes the match over|YOU ARE THE HOST NOW|HOST\) DISCONNECTED'
+
+        def living(c):
+            return int(cheat(c, 'chrs', r'cheathook: chrs: (\d+) \(').group(1))
+
+        def together(part):
+            # the match is one again: what the host's guards do shows on the client
+            pause(4.0)   # a returning player's roster comes a second and a half on (COOP_ROSTER_DELAY_US)
+            pairs = []
+            for _ in range(4):
+                pairs.append((living(host), living(client)))
+                if pairs[-1][0] == pairs[-1][1]:
+                    break
+                pause(1.5)
+            scheck(f'{part} the same guards live on both screens', pairs[-1][0] == pairs[-1][1] and pairs[-1][0] > 0,
+                   ', '.join(f'{h} and {c}' for h, c in pairs))
+            mark = len(client.lines)
+            cheat(host, 'spawn3 arm', r'cheathook: arm: \d+')
+            pause(3.0)
+            h, c = living(host), living(client)
+            scheck(f'{part} more guards the host is sent come on both', h == c and h > pairs[-1][0], f'{h} and {c}')
+            end = time.time() + 25   # the client logs it every so many frames
+            while not client.find(r'net: remote 0 at .* (on|off) screen', mark) and time.time() < end:
+                pause(0.5)
+            scheck(f'{part} the client sees the host', client.find(r'net: remote 0 at .* (on|off) screen', mark))
+
+        # 8 s: longer than the six the host gives a silent guest, shorter than it keeps its place
+        mark = {c.name: len(c.lines) for c in copies}
+        client.script('0 stall 8000')
+        wait('the host misses the client', lambda: host.find(r'notice: Client Agent LOST CONNECTION', mark['host']), 15)
+        wait('the client is back in', lambda: host.find(r'notice: Client Agent IS BACK', mark['host']), 15)
+        together('17.')
+        scheck('17. after 8 s still the host\'s guest, on the link it had',
+               not client.find(alone + '|going back to it', mark['client']) and not host.find(r'notice: Client Agent DISCONNECTED', mark['host']))
+
+        # 40 s: the host has let the place go (26 s after the last word), and fights on alone
+        mark = {c.name: len(c.lines) for c in copies}
+        client.script('0 stall 40000')
+        wait('the host lets the client\'s place go', lambda: host.find(r'notice: Client Agent DISCONNECTED', mark['host']), 40)
+        cheat(host, 'kill900', r'cheathook: kill 900: \d+')
+        cheat(host, 'spawn2 arm', r'cheathook: arm: \d+')
+        wait('the client, awake, goes back to the host', lambda: client.find(r'going back to it \(slot 1\)', mark['client']), 30)
+        wait('the client is in the match again', lambda: client.find(r'notice: RECONNECTED', mark['client']), 25)
+        together('18.')
+        scheck('18. after 40 s the same host\'s guest again, in its own place',
+               not client.find(alone, mark['client']) and client.find(r'net: Connected! Assigned local slot: 1 ', mark['client']))
+        log(f'  shot {shot(client, "gueststall_client")}')
 
     def hoststops():
         # owner 2026-12-26: the friend stopped hosting; back at the Quest its B opened "Joining",
@@ -2648,7 +2706,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'keys': keys, 'keysjoin': keysjoin, 'launchdata': launchdata, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'hoststops': hoststops, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'hostleave': hostleave, 'hostleavemenu': hostleavemenu, 'gueststall': gueststall, 'hoststops': hoststops, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
                  'guardaim': guardaim, 'control': control, 'camera': camera, 'playerdrop': playerdrop,
                  'hackhost': hackhost, 'hackguest': hackguest,
                  'cutscene': cutscene, 'cutscenehostleave': cutscenehostleave, 'hacklist': hacklist,
@@ -2867,6 +2925,8 @@ def main():
                 continue
             if any(re.search(rx, line) for rx, _ in KNOWN_ERRORS):
                 continue
+            if args.scenario == 'gueststall' and c is client and re.search(r'ERROR: (watchdog|memory \(stall\))', line):
+                continue   # the frame watchdog reports the standstill the scenario makes
             if args.scenario in ('hackhost', 'hackguest') and 'crashdl: crash test armed' in line and 'hack data' in line:
                 continue   # the hack exit's own test hook (no crash: gevr_hackdata.txt's lines)
             bad.append(line)

@@ -238,6 +238,13 @@ static void cleanup(void)
 
     sysLogPrintf(LOG_NOTE, "shutdown");
 
+    {
+        /* a closed window says goodbye too, as the menus' Quit does: whoever it plays with would
+         * learn it by its silence alone, and the host keeps a silent guest's place for it */
+        extern bool netIsActive(void);
+        extern void netDisconnect(void);
+        if (netIsActive()) netDisconnect();
+    }
     inputSaveBinds();
     configSave(CONFIG_PATH);
     vrSettingsSave();

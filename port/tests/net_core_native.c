@@ -2,7 +2,11 @@
 #include "net/netenet.h"
 #undef s_host /* Winsock's in_addr byte-field macro */
 static void fixtureDamage(uint8_t,uint8_t,uint8_t,float,float,float);
+#include <time.h>
+static time_t fixtureWall(time_t *out);   /* the clock on the wall, with the game's (netWallSeconds) */
+#define time(out) fixtureWall(out)
 #include "../src/net/net_core.c"
+#undef time
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
 #else
@@ -101,6 +105,8 @@ unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
 static uint64_t clock_us=10000000;
+static uint64_t wall_ahead;   /* seconds the clock on the wall ran on while the game's stood still (a device asleep) */
+static time_t fixtureWall(time_t *out) { (void)out; return (time_t)(1000000+clock_us/1000000+wall_ahead); }
 static int voice_resets;
 static struct player hit_players[GEVR_MAX_PLAYERS];
 static ENetPeer hit_peers[GEVR_MAX_PLAYERS];
@@ -133,6 +139,7 @@ int gevrRomPlayCampaign(void) { return fixture_campaign; }
 void vrSettingsSave(void) {}
 void netVoiceForgetSlot(uint8_t slot) { (void)slot;voice_resets++; }
 void netCoopHostLost(int oldhost,int elected) { (void)oldhost;(void)elected; }
+void netCoopHostSilent(void) {}
 static int sent_peer_count;
 static void (*sent_tap)(ENetPeer *peer,const unsigned char *data,size_t size);   /* a test's: each packet a peer is sent */
 ENetPacket *enet_packet_create(const void *data,size_t size,uint32_t flags) { (void)flags;if(size<=sizeof(sent_data)) { memcpy(sent_data,data,size);sent_size=size; }return NULL; }
@@ -242,23 +249,27 @@ EXPORT int test_core_loading_timeouts(void) {
     s_lobby_state.slots[2].loaded=0;   /* joined the match in progress: loading */
     netApplyLoadingTimeouts();
     CHECK(joiner.timeoutMinimum==NET_LOADING_TIMEOUT_MS && joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
-    CHECK(player.timeoutMinimum==3000 && player.timeoutMaximum==6000);
+    CHECK(player.timeoutMinimum==NET_MATCH_TIMEOUT_MS && player.timeoutMaximum==NET_MATCH_TIMEOUT_MS);
     /* its stage-ready came in: the long timeout a while yet (what was sent across its
-     * load is still unacknowledged), then six seconds */
+     * load is still unacknowledged), then the match's */
     s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
     netApplyLoadingTimeouts();
     CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
     clock_us+=NET_LOAD_GRACE_US+1;
     netApplyLoadingTimeouts();
-    CHECK(joiner.timeoutMinimum==3000 && joiner.timeoutMaximum==6000);
+    CHECK(joiner.timeoutMinimum==NET_MATCH_TIMEOUT_MS && joiner.timeoutMaximum==NET_MATCH_TIMEOUT_MS);
     /* this game's own thread stalled (a hitch, a load): every peer gets the grace */
     s_last_poll_us=clock_us;clock_us+=2000000;netNoteStall();
     netApplyLoadingTimeouts();
     CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS && player.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
     clock_us+=NET_LOAD_GRACE_US+1;s_last_poll_us=clock_us;
     netApplyLoadingTimeouts();
-    CHECK(player.timeoutMaximum==6000);
-    /* the joiner's own side: its host, while it loads and a while after, then six seconds */
+    CHECK(player.timeoutMaximum==NET_MATCH_TIMEOUT_MS);
+    /* the lobby before the match: six seconds, as ever */
+    s_state=NET_STATE_HOSTING_LOBBY;netApplyLoadingTimeouts();
+    CHECK(player.timeoutMinimum==3000 && player.timeoutMaximum==6000);
+    s_state=NET_STATE_INGAME;
+    /* the joiner's own side: its host, while it loads and a while after, then the match's */
     memset(s_client_peers,0,sizeof(s_client_peers));
     s_local_slot=2;s_host_slot=0;s_server_peer=&host;
     CHECK(!netIsHost());
@@ -270,8 +281,139 @@ EXPORT int test_core_loading_timeouts(void) {
     CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
     clock_us+=NET_LOAD_GRACE_US+1;
     netApplyLoadingTimeouts();
-    CHECK(host.timeoutMinimum==3000 && host.timeoutMaximum==6000);
+    CHECK(host.timeoutMinimum==NET_HOST_GONE_MS && host.timeoutMaximum==NET_HOST_GONE_MS);
     s_server_peer=NULL;s_local_slot=s_host_slot=0;
+    return 0;
+}
+/*
+ * A guest whose game stands still is no guest gone. The host: silent for six seconds, it
+ * is out of the level and named, its link and slot kept; heard again, it is back in where
+ * it stood; not heard for twenty more, it is dropped as before. ("a guest whose game
+ * freezes for more than about 6 seconds is told YOU ARE THE HOST NOW and carries on
+ * alone, while the real host plays on", 2026-12-27.)
+ */
+static ENetPeer away_peer, other_peer;
+static ENetHost away_host;
+static void awayFixture(void) {
+    noticeFixture(); s_local_slot=s_host_slot=0; s_host=&away_host;
+    memset(&away_peer,0,sizeof(away_peer)); memset(&other_peer,0,sizeof(other_peer));
+    away_peer.state=other_peer.state=ENET_PEER_STATE_CONNECTED;
+    clock_us=100000000ull; s_stall_grace_until_us=0; s_last_poll_us=0; s_woke_us=0; s_host_heard_us=0;
+    memset(s_slot_loaded_us,0,sizeof(s_slot_loaded_us)); memset(s_slot_away,0,sizeof(s_slot_away));
+    memset(s_slot_grace_us,0,sizeof(s_slot_grace_us)); memset(s_slot_heard_us,0,sizeof(s_slot_heard_us));
+    s_client_peers[1]=&away_peer; netPeerAttachSlot(&away_peer,1);
+    s_client_peers[2]=&other_peer; netPeerAttachSlot(&other_peer,2);
+    for(int i=0;i<4;i++) s_lobby_state.slots[i].loaded=1;
+    s_lobby_state.slots[3].connected=0;
+    s_remote_active[1]=s_remote_active[2]=true;
+}
+/* so many seconds of polls, ten a second, with the guest on away_peer heard or not */
+static void awayPlay(double seconds, bool heard) {
+    for (int k=0;k<(int)(seconds*10+0.5);k++) {
+        clock_us+=100000; other_peer.lastReceiveTime=enet_time_get();
+        if (heard) away_peer.lastReceiveTime=enet_time_get();
+        netNoteStall(); netApplyLoadingTimeouts(); netAwayTick();
+    }
+}
+EXPORT int test_core_away_guest(void) {
+    awayFixture(); awayPlay(1,true);
+    CHECK(away_peer.timeoutMaximum==NET_MATCH_TIMEOUT_MS && notices==0);
+    awayPlay(5.8,false);
+    CHECK(!s_slot_away[1] && s_lobby_state.slots[1].loaded && s_remote_active[1] && notices==0);
+    awayPlay(0.4,false);
+    /* out of the level, its place and its link kept; the other guest is as it was */
+    CHECK(s_slot_away[1] && !s_lobby_state.slots[1].loaded && !s_remote_active[1]);
+    CHECK(s_lobby_state.slots[1].connected && s_client_peers[1]==&away_peer);
+    CHECK(s_lobby_state.slots[2].loaded && !s_slot_away[2] && s_remote_active[2]);
+    CHECK(notices==1 && strcmp(notice_text[0],"Natalya LOST CONNECTION")==0);
+    CHECK(!netSlotOccupied(1) && netAllPlayersLoaded());   /* no target, and no wave waits for it */
+    CHECK(netGetLivePlayerCount()==2);                     /* the lobby has its place open */
+    netApplyLoadingTimeouts(); CHECK(away_peer.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    /* awake after 14 s: in again, and nothing else changed */
+    awayPlay(8,false); CHECK(s_slot_away[1] && notices==1);
+    awayPlay(0.1,true);
+    CHECK(!s_slot_away[1] && s_lobby_state.slots[1].loaded && !s_slot_grace_us[1] && s_client_peers[1]==&away_peer);
+    CHECK(notices==2 && strcmp(notice_text[1],"Natalya IS BACK")==0);
+    /* gone for good: 26 s after its last word */
+    awayFixture(); awayPlay(1,true); awayPlay(25.8,false); CHECK(s_slot_away[1] && s_lobby_state.slots[1].connected);
+    awayPlay(0.6,false);
+    CHECK(!s_lobby_state.slots[1].connected && !s_client_peers[1] && !s_slot_away[1]);
+    CHECK(notices==2 && strcmp(notice_text[1],"Natalya DISCONNECTED")==0);
+    /* the host itself stood still for 9 s: the guests were not silent, it was deaf */
+    awayFixture(); awayPlay(1,true); clock_us+=9000000;
+    netNoteStall(); netApplyLoadingTimeouts(); netAwayTick();
+    CHECK(!s_slot_away[1] && !s_slot_away[2] && notices==0);
+    awayPlay(3,true); CHECK(!s_slot_away[1] && notices==0);
+    /* a guest loading the level is silent and not away */
+    awayFixture(); awayPlay(1,true); s_lobby_state.slots[1].loaded=0; awayPlay(12,false);
+    CHECK(!s_slot_away[1] && s_lobby_state.slots[1].connected);
+    /* a new round while one is away: it is one that has yet to load it, not one back in the old */
+    awayFixture(); awayPlay(1,true); awayPlay(7,false); CHECK(s_slot_away[1]);
+    netBeginRoundReset(true); CHECK(!s_slot_away[1] && !s_slot_grace_us[1] && s_lobby_state.slots[1].connected);
+    /* back on a new link: the old one goes, and the slot and its score wait for the player */
+    awayFixture(); awayPlay(1,true); awayPlay(7,false);
+    /* its link ends by itself (ENet's timeout, 20 s) before its place is up (26 s): the place waits on, for it */
+    { const uint64_t until=s_slot_grace_us[1]; CHECK(netHostKeepPlace(&away_peer) && !s_client_peers[1] && !away_peer.data);
+      CHECK(s_lobby_state.slots[1].connected && s_slot_grace_us[1]==until && !s_slot_away[1]); }
+    CHECK(!netHostKeepPlace(&other_peer) && s_client_peers[2]==&other_peer);   /* one that was not away has none */
+    awayFixture(); awayPlay(1,true); awayPlay(7,false);
+    netHostParkPeer(&away_peer);
+    CHECK(!s_client_peers[1] && s_lobby_state.slots[1].connected && s_slot_grace_us[1] && !s_slot_away[1]);
+    { bool bot; uint8_t team, side; s_max_players=4;
+      CHECK(netJoinSlot(1,"Natalya",&bot,&team,&side)==1 && !bot);
+      /* another player has no claim to it */
+      CHECK(netJoinSlot(0xFF,"Xenia",&bot,&team,&side)==3);
+      /* dropped by now: its own slot while it is free, though a lower one is free too */
+      netHostDropSlot(1,NULL); netHostDropSlot(2,&other_peer);
+      CHECK(netJoinSlot(2,"Jack",&bot,&team,&side)==2 && netJoinSlot(1,"Natalya",&bot,&team,&side)==1); }
+    s_host=NULL; stage_ticked=0; memset(s_client_peers,0,sizeof(s_client_peers));
+    return 0;
+}
+/* The guest: its own game stood still. The host heard on: nothing happens. Not heard: back
+ * to it, its slot asked for, and a new host elected only when it does not answer. */
+static void returnPlay(double seconds, bool heard) {
+    for (int k=0;k<(int)(seconds*10+0.5);k++) {
+        clock_us+=100000; if (heard) away_peer.lastReceiveTime=enet_time_get();
+        netNoteStall(); netApplyLoadingTimeouts(); netReturnTick();
+    }
+}
+static void returnFixture(void) {
+    awayFixture(); memset(s_client_peers,0,sizeof(s_client_peers)); away_peer.data=NULL; away_peer.address.port=27007;
+    s_local_slot=1; s_local_slots[0]=1; s_host_slot=0; s_server_peer=&away_peer;
+}
+EXPORT int test_core_return_to_host(void) {
+    const char *ip; uint16_t port;
+    /* the host is silent and this game ran all along: ten seconds, then ENet says so and a host is elected */
+    returnFixture(); returnPlay(1,true); returnPlay(9,false);
+    CHECK(s_state==NET_STATE_INGAME && away_peer.timeoutMaximum==NET_HOST_GONE_MS && !s_woke_us);
+    /* this game stood still for 14 s and the host is heard at once: nothing changes */
+    returnFixture(); returnPlay(1,true); clock_us+=14000000; returnPlay(0.1,false); CHECK(s_woke_us);
+    returnPlay(4,true); CHECK(s_state==NET_STATE_INGAME && !s_woke_us && s_server_peer==&away_peer);
+    /* for 60 s, the host is not heard: back to it. Not in the first moments, and nobody is the host now */
+    returnFixture(); returnPlay(1,true); s_host_heard_us=clock_us; clock_us+=60000000; returnPlay(2.5,false);
+    CHECK(s_state==NET_STATE_INGAME && s_host_heard_us>=clock_us-3000000);   /* nor has the 30 s silence clock counted the sleep */
+    returnPlay(1,false);
+    CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==0 && s_local_slot==1 && !netTakeHostTakeover());
+    CHECK(notices==1 && strcmp(notice_text[0],"RECONNECTING TO THE HOST")==0);
+    CHECK(netMigrationWantsRejoin(&ip) && netMigrationReturning(&ip,&port) && port==27007);
+    CHECK(s_lobby_state.slots[0].connected);
+    /* no answer in 20 s: it is gone after all, and the match goes on as for a host that left */
+    clock_us+=NET_RETURN_US+1;
+    CHECK(!netMigrationWantsRejoin(&ip) && s_host_slot==1 && netTakeHostTakeover() && !netMigrationReturning(NULL,NULL));
+    CHECK(strcmp(notice_text[2],"YOU ARE THE HOST NOW")==0);
+    /* it answers, and the way back takes longer than that: more time, and never a second host */
+    returnFixture(); returnPlay(1,true); clock_us+=60000000; returnPlay(3.5,false); CHECK(s_state==NET_STATE_MIGRATING);
+    clock_us+=NET_RETURN_US-1000000; netMigrationHostAnswered(); CHECK(netMigrationWantsRejoin(&ip) && notices==1);
+    clock_us+=NET_RETURN_US-1000000; netMigrationHostAnswered(); CHECK(netMigrationWantsRejoin(&ip));
+    clock_us+=1000001;
+    CHECK(!netMigrationWantsRejoin(&ip) && s_state==NET_STATE_OFFLINE && !netTakeHostTakeover() && s_host_slot==0);
+    /* a goodbye from the host is one, whatever this game did before */
+    returnFixture(); s_local_slot=2; s_local_slots[0]=2; netHostLost(&away_peer);
+    CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==1 && !netMigrationReturning(NULL,NULL) && netMigrationWantsRejoin(&ip));
+    /* the device slept: its own clock stood still too, the wall's did not */
+    returnFixture(); returnPlay(1,true); wall_ahead+=300; returnPlay(0.1,false);
+    CHECK(s_woke_us); returnPlay(4,false); CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==0);
+    wall_ahead=0; s_server_peer=NULL; s_state=NET_STATE_HOSTING_LOBBY; s_returning=false; s_local_slot=s_host_slot=0; s_local_slots[0]=0; s_host=NULL; stage_ticked=0;
     return 0;
 }
 EXPORT int test_core_horde_lobby(void) {

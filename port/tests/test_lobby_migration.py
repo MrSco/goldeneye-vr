@@ -13,6 +13,8 @@ Checks:
   4. gevrMigrationRejoinTick sends |255 (no input class) for permanent or join-as
      spectators, matching gevrMpJoinCode so flat/browser spectators are not refused
      with HTTP 403 by a VR-only lobby during host migration.
+  5. gevrMigrationRejoinTick: a guest whose own game stood still (netMigrationReturning), in a
+     match joined by address, goes back to that host's address; in a lobby, to the same lobby.
 """
 import shutil
 import subprocess
@@ -92,7 +94,13 @@ static bool netMigrationConnecting(void) { return g_connecting; }
 static void netDiscoveryInit(void) {}
 static int netDiscoveryGetServerCount(void) { return 0; }
 static const NetDiscoveredServer *netDiscoveryGetServer(int) { return nullptr; }
-static bool netConnect(const char *, uint16_t) { return true; }
+static std::string g_connectedTo;
+static bool netConnect(const char *ip, uint16_t port) { g_connectedTo = std::string(ip) + ":" + std::to_string(port); return true; }
+static bool g_returning = false;
+static bool netMigrationReturning(const char **ip, uint16_t *port) { if (g_returning) { *ip = "192.168.1.7"; *port = 27015; } return g_returning; }
+
+static int g_hostAnswered = 0;
+static void netMigrationHostAnswered(void) { g_hostAnswered++; }
 
 static void gevrJavaCommand(const char *name, const char *arg)
 {
@@ -277,6 +285,28 @@ static void testRejoin(void)
     g_joinSpectator = true;
     gevrMigrationRejoinTick(82000);
     assert(g_commands.size() == 1 && g_commands[0] == "join|MIGR4TE1|31|255");
+
+    // 7. This game stood still, the host did not: to its address again, every four seconds
+    g_wantsRejoin = false;
+    gevrMigrationRejoinTick(83000);
+    g_wantsRejoin = g_returning = true;
+    g_joinedViaInternet = false;
+    g_commands.clear();
+    gevrMigrationRejoinTick(90000);
+    assert(g_connectedTo == "192.168.1.7:27015" && g_commands.empty());
+    g_connectedTo.clear();
+    gevrMigrationRejoinTick(93000);
+    assert(g_connectedTo.empty());
+    gevrMigrationRejoinTick(94000);
+    assert(g_connectedTo == "192.168.1.7:27015");
+    // and in a lobby to the lobby it was in, not to an address
+    g_wantsRejoin = false;
+    gevrMigrationRejoinTick(95000);
+    g_wantsRejoin = g_joinedViaInternet = true;
+    g_connectedTo.clear();
+    gevrMigrationRejoinTick(100000);
+    assert(g_connectedTo.empty() && countJoins() == 1);
+    g_returning = false;
 }
 
 int main()
