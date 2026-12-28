@@ -3384,7 +3384,6 @@ static void gevr_presentation_prepare(bool on) {
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices, const GevrWorldVertex* world = nullptr) {
     GevrProfileSection profile(GEVR_TIME_VERTEX);
-    SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
 #ifdef GEVR
     /* G_VTX's count comes from its byte length (up to 4095 vertices); a hack's list
      * asking past the buffer loads what fits, as the RSP's DMA into its buffer would */
@@ -5163,7 +5162,6 @@ static void load_tlut(const uint16_t* base, uint8_t tile, uint32_t count) {
 	}
 
 	const uint32_t palofs = rdp.texture_tile[tile].tmem - 256;
-	SUPPORT_CHECK(palofs + count <= 256);
 #ifdef GEVR
 	/* a TLUT load the palette half of TMEM (256-511) does not hold, from a hack's
 	 * list: the RDP writes those words into texture memory, so the palette takes
@@ -5211,7 +5209,6 @@ static void load_tlut(const uint16_t* base, uint8_t tile, uint32_t count) {
 static void gfx_dp_load_tlut(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt) {
 	// SUPPORT_CHECK(tile == G_TX_LOADTILE);
 	SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
-	SUPPORT_CHECK(rdp.texture_tile[tile].tmem >= 256);
 
 	rdp.texture_tile[tile].uls = uls;
 	rdp.texture_tile[tile].ult = ult;
@@ -5230,7 +5227,6 @@ static void gfx_dp_load_tlut(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
 static void gfx_dp_load_tlut2(uint32_t offset, uint32_t count) {
 	uint8_t tile = 6;
     SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
-    SUPPORT_CHECK(rdp.texture_tile[tile].tmem >= 256);
 
     const uint16_t *base = (const uint16_t *)rdp.texture_to_load.addr + offset/2;
 	load_tlut(base, tile, count);
