@@ -81,7 +81,9 @@ extern char VrLiveSplitHost[64];
 #define LS_PORT GEVR_LIVESPLIT_PORT
 #endif
 
+#ifndef LS_TIMEOUT_MS
 #define LS_TIMEOUT_MS   1500
+#endif
 #define LS_RETRY_MS     5000
 #define LS_SETEVERY_MS  100          /* game time at most ten times a second */
 #define LS_EVENTS       16

@@ -16,6 +16,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from gevr_sources import repo_files
 from test_quest1_flavor import ANDROID, ROOT, flavors, gradle_env
 
 ALL_FILES = '"android.permission.MANAGE_EXTERNAL_STORAGE"'
@@ -46,9 +47,7 @@ def check_list():
 def check_folder_texts():
     named = []
     for folder in ("port/vr", "port/src", "port/pc", "port/flat", "src/game", "android/app/src/main/java"):
-        for path in (ROOT / folder).rglob("*"):
-            if path.suffix not in (".c", ".cpp", ".h", ".java"):
-                continue
+        for path in repo_files(*(f"{folder}/**/*{kind}" for kind in (".c", ".cpp", ".h", ".java"))):
             text = path.read_text(encoding="utf-8", errors="replace")
             text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
             for i, line in enumerate(text.splitlines(), 1):

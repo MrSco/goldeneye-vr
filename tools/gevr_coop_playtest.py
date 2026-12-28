@@ -20,8 +20,9 @@ would do. Then it checks what each player would see:
      and the health and armour arcs round it as wide for their height as the ring
      the game logs (#393: a third wider before),
      and no grey dashes (the picture's stray first row) over its top edge;
-  d. the frame rate online: each window's title shows the in-between redraws
-     of a fast screen (FrameRate=180), 150 frames a second or more;
+  d. the frame rate online: each window's title shows the in-between redraws of a
+     fast screen (FrameRate=180), time and again (#377: none at all; how many is up to the
+     computer: a test machine that draws 53 frames a second has time for few);
   e. no crash, and no ERROR or assert line outside a short list of known ones.
 
 --scenario plays one of the co-op cases below instead of b. to d. (a. and e.
@@ -2846,10 +2847,10 @@ def main():
     # d. frame rate online
     for c in copies if args.scenario == 'guns' else ():
         got = titles.get(c.name, [])
-        totals = [int(m.group(1)) + int(m.group(2)) for m in (TITLE_RX.search(t) for t in got) if m]
-        median = sorted(totals)[len(totals) // 2] if totals else 0
-        check(f'd. frame rate online ({c.name})', len(totals) >= 3 and median >= 150,
-              f'median {median} fps over {len(totals)} of {len(got)} titles with redraws; '
+        both = [(int(m.group(1)), int(m.group(2))) for m in (TITLE_RX.search(t) for t in got) if m]
+        game, redraws = (sorted(n)[len(n) // 2] for n in zip(*both)) if both else (0, 0)
+        check(f'd. frame rate online ({c.name})', len(both) >= 3 and redraws > 0,
+              f'median {game} game frames and {redraws} redraws a second over {len(both)} of {len(got)} titles; '
               f'last "{got[-1] if got else "no window title"}"')
 
     # e. no crash, no unexpected errors

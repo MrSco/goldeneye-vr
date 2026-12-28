@@ -37,9 +37,15 @@ static void frames(int last)
     }
 }
 
+/* until the test's server has had all that this mission sends (test_livesplit.py: a line for each) */
 static void settle(void)
 {
-    SDL_Delay(400);
+    char line[8];
+
+    if (fgets(line, sizeof(line), stdin) == NULL)
+    {
+        printf("the test went away\n");
+    }
 }
 
 int main(void)

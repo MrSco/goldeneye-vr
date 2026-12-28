@@ -3,7 +3,7 @@ server (CommandServer.cs: a line a command, a line back for the get* ones), on a
 the test's own, so a runner's LiveSplit on this computer is never touched. A two-mission
 run with a failed try, the run over, and a new run lost on its first mission."""
 from pathlib import Path
-import re, shutil, socket, subprocess, sys, tempfile, threading
+import re, shutil, socket, subprocess, sys, tempfile, threading, time
 
 root = Path(__file__).resolve().parents[2]
 
@@ -97,14 +97,30 @@ def main():
         (temp / 'SDL.h').write_text(FAKE_SDL, encoding='utf-8')
         exe = temp / 'livesplit.exe'
         args = [shutil.which('gcc') or 'gcc', '-std=gnu11', '-O1', '-pthread', '-DWIN32_LEAN_AND_MEAN', '-D_LANGUAGE_C=1',
-                '-DGEVR_LIVESPLIT_TEST_PORT=%d' % mock.port, '-I' + str(temp), '-Iport/include', '-Iinclude',
+                '-DGEVR_LIVESPLIT_TEST_PORT=%d' % mock.port, '-DLS_TIMEOUT_MS=30000', '-I' + str(temp), '-Iport/include', '-Iinclude',
                 'port/tests/livesplit_native.c', 'port/src/gevr_livesplit.c', '-o', str(exe)]
         if sys.platform == 'win32':
             args.append('-lws2_32')
         subprocess.run(args, cwd=root, check=True)
-        out = subprocess.run([str(exe)], cwd=root, capture_output=True, text=True, timeout=60)
-    print(out.stdout, end='')
-    assert out.returncode == 0 and 'done' in out.stdout, out.stderr
+        # each mission starts once LiveSplit has had what the one before it sends, however slow this
+        # computer is (0.4 s and the client's 1.5 s timeout were too short beside a full suite, 2026-12-27)
+        game = subprocess.Popen([str(exe)], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        killer = threading.Timer(120, game.kill)
+        killer.start()
+        for sent in (4, 7, 10, 15):
+            end = time.monotonic() + 25
+            while sum(not line.startswith('setgametime') for line in list(mock.log)) < sent and time.monotonic() < end and game.poll() is None:
+                time.sleep(0.02)
+            time.sleep(0.2)   # and nothing after it
+            try:
+                game.stdin.write('\n')
+                game.stdin.flush()
+            except OSError:
+                break
+        out = game.communicate()[0]
+        killer.cancel()
+    print(out, end='')
+    assert game.returncode == 0 and 'done' in out, 'exit %s' % game.returncode
 
     def check(ok, what):
         if not ok:

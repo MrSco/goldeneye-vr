@@ -46,6 +46,7 @@ DRY = r'cheathook: drymag: item 4, magazine 0, pool (\d+)'
 SLOT = r'Connected! Assigned local slot: (\d+)'
 FIRES = 'net: copy 0 right hand fires'
 SHOT = 'trigger: hand 0 fires item 4 '
+PULLS = ''.join(f'{t} click 80\n' for t in (0, 600, 1200, 1800, 2400))   # of a dry gun
 LAST = ''.join(f'{t} click 80\n' for t in range(0, 4900, 700))   # a whole magazine and more
 
 
