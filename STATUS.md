@@ -43,8 +43,7 @@ every menu's clicks; GoldenEye's crosshair is on every menu page, for the stick,
 and the laser; Open Games and LAN Games are a table with a ping column. Internet pings come from the
 lobby service (goldeneyevr.com a4ee4ba, deployed 2026-12-28, not pushed). Report #100 was no crash: a stop of 0.97 s on a Quest 2 as the folders came back after a
 mission, the HD pack's 299 backdrop lines each a texture; now one picture (Quest 3: that frame 268 ms,
-now 31). 7934ddd7 is on the owner's Quest. The tests of all this pass on Linux and Windows; the web,
-server, iOS, tvOS and visionOS builds link. The full suite has not run since b7a9a936.
+now 31). The full suite has not run since b7a9a936.
 
 **Every lobby is folder pages (owner, 2026-12-28; [notes](docs/match-lobby.md)):** the pre-match lobby
 was the pause window for one player and a half-screen folder each on a split screen; it is now laid out
@@ -66,6 +65,9 @@ list the Frame shows in part asks for the rest; a row is refused only if it, not
 since it was drawn; a vote sent before the match was loaded does not count in it. test_slow_host_load_play.py, test_round_goes_on_play.py and
 test_lobby_pages_play.py play it. Known and left: a guest whose own network is out over 10 s, its game
 running on, still has a second host elected.
+e55fda89 is on the owner's Quest: the lobby's pages, a match started from them, and Dam's island each
+way, no crash (quest_lobby_island.sh). In Bean's art the far end of Dam's lake is open sea under the
+sky behind the mountains: the release left GoldenEye's cliff there out (room 31), and so do we.
 
 **#448:** from Dam's island only the island was drawn, there and on the way back: a room no portal leads
 out of is looked out of from the room that sees it now (gevr_viewroom.c; Dam 81, Depot 87 and 88 are the
