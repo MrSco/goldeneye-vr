@@ -242,7 +242,8 @@ def test_panel_roundtrip_guards() -> None:
     open_panel = extract_func(input_c, "void gevrNativePauseOpenPanel(void)")
     assert "s_gevrPanel = 1;" in open_panel
     assert "s_gevrPanelPaused = 0;" in open_panel, "gevrNativePauseOpenPanel must clear s_gevrPanelPaused so closing does not synthesize START"
-    assert input_c.count("panelReleaseBlock = npad->button & (A_BUTTON | B_BUTTON | Z_TRIG);") == 2, \
+    # START too on a flat screen: Escape, which closes the panel, is START in play
+    assert re.findall(r"panelReleaseBlock = npad->button & \((.*?)\);", input_c) == ["A_BUTTON | B_BUTTON | Z_TRIG | START_BUTTON", "A_BUTTON | B_BUTTON | Z_TRIG"], \
         "both flat and VR panel paths must block held A/B/Z until release after closing panel"
     print("PASS: panel round-trip guards verified in port/src/input.c")
 

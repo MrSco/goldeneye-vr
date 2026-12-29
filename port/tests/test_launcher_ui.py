@@ -60,4 +60,6 @@ assert 'if (gevrResumeIs(GEVR_RESUME_ROM)) return true;' in function('    bool l
 pause=(root/'port/vr/vr_pause_menu.cpp').read_text(encoding='utf-8')
 assert 'const bool popupWasOpen=popupLastFrame||ImGui::IsPopupOpen(' in pause
 assert pause.index('popupLastFrame=ImGui::IsPopupOpen(') < pause.index('ImGui::Render();gevrTextInputShow(io);')
-assert pause.count('ImGuiKey_GamepadFaceRight))') == pause.count('!popupWasOpen&&') , 'every B check skips a popup frame'
+for key in ('ImGuiKey_GamepadFaceRight', 'ImGuiKey_Escape'):
+    reads = [line for line in pause.splitlines() if f'IsKeyPressed({key}' in line]
+    assert reads and all('!popupWasOpen&&' in line for line in reads), f'every {key} check skips a popup frame'
