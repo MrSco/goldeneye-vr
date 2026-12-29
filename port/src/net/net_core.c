@@ -1208,6 +1208,9 @@ static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags,
 static void netHostDropSlot(int slot, ENetPeer *stale);
 static void netHostParkPeer(ENetPeer *peer);
 static void netHostLost(ENetPeer *peer);
+static void netReturnToHost(ENetPeer *peer);
+static uint64_t s_woke_us;
+static bool netSlotGoneQuiet(int i, const NetLobbySlot *next, uint32_t epoch);
 static void netElectHost(void);
 static void netNotice(const char *text);
 static void netAnnounceSlotLeft(int slot, const char *what);
@@ -2642,9 +2645,10 @@ static int netBotPoints(int slot) {
     return points;
 }
 
-/* A human who plays on a side: connected, not a bot, not a watcher (nor a dedicated server's seat) */
+/* A human who plays on a side: connected, not a bot, not a watcher (nor a dedicated server's seat),
+ * nor a guest gone quiet (netAwayTick): the round starts without them, and a side of nobody else is empty */
 static bool netSideHuman(int i) {
-    return s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i);
+    return s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && !s_slot_away[i];
 }
 /* The humans on a side of the next round's teams (the lobby's), but one slot (-1: all) */
 static int netTeamHumansBut(int team, int except) {
@@ -2791,16 +2795,34 @@ static bool netRoundMatchesLoadedMap(int engineStage) {
     return s_loaded_map == s_round.config.stage && netRoundLoadStage() == engineStage;
 }
 
+/* The host says what it does before it stands still for it. A START of the round's own clock
+ * (netRoundTick, after the poll's sends) waited in the queue through the host's load: the
+ * others loaded only after it, or, past NET_HOST_GONE_MS, had lost a host that was loading. And
+ * until they have it, half a second at most: what is lost on the way is sent again by this
+ * thread alone, which has the level to load from here on. */
+#define NET_TELL_LOAD_US 500000ull
+static void netTellBeforeLoad(void) {
+    enet_host_flush(s_host);
+#ifndef __EMSCRIPTEN__   /* a browser reads nothing while this waits */
+    for (const uint64_t from = sysGetMicroseconds(); sysGetMicroseconds() - from < NET_TELL_LOAD_US;) {
+        bool waits = false;
+        for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+            const ENetPeer *peer = s_client_peers[i];
+            if (peer && !s_slot_away[i] && peer->state == ENET_PEER_STATE_CONNECTED &&
+                !enet_list_empty(&peer->sentReliableCommands)) waits = true;
+        }
+        if (!waits || enet_host_service(s_host, NULL, 5) < 0) break;
+    }
+#endif
+}
+
 bool netTakeRoundReset(void) {
     bool pending = s_round_reset_pending;
     s_round_reset_pending = false;
     /* The stage is about to reload and the players' structs with it: world
      * events wait for the new stage's first tick (netPlayersWereTicked). */
     if (pending) netPlayersTickedReset();
-    /* The host says what it does before it stands still for it. A START of the round's own clock
-     * (netRoundTick, after the poll's sends) waited in the queue through the host's load: the
-     * others loaded only after it, or, past NET_HOST_GONE_MS, had lost a host that was loading. */
-    if (pending && netIsHost() && s_host) enet_host_flush(s_host);
+    if (pending && netIsHost() && s_host) netTellBeforeLoad();
     return pending;
 }
 
@@ -4076,9 +4098,11 @@ static void netReceiveVote(ENetPeer *peer, int slot, struct netbuf *buf, size_t 
 static bool netWatcherWantsIn(int slot);
 static bool netWatcherRoom(int *bot);
 static bool netPlayerWantsOut(int slot);
+static void netQuietAtReset(void);
 static bool s_rotate_next;   /* the next round follows a finished match: rotate (see netResolveVotes) */
 
 static void netBeginRoundReset(bool start) {
+    netQuietAtReset();
     netResetCombatEpoch();
     u8 raw[256];   /* 45 + 10N bytes: 125 at eight players */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
@@ -5211,7 +5235,7 @@ int netTeamRosterReady(void) {
      * who left one made a side short at the results, and the START that waited
      * for the sides was the latch that would have filled them (2026-12-03 report,
      * Team 4v4 after a player left). */
-    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=netSideHuman(i); team[i]=s_lobby_state.slots[i].team; }
     return netTeamRosterComplete(s_lobby_state.config.scenario, s_lobby_state.config.max_players, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
 }
 /* The bots netUpdateBots(true) keeps or adds for the next round: its target,
@@ -5228,15 +5252,15 @@ static int netBotsAtLatch(void) {
     if (target > free_places) target = free_places;
     return target > 0 ? target : 0;
 }
-/* The places the sides need that watchers hold: each connection takes one of
- * the match's slots, so with every slot needed a watcher leaves a side short */
+/* The places the sides need that watchers hold, and those kept for a guest gone quiet: each
+ * takes one of the match's slots, so with every slot needed it leaves a side short */
 int netTeamPlacesHeld(void) {
     const NetMatchConfig *c = &s_lobby_state.config;
     if (!netScenarioHasTeams(c->scenario)) return 0;
     int slots = netConfigSlots(c), watchers = 0;
     if (slots > GEVR_MAX_PLAYERS) slots = GEVR_MAX_PLAYERS;
     for (int i = 0; i < slots; i++)
-        if (s_lobby_state.slots[i].connected && netSlotIsPermanentSpectator(i)) watchers++;
+        if (s_lobby_state.slots[i].connected && (netSlotIsPermanentSpectator(i) || s_slot_away[i])) watchers++;
     const int held = netTeamRequiredPlayers(c->scenario, c->max_players) - (slots - watchers);
     return held > 0 ? held : 0;
 }
@@ -7422,8 +7446,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 /* one that had this round loaded and has not now: the host hears nothing from
                  * it (netAwayTick) and keeps its place; its copy waits out of the level, and
                  * the rounds that follow go on without it, until it has loaded one */
-                const bool away = s_lobby_state.slots[i].connected && next.slots[i].connected && !next.slots[i].loaded &&
-                    (s_slot_away[i] || (s_lobby_state.slots[i].loaded && round.world_epoch == s_round.world_epoch));
+                const bool away = netSlotGoneQuiet(i, &next.slots[i], round.world_epoch);
                 if (away && !s_slot_away[i]) {
                     netAnnounceSlotLeft(i, "LOST CONNECTION");
                     if (!netSlotIsLocalHuman(i)) s_remote_active[i] = false;
@@ -7558,6 +7581,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             s_phase = NET_PHASE_WARMUP;
             s_match_ended = false;
             s_round_reset_pending = true;
+            s_stage_ready_sent = false;
             s_countdown_end_us = 0;
             for (int i = 0; i < GEVR_MAX_PLAYERS; i++) s_remote_active[i] = false;
             for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
@@ -8559,7 +8583,9 @@ static void netSilenceTick(uint64_t now) {
         else if (now - s_host_heard_us >= NET_SILENCE_TIMEOUT_US) {
             NET_LOG("Host sent nothing for 30 s");
             s_host_heard_us = 0;
-            netHostLost(s_server_peer);
+            if (s_woke_us) netReturnToHost(s_server_peer);   /* this game's own stop: netReturnTick */
+            else netHostLost(s_server_peer);
+            s_woke_us = 0;
         }
     }
 }
@@ -9153,6 +9179,13 @@ static bool netSlotLoading(int slot, uint64_t now) {
     return !s_lobby_state.slots[slot].loaded || now - s_slot_loaded_us[slot] < NET_LOAD_GRACE_US;
 }
 
+/* guest: this machine's own load, by what it knows itself: the host's list says "not loaded" of a
+ * guest it has not heard for a while too (netAwayTick), and one that stood still for 40 s read
+ * that as it woke, waited for a load that was none and ended as a second host (review) */
+static bool netOwnLoading(uint64_t now) {
+    return s_local_slot < 0 || !s_stage_ready_sent || now - s_slot_loaded_us[s_local_slot] < NET_LOAD_GRACE_US;
+}
+
 /* guest: the host has the level to load yet */
 static bool netHostLoading(void) {
     return s_host_slot >= 0 && s_host_slot < GEVR_MAX_PLAYERS && !s_lobby_state.slots[s_host_slot].loaded;
@@ -9175,8 +9208,7 @@ static void netApplyLoadingTimeouts(void) {
             netPeerTimeouts(peer, stalled || (s_lobby_state.slots[i].connected && netSlotLoading(i, now)));
         }
     } else if (s_server_peer) {
-        const bool loading = s_state == NET_STATE_INGAME &&
-            (s_local_slot < 0 || netSlotLoading(s_local_slot, now) || netHostLoading());
+        const bool loading = s_state == NET_STATE_INGAME && (netOwnLoading(now) || netHostLoading());
         netPeerTimeouts(s_server_peer, stalled || loading);
     }
 }
@@ -9203,6 +9235,14 @@ static void netNoteStall(void) {
     }
 }
 
+/* guest: slot i, the host's word now being next, is one it hears nothing from. (A newcomer in a
+ * bot's place has the round to load too, and was announced as one who is back) */
+static bool netSlotGoneQuiet(int i, const NetLobbySlot *next, uint32_t epoch) {
+    const NetLobbySlot *was = &s_lobby_state.slots[i];
+    return was->connected && next->connected && !next->loaded && was->is_bot == next->is_bot &&
+           (s_slot_away[i] || (was->loaded && epoch == s_round.world_epoch));
+}
+
 /* guest, each poll, after the service: awake for a while and the host still silent: back to it */
 static void netReturnTick(void) {
     if (!s_woke_us) return;
@@ -9212,7 +9252,7 @@ static void netReturnTick(void) {
         return;
     }
     const uint64_t now = sysGetMicroseconds();
-    if (s_local_slot < 0 || netSlotLoading(s_local_slot, now) || netHostLoading()) return;   /* a load: above */
+    if (netOwnLoading(now) || netHostLoading()) return;   /* a load: above */
     if (now - s_woke_us >= NET_RETURN_AFTER_US) {
         s_woke_us = 0;
         netReturnToHost(s_server_peer);
@@ -9231,6 +9271,24 @@ static void netHostKeepSlots(uint32_t mask, bool away) {
         s_lobby_state.slots[i].loaded = 0;
         s_remote_active[i] = false;
         netVoiceForgetSlot((uint8_t)i);
+    }
+}
+
+/* host, a new round about to begin: a guest not heard for two seconds and more is away as it does.
+ * Silent then for less than NET_AWAY_MS, one who had just quit was taken for one that loads the
+ * round, and held it up until a load's own limit (45 s). Heard again, it loads it and is in it */
+#define NET_QUIET_AT_RESET_MS 2000u
+static void netQuietAtReset(void) {
+    const uint64_t now = sysGetMicroseconds();
+    if (!netIsHost() || s_state != NET_STATE_INGAME || now < s_stall_grace_until_us) return;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        const ENetPeer *peer = s_client_peers[i];
+        if (!peer || netPeerPrimarySlot(peer) != i || !s_lobby_state.slots[i].connected || s_slot_away[i] || netSlotLoading(i, now)) continue;
+        const uint32_t silent = enet_time_get() - peer->lastReceiveTime;
+        if (silent < NET_QUIET_AT_RESET_MS) continue;
+        NET_LOG("Slot %d silent for %u ms as a round begins: it goes on without them, their place kept", i, (unsigned)silent);
+        netAnnounceSlotLeft(i, "LOST CONNECTION");
+        netHostKeepSlots(netPeerSlotMask(peer), true);
     }
 }
 

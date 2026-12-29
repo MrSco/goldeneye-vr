@@ -119,6 +119,16 @@ static void fixtureDamage(uint8_t target,uint8_t attacker,uint8_t weapon,float d
     if(kill_on_damage) { hit_players[target].bonddead=1;s_hit_death_us[target]=clock_us; }
 }
 uint32_t enet_time_get(void) { return (uint32_t)(clock_us/1000); }
+/* the wire while the host waits for its last words to arrive: the acknowledgement comes with the
+ * serve_ack-th service (0: never) */
+static int served,serve_ack,flushed;
+static ENetPeer *serve_peer;
+void enet_host_flush(ENetHost *host) { (void)host;flushed++; }
+int enet_host_service(ENetHost *host,ENetEvent *event,uint32_t ms) {
+    (void)host;(void)event;clock_us+=ms*1000;
+    if(++served==serve_ack && serve_peer) serve_peer->sentReliableCommands.sentinel.next=&serve_peer->sentReliableCommands.sentinel;
+    return 0;
+}
 static ObjectRecord test_ammo;
 static PropRecord test_ammo_prop;
 static int ammo_applied;
@@ -274,10 +284,10 @@ EXPORT int test_core_loading_timeouts(void) {
     memset(s_client_peers,0,sizeof(s_client_peers));
     s_local_slot=2;s_host_slot=0;s_server_peer=&host;
     CHECK(!netIsHost());
-    s_lobby_state.slots[2].loaded=0;
+    s_lobby_state.slots[2].loaded=0;s_stage_ready_sent=false;
     netApplyLoadingTimeouts();
     CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
-    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
+    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;s_stage_ready_sent=true;
     netApplyLoadingTimeouts();
     CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
     clock_us+=NET_LOAD_GRACE_US+1;
@@ -367,6 +377,33 @@ EXPORT int test_core_away_guest(void) {
     { u8 raw[24]={0}; struct netbuf buf={.data=raw,.size=sizeof(raw)}; netbufStartRead(&buf); buf.rp=8; buf.wp=sizeof(raw);
       netReceiveStageReady(&away_peer,&buf,sizeof(raw));
       CHECK(s_lobby_state.slots[1].loaded && !s_lobby_state.slots[1].spectator && !s_slot_grace_us[1] && netAllLoaded()); }
+    /* one who quit just before the round began: not away yet, and not waited for as one that loads it
+     * (review, 2026-12-28: 45 s). One that is heard now and then is; heard again, it is back in */
+    awayFixture(); awayPlay(1,true); awayPlay(3,false); CHECK(!s_slot_away[1] && notices==0);
+    netBeginRoundReset(true); CHECK(s_slot_away[1] && !s_slot_away[2] && s_slot_grace_us[1] && notices==1);
+    s_lobby_state.slots[0].loaded=s_lobby_state.slots[2].loaded=1; CHECK(netAllLoaded());
+    awayPlay(0.1,true); CHECK(!s_slot_away[1] && s_client_peers[1]==&away_peer && !s_lobby_state.slots[1].loaded);
+    awayFixture(); awayPlay(1,true); awayPlay(1.5,false); netBeginRoundReset(true); CHECK(!s_slot_away[1] && notices==0);
+    /* nor one that has yet to load the round before */
+    awayFixture(); awayPlay(1,true); s_lobby_state.slots[1].loaded=0; awayPlay(3,false); netBeginRoundReset(true); CHECK(!s_slot_away[1]);
+    /* a guest's own reading of the host's word: silent, or a newcomer in a bot's place */
+    awayFixture(); s_local_slot=2; s_host_slot=0;
+    { NetLobbySlot next=s_lobby_state.slots[1]; const uint32_t epoch=s_round.world_epoch;
+      CHECK(!netSlotGoneQuiet(1,&next,epoch)); next.loaded=0;
+      CHECK(netSlotGoneQuiet(1,&next,epoch) && !netSlotGoneQuiet(1,&next,epoch+1));   /* a round to load */
+      s_slot_away[1]=true; CHECK(netSlotGoneQuiet(1,&next,epoch+1)); s_slot_away[1]=false;
+      s_lobby_state.slots[1].is_bot=1; CHECK(!netSlotGoneQuiet(1,&next,epoch)); s_lobby_state.slots[1].is_bot=0; }
+    /* the host's last words before its load: sent, and waited for until the guests have them, half a
+     * second at most (one lost on the way is sent again by nobody while the level loads) */
+    awayFixture();
+    { ENetListNode one; const uint64_t from=clock_us; serve_peer=&away_peer; served=flushed=0; serve_ack=4;
+      away_peer.sentReliableCommands.sentinel.next=&one; other_peer.sentReliableCommands.sentinel.next=&other_peer.sentReliableCommands.sentinel;
+      s_round_reset_pending=true; CHECK(netTakeRoundReset() && flushed==1 && served==4);
+      CHECK(!netTakeRoundReset() && flushed==1 && served==4);                  /* no load: no wait */
+      away_peer.sentReliableCommands.sentinel.next=&one; serve_ack=0; s_round_reset_pending=true;
+      CHECK(netTakeRoundReset() && clock_us-from<=NET_TELL_LOAD_US+30000);
+      served=0; s_slot_away[1]=true; s_round_reset_pending=true; CHECK(netTakeRoundReset() && !served);   /* nor for one gone quiet */
+      s_slot_away[1]=false; serve_peer=NULL; s_round_reset_pending=false; }
     /* back on a new link: the old one goes, and the slot and its score wait for the player */
     awayFixture(); awayPlay(1,true); awayPlay(7,false);
     /* its link ends by itself (ENet's timeout, 20 s) before its place is up (26 s): the place waits on, for it */
@@ -396,6 +433,7 @@ static void returnPlay(double seconds, bool heard) {
 }
 static void returnFixture(void) {
     awayFixture(); memset(s_client_peers,0,sizeof(s_client_peers)); away_peer.data=NULL; away_peer.address.port=27007;
+    s_stage_ready_sent=true;
     s_local_slot=1; s_local_slots[0]=1; s_host_slot=0; s_server_peer=&away_peer;
 }
 EXPORT int test_core_return_to_host(void) {
@@ -414,6 +452,19 @@ EXPORT int test_core_return_to_host(void) {
     CHECK(notices==1 && strcmp(notice_text[0],"RECONNECTING TO THE HOST")==0);
     CHECK(netMigrationWantsRejoin(&ip) && netMigrationReturning(&ip,&port) && port==27007);
     CHECK(s_lobby_state.slots[0].connected);
+    /* for 40 s, its system reading on: the host's word that it hears nothing from it (its own slot
+     * "not loaded") is the first it reads. That is no load to wait for (review, 2026-12-28: it was
+     * waited for, until the 30 s silence clock made this guest a second host) */
+    returnFixture(); returnPlay(1,true); clock_us+=40000000; s_lobby_state.slots[1].loaded=0; s_slot_away[1]=true;
+    returnPlay(3.5,false); CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==0 && netMigrationReturning(NULL,NULL));
+    /* nor does that clock make one of it, whatever it had to load meanwhile */
+    returnFixture(); returnPlay(1,true); clock_us+=40000000; s_stage_ready_sent=false; s_phase=NET_PHASE_IN_PROGRESS;
+    returnPlay(29,false); CHECK(s_state==NET_STATE_INGAME && s_woke_us);
+    s_host_heard_us=clock_us-NET_SILENCE_TIMEOUT_US; netSilenceTick(clock_us);
+    CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==0 && netMigrationReturning(NULL,NULL) && !s_woke_us);
+    returnFixture(); s_phase=NET_PHASE_IN_PROGRESS; s_host_heard_us=clock_us-NET_SILENCE_TIMEOUT_US; netSilenceTick(clock_us);
+    CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==1);   /* a host silent by itself is gone, as before */
+    returnFixture(); returnPlay(1,true); clock_us+=60000000; returnPlay(3.5,false); CHECK(s_state==NET_STATE_MIGRATING);
     /* no answer in 20 s: it is gone after all, and the match goes on as for a host that left */
     clock_us+=NET_RETURN_US+1;
     CHECK(!netMigrationWantsRejoin(&ip) && s_host_slot==1 && netTakeHostTakeover() && !netMigrationReturning(NULL,NULL));
@@ -427,8 +478,8 @@ EXPORT int test_core_return_to_host(void) {
     /* A level this guest loads in 6 s and the host in 25: its own load is no stop and the host's
      * no silence (code review, 2026-12-28: it went back 3 s after its load, to a host that had
      * not stopped, and lost its place). Nor does the link end, nor the 30 s silence clock run */
-    returnFixture(); returnPlay(1,true); s_lobby_state.slots[0].loaded=s_lobby_state.slots[1].loaded=0;
-    clock_us+=6000000; s_lobby_state.slots[1].loaded=1; s_slot_loaded_us[1]=clock_us; s_phase=NET_PHASE_WARMUP;
+    returnFixture(); returnPlay(1,true); s_lobby_state.slots[0].loaded=s_lobby_state.slots[1].loaded=0; s_stage_ready_sent=false;
+    clock_us+=6000000; s_lobby_state.slots[1].loaded=1; s_slot_loaded_us[1]=clock_us; s_stage_ready_sent=true; s_phase=NET_PHASE_WARMUP;
     returnPlay(24,false);
     CHECK(s_state==NET_STATE_INGAME && notices==0 && away_peer.timeoutMaximum==NET_LOADING_TIMEOUT_MS && !netSilenceClockRuns());
     s_lobby_state.slots[0].loaded=1; returnPlay(1,true);
@@ -670,6 +721,18 @@ EXPORT int test_core_team_balance(void) {
     s_lobby_state.slots[3].connected=1;s_lobby_state.slots[3].team=NET_TEAM_RED;   /* red 2, blue 1 */
     CHECK(netJoinerSide(NET_TEAM_RED)==NET_TEAM_BLUE && netJoinerSide(NET_TEAM_BLUE)==NET_TEAM_BLUE);
     CHECK(netJoinerSide(NET_TEAM_NONE)==NET_TEAM_BLUE);
+    /* the blue side's only player has gone quiet: a round would start without them (netAwayTick), so
+     * blue is nobody and red gives one over (review, 2026-12-28: it was played with no blue side) */
+    fixture(NET_SCENARIO_SND);s_lobby_state.slots[3].connected=0;s_lobby_state.config.bot_mode=NET_BOT_OFF;
+    s_lobby_state.slots[0].team=s_lobby_state.slots[2].team=NET_TEAM_RED;s_lobby_state.slots[1].team=NET_TEAM_BLUE;
+    CHECK(netTeamRosterReady() && !netBalanceSides());
+    s_slot_away[1]=true;CHECK(!netTeamRosterReady());
+    CHECK(netBalanceSides() && s_lobby_state.slots[2].team==NET_TEAM_BLUE && netTeamRosterReady());
+    /* a full 2v2's place kept for one gone quiet is held, as a watcher's: the three play */
+    fixture(5);s_lobby_state.config.max_players=4;s_lobby_state.config.bot_mode=NET_BOT_OFF;
+    for(int i=0;i<4;i++)s_lobby_state.slots[i].team=(uint8_t)(i&1);
+    CHECK(netTeamRosterReady());s_slot_away[3]=true;
+    CHECK(netTeamPlacesHeld()==1 && netTeamRosterReady());memset(s_slot_away,0,sizeof(s_slot_away));
     /* no teams: nobody placed */
     fixture(0);
     CHECK(!netBalanceSides() && s_lobby_state.slots[1].team==NET_TEAM_NONE);
@@ -1034,6 +1097,7 @@ EXPORT int test_core_coop_load_grace(void) {
         for(int i=2;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].connected=0;
         memset(hit_peers,0,sizeof(hit_peers));
         hit_peers[1].data=(void*)(intptr_t)2;s_client_peers[1]=&hit_peers[1];
+        hit_peers[1].lastReceiveTime=enet_time_get();   /* heard as the round begins */
         s_lobby_state.config.mode=mode?NET_MODE_DEATHMATCH:NET_MODE_COOP;
         netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
         netBeginRoundReset(true);
@@ -1054,6 +1118,7 @@ EXPORT int test_core_coop_load_grace(void) {
     for(int i=2;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].connected=0;
     memset(hit_peers,0,sizeof(hit_peers));memset(s_clock_sync,0,sizeof(s_clock_sync));
     hit_peers[1].data=(void*)(intptr_t)2;hit_peers[1].state=ENET_PEER_STATE_CONNECTED;s_client_peers[1]=&hit_peers[1];
+    hit_peers[1].lastReceiveTime=enet_time_get();
     s_lobby_state.config.mode=NET_MODE_COOP;
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
     netBeginRoundReset(true);netStageLoaded();s_lobby_state.slots[1].loaded=1;
