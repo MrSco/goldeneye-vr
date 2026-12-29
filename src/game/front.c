@@ -6525,6 +6525,7 @@ static struct
     s32 l, t, r, b;     /* the page's view, frame pixels */
     s32 stick;          /* the stick moved it last */
     s32 takes;          /* the page takes the stick */
+    s32 away;           /* the mouse or the finger is outside the view: on another player's */
     u32 read;           /* the stick's reading last taken (input.c inputMenuStick) */
     u64 at;             /* when the page was last drawn, us */
 } s_cross[MAX_PLAYER_COUNT];
@@ -6546,6 +6547,15 @@ s32 frontCrosshairIsPointer(void)
 
     return frontCrosshairUp(slot) && (!s_panelPointing[slot] || (s_panelPointX[slot] >= s_cross[slot].l && s_panelPointX[slot] < s_cross[slot].r
                                                                  && s_panelPointY[slot] >= s_cross[slot].t && s_panelPointY[slot] < s_cross[slot].b));
+}
+
+/* the mouse is over another player's part of a split screen: its click chose the lit line of the
+ * first player's page there ("a click on nothing", frontPanelPointer) */
+s32 frontPointerElsewhere(void)
+{
+    const s32 slot = frontPointerSlot();
+
+    return gevrLocalViewCount() > 1 && frontCrosshairUp(slot) && s_cross[slot].away;
 }
 
 /* the stick moved slot's crosshair last, not the laser or the mouse */
@@ -6726,6 +6736,12 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
     u = v = 0.0f;
     hit = slot == frontPointerSlot() ? gevrVrScreenPointer(&u, &v) : 0;
+    if (hit)
+    {
+        frontPointerToFrame(slot, u, v, &px, &py);
+        s_cross[slot].away = px < s_cross[slot].l || px >= s_cross[slot].r || py < s_cross[slot].t || py >= s_cross[slot].b;
+    }
+    else if (slot == frontPointerSlot()) s_cross[slot].away = 0;
     sx = joyGetStickX(slot);
     sy = joyGetStickY(slot);
     {

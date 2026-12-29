@@ -3954,13 +3954,40 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #ifdef GEVR_PC_FLAT
         /* gepc-ref: in the front end the free mouse's left button selects (A)
          * and its right goes back (B), where in play they fire and aim */
-        if (bossGetStageNum() == LEVELID_TITLE && !mouseLocked) {
+        if (frontPointerElsewhere() && (inputMenuClickHeld() || (mouseButtons & SDL_BUTTON_RMASK))) {
+            /* a click or a tap on another player's page of a split screen: nobody's */
+            npad->button &= ~(A_BUTTON | Z_TRIG | B_BUTTON | R_TRIG);
+        } else if (bossGetStageNum() == LEVELID_TITLE && !mouseLocked) {
             if (mouseButtons & SDL_BUTTON_LMASK) {
                 npad->button = (npad->button & ~Z_TRIG) | A_BUTTON;
             }
             if (mouseButtons & SDL_BUTTON_RMASK) {
                 npad->button = (npad->button & ~R_TRIG) | B_BUTTON;
             }
+        }
+#endif
+#if defined(GEVR_PC_FLAT) && defined(GEVR_PC)
+        /*
+         * Escape goes back (B) on every page of the folder: the front end, the
+         * match's lobby there, and the folder over a match (it began the practice,
+         * or did nothing at all: 2026-12-28). In play it is START, beside Enter
+         * and Tab: it opens the pause and closes it, as a PC game's does (owner,
+         * 2026-12-08, a PC joiner of a Horde round looked there for a way to watch
+         * and found only the mouse given back). What it is, it is until let go: the
+         * page it closed is not opened again.
+         */
+        static s32 escIs = 0;   /* 1 B, 2 START */
+        {
+            const Uint8 *keys = SDL_GetKeyboardState(NULL);
+            bool esc = keys && keys[SDL_SCANCODE_ESCAPE];
+            if (pcTestInputActive()) esc = pcTestInputKey(SDL_SCANCODE_ESCAPE) != 0;
+            if (!esc) escIs = 0;
+            else if (!escIs) {
+                escIs = bossGetStageNum() == LEVELID_TITLE || gevrMenuPanelIsOpen(gevrPlayerIdx) ? 1 : 2;
+                if (escIs == 2) LOGI("input: Escape is START in play (the pause)\n");
+            }
+            if (escIs == 1 && !textInput) npad->button |= B_BUTTON;
+            if (escIs == 2) npad->button |= START_BUTTON;
         }
 #endif
         /*
@@ -3992,7 +4019,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             f10Was = f10;
             backWas = back;
             if (panelWas && !s_gevrPanel) {
-                panelReleaseBlock = npad->button & (A_BUTTON | B_BUTTON | Z_TRIG);
+                panelReleaseBlock = npad->button & (A_BUTTON | B_BUTTON | Z_TRIG | START_BUTTON);   /* START: Escape in play */
                 if (s_gevrPanelPaused) {
                     s_gevrPanelPaused = 0;
                     if (paused) s_gevrStartUntil = t + 100;   /* the watch it opened closes */
@@ -4006,21 +4033,6 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             } else if (toggle) {
                 inputPanelOpen(paused, t);
             }
-#if defined(GEVR_PC_FLAT) && defined(GEVR_PC)
-            /* Escape in play is START too, beside Enter and Tab: it opens the pause and
-             * closes it, as a PC game's does (owner, 2026-12-08, a PC joiner of a Horde
-             * round looked there for a way to watch and found only the mouse given back).
-             * The front end keeps Escape as back (inputJoinKey, the folders). */
-            {
-                static bool escWas = false;
-                bool esc = keys && keys[SDL_SCANCODE_ESCAPE];
-                if (pcTestInputActive()) esc = pcTestInputKey(SDL_SCANCODE_ESCAPE) != 0;
-                esc = esc && bossGetStageNum() != LEVELID_TITLE;
-                if (esc) npad->button |= START_BUTTON;
-                if (esc && !escWas) LOGI("input: Escape is START in play (the pause)\n");
-                escWas = esc;
-            }
-#endif
             /* Horde online: this window's first player's START (inputHordeStart) */
             if (!s_gevrPanel) inputHordeStart(netGetLocalSlot(), npad);
             if (gevrNativePauseOpen()) {   /* the panel, or the online pause, has the input */

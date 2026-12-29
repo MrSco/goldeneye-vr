@@ -242,6 +242,12 @@ extern "C" void gevrNativePauseRender(void) {
     const bool popupWasOpen=popupLastFrame||ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
     int action=GEVR_PAUSE_NONE,panelAction=GEVR_PANEL_NONE;
     bool joinFriend=false;
+#ifdef GEVR_FLAT
+    /* Escape closes what F10, a pad's Back or a page's Settings row opened, as a pad's B does (a
+     * keyboard could open it and only F10 closed it, 2026-12-28). A match's own pause window is
+     * its START's (input.c), which Escape is there. */
+    const bool escape=hold&&!popupWasOpen&&!io.WantTextInput&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+#endif
     if(panel) {
         panelAction=panelFrame();
         drawFriends();
@@ -249,7 +255,7 @@ extern "C" void gevrNativePauseRender(void) {
         /* Invite at the title: the private lobby it hosts comes up (gevrOnlineTick), not the panel */
         if(!netIsActive()&&gevrFriendsHostRequested()){vr_log("friends: inviting from the title: hosting a private lobby");panelAction=GEVR_PANEL_RESUME;}
 #ifdef GEVR_FLAT
-        if(!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))panelAction=GEVR_PANEL_RESUME;
+        if(escape||(!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight)))panelAction=GEVR_PANEL_RESUME;
 #else
         if(!popupWasOpen&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))panelAction=GEVR_PANEL_RESUME;
 #endif
@@ -339,7 +345,7 @@ extern "C" void gevrNativePauseRender(void) {
     drawFriends();
     joinFriend=confirmJoin();
 #ifdef GEVR_FLAT
-    if(!view.lobby&&!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))action=GEVR_PAUSE_RESUME;
+    if(!view.lobby&&(escape||(!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))))action=GEVR_PAUSE_RESUME;
 #else
     if(!view.lobby&&!popupWasOpen&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))action=GEVR_PAUSE_RESUME;   /* the lobby's window stays */
 #endif

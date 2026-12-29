@@ -415,6 +415,8 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
 s32 frontCrosshairOnStick(s32 slot);
 void frontCrosshairRest(s32 slot);
 s32 frontCrosshairIsPointer(void);
+/* it is over another player's part of the screen: a click there is nobody's (input.c) */
+s32 frontPointerElsewhere(void);
 /* the mouse wheel over slot's screen this frame, as rows: -1 up, 1 down, 0 none */
 s32 frontPanelWheel(s32 slot);
 /* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:
