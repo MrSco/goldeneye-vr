@@ -277,7 +277,7 @@ ROM, as on the Quest.
     64-bit): touch controls, gyro aim or a gamepad. Hold the on-screen START for the panel.
   - **Steam Frame:** `GoldenEyeVR-X.Y.Z-steam-frame.apk` (up to 0.5.34 `-frame.apk`), the Quest's
     game for the Frame. Put your ROM in the Frame's **Downloads** folder, or beside the APK, and
-    the game lists it (after 0.6.7). Not for a Quest: on a Meta headset it says so and does not
+    the game lists it (since 0.6.8). Not for a Quest: on a Meta headset it says so and does not
     start.
   - **Quest 1 (unsupported):** `GoldenEyeVR-X.Y.Z-quest1.apk`, the Quest's game for the
     first Quest, whose system update stopped before the Quest 3 (the Quest's APK closes at
