@@ -79,6 +79,7 @@ def build_core():
     keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentCount","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
     keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netWatcherWantsIn","netWatcherRoom","netAdmitWatchers","netSlotMayWatch","netSlotWantsToWatch","netPlayerWantsOut","netSetSlotWatch","netLobbySetWatchSlot","netRetireWatchers","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
     keep.update({"netAllLoaded","netPresentContenders","netHostLoading","netSameMachine","netSilenceClockRuns"})
+    keep.update({"netSetVoteSlot","netReceiveVote","netAcceptPlayerEvent","netBallotOpen","netSlotOccupant","netGetSlotOwner"})
     keep.update({"netApplyLoadingTimeouts","netSlotLoading","netPeerTimeouts","netNoteStall","netAnnounceSlotLeft","netGetSlotName"})
     keep.update({"netElectHost","netNotice","netAwayTick","netHostKeepSlots","netHostParkPeer","netReturnTick","netReturnToHost","netMigrationReturning","netMigrationHostAnswered","netHostKeepPlace",
                  "netMigrationWantsRejoin","netTakeHostTakeover","netGetLivePlayerCount","netWallSeconds"})
@@ -363,6 +364,8 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_a_silent_guest_keeps_its_place(self): self.assertEqual(self.core.test_core_away_guest(),0)
     def test_a_guest_that_stood_still_goes_back_to_its_host(self): self.assertEqual(self.core.test_core_return_to_host(),0)
     def test_clock_exchange_authentication(self): self.assertEqual(self.core.test_core_clock_exchange(),0)
+    def test_lobby_ballot_closes_with_the_start(self): self.assertEqual(self.core.test_core_lobby_ballot(),0)
+    def test_who_is_in_a_slot(self): self.assertEqual(self.core.test_core_slot_occupant(),0)
     def test_lobby_returns_votes_and_pending_settings(self): self.assertEqual(self.core.test_core_lobby_returns(),0)
     def test_pre_match_lobby_start_warmup_and_return(self): self.assertEqual(self.core.test_core_match_lobby(),0)
     def test_practice_config_cheats_and_rounds(self): self.assertEqual(self.core.test_core_practice(),0)

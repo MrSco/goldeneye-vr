@@ -80,12 +80,12 @@ Host a Game are.
 
 | Page | What is on it |
 | --- | --- |
-| Lobby | Match, You, Invite (A copies the join link; the code stands there), Settings and Friends (the panel), then a table of who is here: Player, Character, Device, State (Host, Ready, Waiting, Watching), Ping, and Team in a team mode. A vote that is owed is the first line |
-| Multiplayer Options | GoldenEye's own: players, scenario, level, length, weapons, health, teams, bots, music, and Rules. Only the host's to change; dim, with "The host sets this", for everyone else |
+| Lobby | Match, You, Invite (A copies the join link; the code stands there), Settings and Friends (the panel), then a table of who is here: Player, Character, Device, State (Host, Ready, Waiting, Watching), Ping, and Team in a team mode. The title counts them: "Lobby (3 of 8, 1 watching)". A vote that is owed is the first line |
+| Multiplayer Options | GoldenEye's own: players, scenario, level, length, weapons, health, teams, bots, music, and Rules. Only the host's to change; dim, with "The host sets this", for everyone else. While the next round is voted on, each player's Map Vote and Weapons Vote too; the host's Level and Weapons are played when nobody votes |
 | Rules | Handicaps, faces, dual wield, loadouts, next round, Lobby and Warmup, Ask for Votes Now, the fun rules. Two pages |
-| Player Options | This player's character, team, health, loadout, watching the next round, the favorite map and weapons, and Sound |
-| Sound | Music, effects and voices as on the watch, and Mute Everyone |
-| A player | From the table: their character, device, ping and state, then Add Friend and (the host's) Kick, which asks first. A bot: its character |
+| Player Options | This player's character, team, health, loadout, watching the next round (a host who watches: playing it), the favorite map and weapons, and Sound |
+| Sound | Music, effects and voices as on the watch (a click on an arrow of "< 80% >" steps it down or up), the microphone, Talk (Open mic, Push to talk, Toggle) and Mute Everyone |
+| A player | From the table: their character, device, ping, state and friend code, then Add Friend and (the host's) Kick, which asks first. A bot: its character. The page is that player's, not their slot's: should they leave, it goes, whoever has their place (`netSlotOccupant`) |
 | Leave the Match? | What PREVIOUS on the first page asks, on Stay |
 
 - **START tab**: the host's START (alone: Practice on the map), CANCEL while
@@ -101,8 +101,10 @@ Host a Game are.
   `frontPointerElsewhere`). A new pad's START joins and is READY; Leave there
   is that player's alone.
 - **A vote** (Next Round on Vote, or the host's Ask for Votes Now) takes each
-  player who owes one to Next Map; leaving it without voting puts "Vote for
-  the next map" first on the Lobby page.
+  player who owes one to Map Vote; leaving it without voting puts "Vote
+  for the next map" first on the Lobby page. The host's START closes the vote
+  as its countdown begins (`netBallotOpen`), for a photo page left open too;
+  a countdown stopped opens it again. A host alone has no vote.
 - **Settings and Friends** opens the panel over the lobby; B, Escape or Back
   closes it, and nothing under it takes the press.
 

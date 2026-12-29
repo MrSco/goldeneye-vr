@@ -52,6 +52,18 @@ and worked as Practice and Host a Game are, for one player or four, and the co-o
 is the same page. Enter is the START tab there; it chose the lit row in the old window. Escape goes back
 on every folder page and closes the settings panel.
 
+**The branch's code review (2026-12-28, three reviewers; the owner: "changes and code review first"),
+fixed since:** a host or guest whose level loads slowly is waited for on both sides (a guest took its
+host's long load for a departure and lost the match); a round starts without a guest gone quiet, whose
+place is kept (it waited up to 35 s); a late joiner no longer finds what was taken before they came;
+the Steam Frame's file access page opens on Android 11 and up; eight rows on the Controls page.
+In the lobby: a watcher's pad works its pages (it could not leave them), a host who watches can ask to
+play again, Kick is about the player it named, not whoever has their slot since, votes close with
+START, volumes go down by a click too, Talk is on Sound, a page of a split screen takes no click meant
+for another, no row's name or hint is cut. test_slow_host_load_play.py, test_round_goes_on_play.py and
+test_lobby_pages_play.py play it. Known and left: a guest whose own network is out over 10 s, its game
+running on, still has a second host elected.
+
 **#448:** from Dam's island only the island was drawn, there and on the way back: a room no portal leads
 out of is looked out of from the room that sees it now (gevr_viewroom.c; Dam 81, Depot 87 and 88 are the
 only ones). test_dam_boat_play.py checks the picture out, there and back; 0.6.7 fails it.

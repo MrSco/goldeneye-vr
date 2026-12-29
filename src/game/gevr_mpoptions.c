@@ -40,20 +40,22 @@ int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned ch
         default:
             return 0;   /* co-op: the party's own menus (net_coop_menu.c) */
     }
-    /* a team scenario takes its own size */
-    if (!s->teams) n = add(ids, hostonly, n, GEVR_SETUP_PLAYERS, 1);
+    /* 2 v 2 and its like take their own size; Capture the Flag and Search and Destroy any */
+    if (!s->fixed_size) n = add(ids, hostonly, n, GEVR_SETUP_PLAYERS, 1);
     n = add(ids, hostonly, n, GEVR_SETUP_SCENARIO, 1);
-    /* while the next round is voted, the map is everyone's vote */
-    n = add(ids, hostonly, n, s->voting ? GEVR_SETUP_NEXT_MAP : GEVR_SETUP_LEVEL, !s->voting);
+    /* while the next round is voted, the map is everyone's vote; the lobby has both: the host's
+     * is what is played when nobody votes */
+    if (!s->voting || s->lobby) n = add(ids, hostonly, n, GEVR_SETUP_LEVEL, 1);
+    if (s->voting) n = add(ids, hostonly, n, GEVR_SETUP_NEXT_MAP, 0);
     if (!s->yolt) n = add(ids, hostonly, n, GEVR_SETUP_LENGTH, 1);
     if (!s->own_weapons)
     {
-        if (s->voting) n = add(ids, hostonly, n, GEVR_SETUP_NEXT_WEAPONS, 0);
-        else
+        if (!s->voting || s->lobby)
         {
             n = add(ids, hostonly, n, GEVR_SETUP_WEAPONS, 1);
             if (s->custom) n = add(ids, hostonly, n, GEVR_SETUP_CUSTOM, 1);
         }
+        if (s->voting) n = add(ids, hostonly, n, GEVR_SETUP_NEXT_WEAPONS, 0);
     }
     n = add(ids, hostonly, n, GEVR_SETUP_CHARACTER, 0);
     n = add(ids, hostonly, n, GEVR_SETUP_HEALTH, 0);

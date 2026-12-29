@@ -30,8 +30,11 @@ enum {
     LOBBY_LINE_KICK,
     LOBBY_LINE_YES,
     LOBBY_LINE_NO,
+    LOBBY_LINE_PLAY,
+    LOBBY_LINE_MIC,
+    LOBBY_LINE_TALK,
     LOBBY_LINE_SAYS,          /* + a line that only says something */
-    LOBBY_LINE_ROW = 120,     /* + a row of s_funRows, then of s_pauseRows */
+    LOBBY_LINE_ROW = 130,     /* + a row of s_funRows, then of s_pauseRows */
     LOBBY_LINE_PLAYER = 200,  /* + a slot */
     LOBBY_LINE_START = 300    /* the START tab */
 };
@@ -48,6 +51,7 @@ typedef struct {
 static struct {
     s32 page;
     s32 who;                          /* the player the Player and Kick pages are on */
+    u32 occupant;                     /* and that it is them (netSlotOccupant) */
     s32 line[GEVR_LOBBY_PAGE_COUNT];  /* the cursor's line, by its id */
     s32 at[GEVR_LOBBY_PAGE_COUNT];    /* and its place, should it go */
     u64 copied;                       /* the invite's link, until its line has said so */
@@ -99,6 +103,17 @@ static void lobbySetupLines(GevrLobbyLine *out, s32 *n, s32 slot, s32 page)
             gevrSetupLine(&l->s, rows[i].id, rows[i].label, rowHealthValue, NULL, 0, SETUP_OPEN_NONE);
         }
         if (rows[i].id == GEVR_SETUP_CHARACTER) snprintf(l->s.label, sizeof(l->s.label), "Character");
+        if (rows[i].id == GEVR_SETUP_NEXT_MAP || rows[i].id == GEVR_SETUP_NEXT_WEAPONS)
+        {
+            /* beside the host's own Level and Weapons, which are played when nobody votes */
+            snprintf(l->s.label, sizeof(l->s.label), "%s", rows[i].id == GEVR_SETUP_NEXT_MAP ? "Map Vote:" : "Weapons Vote:");
+            if (!netBallotOpen())
+            {
+                l->s.editable = 0;
+                l->s.open = SETUP_OPEN_NONE;
+                l->hint = "The votes are in";
+            }
+        }
         len = strlen(l->s.label);
         if (l->s.value[0] && len > 0 && len + 1 < sizeof(l->s.label) && l->s.label[len - 1] != ':') snprintf(l->s.label + len, sizeof(l->s.label) - len, ":");
         switch (l->s.open)
@@ -113,7 +128,9 @@ static void lobbySetupLines(GevrLobbyLine *out, s32 *n, s32 slot, s32 page)
     }
 }
 
-/* one of the watch's own rows (its table's capitals), under the folder's name for it */
+/* one of the watch's own rows (its table's capitals), under the folder's name for it. A steps a
+ * value forward, and most come round again; one that stops at its ends has the arrows a click
+ * steps it by ("< 80% >", front.c frontFolderOptionsDraw), or it only ever went up */
 static void lobbyWatchRows(GevrLobbyLine *out, s32 *n, s32 slot, const GevrMenuRow *rows, s32 count, s32 id,
                            const char *const *labels)
 {
@@ -121,8 +138,15 @@ static void lobbyWatchRows(GevrLobbyLine *out, s32 *n, s32 slot, const GevrMenuR
 
     for (i = 0; i < count; i++)
     {
+        GevrLobbyLine *l;
+        char value[sizeof(l->s.value)];
+
         if (labels[i] == NULL || !gevrRowVisible(&rows[i])) continue;
-        lobbyLine(out, n, id + i, labels[i], rows[i].value, rows[i].step, !rows[i].hostonly || gevrSetupHostSeat(slot));
+        l = lobbyLine(out, n, id + i, labels[i], rows[i].value, rows[i].step, !rows[i].hostonly || gevrSetupHostSeat(slot));
+        if (rows[i].step != rowMusicStep && rows[i].step != rowSfxStep && rows[i].step != rowVoiceStep && rows[i].step != rowEqualizationCapStep) continue;
+        if (!l->s.editable) continue;
+        snprintf(value, sizeof(value), "%s", l->s.value);
+        snprintf(l->s.value, sizeof(l->s.value), "< %.*s >", (int)sizeof(value) - 5, value);
     }
 }
 
@@ -160,6 +184,23 @@ static void lobbyFavSetValue(char *b, s32 n)
 }
 static void lobbyMuteOthersValue(char *b, s32 n) { snprintf(b, n, "%s", netVoiceMuteOthers() ? "On" : "Off"); }
 static void lobbyMuteOthersStep(s32 dir) { (void)dir; netVoiceSetMuteOthers(!netVoiceMuteOthers()); }
+/* the watch's microphone goes up for on and down for muted; a line's A is one way only */
+static void lobbyMicStep(s32 dir) { (void)dir; netVoiceSetMuted(!netVoiceIsMuted()); }
+/* Talk, as Options has it (gevr_settings.c) */
+extern int VrVoiceTalk;
+static void lobbyTalkValue(char *b, s32 n)
+{
+    static const char *const names[] = { "Open mic", "Push to talk", "Toggle" };
+
+    snprintf(b, n, "%s", names[VrVoiceTalk < 0 || VrVoiceTalk > 2 ? 0 : VrVoiceTalk]);
+}
+static void lobbyTalkStep(s32 dir)
+{
+    VrVoiceTalk = gevrCycled(VrVoiceTalk < 0 || VrVoiceTalk > 2 ? 0 : VrVoiceTalk, dir, 3);
+    vrSettingsSave();
+}
+/* a host who watches: START is the match's, so asking to play is a line (a guest's is their START tab) */
+static void lobbyPlayValue(char *b, s32 n) { snprintf(b, n, "%s", netSlotReady(menuActingSlot()) ? "Yes" : "No"); }
 
 /*
  * Who is here, the same in the pre-match lobby and on a co-op party's Hosting page
@@ -173,8 +214,9 @@ static s32 lobbyShowsTeams(void) { return gevrInMatchLobby() && lobbyTeams(); }
 static const char *lobbyStateWord(s32 slot)
 {
     if (!netSlotLoaded(slot)) return "Loading";
-    if (slot == netGetHostSlot()) return "Host";
+    if (slot == netGetHostSlot()) return !netSlotIsPermanentSpectator(slot) ? "Host" : netSlotReady(slot) ? "Host, will play" : "Host, watching";
     if (gevrNetSlotIsBot(slot)) return "Bot";
+    if (netSlotIsPermanentSpectator(slot) && netSlotReady(slot)) return "Will play";
     if (slot == netGetLeadSpectatorSlot()) return "Director";
     if (netSlotIsPermanentSpectator(slot)) return "Watching";
     if (netSlotWantsToWatch(slot)) return "Will watch";
@@ -227,6 +269,7 @@ s32 gevrLobbyPlayerLines(s32 who, s32 mine, s32 host, GevrPlayerLine *out, s32 *
 {
     static const char *const words[] = { "Add Friend", "Add Friend", "Accept Friend Request", "Friend Request Sent", "A Friend of Yours", "Blocked" };
     const s32 friends = mine && !gevrNetSlotIsBot(who) ? gevrFriendState(who) : GEVR_RELATION_SELF;
+    const char *code = netGetSlotFriendCode(who);
     char ping[16];
     s32 n = 0;
 
@@ -236,6 +279,13 @@ s32 gevrLobbyPlayerLines(s32 who, s32 mine, s32 host, GevrPlayerLine *out, s32 *
     if (!gevrNetSlotIsBot(who)) lobbyPlayerLine(out, &n, GEVR_PLAYER_SAYS, "Plays on:", lobbyDeviceWord(who));
     if (ping[0] != '-') lobbyPlayerLine(out, &n, GEVR_PLAYER_SAYS, "Ping:", ping);
     lobbyPlayerLine(out, &n, GEVR_PLAYER_SAYS, "State:", lobbyStateWord(who));
+    if (friends != GEVR_RELATION_SELF && code != NULL && code[0])
+    {
+        char full[sizeof(out->value)];
+
+        snprintf(full, sizeof(full), "GE-%s", code);   /* as Friends writes it (vr_friends.cpp gevrFriendCodeText) */
+        lobbyPlayerLine(out, &n, GEVR_PLAYER_SAYS, "Friend Code:", full);
+    }
     *first = n;
     if (friends != GEVR_RELATION_SELF)
     {
@@ -246,6 +296,14 @@ s32 gevrLobbyPlayerLines(s32 who, s32 mine, s32 host, GevrPlayerLine *out, s32 *
     }
     if (host && gevrNetSlotIsBot(who)) lobbyPlayerLine(out, &n, GEVR_PLAYER_BOT_CHARACTER, "Choose its Character", NULL);
     if (host && netHostCanKickPlayer(who)) lobbyPlayerLine(out, &n, GEVR_PLAYER_KICK, "Kick", NULL);
+    else if (host && who != netGetHostSlot())
+    {
+        /* a build from before the host could (net_core.c s_client_can_be_kicked) */
+        GevrPlayerLine *l = lobbyPlayerLine(out, &n, GEVR_PLAYER_KICK, "Kick", NULL);
+
+        l->usable = 0;
+        l->hint = "They need a newer version of the game for this";
+    }
     if (*first == n) *first = 0;   /* nothing to do to them: their lines are read */
     return n;
 }
@@ -272,6 +330,13 @@ static void lobbyInvite(s32 slot)
 static void lobbySettings(s32 slot) { (void)slot; gevrNativePauseOpenPanel(); }
 static void lobbyAskVotes(s32 slot) { (void)slot; netHostRequestVotes(); }
 static void lobbyFriend(s32 slot) { gevrFriendAsk(s_lobbyView[slot].who); }
+static void lobbyPlayStep(s32 dir)
+{
+    const s32 me = menuActingSlot();
+
+    (void)dir;
+    netLobbySetReadySlot(me, !netSlotReady(me));
+}
 static void lobbyKick(s32 slot)
 {
     netHostKickPlayer(s_lobbyView[slot].who);
@@ -299,7 +364,7 @@ static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
     /* the same order as s_funRows and s_pauseRows; NULL: another page has it */
     static const char *const fun[] = { "DK Mode:", "Paintball:", "Line Mode:", "No Radar:", "No Teleport:", "Hit Immunity:", "Gun Size:", "Movement Speed:" };
     static const char *const talk[] = { "Host Equalization:", "Host Delay Cap:", NULL, NULL, NULL, "Voice Mode:", NULL, NULL };
-    static const char *const sound[] = { NULL, NULL, "Music:", "Effects:", "Voices:", NULL, NULL, "Microphone:" };
+    static const char *const sound[] = { NULL, NULL, "Music:", "Effects:", "Voices:", NULL, NULL, NULL };
     const s32 host = gevrSetupHostSeat(slot);
     const s32 seated = netLocalSeatOfSlot(slot) <= 0;   /* this machine's own player: its sound, its lists */
     const s32 who = s_lobbyView[slot].who;
@@ -362,6 +427,8 @@ static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
                 for (i = n - 1; i > 1; i--) out[i] = out[i - 1];
                 out[1] = health;
             }
+            if (host && netPlayerIsPermanentSpectator(slot))
+                lobbyLine(out, &n, LOBBY_LINE_PLAY, "Play Next Round:", lobbyPlayValue, lobbyPlayStep, 1)->hint = "{A}: Play again, if there is a place";
             if (seated)
             {
                 lobbyLine(out, &n, LOBBY_LINE_FAV_MAP, "Favorite Map:", lobbyFavMapValue, rowFavMapStep, 1)->hint = "{A}: Keep this map for Shuffle and Playlist";
@@ -371,6 +438,8 @@ static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
             return n;
         case GEVR_LOBBY_SOUND:
             lobbyWatchRows(out, &n, slot, s_pauseRows, sizeof(s_pauseRows) / sizeof(s_pauseRows[0]), LOBBY_LINE_ROW + 20, sound);
+            lobbyLine(out, &n, LOBBY_LINE_MIC, "Microphone:", rowMicValue, lobbyMicStep, 1);
+            lobbyLine(out, &n, LOBBY_LINE_TALK, "Talk:", lobbyTalkValue, lobbyTalkStep, 1)->hint = "{A}: Always on, held, or pressed once";
             lobbyLine(out, &n, LOBBY_LINE_MUTE_OTHERS, "Mute Everyone:", lobbyMuteOthersValue, lobbyMuteOthersStep, 1);
             return n;
         case GEVR_LOBBY_PLAYER:
@@ -466,6 +535,20 @@ static void lobbyKeepCursor(s32 slot, const GevrLobbyLine *l, s32 count, s32 cur
     s_lobbyView[slot].line[page] = cursor < count ? l[cursor].s.id : LOBBY_LINE_START;
 }
 
+/* the page's lines as front.h's number: a player's line is that player's */
+static u32 lobbyLinesKey(s32 page, const GevrLobbyLine *l, s32 count)
+{
+    u32 key = frontRowsKey(0, page, NULL);
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        key = frontRowsKey(key, l[i].s.id, l[i].s.label);
+        if (l[i].s.id >= LOBBY_LINE_PLAYER) key = frontRowsKey(key, (s32)netSlotOccupant(l[i].s.id - LOBBY_LINE_PLAYER), NULL);
+    }
+    return key;
+}
+
 /* START, the pad's or the tab, is the lobby's on every page of it but its questions */
 static s32 lobbyHasTab(s32 page) { return page != GEVR_LOBBY_KICK && page != GEVR_LOBBY_LEAVE; }
 
@@ -510,7 +593,11 @@ static void lobbyChoose(s32 slot, const GevrLobbyLine *l)
 {
     if (l->page >= 0)
     {
-        if (l->s.id >= LOBBY_LINE_PLAYER) s_lobbyView[slot].who = l->s.id - LOBBY_LINE_PLAYER;
+        if (l->s.id >= LOBBY_LINE_PLAYER)
+        {
+            s_lobbyView[slot].who = l->s.id - LOBBY_LINE_PLAYER;
+            s_lobbyView[slot].occupant = netSlotOccupant(s_lobbyView[slot].who);
+        }
         frontPanelChosenSound();
         lobbyGo(slot, l->page);
     }
@@ -551,9 +638,10 @@ static void lobbyPageTick(s32 slot)
     s32 page = s_lobbyView[slot].page;
     s32 count;
     s32 first;
+    s32 lit;
 
-    /* the player whose page it is left; the bots went */
-    if ((page == GEVR_LOBBY_PLAYER || page == GEVR_LOBBY_KICK) && (!netLobbySlotConnected(s_lobbyView[slot].who)
+    /* the player whose page it is left (another may be in their place); the bots went */
+    if ((page == GEVR_LOBBY_PLAYER || page == GEVR_LOBBY_KICK) && (netSlotOccupant(s_lobbyView[slot].who) != s_lobbyView[slot].occupant
                                                                    || (page == GEVR_LOBBY_KICK && !netHostCanKickPlayer(s_lobbyView[slot].who))))
         lobbyGo(slot, page = GEVR_LOBBY_ROOT);
     count = lobbyLines(slot, page, lines, &first);
@@ -573,7 +661,7 @@ static void lobbyPageTick(s32 slot)
         lobbyStartPress(slot);
         return;
     }
-    in.cursor = lobbyCursor(slot, lines, count, first, lobbyHasTab(page));
+    in.cursor = lit = lobbyCursor(slot, lines, count, first, lobbyHasTab(page));
     in.first = first;
     in.count = count;
     in.tab = lobbyHasTab(page);
@@ -581,6 +669,11 @@ static void lobbyPageTick(s32 slot)
     frontFolderFor(slot);
     gevrSetupInput(slot, &in);
     frontFolderFor(0);
+    if (in.result >= 0 && frontRowsMoved(slot, lobbyLinesKey(page, lines, count)))
+    {
+        in.cursor = lit;
+        in.result = in.dx = 0;
+    }
     lobbyKeepCursor(slot, lines, count, in.cursor);
     if (in.dx != 0 && in.cursor < count)
     {
@@ -620,7 +713,7 @@ static void lobbyStatus(s32 slot, char *b, s32 n)
         say = wait == NET_START_WAIT_TEAMS ? "A team is short or has too many"
               : wait == NET_START_WAIT_LOADING ? "Waiting for players to load"
               : wait == NET_START_WAIT_CLOCKS ? "Waiting for players' connections"
-              : host || netSlotReady(slot) ? "Waiting for everyone to be ready" : "The host wants to start: {START} when ready";
+              : host || netSlotReady(slot) ? "Waiting for everyone to be ready" : "The host waits. {START}: Ready";
     }
     else if (host) say = netGetContenderCount() == 1 ? "{START}: Practice on the map" : netRoundRosterReady() ? "{START}: Begin the match" : "{START}: Ask everyone to be ready";
     else if (netPlayerIsPermanentSpectator(slot)) say = netSlotReady(slot) ? "You play if there is a place" : "You are watching";
@@ -680,6 +773,18 @@ static void lobbyLogPage(s32 slot, const char *title, const GevrLobbyLine *lines
     sysLogPrintf(LOG_NOTE, "lobby: slot %d sees %s", (int)slot, say);
 }
 
+/* how many are here, of how many, and who only watches */
+static void lobbyTitle(char *b, s32 n)
+{
+    const s32 watching = netGetSpectatorCount();
+    s32 here = 0;
+    s32 i;
+
+    for (i = 0; i < MAX_PLAYER_COUNT; i++) here += netLobbySlotConnected(i) != 0;
+    if (watching > 0) snprintf(b, n, "Lobby (%d of %d, %d watching)", (int)(here - watching), netGetMaxPlayers(), (int)watching);
+    else snprintf(b, n, "Lobby (%d of %d)", (int)here, netGetMaxPlayers());
+}
+
 static Gfx *lobbyPageDraw(Gfx *gdl, s32 slot)
 {
     static const char *const titles[GEVR_LOBBY_PAGE_COUNT] = {
@@ -707,6 +812,7 @@ static Gfx *lobbyPageDraw(Gfx *gdl, s32 slot)
 
     if (page == GEVR_LOBBY_PLAYER) snprintf(title, sizeof(title), "%s", name != NULL ? name : "Player");
     else if (page == GEVR_LOBBY_KICK) snprintf(title, sizeof(title), "Kick %s?", name != NULL ? name : "Player");
+    else if (page == GEVR_LOBBY_ROOT) lobbyTitle(title, sizeof(title));
     else snprintf(title, sizeof(title), "%s", titles[page]);
     if (lobbyHasTab(page)) start = lobbyStartTab(slot, &usable);
     lobbyStatus(slot, status, sizeof(status));
@@ -728,6 +834,7 @@ static Gfx *lobbyPageDraw(Gfx *gdl, s32 slot)
         }
         gevrLobbyPlayerCells(who, &cells[i], pings[who], sizeof(pings[who]));
     }
+    frontRowsDrawn(slot, lobbyLinesKey(page, lines, count));
     lobbyLogPage(slot, title, lines, cells, count, cursor, start, status, hint);
     if (page == GEVR_LOBBY_ROOT)
     {

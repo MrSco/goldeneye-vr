@@ -204,7 +204,8 @@ static s32 s_typedHeld;             /* a box just closed: A, START and B wait to
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
 static s32 s_hostedCoop;            /* co-op hosted from the folder: the party's first file select goes to Hosting */
 static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
-static s32 s_partyWho;              /* the player whose page is up (ONLINE_PLAYERS) */
+static s32 s_partyWho;              /* the player whose page is up (ONLINE_PLAYERS), */
+static u32 s_partyOccupant;         /* and that it is them (netSlotOccupant) */
 static s32 s_partyRow;              /* what Hosting's cursor is on, its ROW_* (0 the START tab), */
 static s32 s_partyCursor = -1;      /* at that row then: players come and go in its table */
 static s32 s_readRows;              /* the page's first lines that are only read: the cursor stops below them */
@@ -2415,6 +2416,7 @@ static void onlineChoose(const OnlineRow *r)
             else if (r->id >= ROW_PARTY && r->id < ROW_PARTY + 8)
             {
                 s_partyWho = r->id - ROW_PARTY;
+                s_partyOccupant = netSlotOccupant(s_partyWho);
                 onlineOpenSheet(ONLINE_PLAYERS);
             }
             else if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
@@ -2875,6 +2877,24 @@ static void onlineJoinPage(void)
     }
 }
 
+/* the page's rows as front.h's number: a listed game by its name, a player's row as theirs (the
+ * lines that only say how a join goes change by themselves) */
+static u32 onlineRowsKey(const OnlineRow *rows, s32 count)
+{
+    u32 key = frontRowsKey(0, s_sheet, NULL);
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        const s32 who = rows[i].id - ROW_PARTY;
+        const s32 game = (rows[i].id >= 0 && rows[i].id < ROW_QUICKPLAY) || (rows[i].id >= ROW_LANGAME && rows[i].id < ROW_RECENT);
+
+        key = frontRowsKey(key, rows[i].id, game ? rows[i].label : NULL);
+        if (who >= 0 && who < 8) key = frontRowsKey(key, (s32)netSlotOccupant(who), NULL);
+    }
+    return key;
+}
+
 static s32 onlineFolderTick(void)
 {
     OnlineRow rows[ONLINE_ROWS];
@@ -2890,6 +2910,7 @@ static s32 onlineFolderTick(void)
     s32 click;
     s32 stepped = 0;   /* a click on a value's arrows (FRONT_HIT_STEP) */
     s32 scrollBy;      /* the wheel or a scroll arrow's click: the list's rows (front.c frontFolderScrollBy) */
+    s32 lit;
 
     if (!s_open) return -1;
     if (s_copiedFrames > 0) s_copiedFrames--;
@@ -2906,8 +2927,8 @@ static s32 onlineFolderTick(void)
     }
     onlineJoinPage();
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
-    /* the player whose page it is left */
-    if ((s_sheet == ONLINE_PLAYERS || s_sheet == ONLINE_KICKASK) && (!netLobbySlotConnected(s_partyWho)
+    /* the player whose page it is left (another may be in their place) */
+    if ((s_sheet == ONLINE_PLAYERS || s_sheet == ONLINE_KICKASK) && (netSlotOccupant(s_partyWho) != s_partyOccupant
                                                                       || (s_sheet == ONLINE_KICKASK && !netHostCanKickPlayer(s_partyWho))))
         onlinePartyBack();
     if (s_typing != TYPE_NONE)
@@ -2976,6 +2997,7 @@ static s32 onlineFolderTick(void)
     cursor = onlinePartyCursor(rows, count, s_cursor[s_sheet]);
     if (cursor >= total) cursor = total - 1;
     if (cursor < s_readRows) cursor = s_readRows;
+    lit = cursor;
 
     result = 0;
     dx = 0;
@@ -3030,6 +3052,12 @@ static s32 onlineFolderTick(void)
             return 0;
         }
         result = frontPanelPad(0, &dx, &dy);
+    }
+    if (result >= 0 && frontRowsMoved(0, onlineRowsKey(rows, count)))
+    {
+        /* a game or a player came or went since the page was drawn */
+        cursor = lit;
+        result = dx = 0;
     }
     if (s_sheet == ONLINE_FACE) frontLookPreviewInput();   /* L, R or a drag turn the figure */
     if (s_sheet == ONLINE_PHOTO)
@@ -3231,6 +3259,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     }
     else frontLookPreviewFree();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+    frontRowsDrawn(0, onlineRowsKey(rows, count));
     cursor = onlinePartyCursor(rows, count, cursor);
     snprintf(status, sizeof(status), "%s", info);   /* Hosting's; its foot is the lit line's (below) */
     for (i = 0; i < count; i++)
@@ -3338,7 +3367,15 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         snprintf(heading, sizeof(heading), s_sheet == ONLINE_KICKASK ? "Kick %s?" : "%s", name != NULL ? name : "Player");
         if (s_sheet == ONLINE_PLAYERS)
         {
-            if (cursor < count && rows[cursor].id > ROW_PLAYER) snprintf(info, sizeof(info), "%s", gevrHint("{A}: Choose   {B}: Back"));
+            if (cursor < count && rows[cursor].id > ROW_PLAYER)
+            {
+                GevrPlayerLine lines[GEVR_PLAYER_LINES];
+                s32 first;
+                const s32 has = gevrLobbyPlayerLines(s_partyWho, 1, 1, lines, &first);
+
+                /* one that does nothing now says why, as in a match's lobby */
+                snprintf(info, sizeof(info), "%s", gevrHint(cursor < has && lines[cursor].hint != NULL ? lines[cursor].hint : "{A}: Choose   {B}: Back"));
+            }
             frontFolderUnnumbered();
         }
     }

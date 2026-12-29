@@ -61,9 +61,16 @@ int main(void)
     n = gevrMpOptionsRowSet(&s, ids, hostonly);
     CHECK(!has(GEVR_SETUP_RETURN), "RETURN TO LOBBY is the host's alone");
 
+    /* Capture the Flag and Search and Destroy: teams of any size, so the match's is still chosen */
+    s = dm(1);
+    s.teams = 1;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(ids[0] == GEVR_SETUP_PLAYERS && has(GEVR_SETUP_TEAMS) && has(GEVR_SETUP_FRIENDLY_FIRE), "teams of any size: Players too");
+
     /* a team scenario: its own size, teams, friendly fire */
     s = dm(1);
     s.teams = 1;
+    s.fixed_size = 1;
     n = gevrMpOptionsRowSet(&s, ids, hostonly);
     CHECK(!has(GEVR_SETUP_PLAYERS) && has(GEVR_SETUP_TEAMS) && !hostonly[at(GEVR_SETUP_TEAMS)] && has(GEVR_SETUP_FRIENDLY_FIRE) &&
           hostonly[at(GEVR_SETUP_FRIENDLY_FIRE)], "teams: no player count, the Teams screen, friendly fire");
@@ -77,6 +84,15 @@ int main(void)
     CHECK(!has(GEVR_SETUP_LEVEL) && has(GEVR_SETUP_NEXT_MAP) && at(GEVR_SETUP_NEXT_MAP) == at(GEVR_SETUP_SCENARIO) + 1 &&
           !hostonly[at(GEVR_SETUP_NEXT_MAP)], "voting: NEXT MAP where LEVEL was, anyone's");
     CHECK(!has(GEVR_SETUP_WEAPONS) && !has(GEVR_SETUP_CUSTOM) && has(GEVR_SETUP_NEXT_WEAPONS), "voting: NEXT WEAPONS");
+    /* the lobby's pages have room for both: the host's map and guns are what is played without a vote */
+    s.lobby = 1;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(has(GEVR_SETUP_LEVEL) && hostonly[at(GEVR_SETUP_LEVEL)] && at(GEVR_SETUP_NEXT_MAP) == at(GEVR_SETUP_LEVEL) + 1 &&
+          !hostonly[at(GEVR_SETUP_NEXT_MAP)], "voting in the lobby: the host's Level, then everyone's vote");
+    CHECK(has(GEVR_SETUP_WEAPONS) && has(GEVR_SETUP_CUSTOM) && at(GEVR_SETUP_NEXT_WEAPONS) == at(GEVR_SETUP_CUSTOM) + 1, "and the guns");
+    s.voting = 0;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(has(GEVR_SETUP_LEVEL) && !has(GEVR_SETUP_NEXT_MAP) && !has(GEVR_SETUP_NEXT_WEAPONS), "the lobby without votes has none");
 
     /* scenario rules: the golden gun has its own weapons, YOLT no length; the custom set its sheet */
     s = dm(1);
@@ -160,12 +176,13 @@ int main(void)
     CHECK(!has(GEVR_SETUP_WATCH), "no row unless the seat may ask");
 
     /* every combination stays within the table and lists no row twice */
-    for (int bits = 0; bits < (1 << 10); bits++)
+    for (int bits = 0; bits < (1 << 12); bits++)
     {
         s = dm(bits & 1);
         s.playing = (bits >> 1) & 1; s.teams = (bits >> 2) & 1; s.voting = (bits >> 3) & 1; s.own_weapons = (bits >> 4) & 1;
         s.yolt = (bits >> 5) & 1; s.custom = (bits >> 6) & 1; s.loadouts = (bits >> 7) & 1; s.can_return = (bits >> 8) & 1;
         s.split = s.guest = (bits >> 9) & 1;
+        s.fixed_size = (bits >> 10) & 1; s.lobby = (bits >> 11) & 1;
         n = gevrMpOptionsRowSet(&s, ids, hostonly);
         CHECK(n > 0 && n <= GEVR_SETUP_ROW_COUNT, "combination %d: %d rows", bits, n);
         for (int i = 0; i < n; i++) for (int k = i + 1; k < n; k++) CHECK(ids[i] != ids[k], "combination %d: row %d twice", bits, ids[i]);

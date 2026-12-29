@@ -1319,7 +1319,7 @@ s32 gevrStageSelIsOpen(s32 slot) { return gevrSeatMode(slot) == MENU_STAGESEL; }
 static s32 gevrStageSelAllowed(s32 slot, s32 vote)
 {
     if (!netIsActive() || !gevrNetSlotIsLocalHuman(slot)) return 0;
-    return vote ? lobbyVoting() : netIsHost() && slot == netGetLocalSlot();
+    return vote ? lobbyVoting() && netBallotOpen() : netIsHost() && slot == netGetLocalSlot();
 }
 
 /* The grid's tiles for slot, as its rows offer them; the count */
@@ -1998,13 +1998,16 @@ static s32 gevrSetupHostSeat(s32 slot) { return netIsHost() && slot == netGetLoc
 static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
 {
     GevrSetupState s;
+    int humans = 0;
 
     s.mode = !gevrNetConfigPve() ? GEVR_SETUP_MODE_DEATHMATCH : gevrNetConfigCoop() ? GEVR_SETUP_MODE_COOP : GEVR_SETUP_MODE_HORDE;
     s.host = gevrSetupHostSeat(slot);
     s.playing = netGetPhase() == 2;
     s.teams = lobbyTeams();
-    /* the lobby's first gathering is the host's choice; after a match it is the vote's */
-    s.voting = lobbyVoting() && (!gevrInMatchLobby() || netVoteRequested());
+    s.fixed_size = !lobbyNoTeams();
+    s.lobby = gevrInMatchLobby();
+    netLobbyReadyCount(&humans);
+    s.voting = lobbyVoting() && (!s.lobby || humans > 1 || netVoteRequested());   /* alone, START is Practice: no ballot */
     s.own_weapons = !lobbyChoosesWeapons();
     s.yolt = !lobbyNotYolt();
     s.custom = lobbyCustomSet();
@@ -2495,6 +2498,16 @@ static void gevrSetupInput(s32 slot, GevrSetupInput *in)
     if (in->cursor != was) mpwatchPlayBeep();
 }
 
+/* the sheet's lines as front.h's number */
+static u32 gevrSetupLinesKey(s32 sheet, const GevrSetupLine *l, s32 count)
+{
+    u32 key = frontRowsKey(0, sheet, NULL);
+    s32 i;
+
+    for (i = 0; i < count; i++) key = frontRowsKey(key, l[i].id, l[i].label);
+    return key;
+}
+
 /* The folder's frame for the player ticking; whether it had the pad */
 static s32 gevrMpOptionsTick(s32 player_num)
 {
@@ -2555,6 +2568,11 @@ static s32 gevrMpOptionsTick(s32 player_num)
         GevrSetupInput in = { cursor, 0, count, tab, 0, 0, 0 };
 
         gevrSetupInput(player_num, &in);
+        if (in.result >= 0 && frontRowsMoved(player_num, gevrSetupLinesKey(sheet, lines, count)))
+        {
+            in.cursor = cursor;
+            in.result = in.dx = 0;
+        }
         cursor = in.cursor;
         result = in.result;
         dx = in.dx;
@@ -2644,6 +2662,8 @@ static Gfx *gevrMpOptionsDraw(Gfx *gdl, s32 slot)
     s32 count = gevrSetupLines(slot, sheet, lines);
     s32 cursor = gevrSetupCursorIndex(slot, sheet, lines, count);
     s32 i;
+
+    frontRowsDrawn(slot, gevrSetupLinesKey(sheet, lines, count));
     s32 x;
     s32 y;
     s32 w;

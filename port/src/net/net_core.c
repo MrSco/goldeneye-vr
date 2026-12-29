@@ -4072,6 +4072,7 @@ bool netTakeStageFadeIn(void) {
 }
 
 static void netResolveVotes(void);
+static void netReceiveVote(ENetPeer *peer, int slot, struct netbuf *buf, size_t size);
 static bool netWatcherWantsIn(int slot);
 static bool netWatcherRoom(int *bot);
 static bool netPlayerWantsOut(int slot);
@@ -7565,18 +7566,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             }
             break;
         }
-        case NET_MSG_VOTE: {
-            /* a player's vote on a ballot: the host keeps the tally and tells everyone */
-            if (!netIsHost() || size != 10 || s_lobby_state.config.next_round != NET_NEXT_VOTE) break;
-            int slot = slot_id;
-            uint8_t kind = netbufReadU8(&buf);
-            uint8_t vote = netbufReadU8(&buf);
-            if (buf.error || kind >= NET_BALLOT_COUNT || !netAcceptPlayerEvent(peer, slot)) break;
-            if (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0) break;
-            s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
-            netBroadcastVotes(kind);
+        case NET_MSG_VOTE:
+            netReceiveVote(peer, slot_id, &buf, size);
             break;
-        }
         case NET_MSG_VOTES: {
             if (netIsHost() || peer != s_server_peer || size != 9 + GEVR_MAX_PLAYERS) break;
             uint8_t kind = netbufReadU8(&buf);
@@ -8261,11 +8253,31 @@ static void netBroadcastAllVotes(void) {
     for (int k = 0; k < NET_BALLOT_COUNT; k++) netBroadcastVotes(k);
 }
 
+/* The pre-match lobby's ballot closes with its START: the tally is taken as the countdown begins
+ * (netTryHostStartRequest). A vote then missed this match and stood in the next one's. (In a
+ * match the votes are for the round after it, at any time.) */
+int netBallotOpen(void) {
+    return s_state == NET_STATE_INGAME && s_lobby_state.config.next_round == NET_NEXT_VOTE &&
+           !(s_round.lobby && s_countdown_end_us);
+}
+
+/* a player's vote on a ballot: the host keeps the tally and tells everyone */
+static void netReceiveVote(ENetPeer *peer, int slot, struct netbuf *buf, size_t size) {
+    if (!netIsHost() || size != 10 || s_lobby_state.config.next_round != NET_NEXT_VOTE) return;
+    uint8_t kind = netbufReadU8(buf);
+    uint8_t vote = netbufReadU8(buf);
+    if (buf->error || kind >= NET_BALLOT_COUNT || !netAcceptPlayerEvent(peer, slot)) return;
+    if (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0) return;
+    /* one sent as the countdown began is told to them as not counted: their own screen has it */
+    if (netBallotOpen()) s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
+    netBroadcastVotes(kind);
+}
+
 void netSetVoteSlot(int slot, int kind, int idx) {
     if (s_state != NET_STATE_INGAME || slot < 0 || slot >= GEVR_MAX_PLAYERS ||
         (slot != s_local_slot && !netSlotIsLocalHuman(slot)) ||
         kind < 0 || kind >= NET_BALLOT_COUNT) return;
-    if (s_lobby_state.config.next_round != NET_NEXT_VOTE || netModePve(s_lobby_state.config.mode) ||
+    if (!netBallotOpen() || netModePve(s_lobby_state.config.mode) ||
         (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0)) return;
     if (idx < -1 || idx >= netBallotSize(kind)) idx = -1;
     s_vote[kind][slot] = (int8_t)idx;
@@ -8994,6 +9006,20 @@ static void netHostDropSlot(int slot, ENetPeer *stale) {
     } else if (s_state == NET_STATE_INGAME && netGetContenderCount() < 2) {
         netCancelRound();
     }
+}
+
+/* Who is in slot, as a number: another player's, or a bot's, in the same slot is another. A page
+ * about a player keeps it (gevr_lobby.inc.h, gevr_online.c): Bots on Fill put one in the place of
+ * a guest who left while Kick was asked, and the answer kicked the bot. */
+unsigned netSlotOccupant(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected) return 0;
+    uint32_t h = 2166136261u;
+    for (const char *c = s_lobby_state.slots[slot].name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    h = (h ^ (netSlotIsBot(slot) ? 1u : 0u)) * 16777619u;
+    h = (h ^ (uint32_t)netGetSlotOwner(slot)) * 16777619u;
+    /* the host knows the connection too: two guests may have one name */
+    if (netIsHost() && s_client_peers[slot]) h = (h ^ s_client_peers[slot]->connectID) * 16777619u;
+    return h ? h : 1;
 }
 
 int netHostCanKickPlayer(int slot) {

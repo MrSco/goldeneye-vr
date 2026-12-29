@@ -3902,7 +3902,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             /* a tap chooses on the screen it was made on (the front end's menus change
              * by themselves too: the logo goes on to the file select) */
             flatTouchScreen(bossGetStageNum() == LEVELID_TITLE ? (int)get_currentmenu() : -1);
-            const unsigned touch = flatTouchPoll(menu, pointMenu, &tx, &ty);
+            unsigned touch = flatTouchPoll(menu, pointMenu, &tx, &ty);
+            if (menu && pointMenu && (touch & TOUCH_FIRE) && frontPointerElsewhere())
+                touch &= ~TOUCH_FIRE;   /* a tap on another player's page of a split screen: nobody's */
             if (touch & TOUCH_FIRE) npad->button |= menu ? A_BUTTON : Z_TRIG;
             if (touch & TOUCH_AIM) npad->button |= R_TRIG;
             if (touch & (TOUCH_USE | TOUCH_RELOAD)) npad->button |= B_BUTTON;
@@ -3955,8 +3957,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #ifdef GEVR_PC_FLAT
         /* gepc-ref: in the front end the free mouse's left button selects (A)
          * and its right goes back (B), where in play they fire and aim */
-        if (frontPointerElsewhere() && (inputMenuClickHeld() || (mouseButtons & SDL_BUTTON_RMASK))) {
-            /* a click or a tap on another player's page of a split screen: nobody's */
+        static s32 clickOf = 0;   /* a held click is where it was pressed: 1 this player's, 2 on another's page */
+        if (mouseLocked || !(mouseButtons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK))) clickOf = 0;
+        else if (!clickOf) clickOf = frontPointerElsewhere() ? 2 : 1;
+        if (clickOf == 2) {
+            /* a click on another player's page of a split screen: nobody's */
             npad->button &= ~(A_BUTTON | Z_TRIG | B_BUTTON | R_TRIG);
         } else if (bossGetStageNum() == LEVELID_TITLE && !mouseLocked) {
             if (mouseButtons & SDL_BUTTON_LMASK) {

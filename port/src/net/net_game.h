@@ -105,6 +105,7 @@ unsigned netSessionCount(void);      /* hosting, joining or leaving: a new sessi
 unsigned netStageLoadCount(void);    /* this machine's stage loads */
 unsigned netLobbyReturnCount(void);  /* the host's RETURN TO LOBBY, as this machine has seen them */
 int netVoteRequested(void);          /* the host asked for the next round's votes */
+int netBallotOpen(void);             /* a vote is taken now: not while the pre-match lobby counts down */
 int netWarmupSettingsPending(void);  /* the host's changes wait for a reload into the warmup (START) */   /* the host's setter would take it (the folder's Scenario list) */
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
@@ -219,6 +220,7 @@ void netRoundNoticeText(char *text, unsigned size);
 void netRoundNoticeTextFit(char *text, unsigned size, int narrow);   /* narrow: quarter views */
 int netHostKickPlayer(int slot);
 int netHostCanKickPlayer(int slot);
+unsigned netSlotOccupant(int slot);   /* who is in slot, as a number (0 nobody): another one there is another */
 int netLobbySlotConnected(int slot);
 int gevrSpectating(void);
 int gevrSlotSpectating(int slot);
@@ -226,6 +228,7 @@ int netPlayerIsSpectator(int slot);
 int netPlayerIsPermanentSpectator(int slot);
 int gevrLocalIsPermanentSpectator(void);
 int netGetSpectatorCount(void);
+const char *netGetSlotFriendCode(int slot);
 int netGetLeadSpectatorSlot(void);
 /*
  * A connected slot's name, or NULL. Declared here because bondview2.c called

@@ -1506,6 +1506,23 @@ static s32 s_frontPointing = FALSE;
 void frontPointerRelease(void) { s_frontPointing = FALSE; }
 
 /*
+ * Where the laser, the mouse or a finger is (gevrVrScreenPointer), and whether it moved (2) since
+ * a page last took it. take 0 is a look between the pages' ticks (frontPointerElsewhere, before
+ * the pads are read): what moved then is still the page's to know.
+ */
+static s32 frontScreenPointer(f32 *u, f32 *v, s32 take)
+{
+    extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
+    static s32 s_moved;
+    s32 hit = gevrVrScreenPointer(u, v);
+
+    if (hit != 1) s_moved = hit == 2;
+    else if (s_moved) hit = 2;
+    if (take) s_moved = 0;
+    return hit;
+}
+
+/*
  * Whether the laser or the mouse, at u, v, takes slot's crosshair now (hit: gevrVrScreenPointer's
  * answer, 2 it moved). After a stick (pushed) has moved it, only once it has gone a little way
  * from where it was then: a hand on the stick never holds its laser still, and the crosshair
@@ -1610,11 +1627,10 @@ void frontUpdateControlStickPosition(void) {
          * It takes over when the pointed-at spot moves and hands back to the
          * stick as soon as the stick is pushed; the trigger selects (Z).
          */
-        extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
         extern void gevrVrScreenPointerOwnCursor(void);
         s32 pointing = s_frontPointing;
         f32 u, v;
-        s32 hit = gevrVrScreenPointer(&u, &v);
+        s32 hit = frontScreenPointer(&u, &v, 1);
 
         gevrVrScreenPointerOwnCursor();   /* the crosshair is the spot: the laser draws none */
 
@@ -6555,7 +6571,6 @@ static struct
     s32 l, t, r, b;     /* the page's view, frame pixels */
     s32 stick;          /* the stick moved it last */
     s32 takes;          /* the page takes the stick */
-    s32 away;           /* the mouse or the finger is outside the view: on another player's */
     u32 read;           /* the stick's reading last taken (input.c inputMenuStick) */
     u64 at;             /* when the page was last drawn, us */
 } s_cross[MAX_PLAYER_COUNT];
@@ -6579,13 +6594,20 @@ s32 frontCrosshairIsPointer(void)
                                                                  && s_panelPointY[slot] >= s_cross[slot].t && s_panelPointY[slot] < s_cross[slot].b));
 }
 
-/* the mouse is over another player's part of a split screen: its click chose the lit line of the
- * first player's page there ("a click on nothing", frontPanelPointer) */
+/* the mouse or a finger is over another player's part of a split screen, now: input.c asks as it
+ * reads the click or the tap, which chose the lit line of the first player's page there ("a click
+ * on nothing", frontPanelPointer) */
 s32 frontPointerElsewhere(void)
 {
     const s32 slot = frontPointerSlot();
+    f32 u;
+    f32 v;
+    f32 x;
+    f32 y;
 
-    return gevrLocalViewCount() > 1 && frontCrosshairUp(slot) && s_cross[slot].away;
+    if (gevrLocalViewCount() <= 1 || !frontCrosshairUp(slot) || !frontScreenPointer(&u, &v, 0)) return 0;
+    frontPointerToFrame(slot, u, v, &x, &y);
+    return x < s_cross[slot].l || x >= s_cross[slot].r || y < s_cross[slot].t || y >= s_cross[slot].b;
 }
 
 /* the stick moved slot's crosshair last, not the laser or the mouse */
@@ -6607,14 +6629,13 @@ void frontCrosshairRest(s32 slot)
  * the page's first. frontPointerHold: slot's page is up, the pointer as it is; frontPointerStill,
  * after frontPanelPointer (whose call takes the pointer's "moved"): it has not moved since.
  */
-extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
 static struct { s32 still; f32 u; f32 v; } s_pointerHeld[MAX_PLAYER_COUNT];
 
 void frontPointerHold(s32 slot)
 {
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
     frontCrosshairRest(slot);
-    s_pointerHeld[slot].still = slot == frontPointerSlot() && gevrVrScreenPointer(&s_pointerHeld[slot].u, &s_pointerHeld[slot].v) != 0;
+    s_pointerHeld[slot].still = slot == frontPointerSlot() && frontScreenPointer(&s_pointerHeld[slot].u, &s_pointerHeld[slot].v, 1) != 0;
 }
 
 s32 frontPointerStill(s32 slot)
@@ -6623,7 +6644,7 @@ s32 frontPointerStill(s32 slot)
     f32 v;
 
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
-    if (s_pointerHeld[slot].still && (frontCrosshairOnStick(slot) || !gevrVrScreenPointer(&u, &v)
+    if (s_pointerHeld[slot].still && (frontCrosshairOnStick(slot) || !frontScreenPointer(&u, &v, 1)
                                       || u - s_pointerHeld[slot].u > 0.01f || s_pointerHeld[slot].u - u > 0.01f
                                       || v - s_pointerHeld[slot].v > 0.01f || s_pointerHeld[slot].v - v > 0.01f))
         s_pointerHeld[slot].still = 0;
@@ -6772,6 +6793,17 @@ static s32 frontPointerSlot(void)
     return netGetLocalSlot();
 }
 
+/* A page's rows, what the player saw of them and what they are now (front.h) */
+static u32 s_rowsDrawn[MAX_PLAYER_COUNT];
+u32 frontRowsKey(u32 key, s32 id, const char *label)
+{
+    key = ((key != 0 ? key : 2166136261u) ^ (u32)id) * 16777619u;
+    for (; label != NULL && *label != '\0'; label++) key = (key ^ (u8)*label) * 16777619u;
+    return key;
+}
+void frontRowsDrawn(s32 slot, u32 key) { if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_rowsDrawn[slot] = key; }
+s32 frontRowsMoved(s32 slot, u32 key) { return slot >= 0 && slot < MAX_PLAYER_COUNT && s_rowsDrawn[slot] != key; }
+
 /*
  * The pointer on slot's screen this frame: 0 when it is not pointing (none at
  * the screen, the d-pad or the keys used); else 1, with *id what is under it
@@ -6780,7 +6812,6 @@ static s32 frontPointerSlot(void)
  */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
 {
-    extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
     const u16 pad = L_JPAD | R_JPAD | U_JPAD | D_JPAD | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
     f32 u;
     f32 v;
@@ -6795,13 +6826,7 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     *click = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
     u = v = 0.0f;
-    hit = slot == frontPointerSlot() ? gevrVrScreenPointer(&u, &v) : 0;
-    if (hit)
-    {
-        frontPointerToFrame(slot, u, v, &px, &py);
-        s_cross[slot].away = px < s_cross[slot].l || px >= s_cross[slot].r || py < s_cross[slot].t || py >= s_cross[slot].b;
-    }
-    else if (slot == frontPointerSlot()) s_cross[slot].away = 0;
+    hit = slot == frontPointerSlot() ? frontScreenPointer(&u, &v, 1) : 0;
     sx = joyGetStickX(slot);
     sy = joyGetStickY(slot);
     {
@@ -7556,6 +7581,12 @@ s32 frontCharSelectTick(s32 slot, s32 count)
 
         if (frontPanelPointer(slot, &id, &click) && click)
         {
+            if (id == FRONT_HIT_BACK)
+            {
+                /* the folder's PREVIOUS tab: B's, before a character is chosen */
+                s_charSelAnyone = 0;
+                return -1;
+            }
             s_charSelPointerAte = 1;
             if (id >= 0 && id < count && id != mp_char_cur_select_player[slot])
             {
@@ -8824,13 +8855,14 @@ static Gfx *frontPageLabel(Gfx *DL, s32 cx, s32 y, s32 page, s32 pages)
 
 /* the mouse wheel over the menus this frame, as rows: -1 up, 1 down, 0 none (input.c
  * inputMenuWheel: the front end and the panels take it from the weapon change). The
- * pointer's player's only: the window's mouse is this machine's first player's */
+ * pointer's player's only, over their own page: the window's mouse is this machine's
+ * first player's */
 s32 frontPanelWheel(s32 slot)
 {
     extern s32 inputMenuWheel(void);
     const s32 wheel = inputMenuWheel();
 
-    if (slot != frontPointerSlot()) return 0;
+    if (wheel == 0 || slot != frontPointerSlot() || frontPointerElsewhere()) return 0;
     return wheel > 0 ? -1 : wheel < 0 ? 1 : 0;
 }
 
@@ -10091,6 +10123,7 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 /* a list longer than the page at menu0E's place moves up into the room under the folder's
  * OHMSS (owner, 2026-12-15): its rows by FOLDER_LIFT (ten fit), its title a little less */
 #define FOLDER_LIFT 0x1B
+#define FOLDER_CLOSE 0x10       /* a list one or two rows too long for that closes up, and is one page still */
 #define FOLDER_TITLE_LIFT 0x13
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
@@ -10177,8 +10210,8 @@ s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count)
     return now == was ? cursor : pinned + now;   /* from a row above the columns, onto the page turned to */
 }
 
-/* text in Bank Gothic at y, centred on the paper or (left) from its left edge, cut at right */
-static Gfx *frontFolderFootLine(Gfx *DL, const char *words, s32 y, s32 left, s32 right)
+/* text in Bank Gothic at y, centred between the paper's left edge and right, cut there */
+static Gfx *frontFolderFootLine(Gfx *DL, const char *words, s32 y, s32 right)
 {
     char text[96];
     s32 th;
@@ -10195,7 +10228,7 @@ static Gfx *frontFolderFootLine(Gfx *DL, const char *words, s32 y, s32 left, s32
         snprintf(said, sizeof(said), "%s", words);
     }
     textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-    x = left ? FOLDER_LEFT + 2 : FOLDER_LEFT + (right - FOLDER_LEFT - tw) / 2;
+    x = FOLDER_LEFT + (right - FOLDER_LEFT - tw) / 2;
     return frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
 }
 
@@ -10210,7 +10243,8 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     const s32 lifted = count > (foot - at) / FOLDER_PITCH;
     const s32 top = at - (lifted ? FOLDER_LIFT : 0);
     const s32 titley = FOLDER_TITLE_Y - (lifted ? FOLDER_TITLE_LIFT : 0);
-    const s32 shown = (foot - top) / FOLDER_PITCH;
+    const s32 pitch = count > (foot - top) / FOLDER_PITCH && count * FOLDER_CLOSE <= foot - top ? (foot - top) / count : FOLDER_PITCH;
+    const s32 shown = (foot - top) / pitch;
     const s32 arrowsx = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - FRONT_SCROLL_W / 2 - 2;
     /* a list longer than the page: its rows stop short of the scroll arrows */
     const s32 rowsright = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - (count > shown ? FRONT_SCROLL_W + 6 : 0);
@@ -10251,23 +10285,30 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         textMeasure(&th, &tw, (char *)rows[i].value, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
         if (tw > valuew) valuew = tw;
     }
-    /* the values keep at least half the line; rows that stop short of the paper (FACE beside
-     * its figure) give the labels what short values leave */
+    /* the values keep at least half the line, or what the page's longest needs: the names have the
+     * rest (Rules' "Host Equalization:" was cut beside an "On") */
     cap = (FOLDER_LEFT + rowsright) / 2;
-    if (s_folderRowsRight > FOLDER_LEFT && rowsright - (valuew < 80 ? valuew : 80) - 4 > cap)
-        cap = rowsright - (valuew < 80 ? valuew : 80) - 4;
+    i = s_folderRowsRight > FOLDER_LEFT && valuew > 80 ? 80 : valuew;   /* (FACE, beside its figure: 80 is plenty) */
+    if (rowsright - i - 4 > cap) cap = rowsright - i - 4;
     if (valuex > cap) valuex = cap;
 
     for (i = scroll; i < scroll + shown && i < count; i++)
     {
         const FrontOptionRow *r = &rows[i];
         const s32 alpha = r->dim ? 0x70 : 0xFF;
-        const s32 ty = top + (i - scroll) * FOLDER_PITCH;
+        const s32 ty = top + (i - scroll) * pitch;
         const s32 hasValue = r->value != NULL && r->value[0];
 
-        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, rowsright, ty + FOLDER_PITCH - 3);
+        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, rowsright, ty + pitch - 3);
         frontPanelFit(text, sizeof(text), r->label, (hasValue ? valuex - 8 : rowsright) - labelx,
                       ptrFontZurichBoldChars, ptrFontZurichBold);
+        if (hasValue && strcmp(text, r->label) != 0)
+        {
+            static char said[96];   /* as a foot line's: a row's own name, cut */
+
+            if (strncmp(said, r->label, sizeof(said) - 1) != 0) sysLogPrintf(LOG_NOTE, "folder: a row's name does not fit: %s", r->label);
+            snprintf(said, sizeof(said), "%s", r->label);
+        }
         value[0] = '\0';
         if (hasValue) frontPanelFit(value, sizeof(value), r->value, rowsright - valuex, ptrFontZurichBoldChars, ptrFontZurichBold);
         if (i == cursor)
@@ -10298,15 +10339,15 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
                 s32 vw;
 
                 textMeasure(&th, &vw, value, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-                frontPanelHit(FRONT_HIT_STEP + i * 2, valuex - 6, ty - 3, valuex + vw / 2, ty + FOLDER_PITCH - 3);
-                frontPanelHit(FRONT_HIT_STEP + i * 2 + 1, valuex + vw / 2, ty - 3, valuex + vw + 6, ty + FOLDER_PITCH - 3);
+                frontPanelHit(FRONT_HIT_STEP + i * 2, valuex - 6, ty - 3, valuex + vw / 2, ty + pitch - 3);
+                frontPanelHit(FRONT_HIT_STEP + i * 2 + 1, valuex + vw / 2, ty - 3, valuex + vw + 6, ty + pitch - 3);
             }
         }
     }
     /* rows out of view above or below: the arrows beside the first and the last row shown */
     if (scroll > 0) DL = frontScrollArrow(DL, arrowsx, top - 2, 0);
-    if (scroll + shown < count) DL = frontScrollArrow(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH - 2, 1);
-    if (count > shown) DL = frontPageLabel(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH / 2 + 3, scroll / shown, (count + shown - 1) / shown);
+    if (scroll + shown < count) DL = frontScrollArrow(DL, arrowsx, top + (shown - 1) * pitch - 2, 1);
+    if (count > shown) DL = frontPageLabel(DL, arrowsx, top + (shown - 1) * pitch / 2 + 3, scroll / shown, (count + shown - 1) / shown);
     {
         /* what the page shows of its list, once a change (test_folder_scroll.py) */
         static s32 s_scrollLogged[MAX_PLAYER_COUNT];
@@ -10371,8 +10412,8 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     }
     else if (info != NULL && info[0])
     {
-        if (s_folderAbove[0]) DL = frontFolderFootLine(DL, s_folderAbove, FOLDER_FOOT_Y - FOLDER_ABOVE, 0, FOLDER_RIGHT);
-        DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, 0, FOLDER_RIGHT);
+        if (s_folderAbove[0]) DL = frontFolderFootLine(DL, s_folderAbove, FOLDER_FOOT_Y - FOLDER_ABOVE, FOLDER_RIGHT);
+        DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, FOLDER_RIGHT);
     }
     s_folderAbove[0] = '\0';
     s_folderPinned[s_folderSlot] = 0;
@@ -10588,8 +10629,8 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
         }
         for (c = 0; c < 4; c++) s_logged[c] = now[c];
     }
-    if (s_folderAbove[0]) DL = frontFolderFootLine(DL, s_folderAbove, foot, 1, turns ? FOLDER_RIGHT - 0x50 : FOLDER_RIGHT);
-    if (info != NULL && info[0]) DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, 1, FOLDER_RIGHT);
+    if (s_folderAbove[0]) DL = frontFolderFootLine(DL, s_folderAbove, foot, turns ? FOLDER_RIGHT - 0x50 : FOLDER_RIGHT);
+    if (info != NULL && info[0]) DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, FOLDER_RIGHT);
     s_folderAbove[0] = '\0';
     s_folderInfoRight = 0;
     s_folderUnnumbered = 0;
@@ -10648,7 +10689,7 @@ Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s3
     if (info != NULL && info[0])
     {
         /* the folder's foot, centred, as its other pages' */
-        DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, 0, FOLDER_RIGHT);
+        DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, FOLDER_RIGHT);
     }
     s_folderInfoRight = 0;
     s_folderUnnumbered = 0;
@@ -10835,7 +10876,7 @@ Gfx *frontFolderTeamsDraw(Gfx *DL, const FrontTeamEntry *e, s32 count, s32 pick,
             DL = frontPrintText(DL, &x, &y, (s8 *)"Open", ptrFontZurichBoldChars, ptrFontZurichBold, 0x60, viGetX(), viGetY(), 0, 0);
         }
     }
-    if (note != NULL && note[0]) DL = frontFolderFootLine(DL, note, FOLDER_FOOT_Y, 1, FOLDER_RIGHT);
+    if (note != NULL && note[0]) DL = frontFolderFootLine(DL, note, FOLDER_FOOT_Y, FOLDER_RIGHT);
     return frontFolderTabsEnd(DL, "OK", 0, 0);
 }
 

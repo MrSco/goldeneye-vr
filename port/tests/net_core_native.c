@@ -1536,6 +1536,63 @@ EXPORT int test_core_match_lobby(void) {
     }
     return 0;
 }
+static void votePacket(ENetPeer *peer,int slot,int kind,int vote) {
+    u8 raw[2]={(u8)kind,(u8)vote};struct netbuf b={.data=raw,.size=sizeof(raw)};
+    netbufStartReadData(&b,raw,2);netReceiveVote(peer,slot,&b,10);
+}
+/* The lobby's votes are tallied as its countdown begins; one after that missed the match and stood
+ * in the next one's ballot. In a match a vote is for the round after it, whenever it is cast. */
+EXPORT int test_core_lobby_ballot(void) {
+    fixture(0);s_lobby_state.config.lobby=1;s_lobby_state.config.warmup=NET_WARMUP_RULE_OFF;s_lobby_state.config.next_round=NET_NEXT_VOTE;
+    CHECK(netLobbyHostLaunchMatch());
+    for(int i=0;i<4;i++){s_lobby_state.slots[i].loaded=1;s_lobby_state.slots[i].ready=1;}
+    netReadyProgress();netClearVotes(-1);
+    static ENetHost lobby_host;
+    int first=netStageIndexOf(31),late=netStageIndexOf(34);
+    CHECK(first>=0 && late>=0 && first!=late && netStageEligible(first));
+    s_host=&lobby_host;s_client_peers[1]=&hit_peers[1];
+    /* before anyone asks for votes, as v0.6.7's window took them: the host's own, a guest's */
+    CHECK(netBallotOpen() && !netVoteRequested());
+    netSetVoteSlot(0,NET_BALLOT_STAGE,first);votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,first);
+    CHECK(netGetVote(NET_BALLOT_STAGE,0)==first && netGetVote(NET_BALLOT_STAGE,1)==first);
+    s_client_peers[1]=NULL;netHostStartRoundNow();s_client_peers[1]=&hit_peers[1];   /* (its clock is not this test's) */
+    CHECK(s_countdown_end_us && s_round.lobby && s_lobby_state.config.stage==31 && netGetVote(NET_BALLOT_STAGE,1)<0);
+    CHECK(!netBallotOpen());
+    sent_size=0;
+    netSetVoteSlot(0,NET_BALLOT_STAGE,late);votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);
+    CHECK(netGetVote(NET_BALLOT_STAGE,0)<0 && netGetVote(NET_BALLOT_STAGE,1)<0);
+    CHECK(sent_size==9+GEVR_MAX_PLAYERS && sent_data[sent_size-GEVR_MAX_PLAYERS+1]==0xFF);   /* their screen is told */
+    /* the countdown stopped: open again */
+    netHostReturnToLobby();CHECK(!s_countdown_end_us && netBallotOpen());
+    votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);CHECK(netGetVote(NET_BALLOT_STAGE,1)==late);
+    /* in a match, the round after: a countdown closes nothing */
+    s_round.lobby=0;s_countdown_end_us=clock_us+1000000;CHECK(netBallotOpen());
+    netSetVoteSlot(0,NET_BALLOT_STAGE,first);CHECK(netGetVote(NET_BALLOT_STAGE,0)==first);
+    s_lobby_state.config.next_round=NET_NEXT_SHUFFLE;CHECK(!netBallotOpen());
+    s_countdown_end_us=0;s_host=NULL;s_client_peers[1]=NULL;netClearVotes(-1);
+    return 0;
+}
+/* A page about a player is theirs, not the slot's: Kick, asked for a guest who then left, put out
+ * the bot that had taken the place (or, in co-op, the next guest) */
+EXPORT int test_core_slot_occupant(void) {
+    fixture(0);
+    unsigned was,now;
+    CHECK(!netSlotOccupant(-1) && !netSlotOccupant(GEVR_MAX_PLAYERS));
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Ana");
+    s_client_peers[2]=&hit_peers[2];hit_peers[2].connectID=77;
+    was=netSlotOccupant(2);CHECK(was && was==netSlotOccupant(2));
+    s_lobby_state.slots[2].ready^=1;s_lobby_state.slots[2].chr_id^=1;s_lobby_state.slots[2].loaded^=1;
+    CHECK(netSlotOccupant(2)==was);   /* the same player, whatever they do */
+    s_lobby_state.slots[2].connected=0;CHECK(!netSlotOccupant(2));
+    s_lobby_state.slots[2].connected=1;hit_peers[2].connectID=78;now=netSlotOccupant(2);
+    CHECK(now && now!=was);           /* another connection of the same name */
+    s_client_peers[2]=NULL;was=netSlotOccupant(2);
+    s_lobby_state.slots[2].is_bot=1;CHECK(netSlotOccupant(2)!=was);
+    s_lobby_state.slots[2].is_bot=0;CHECK(netSlotOccupant(2)==was);
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Bea");CHECK(netSlotOccupant(2)!=was);
+    hit_peers[2].connectID=0;
+    return 0;
+}
 /* Practice (net_core.c): the Host page's saved choices as a deathmatch with Fixed bots, no lobby or
  * warmup, its own Cheats; the Host page's player count, bots, lobby, warmup and rules never
  * written by it; every next round straight into play */

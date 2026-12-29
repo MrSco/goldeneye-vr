@@ -46,6 +46,8 @@ typedef struct {
     unsigned char host;        /* this seat is the host's own (never on a dedicated server) */
     unsigned char playing;     /* a round in progress (else the warmup, or between rounds) */
     unsigned char teams;       /* a team scenario */
+    unsigned char fixed_size;  /* one that takes its own number of players (2 v 2: net_rules.h netScenarioFixedTeams) */
+    unsigned char lobby;       /* the pre-match lobby's pages: room for the host's map and guns beside the vote's */
     unsigned char voting;      /* the next round is voted */
     unsigned char own_weapons; /* a scenario with its own weapons (the Golden Gun, Gun Game): no weapons rows */
     unsigned char yolt;        /* You Only Live Twice: no game length */
