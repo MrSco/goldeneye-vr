@@ -343,6 +343,20 @@ static void fileListChecks() {
     files.begin("openRomPicker", root, root + "/Download");
     check(filesPress(ImGuiKey_GamepadFaceDown, GEVR_STORAGE_ASK) == GEVR_FILES_ALLOW, "without access, A asks for it");
     check(files.shown, "the list stays up while the headset asks");
+    // some of the files (a Steam Frame without the access): they are listed, and the rest asked for under them
+    filesFrame(GEVR_STORAGE_SOME); filesFrame(GEVR_STORAGE_SOME);
+    check(files.entries.size() == 3, "what can be read is listed");
+    {
+        auto onAllow = [] {
+            for (ImGuiWindow *w : GImGui->Windows) if (GImGui->NavId == w->GetID("Allow access...")) return true;
+            return false;
+        };
+        for (int i = 0; i < 8 && !onAllow(); i++) filesPress(ImGuiKey_GamepadDpadDown, GEVR_STORAGE_SOME);
+        check(onAllow() && filesPress(ImGuiKey_GamepadFaceDown, GEVR_STORAGE_SOME) == GEVR_FILES_ALLOW && files.shown,
+              "with some of the files, the stick reaches the question under them");
+        files.go(root + "/Download");
+        for (int i = 0; i < 8; i++) filesPress(ImGuiKey_GamepadDpadUp, GEVR_STORAGE_READ);
+    }
     filesFrame(GEVR_STORAGE_READ); filesFrame(GEVR_STORAGE_READ);
     check(files.entries.size() == 3 && files.entries[0].name == "roms" && files.entries[0].folder
           && files.entries[1].name == "A5C3" && files.entries[2].name == "Bond #1.z64" && files.entries[2].size == 3 << 20,

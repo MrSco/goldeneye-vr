@@ -38,7 +38,8 @@ def check_list():
     java = (ANDROID / "app/src/main/java/com/gevr/port/MainActivity.java").read_text(encoding="utf-8")
     body = java[java.index("public int sharedStorageAccess() {"):]
     frame = body[body.index('if ("frame".equals(BuildConfig.FLAVOR)) {'):body.index("Build.VERSION.SDK_INT != 29")]
-    assert re.search(r"return all \|\| \(seen != null && seen\.length > 0\) \? 2 : 1;", frame), frame
+    # without the access Android still lists an app its own files and the folders: those, and the question under them
+    assert re.search(r"return all \? 2 : seen != null && seen\.length > 0 \? 3 : 1;", frame), frame
     ask = body[body.index("public void askSharedStorage() {"):body.index("public void useFile(")]
     assert re.search(r'"frame"\.equals\(BuildConfig\.FLAVOR\).*ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION.*return;.*requestPermissions',
                      ask, re.S), ask

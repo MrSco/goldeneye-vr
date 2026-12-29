@@ -24,7 +24,7 @@ extern "C" __declspec(dllimport) unsigned long __stdcall GetFileAttributesW(cons
 #endif
 
 // MainActivity.sharedStorageAccess's answers
-enum { GEVR_STORAGE_NONE, GEVR_STORAGE_ASK, GEVR_STORAGE_READ };
+enum { GEVR_STORAGE_NONE, GEVR_STORAGE_ASK, GEVR_STORAGE_READ, GEVR_STORAGE_SOME };
 enum { GEVR_FILES_NONE, GEVR_FILES_PICKED, GEVR_FILES_CANCELLED, GEVR_FILES_SYSTEM, GEVR_FILES_ALLOW };
 
 struct GevrFileEntry {
@@ -188,7 +188,7 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
     }
     int result = GEVR_FILES_NONE;
     const float foot = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    if (access != GEVR_STORAGE_READ) {
+    if (access != GEVR_STORAGE_READ && access != GEVR_STORAGE_SOME) {
         ImGui::BeginChild("ask", ImVec2(0, -foot), ImGuiChildFlags_NavFlattened);   // a pad reaches in and out
         ImGui::TextWrapped("To list the files on this headset, GoldenEye VR needs access to its storage.");
         ImGui::Spacing();
@@ -255,6 +255,12 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
                 result = GEVR_FILES_PICKED;
             }
         }
+        // some of the files: the rest only once the player allows it
+        if (access == GEVR_STORAGE_SOME) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("Not every file shows here until GoldenEye VR may read them all.");
+            if (ImGui::Button("Allow access...")) result = GEVR_FILES_ALLOW;
+        }
         if (!s.readable) ImGui::TextWrapped("This folder can't be read.");
         else if (s.entries.empty())
             ImGui::TextWrapped("%s", !s.all && !s.only.empty() ? "Nothing to choose here. All files lists the rest."
@@ -270,7 +276,7 @@ inline int gevrFileListModal(GevrFileList &s, int access, std::string *chosen) {
         ImGui::SameLine();
         if (ImGui::Button(s.systemLabel.c_str())) result = GEVR_FILES_SYSTEM;
     }
-    if (access == GEVR_STORAGE_READ && !s.only.empty()) {
+    if (access >= GEVR_STORAGE_READ && !s.only.empty()) {
         ImGui::SameLine();
         if (ImGui::Checkbox("All files", &s.all)) s.listedAt = -1;
     }

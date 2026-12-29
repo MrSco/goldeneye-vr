@@ -357,10 +357,11 @@ public class MainActivity extends SDLActivity {
 
     /**
      * Whether files outside the app's folder (Download) can be read by path: 0 never, 1 once the
-     * player allows it, 2 yes. Android 10 with the quest1 flavor's requestLegacyExternalStorage, and
-     * the Steam Frame (issue #445): its Lepton opens the system's file window out of sight, and grants
-     * the frame flavor's all-files access at install; where it has not (and Download shows nothing),
-     * the list asks for it. Elsewhere Android 11 and later never allow it, and there the system's file
+     * player allows it, 2 yes, 3 some of them (the others once allowed). Android 10 with the quest1
+     * flavor's requestLegacyExternalStorage, and the Steam Frame (issue #445): its Lepton opens the
+     * system's file window out of sight, and grants the frame flavor's all-files access at install;
+     * where it has not, the list asks for it, under what Download shows without (an app's own files
+     * and the folders). Elsewhere Android 11 and later never allow it, and there the system's file
      * window works.
      */
     public int sharedStorageAccess() {
@@ -372,7 +373,7 @@ public class MainActivity extends SDLActivity {
                 Log.i(TAG, "Storage: all files " + all + ", Download "
                         + (seen != null ? seen.length + " files" : "not read"));
             }
-            return all || (seen != null && seen.length > 0) ? 2 : 1;
+            return all ? 2 : seen != null && seen.length > 0 ? 3 : 1;
         }
         if (android.os.Build.VERSION.SDK_INT != 29 || !android.os.Environment.isExternalStorageLegacy()) return 0;
         return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
