@@ -41,11 +41,20 @@ stereo, no crash.
 144 Hz on Quest 3 with the N64 and HD art, 120 with Bean; Menu sounds (Options > Audio) turns off
 every menu's clicks; GoldenEye's crosshair is on every menu page, for the stick, the mouse, a finger
 and the laser; Open Games and LAN Games are a table with a ping column. Internet pings come from the
-lobby service (goldeneyevr.com a4ee4ba, committed, **not deployed**): until then that column is not
-drawn. Report #100 was no crash: a stop of 0.97 s on a Quest 2 as the folders came back after a
+lobby service (goldeneyevr.com a4ee4ba, deployed 2026-12-28, not pushed). Report #100 was no crash: a stop of 0.97 s on a Quest 2 as the folders came back after a
 mission, the HD pack's 299 backdrop lines each a texture; now one picture (Quest 3: that frame 268 ms,
 now 31). 7934ddd7 is on the owner's Quest. The tests of all this pass on Linux and Windows; the web,
 server, iOS, tvOS and visionOS builds link. The full suite has not run since b7a9a936.
+
+**Every lobby is folder pages (owner, 2026-12-28; [notes](docs/match-lobby.md)):** the pre-match lobby
+was the pause window for one player and a half-screen folder each on a split screen; it is now laid out
+and worked as Practice and Host a Game are, for one player or four, and the co-op party's Hosting page
+is the same page. Enter is the START tab there; it chose the lit row in the old window. Escape goes back
+on every folder page and closes the settings panel.
+
+**#448:** from Dam's island only the island was drawn, there and on the way back: a room no portal leads
+out of is looked out of from the room that sees it now (gevr_viewroom.c; Dam 81, Depot 87 and 88 are the
+only ones). test_dam_boat_play.py checks the picture out, there and back; 0.6.7 fails it.
 
 **On t3/fix-coop-controls-ammo (local, not pushed), from the owner's Quest + Apple TV co-op
 test of 2026-12-26:** a guest whose host stops hosting is no longer stuck on "Joining"

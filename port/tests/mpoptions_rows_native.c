@@ -170,9 +170,49 @@ int main(void)
         CHECK(n > 0 && n <= GEVR_SETUP_ROW_COUNT, "combination %d: %d rows", bits, n);
         for (int i = 0; i < n; i++) for (int k = i + 1; k < n; k++) CHECK(ids[i] != ids[k], "combination %d: row %d twice", bits, ids[i]);
         CHECK(has(GEVR_SETUP_CHARACTER) && has(GEVR_SETUP_HEALTH) && has(GEVR_SETUP_SCENARIO), "combination %d: the folder's core", bits);
+        /* the pre-match lobby shows every row on one of its pages, but the three it has as something else */
+        for (int i = 0; i < n; i++)
+        {
+            const int page = gevrLobbyRowPage(ids[i]);
+            const int other = ids[i] == GEVR_SETUP_DROP_OUT || ids[i] == GEVR_SETUP_RETURN || ids[i] == GEVR_SETUP_FULL_MENU;
+            CHECK(other ? page == -1 : page == GEVR_LOBBY_MATCH || page == GEVR_LOBBY_RULES || page == GEVR_LOBBY_YOU,
+                  "combination %d: row %d is on no page of the lobby (%d)", bits, ids[i], page);
+            if (page == GEVR_LOBBY_YOU) CHECK(!hostonly[i], "combination %d: row %d, the host's, is with a player's own", bits, ids[i]);
+        }
+    }
+
+    /* PREVIOUS from every page of it leads back to the first, whose own asks to leave */
+    for (int page = 0; page < GEVR_LOBBY_PAGE_COUNT; page++)
+    {
+        int at_page = page, steps = 0;
+        while (gevrLobbyPageParent(at_page) >= 0 && steps++ < GEVR_LOBBY_PAGE_COUNT) at_page = gevrLobbyPageParent(at_page);
+        CHECK(at_page == GEVR_LOBBY_ROOT, "page %d leads back to %d, not the first", page, at_page);
+    }
+
+    /* each local player's page: 4:3, in the screen, over no other's, and as large as that lets it be */
+    {
+        static const float shapes[] = { 4.0f / 3.0f, 16.0f / 10.0f, 16.0f / 9.0f, 19.5f / 9.0f, 21.0f / 9.0f, 32.0f / 9.0f };
+        int box[4][4];
+        CHECK(!gevrLobbyPageBox(0, 1, 16.0f / 9.0f, 3600, box[0]) && box[0][2] == 3600 && box[0][3] == 3600, "one player: the whole screen");
+        for (int a = 0; a < 6; a++) for (int players = 2; players <= 4; players++)
+        {
+            for (int k = 0; k < players; k++)
+            {
+                const int *b = box[k];
+                float shape;
+                CHECK(gevrLobbyPageBox(k, players, shapes[a], 3600, box[k]), "a part of the screen");
+                shape = shapes[a] * b[2] / b[3];
+                CHECK(shape > 1.32f && shape < 1.35f, "%d of %d at %.2f: the page is %.3f wide for its height", k + 1, players, shapes[a], shape);
+                CHECK(b[0] >= 0 && b[1] >= 0 && b[0] + b[2] <= 3600 && b[1] + b[3] <= 3600, "%d of %d at %.2f: off the screen", k + 1, players, shapes[a]);
+                CHECK(b[2] >= 1799 || b[3] >= (players > 2 ? 1799 : 3599), "%d of %d at %.2f: smaller than it could be", k + 1, players, shapes[a]);
+                for (int j = 0; j < k; j++)
+                    CHECK(box[j][0] + box[j][2] <= b[0] || b[0] + b[2] <= box[j][0] || box[j][1] + box[j][3] <= b[1] || b[1] + b[3] <= box[j][1],
+                          "%d of %d at %.2f: over player %d's", k + 1, players, shapes[a], j + 1);
+            }
+        }
     }
 
     if (failures) { printf("%d failures\n", failures); return 1; }
-    printf("PASS: the Multiplayer Options folder's rows per mode, seat, phase, scenario and vote\n");
+    printf("PASS: the Multiplayer Options folder's rows per mode, seat, phase, scenario and vote; each on a page of the pre-match lobby; the players' pages 4:3 beside each other\n");
     return 0;
 }

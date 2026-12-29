@@ -4991,7 +4991,31 @@ static void gfx_screen_box_map(int32_t& x, int32_t& y) {
     y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
 }
 
+/* A page of the menus in a part of the screen (hudaspect.h gSPPageBoxEXT): fractions of the
+ * target, from its top left; w 0 none. */
+static struct { float x, y, w, h; } s_pageBox;
+
+static void gfx_adjust_to_target(XYWidthHeight* area, bool preserve_aspect);
+
+/* a viewport or a scissor, native pixels, to the target's: and into the page's box, its edges
+ * out to whole pixels so that two boxes side by side leave no seam */
 static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_aspect = false) {
+    gfx_adjust_to_target(area, preserve_aspect && s_pageBox.w <= 0.0f);
+    if (s_pageBox.w > 0.0f) {
+        const float fboW = gevr_target_width();
+        const float fboH = gevr_target_height();
+        const float left = s_pageBox.x * fboW + area->x * s_pageBox.w;
+        const float foot = fboH * (1.0f - s_pageBox.y - s_pageBox.h) + area->y * s_pageBox.h;   // GL's: from the bottom
+        const float right = left + area->width * s_pageBox.w;
+        const float top = foot + area->height * s_pageBox.h;
+        area->x = (int16_t)floorf(left);
+        area->y = (int16_t)floorf(foot);
+        area->width = (uint32_t)std::max(0.0f, ceilf(right) - floorf(left));
+        area->height = (uint32_t)std::max(0.0f, ceilf(top) - floorf(foot));
+    }
+}
+
+static void gfx_adjust_to_target(XYWidthHeight* area, bool preserve_aspect) {
     if (gevr_screen_pass && gevr_target_width() * 3 > gevr_target_height() * 4 + 4) {
         // The 2D screen wider than 4:3 (Screen shape 16:9): the canvas is
         // stretched across it, as the vertices are (clip space), so X and Y
@@ -5054,7 +5078,11 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
 
 
 
+static Vp_t s_pageBoxVp;            // the last viewport and scissor as the game gave them: set again as a page's box begins or ends
+static uint32_t s_pageBoxScissor[5];
+
 static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
+    if (viewport != &s_pageBoxVp) s_pageBoxVp = *viewport;
     float width  = 2.0f * viewport->vscale[0] / 4.0f;
     float height = 2.0f * viewport->vscale[1] / 4.0f;
     float x = viewport->vtrans[0] / 4.0f - width / 2.0f;
@@ -5150,6 +5178,11 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
 
 
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+    s_pageBoxScissor[0] = mode;
+    s_pageBoxScissor[1] = ulx;
+    s_pageBoxScissor[2] = uly;
+    s_pageBoxScissor[3] = lrx;
+    s_pageBoxScissor[4] = lry;
     if (s_screenBox) {   // #399: a watch page's clip, into its view
         int32_t x0 = (int32_t)ulx, y0 = (int32_t)uly, x1 = (int32_t)lrx, y1 = (int32_t)lry;
         gfx_screen_box_map(x0, y0);
@@ -5210,6 +5243,13 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
     rdp.viewport_or_scissor_changed = true;
 }
 
+
+static void gfx_sp_page_box(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    const float unit = 1.0f / 3600.0f;   // GE_PAGE_BOX_UNITS
+    s_pageBox = { x * unit, y * unit, h > 0 ? w * unit : 0.0f, h * unit };
+    if (s_pageBoxVp.vscale[0] != 0) gfx_calc_and_set_viewport(&s_pageBoxVp);
+    gfx_dp_set_scissor(s_pageBoxScissor[0], s_pageBoxScissor[1], s_pageBoxScissor[2], s_pageBoxScissor[3], s_pageBoxScissor[4]);
+}
 
 static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t width, uint32_t tex_flags, const void* addr) {
     if (s_depthPullList == 1) {   /* VR_DEPTH_PULL_NEXT: the first list's later pictures, a level on */
@@ -7437,6 +7477,9 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_EXTRAGEOMETRYMODE_EXT:
                 gfx_sp_extra_geometry_mode(~C0(0, 24), cmd->words.w1);
                 break;
+            case G_PAGE_BOX_EXT:
+                gfx_sp_page_box(C0(12, 12), C0(0, 12), C1(16, 16), C1(0, 16));
+                break;
             case (uint8_t)G_TRI1:
                 if (s_beanPassSkip) break;
                 gfx_sp_tri1(C1(16, 8) / 10, C1(8, 8) / 10, C1(0, 8) / 10, false);
@@ -8050,6 +8093,7 @@ extern "C" void gfx_run(Gfx* commands) {
     }
     gfx_sp_reset();
     s_screenBox = false;   // #399: a box never outlives the frame that opened it
+    s_pageBox.w = 0.0f;
 
 #ifdef GEVR
     gevr_texpack_frame();

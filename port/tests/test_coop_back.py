@@ -46,14 +46,14 @@ SESSION_WORDS = ('Registering online lobby...', 'Lobby online')   # vr_menus.cpp
 # the mode select's Solo row (front.c MODESEL_ROW(0), above Multiplayer's 780: 0x20 of 330)
 SOLO = (490, 683)
 
-# a. hosted, B on Hosting; HOST again; Stop Hosting (Code, Players, Voice, Choose the Mission,
-# Stop Hosting: four down); B, B to the mode select; Solo
+# a. hosted, B on Hosting; HOST again; Stop Hosting (Choose the Mission, Invite, Voice, Settings and
+# Friends, Faces, Drop Weapon, Stop Hosting: six down); B, B to the mode select; Solo
 HOSTED = COOP_HOST[:-1] + [
     '22000 wait coop: hosting: folder open', '24000 shot hosting', '24500 pad b 100',
     '25000 wait coop: folder open', '26500 shot back', '27000 pad a 100', on_page(27200, 'host'), '27500 pad start 100',
     '28000 wait coop: hosting: folder open', '30000 pad dpdown 100', '30500 pad dpdown 100',
-    '31000 pad dpdown 100', '31500 pad dpdown 100', '32000 shot stoprow', '32500 pad a 100',
-    '33000 wait coop: folder open', '34500 shot stopped', '35500 pad b 100', '36500 pad b 100',
+    '31000 pad dpdown 100', '31500 pad dpdown 100', '32000 pad dpdown 100', '32500 pad dpdown 100', '33100 shot stoprow', '33600 pad a 100',
+    '34000 wait coop: folder open', '34500 shot stopped', '35500 pad b 100', '36500 pad b 100',
     '37000 wait after menu=6 sched', f'38500 mouse {SOLO[0]} {SOLO[1]}', f'38800 mouse {SOLO[0] + 1} {SOLO[1] + 1}',
     '39500 pad a 100', '40000 wait after menu=7 sched', '42000 shot solo', '43000 quit']
 

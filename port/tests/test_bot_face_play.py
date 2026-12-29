@@ -30,6 +30,7 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import logs, run
+from test_bot_character_play import PLAYER_PAGE, SELECT_CHARACTER
 from test_catch_oddjob_sync import Copy, wait
 from test_online_folder import HOST, TO_PRACTICE, script
 from test_photo_sync import BLUE, RED, photos, put
@@ -188,7 +189,7 @@ def main():
     (root / 'host' / 'goldeneye-vr.ini').write_text(hini)
     (root / 'player' / 'goldeneye-vr.ini').write_text('[VR]\nFrameRate=60\nMpChr=0\n')
     face_files(root / 'host')
-    (root / 'host' / 'script.txt').write_text(script(HOST[:-1] + LOBBY_PLAYER_TAB + LOBBY_SELECT_CHARACTER
+    (root / 'host' / 'script.txt').write_text(script(HOST[:-1] + PLAYER_PAGE + SELECT_CHARACTER
                                                      + strip_to_blue(LOBBY_STRIP_AT)))
     both = [host, player]
     try:
@@ -236,12 +237,10 @@ def main():
     return 1 if failed else 0
 
 
-# the pause window (canvas units) in Practice and the lobby window: the Player tab, then its
-# Select Character button; a pointer moves twice before a click lands (test_bot_character_play.py)
+# the pause window (canvas units) in Practice: the Player tab, then its Select Character button; a
+# pointer moves twice before a click lands. The lobby's are its folder pages (test_bot_character_play.py)
 PAUSE_PLAYER_TAB = ['32500 point 260 140', '32800 point 269 147', '33300 click 80']
 PAUSE_SELECT_CHARACTER = ['34000 point 140 810', '34300 point 147 816', '34800 click 80']
-LOBBY_PLAYER_TAB = ['26500 point 260 140', '26800 point 269 147', '27300 click 80']
-LOBBY_SELECT_CHARACTER = ['28000 point 140 810', '28300 point 147 816', '28800 click 80']
 LOBBY_STRIP_AT = 80000   # the player has joined by then (the test waits for it)
 
 

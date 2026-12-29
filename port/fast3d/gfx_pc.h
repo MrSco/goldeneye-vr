@@ -148,6 +148,10 @@ extern "C" {
 #ifndef G_CLEAR_DEPTH_EXT
 #define G_CLEAR_DEPTH_EXT 0x7E
 #endif
+// a page of the menus in a part of the screen (hudaspect.h gSPPageBoxEXT)
+#ifndef G_PAGE_BOX_EXT
+#define G_PAGE_BOX_EXT 0x66
+#endif
 
 #endif
 

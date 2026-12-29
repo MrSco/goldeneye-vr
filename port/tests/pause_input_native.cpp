@@ -28,6 +28,9 @@ static int gevrMpOptionsStartPressed(int slot) {
     if(!warmup || coop || slot!=localSlot)return 0;
     players[slot].mpmenuon=1;panelOpen=1;folderOpens++;return 1;
 }
+/* the pre-match lobby on the title stage: its pages read Start themselves (gevr_lobby.inc.h) */
+static int inLobby;
+static int gevrInMatchLobby() { return inLobby; }
 static int gevrNativePauseOpen() { return online && !inMenus && players[localSlot].mpmenuon && !panelOpen; }
 static int get_button_state(int,const char*) { return trigger; }
 static TestPad poll(int start) {
@@ -121,6 +124,10 @@ int main() {
         poll(0);poll(1);check(panelCancels==1 && !panelOpen && !players[0].mpmenuon,"the next Start leaves the folder and closes the menu");
         poll(0);warmup=0;
     }
+    /* the pre-match lobby: Start is its pages' (the host's START, READY), and opens nothing */
+    online=1;inLobby=1;players[0].mpmenuon=0;poll(0);
+    check((poll(1).button&START_BUTTON) && !players[0].mpmenuon,"the lobby's pages get Start");
+    poll(0);inLobby=0;
     online=0;coop=0;horde=0;check(poll(1).button&START_BUTTON,"solo Start still reaches the watch");
     online=1;inMenus=1;check(poll(1).button&START_BUTTON,"title Start keeps its normal behavior");
     puts("PASS: production Start routing keeps deathmatch/horde panel, routes co-op to watch, leaves game screens and preserves trigger release");

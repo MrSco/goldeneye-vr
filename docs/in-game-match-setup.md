@@ -192,7 +192,8 @@ A dedicated server builds its match from its ini and command line, as before.
 
 ## The LOBBY page and the pause window (plan commit 9)
 
-The rows the folder holds are not repeated elsewhere. The LOBBY page (split
+The pre-match lobby is pages of the folder of its own (docs/match-lobby.md);
+this is a match's. The rows the folder holds are not repeated elsewhere. The LOBBY page (split
 screen, a round in progress) is the quick page between rounds: the votes,
 READY, START MATCH, RETURN TO LOBBY, MULTIPLAYER OPTIONS, DROP OUT and FULL
 MENU (`GevrMenuPage.shows`, `gevrLobbyQuickRow`). The pause window

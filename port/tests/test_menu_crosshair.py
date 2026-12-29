@@ -97,7 +97,7 @@ static u64 sysGetMicroseconds(void) { return s_now; }
 static f32 floorFloat(f32 v) { return floorf(v); }
 void gevrVrScreenPointerOwnCursor(void) { s_ownCursor++; }
 s32 gevrVrScreenPointer(f32 *u, f32 *v) { *u = s_ptrU; *v = s_ptrV; return s_ptr; }
-static void frontPointerToFrame(f32 u, f32 v, f32 *x, f32 *y) { *x = u * 440.0f; *y = v * 330.0f; }
+static void frontPointerToFrame(s32 slot, f32 u, f32 v, f32 *x, f32 *y) { (void)slot; *x = u * 440.0f; *y = v * 330.0f; }
 static s32 joyGetStickX(s32 slot) { (void)slot; return 0; }
 static s32 joyGetStickY(s32 slot) { (void)slot; return 0; }
 static u16 joyGetButtons(s32 slot, u16 mask) { return s_held[slot] & mask; }
@@ -250,8 +250,8 @@ int main(void)
     PAGE(0, 0, 0);
     check(size(97, 97, 0), "h. two players at the folder's own pages, which stand in 4:3: round");
     current_menu = MENU_MP_LOBBY;
-    frame(0, 0, 0, 0, 0, 0, 440, 165, 1);
-    check(size(97, 97, 1), "h. two players' lobby fills the wide screen: round, the same size");
+    PAGE(0, 0, 0);
+    check(size(97, 97, 0), "h. two players' lobby: each page 4:3 in its part of the screen (gevrLobbyPageBox), round, the page's size");
     s_stage = 33; s_frame[0] = 320; s_frame[1] = 220;
     frame(0, 0, 0, 0, 0, 0, 320, 110, 1);
     check(size(97, 97, 1), "h. a match's smaller frame: the same size on the screen");

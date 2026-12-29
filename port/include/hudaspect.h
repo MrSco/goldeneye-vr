@@ -34,6 +34,22 @@
         _g->words.w1 = (mode);                                                           \
     } while (0)
 
+/*
+ * A whole page of the menus drawn into a part of the screen: the split screen's lobby, each
+ * player's folder in its own (front.c constructor_menu_mplobby; front.c frontFolderPageBegin has the part, gevr_mpoptions.c gevrLobbyPageBox works it out). x, y,
+ * w, h are GE_PAGE_BOX_UNITS to the screen's width and height; w 0 ends it. Everything the page
+ * draws (its 3D folder, its text, its scissors) goes there, and the aspect modes above are off:
+ * the box itself has the page's shape.
+ */
+#define GE_PAGE_BOX_UNITS 3600
+#define GE_PAGE_BOX_EXT 0x66   /* G_PAGE_BOX_EXT (port/fast3d/gfx_pc.h) */
+#define gSPPageBoxEXT(pkt, x, y, w, h)                                                   \
+    do {                                                                                 \
+        Gfx *_g = (Gfx *)(pkt);                                                          \
+        _g->words.w0 = ((u32)GE_PAGE_BOX_EXT << 24) | (((u32)(x) & 0xFFFu) << 12) | ((u32)(y) & 0xFFFu); \
+        _g->words.w1 = (((u32)(w) & 0xFFFFu) << 16) | ((u32)(h) & 0xFFFFu);              \
+    } while (0)
+
 extern float portNativeAspect(void);   /* port/fast3d/gfx_pc.cpp */
 extern int gevrLocalViewCount(void);    /* port/src/net/net_core.c */
 

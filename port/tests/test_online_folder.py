@@ -190,14 +190,14 @@ NAMES = (['0 axis2 leftx 0 1'] + TO_NAMES
             '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100', '29000 pad b 100',
             f'29500 mouse {FIRST_X} {FIRST["coop"]}', f'29800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '30500 pad a 100', on_page(30700, 'coop'),
             '32000 pad start 100', '34000 pad2 a 100', '36000 pad start 100', '40000 quit'])
-# Coop Campaign, Host Online, HOST: the Hosting page (Code, Players, Voice, Choose the
-# Mission, Stop Hosting); A copies the code; Players and back; START: the mission select;
-# its PREVIOUS (B): Hosting again; down to Stop Hosting, A
-HOSTING = COOP_HOST[:-1] + ['22000 wait coop: hosting: folder open', '27000 shot hosting', '28000 pad a 100', '29000 shot copied',
-                            '30000 pad dpdown 100', '30600 pad a 100', '32000 shot players', '33000 pad b 100',
+# Coop Campaign, Host Online, HOST: the Hosting page (Choose the Mission, Invite, Voice, Settings
+# and Friends, Faces, Drop Weapon, Stop Hosting, then the players' table); A on Invite copies the
+# link; up past the first line and the START tab to the last, the host's own in the table: A, their page, and back;
+# START: the mission select; its PREVIOUS (B): Hosting again, on its first line; down to Stop Hosting, A
+HOSTING = COOP_HOST[:-1] + ['22000 wait coop: hosting: folder open', '27000 shot hosting', '27500 pad dpdown 100', '28000 pad a 100', '29000 shot copied',
+                            '29400 pad dpup 100', '29800 pad dpup 100', '30200 pad dpup 100', '30800 pad a 100', '32000 shot players', '33000 pad b 100',
                             '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
-                            '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
-                            '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
+                            *[f'{41000 + 500 * k} pad dpdown 100' for k in range(6)], '44500 pad a 100', '60000 quit']
 # Practice (Online's fifth row): the pointer on Bots (the fourth row), right: 4; Music, down
 # to Cheats (the ninth): GoldenEye's Cheat Options page, Turbo mode and No radar on, B back to the folder; START plays. In the match: START opens the pause
 # window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
@@ -229,11 +229,10 @@ TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '29
 TYPED_CLICK = TYPING + [f'26300 mouse {PREVIOUS[0]} {PREVIOUS[1]}', f'26600 mouse {PREVIOUS[0] + 1} {PREVIOUS[1] + 1}', '27000 click 100', '28500 pad b 100', '29500 pad b 100', '31000 quit']
 QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
 CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
-# the hosted lobby's Leave match... clicked, then the question's Leave: the pause window's
-# canvas units (1707 x 960 in the 640 x 360 window, the Friends panel open), the pointer
-# moved there first as a hand would; the button is at 397,335 of the window's shot
-LEAVE = HOST[:-1] + ['24000 wait after menu=26 sched', '26000 point 1000 850', '26500 point 1059 893', '27000 click 80', '28500 shot asked',
-                     '29000 point 960 515', '29400 point 966 520', '30000 click 80', '45000 quit']
+# the hosted lobby's PREVIOUS clicked, then Leave, the first line of the page that asks: the
+# pointer moved there first as a hand would
+LEAVE = HOST[:-1] + ['24000 wait after menu=26 sched', f'26000 mouse {PREVIOUS[0]} {PREVIOUS[1]}', f'26500 mouse {PREVIOUS[0] + 1} {PREVIOUS[1] + 1}',
+                     '27000 click 80', '28500 shot asked', f'29000 mouse 300 {ROWS[0]}', f'29400 mouse 301 {ROWS[0] + 1}', '30000 click 80', '45000 quit']
 
 
 class SlowLobby(http.server.BaseHTTPRequestHandler):
@@ -334,7 +333,7 @@ def kill_copies(folder):
 
 
 def leave_clicked(build, rom, folder):
-    """n. the lobby's Leave match... and Leave, clicked: the goodbye, then the restart that
+    """n. the lobby's PREVIOUS and Leave, clicked: the goodbye, then the restart that
     opens the folder again (gevrLeaveMatch)"""
     try:
         code, first = run(build, rom, folder, script(LEAVE))
@@ -348,7 +347,7 @@ def leave_clicked(build, rom, folder):
         assert later.count('online: folder open') >= 2, 'the new run did not open the folder'
     finally:
         kill_copies(folder)
-    return "the lobby's Leave match, clicked: the match left, the folder again"
+    return "the lobby's PREVIOUS and Leave, clicked: the match left, the folder again"
 
 
 def hosting(build, rom, folder, lobby):

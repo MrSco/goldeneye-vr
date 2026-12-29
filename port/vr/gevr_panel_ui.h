@@ -18,7 +18,7 @@ struct GevrPanelView {
     char status[128] = "";       // under it: the difficulty, or the match's state
     char note[128] = "";         // what leaving costs ("... does not save this mission.")
     bool online = false;         // leaving says goodbye to the match
-    bool menus = false;          // at the title (Options, a notice): no mission to leave
+    bool menus = false;          // at the title (Options, a notice, a lobby's settings): no mission to leave
     bool touchLayout = false;    // a touch screen: "Edit touch layout" (flat_touch.cpp)
     GevrPauseGaugeVertex gauges[92]{};
     GevrPauseRadarView radar{};
@@ -85,7 +85,7 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     ImGui::SetCursorPos(ImVec2(18, 864));
     ImGui::Separator();
     ImGui::SetCursorPos(ImVec2(18, 886));
-    if (ImGui::Button("Resume", ImVec2(244, 52))) action = GEVR_PANEL_RESUME;
+    if (ImGui::Button(v.menus ? "Back" : "Resume", ImVec2(244, 52))) action = GEVR_PANEL_RESUME;
     if (v.drawAchievements && !v.drawNotice) {   // a toggle: the page, then the settings again
         ImGui::SetCursorPos(ImVec2(290, 886));
         if (ui.achievements) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
@@ -93,7 +93,7 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
         if (ui.achievements) ImGui::PopStyleColor();
         if (pressed) ui.achievements = !ui.achievements;
     }
-    if (v.menus) {   // at the title there is nothing to go back to: no leave button
+    if (v.menus) {   // at the title there is no mission to leave; a lobby's page asks for itself
         ImGui::End();
         return action;
     }

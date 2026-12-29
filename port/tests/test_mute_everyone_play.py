@@ -1,4 +1,4 @@
-"""Mute everyone (Options > Voice, the pause panel's players): two hidden copies of the PC game.
+"""Mute everyone (Options > Voice, the pause window's players, the lobby's Sound page): two hidden copies of the PC game.
 # gevr_run_tests: hosts on the game's port
 
 Copy A hosts a deathmatch (the gevr_net.txt test hook, Couch voice: everyone at
@@ -117,13 +117,14 @@ def main():
         wait(lambda: len(re.findall(HEARD, player.since(joined))) >= 3 and
              len(re.findall(HEARD, host.since('net: Multiplayer server hosted on port'))) >= 3, 60, both)
         check('both copies still running', host.alive() and player.alive())
-        # the pre-match lobby is the match window: its players' header, Mute everyone beside it
+        # the pre-match lobby, its players' table (src/game/gevr_lobby.inc.h)
         for c in both:
             c.hook('gevr_script.txt', '0 shot lobby')
         check('the lobby shots', wait(lambda: all((c.folder / 'shots' / 'lobby.bmp').exists() for c in both), 15, both))
-        # B's Audio tab (canvas units): Options > Voice's rows, Talk and Mute everyone among them
-        player.hook('gevr_script.txt', '0 point 365 140\n300 point 370 145\n800 click 80\n2500 shot audio')
-        check('the Audio tab shot', wait(lambda: (player.folder / 'shots' / 'audio.bmp').exists(), 15, both))
+        # B's You, and Sound, the last on its page: Mute Everyone is there, and on
+        player.hook('gevr_script.txt', '0 pad dpdown 100\n800 pad a 100\n2000 pad dpup 100\n2600 pad dpup 100\n3400 pad a 100\n5000 shot audio')
+        check('the Sound page has it, on', wait(lambda: re.search(r'sees "Sound" .*Mute Everyone: On', player.log()), 15, both)
+              and wait(lambda: (player.folder / 'shots' / 'audio.bmp').exists(), 15, both))
         time.sleep(1)
     finally:
         for c in both:

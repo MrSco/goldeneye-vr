@@ -2,7 +2,7 @@
 game's own Select Character screen.
 
 The host hosts with bots filling the places (MpBotMode=1: Natalya, Trevelyan,
-Xenia), opens Select Character from the lobby window's Player tab, steps down
+Xenia), opens Select Character from the lobby's You page, steps down
 (the pad's down) from its own to the first bot's, moves the strip two along and
 chooses with A: that bot, and only that bot, becomes the chosen character, its
 name with it, and the host's own character is untouched.
@@ -20,10 +20,10 @@ from test_boot_straight import run
 from test_online_folder import HOST, script
 from test_split_playtest import find_build, find_rom
 
-# the lobby window (pause window canvas units, the Friends panel open): the Player tab,
-# then its Select Character button; a pointer moves twice before a click lands
-PLAYER_TAB = ['26500 point 260 140', '26800 point 269 147', '27300 click 80']
-SELECT_CHARACTER = ['28000 point 140 810', '28300 point 147 816', '28800 click 80']
+# the lobby's first page (src/game/gevr_lobby.inc.h): You, its second line, is Player Options, and
+# Character that page's first
+PLAYER_PAGE = ['26500 pad dpdown 100', '27300 pad a 100']
+SELECT_CHARACTER = ['28800 pad a 100']
 # down: the first bot's; right twice: two along its strip; A chooses
 FOR_BOT = ['31000 pad dpdown 100', '33000 pad dpright 100', '33500 pad dpright 100', '35000 pad a 100', '38000 quit']
 INI = '[VR]\nFrameRate=60\nMpBotMode=1\n'
@@ -35,7 +35,7 @@ def main():
         print('FAIL: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
         return 1
     folder = Path(tempfile.mkdtemp(prefix='gevr-bot-character-')) / 'host'
-    code, log = run(build, rom, folder, script(HOST[:-1] + PLAYER_TAB + SELECT_CHARACTER + FOR_BOT),
+    code, log = run(build, rom, folder, script(HOST[:-1] + PLAYER_PAGE + SELECT_CHARACTER + FOR_BOT),
                     files={'goldeneye-vr.ini': INI})
     failed = []
 

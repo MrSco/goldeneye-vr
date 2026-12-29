@@ -17,17 +17,17 @@ Owner decisions (2026-11-25):
 3. An optional warmup (practice on the map) after the lobby's START: Off by
    default, the host picks 30 s, 60 s or 2 min.
 4. Music: the file select's music, quietly.
-5. The lobby's menus are the match's: one player on the screen (flat or in a
-   headset) has the full pause window, the launcher's look, with the laser
-   pointer in a headset; a split screen, where the window does not fit, gives
-   each local player their own Multiplayer Options folder in their part of
-   the screen.
+5. The lobby is pages of the folder, like the menus before it, for one player
+   or four, flat or in a headset (owner, 2026-12-28: "we should normalize all
+   the lobbies... we want consistancy like all these was built into the native
+   game and screens"). Until then it was the pause window for one player and a
+   half-screen folder each on a split screen.
 6. Dedicated servers run the lobby too.
 
 ## The host's rules
 
-Two rows of the pause window's Rules tab and of the folder (the host's;
-dimmed elsewhere), saved in
+Two lines of the lobby's Rules page, the pause window's Rules tab and a
+match's folder (the host's; dimmed elsewhere), saved in
 `goldeneye-vr.ini` and in the match config (`NetMatchConfig.lobby` and
 `.warmup`, protocol 29, which is unreleased, so no bump):
 
@@ -69,45 +69,66 @@ warmup's.
 
 Joining mid-match still drops straight into the match.
 
-## The screen
+## The pages
 
 `src/game/front.c` `MENU_MP_LOBBY` on the title stage (`menu_init` sends the
 title stage there whenever the round is the lobby), the file select's music
-quietly; what is on it is the match's own menus, by the same rule:
+quietly. `src/game/gevr_lobby.inc.h` (part of `mpmenu.c`: its rows, screens
+and authority) draws them with the folder's own pages (`front.c`
+`frontFolderPageBegin`), so they look, sound and are worked as Practice and
+Host a Game are.
 
-- **One player on the screen** (flat, or always in a headset): the full pause
-  window (`port/vr/vr_pause_menu.cpp`, `gevr_pause_widgets.h` with
-  `GevrPauseView.lobby`), up for the whole lobby (`input.c`
-  `gevrNativePauseOpen`): the map, weapons and scenario on Match, the Lobby
-  and Warmup rules on Rules, the character and loadout on Player, the players
-  and who is READY, then Start match (the host; alone, Practice on the map)
-  or Ready up, Cancel start in the countdown, and Leave match. No Resume (no
-  game under it), no scores and no health arcs. In a headset the laser
-  points at it as at the launcher. Its Select Character, map photos,
-  Handicap and Teams buttons open the game's own screens, drawn here
-  (`mpmenu.c gevrLobbyStage*`), and the window comes back when they close.
-- **A split screen** (two players: halves; three or four: quarters): each
-  player's Multiplayer Options folder, driven by their own pad; the info
-  line adds "n/m" READY. The folder stays up: B on it does nothing, a screen
-  it opens (Select Character, the stage photos, Handicap, Teams, the sheets)
-  comes back to it. **Leave Match** (A twice) leaves; a guest has Drop Out.
-  A new pad's START joins here as in a match (the window gives way to the
-  folders); a guest leaving brings the window back.
-- The first lobby shows the host's Level and Weapons; after a match with
-  Next Round on Vote, Next Map and Next Weapons are the vote.
+| Page | What is on it |
+| --- | --- |
+| Lobby | Match, You, Invite (A copies the join link; the code stands there), Settings and Friends (the panel), then a table of who is here: Player, Character, Device, State (Host, Ready, Waiting, Watching), Ping, and Team in a team mode. A vote that is owed is the first line |
+| Multiplayer Options | GoldenEye's own: players, scenario, level, length, weapons, health, teams, bots, music, and Rules. Only the host's to change; dim, with "The host sets this", for everyone else |
+| Rules | Handicaps, faces, dual wield, loadouts, next round, Lobby and Warmup, Ask for Votes Now, the fun rules. Two pages |
+| Player Options | This player's character, team, health, loadout, watching the next round, the favorite map and weapons, and Sound |
+| Sound | Music, effects and voices as on the watch, and Mute Everyone |
+| A player | From the table: their character, device, ping and state, then Add Friend and (the host's) Kick, which asks first. A bot: its character |
+| Leave the Match? | What PREVIOUS on the first page asks, on Stay |
 
-The folder and its screens kept their state on the player struct
-(`mpmenuon`/`mpmenumode`); the title stage has no players, so `mpmenu.c`
-reads and writes that state through `gevrSeatMenu`, which in the lobby is a
-per-slot copy. `menuActingSlot` is the seat being ticked or drawn. Pads: in
-the lobby `input.c` routes each local seat's pad by its slot, as in a match
-(the front end's menus otherwise read only this machine's first player), and
-a new pad's START joins a split screen there too.
+- **START tab**: the host's START (alone: Practice on the map), CANCEL while
+  the match is counted down; for everyone else READY and NOT READY.
+- **PREVIOUS**: a page back, B's as everywhere. On the first page it cancels
+  the host's countdown, or asks before leaving.
+- **Select Character, Select Stage, Handicaps and Teams** are the game's own
+  screens; the page that opened one comes back.
+- **A split screen**: each local player has a page of their own, two side by
+  side, three or four in the quarters, each 4:3 (`gevrLobbyPageBox`), driven
+  by their own pad. The mouse, the finger and the wheel are the first
+  player's; over another player's page they are nobody's (`front.c`
+  `frontPointerElsewhere`). A new pad's START joins and is READY; Leave there
+  is that player's alone.
+- **A vote** (Next Round on Vote, or the host's Ask for Votes Now) takes each
+  player who owes one to Next Map; leaving it without voting puts "Vote for
+  the next map" first on the Lobby page.
+- **Settings and Friends** opens the panel over the lobby; B, Escape or Back
+  closes it, and nothing under it takes the press.
+
+`gevr_mpoptions.c` has the pages' shape with no game in it (which row is on
+which page, what PREVIOUS goes back to, the parts of the screen;
+`mpoptions_rows_native.c`). The lobby's state is per slot
+(`gevrSeatMenu`, `s_lobbyView`), as the title stage has no players.
+`gevr.log` says what each page shows ("lobby: slot 0 sees ..."), which
+`test_lobby_pages_play.py` plays by.
+
+**The co-op party's lobby** (`gevr_online.c`, the Hosting page) is the same
+page: Choose the Mission, Invite, Voice, Settings and Friends, Faces, Drop
+Weapon, Stop Hosting, and the same table under them. START goes to the
+missions. Its guests see the host's mission screens.
+
+## The keys
+
+As on every folder page: a click or Q is A, a right click, E or Escape is B,
+Enter or Tab is the START tab (what a pad's START is), the arrows step the
+lines, the wheel moves a line or turns a page. Escape did nothing on the
+folder's pages until 2026-12-28.
 
 ## The pointer on the game's screens
 
 Select Character, the Select Stage photos, Handicap and Teams take the
-headset's laser (a flat window's mouse) as the window does, in the lobby and
+headset's laser (a flat window's mouse) as the pages do, in the lobby and
 in a match where the screen is on the virtual screen (owner, 2026-11-25:
 "consistent and polished"): `front.c frontPanelPointer`. Each screen notes
 where it drew what may be pointed at (`frontPanelHit`); the pointer takes
@@ -124,7 +145,7 @@ over when it moves and gives way to the stick or the d-pad, and the trigger
 - Every footer's A: and B: words are its buttons.
 
 The photos and portraits are the textures the HD pack replaces (the "HD +
-AI" pack has them). The window comes back on the tab that opened a screen.
+AI" pack has them).
 
 ## The internet game list
 

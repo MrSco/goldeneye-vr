@@ -45,8 +45,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXE = 'GoldenEyeVR.exe' if os.name == 'nt' else 'GoldenEyeVR'   # the Linux build has no .exe
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 
-# the host's lobby START button, from the script hook (as tools/gevr_coop_playtest.py drives a copy)
-HOST_SCRIPT = '0 axis leftx 0 1\n14000 point 208 893\n14200 click 80\n'
+# the host's START in the lobby, from the script hook (as tools/gevr_coop_playtest.py drives a copy)
+HOST_SCRIPT = '0 axis leftx 0 1\n14200 pad start 100\n'
 
 
 def default_rom():

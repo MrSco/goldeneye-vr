@@ -34,7 +34,6 @@ enum {
     /* the pre-match lobby (docs/match-lobby.md) */
     GEVR_SETUP_LOBBY,          /* the host's Lobby rule: the lobby before each match */
     GEVR_SETUP_WARMUP,         /* the host's Warmup rule: the practice after the lobby's START */
-    GEVR_SETUP_LEAVE,          /* in the lobby: this machine leaves the match (a split screen's guest: Drop Out) */
     GEVR_SETUP_WATCH,          /* a player's Watch Next Round: a spectator from the next round (docs/spectator.md) */
     GEVR_SETUP_FACES,          /* the host's Faces rule: players' photo faces drawn in the room (live) */
     GEVR_SETUP_DROP_WEAPON,    /* the host's Drop Weapon rule: Co-op & Horde (live, #409) */
@@ -56,7 +55,6 @@ typedef struct {
     unsigned char split;       /* more than one player at this machine */
     unsigned char guest;       /* this seat is a split screen's guest (not the machine's first) */
     unsigned char ally;        /* Horde: the AI ally is on offer (GoldenEye's campaign) */
-    unsigned char lobby;       /* the pre-match lobby, on the title stage (no pause window there) */
     unsigned char lobby_rule;  /* the host's Lobby rule is on */
     unsigned char watch;       /* this seat may ask to watch from the next round (net_core.c netSlotMayWatch) */
 } GevrSetupState;
@@ -65,4 +63,35 @@ typedef struct {
  * hostonly[i]: the host's row, read-only (dimmed) at any other seat. The
  * count: 0 is no folder (co-op plays its own menus). */
 int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned char *hostonly);
+
+/*
+ * The pre-match lobby (docs/match-lobby.md): each local player's folder pages, those rows and
+ * the rest of the lobby laid out as GoldenEye's own menus are, a page to a subject.
+ */
+enum {
+    GEVR_LOBBY_ROOT,       /* the match, this player, the invite, and the table of who is here */
+    GEVR_LOBBY_MATCH,      /* GoldenEye's Multiplayer Options: what the next match is */
+    GEVR_LOBBY_RULES,      /* the host's other rules */
+    GEVR_LOBBY_YOU,        /* this player's own: character, team, health, guns */
+    GEVR_LOBBY_SOUND,
+    GEVR_LOBBY_PLAYER,     /* a player chosen in the table */
+    GEVR_LOBBY_KICK,       /* asked before a player is put out */
+    GEVR_LOBBY_LEAVE,      /* asked before leaving */
+    GEVR_LOBBY_SCENARIO,   /* the lists a row of the match opens */
+    GEVR_LOBBY_CUSTOM,
+    GEVR_LOBBY_BOTS,
+    GEVR_LOBBY_LOADOUT,
+    GEVR_LOBBY_PAGE_COUNT
+};
+/* the page PREVIOUS goes back to from page; -1 from the first (leaving is asked) */
+int gevrLobbyPageParent(int page);
+/* the page a row of gevrMpOptionsRowSet is on; -1: the lobby has it elsewhere (Drop Out is
+ * PREVIOUS on the first page, Return to Lobby the START tab cancelling the countdown, and Full
+ * Menu the first page's Settings and Friends) */
+int gevrLobbyRowPage(int id);
+/* the part of an aspect-wide screen (width over height) the page of the k-th of n local players
+ * is in: x y w h in units to the width and to the height. Two are side by side, three and four
+ * in the quarters, each 4:3 (no screen shape is narrower: gevr_screen_shape_aspect);
+ * whether it is less than the screen (one player: all of it) */
+int gevrLobbyPageBox(int k, int n, float aspect, int units, int box[4]);
 #endif

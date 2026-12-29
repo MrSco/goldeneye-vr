@@ -5887,6 +5887,7 @@ static void netSendMatchStartTo(ENetPeer *peer) {
 /* Launch enters warmup. The complete team roster is enforced separately
  * before a real round starts. The host consents by pressing Launch. */
 int netSlotReady(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].ready; }
+int netSlotLoaded(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].loaded; }
 int netLocalReady(void) { return netSlotReady(s_local_slot); }
 void gevrNetSetReady(int ready) { netLobbySetReady(ready != 0); }
 int netRoundRosterReady(void) { return netLobbyCanLaunch() && netTeamRosterReady(); }

@@ -2011,7 +2011,7 @@ static void inputOnlineTickDropIn(void)
     s32 joined = 0;
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
     if (stage == LEVELID_TITLE ? !gevrInMatchLobby()
-                               : gevrNativePauseOpen() || gevrPauseFaceUp(netGetLocalSlot())) {   /* the lobby's window is always up */
+                               : gevrNativePauseOpen() || gevrPauseFaceUp(netGetLocalSlot())) {
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
         /* the menus' clicks and keys are not the keyboard playing: a pad player who
          * clicked the pause window (Restart match) pauses with START again, not a
@@ -5387,7 +5387,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         static GevrPauseInputState pauseInput;
         const int coopWatch = netCoopActive() && !netHordeActive() && !inputFirstSpectates();
         const int panelOrMpMenu = gevrMenuPanelIsOpen(localSlot) || (g_playerPointers[localSlot] && g_playerPointers[localSlot]->mpmenuon);
-        if(netIsActive() && !inMenus && idx==localSlot && (!coopWatch || startHeld || panelOrMpMenu)) {
+        if(netIsActive() && !inMenus && !gevrInMatchLobby() && idx==localSlot && (!coopWatch || startHeld || panelOrMpMenu)) {
             const int start=(npad->button & START_BUTTON)!=0;
             if(start && !startHeld && g_playerPointers[localSlot]) {
                 /* a game screen up (mpmenu.c): Menu leaves it unchanged and closes the menu; in a
@@ -8269,12 +8269,8 @@ int gevrNativePauseOpen(void) {
     int slot=netIsActive()?netGetLocalSlot():-1;
     /* the game's own screen is up instead, Select Character or Select Stage (mpmenu.c) */
     extern s32 gevrMenuPanelIsOpen(s32 slot);
-    /* the pre-match lobby: one player's screen is this window, up until the match (docs/match-lobby.md),
-     * once its screen is (hosting starts the session in the launcher's last frame, before the game runs) */
-    if (gevrInMatchLobby()) {
-        extern s32 gevrLobbyScreenUp(void);
-        return gevrLobbyScreenUp() && slot>=0 && slot<INPUT_MAX_SLOT_PADS && !gevrMenuPanelIsOpen(slot);
-    }
+    /* the pre-match lobby is pages of the folder (gevr_lobby.inc.h): only its Settings and Friends, above */
+    if (gevrInMatchLobby()) return 0;
     return bossGetStageNum()!=90 && slot>=0 && slot<INPUT_MAX_SLOT_PADS && g_playerPointers[slot] && g_playerPointers[slot]->mpmenuon
         && !gevrMenuPanelIsOpen(slot);
 }

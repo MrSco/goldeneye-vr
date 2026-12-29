@@ -7,15 +7,10 @@
 #include "imgui/imgui.h"
 #include "gevr_tooltip.h"
 #include "vr_friends.h"
+#include "gevr_online.h"   // GEVR_RELATION_*
 #include <algorithm>
 #include <string>
 #include <vector>
-
-enum { GEVR_RELATION_UNKNOWN,   // no friend code (an older build, or a player who can't be found)
-       GEVR_RELATION_NONE,      // Add
-       GEVR_RELATION_REQUEST,   // they asked: Accept
-       GEVR_RELATION_SENT, GEVR_RELATION_FRIENDS, GEVR_RELATION_BLOCKED,
-       GEVR_RELATION_SELF };    // this player: nothing
 
 // Codes a request went to from here: "Sent" until the friends list says so.
 inline std::vector<std::string> &gevrFriendsAsked() {

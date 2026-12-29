@@ -26,7 +26,9 @@ def span(start, end):
 
 aspect = span('static bool gfx_aspect_mode_applies(', 'static void gfx_adjust_width_height_for_scale(')
 update = span('static inline void gfx_update_aspect_mode(', 'static void gfx_sp_extra_geometry_mode(')
-scissor = span('static void gfx_adjust_viewport_or_scissor(', 'static void gfx_calc_and_set_viewport(')
+scissor = span('static struct { float x, y, w, h; } s_pageBox;', 'static Vp_t s_pageBoxVp;')
+units = re.search(r'#define GE_PAGE_BOX_UNITS (\d+)', (ROOT / 'port/include/hudaspect.h').read_text()).group(1)
+assert f'const float unit = 1.0f / {units}.0f;' in source, "the renderer's units of a page's box are the menus'"
 params = span('static bool gevr_mesh_params(', 'static bool gevr_mesh_run_visible(')
 visible = span('static bool gevr_mesh_run_visible(', 'static bool gevr_mesh_draw_run(')
 # The GPU's matrix and its cull both take the mapping, before anything reads them.
@@ -134,6 +136,29 @@ int main() {
     assert(before > right);                    // the bug: past the scissor, cut
     assert(after > left && after < right);     // the fix: inside
     assert(std::fabs(canvasEdge - right) <= 1.0f);
+    // A page of the menus in a part of the screen (the pre-match lobby's, hudaspect.h gSPPageBoxEXT):
+    // the canvas fills its box and no more, 4:3 in it as it stands (no pillarbox of its own), and the
+    // boxes of two pages side by side meet with no line of the screen between them.
+    {
+        XYWidthHeight at[2];
+        for (int k = 0; k < 2; k++) {
+            s_pageBox = { k * 0.5f, 0.5f - 0.5f * (2560.0f / 2.0f) / (4.0f / 3.0f) / 1440.0f, 0.5f, (2560.0f / 2.0f) / (4.0f / 3.0f) / 1440.0f };
+            at[k] = { 0, 330, 440, 330 };   // y: its lower edge, from the top
+            gfx_adjust_viewport_or_scissor(&at[k], true);
+        }
+        assert(at[0].x == 0 && at[0].x + (int)at[0].width == 1280 && at[1].x == 1280 && at[1].x + (int)at[1].width == 2560);
+        assert(std::abs((int)at[0].width * 3 - (int)at[0].height * 4) <= 8);
+        assert(at[0].y == at[1].y && std::abs(at[0].y * 2 + (int)at[0].height - 1440) <= 2);
+        // the upper left quarter of a page's canvas: that of its box (y from the bottom now, GL's)
+        XYWidthHeight part = { 0, 165, 220, 165 };
+        s_pageBox = { 0.5f, 0.0f, 0.5f, 0.5f };
+        gfx_adjust_viewport_or_scissor(&part, true);
+        assert(part.x == 1280 && part.y == 1080 && part.width == 640 && part.height == 360);
+        s_pageBox.w = 0.0f;
+        part = { 0, 330, 440, 330 };
+        gfx_adjust_viewport_or_scissor(&part, true);
+        assert(std::fabs(part.x - 320.0f) <= 1.0f);
+    }
     puts("PASS: Bean GPU meshes take the CPU's aspect mapping; the legal screen's logo is inside the canvas scissor");
 }
 '''

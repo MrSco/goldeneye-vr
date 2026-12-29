@@ -2,7 +2,7 @@
 (docs/in-game-launcher.md step 6b; front.c frontRenderCharacterPortrait), played on
 the hidden PC build: the host, as Bond with the Custom head and a front photo
 kept (photos/player1.png, red with a white square), hosts with bots and opens
-Select Character from the lobby window's Player tab:
+Select Character from the lobby's Player Options:
 
   a. the strip opens at the host's character, its tile the photo (the red), not
      Bond's own portrait;
@@ -22,7 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from test_boot_straight import run
-from test_bot_character_play import PLAYER_TAB, SELECT_CHARACTER
+from test_bot_character_play import PLAYER_PAGE, SELECT_CHARACTER
 from test_online_folder import HOST, script
 from test_split_playtest import find_build, find_rom
 
@@ -69,7 +69,7 @@ def main():
         return 1
     folder = Path(tempfile.mkdtemp(prefix='gevr-photo-portrait-')) / 'host'
     photos(folder / 'photos' / 'player1.png')
-    code, log = run(build, rom, folder, script(HOST[:-1] + PLAYER_TAB + SELECT_CHARACTER + STEPS),
+    code, log = run(build, rom, folder, script(HOST[:-1] + PLAYER_PAGE + SELECT_CHARACTER + STEPS),
                     files={'goldeneye-vr.ini': INI})
     failed = []
 

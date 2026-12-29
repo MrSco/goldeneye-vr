@@ -24,6 +24,20 @@ static inline void gevrInviteLink(const char *code, char *out, int size)
     snprintf(out, (size_t)size, "%s%s", GEVR_INVITE_LINK_BASE, code ? code : "");
 }
 
+/* what the friends list says of another player (port/vr/gevr_add_friend_ui.h gevrFriendRelation) */
+enum {
+    GEVR_RELATION_UNKNOWN,   /* no friend code (an older build, or a player who can't be found), or Friends is not up */
+    GEVR_RELATION_NONE,      /* Add */
+    GEVR_RELATION_REQUEST,   /* they asked: Accept */
+    GEVR_RELATION_SENT,
+    GEVR_RELATION_FRIENDS,
+    GEVR_RELATION_BLOCKED,
+    GEVR_RELATION_SELF       /* this player: nothing */
+};
+/* a match slot's player: which of those, and Add friend or Accept sent to them (vr_pause_menu.cpp) */
+int gevrFriendState(int slot);
+void gevrFriendAsk(int slot);
+
 typedef struct {
     char code[16];
     char name[48];

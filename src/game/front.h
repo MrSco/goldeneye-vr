@@ -368,6 +368,7 @@ void frontCharSelectSetFaces(s32 slot, s32 n, const s32 *faces, s32 worn);
 s32 frontCharSelectFaceAt(s32 slot, s32 tile);
 s32 frontCharSelectChoosing(s32 slot);
 Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s32 vh);
+void frontCharSelectOnFolder(void);   /* the next draw: on the front end's folder, its blank paper */
 /* The Select Stage photo grid for one match slot (online, mpmenu.c): a tile
  * per stage the caller offers, filled each frame. level: the LEVELID, -1 the
  * No vote tile (the screen's Random photo); full: a "(Full)" stage; mine: the
@@ -417,6 +418,10 @@ void frontCrosshairRest(s32 slot);
 s32 frontCrosshairIsPointer(void);
 /* it is over another player's part of the screen: a click there is nobody's (input.c) */
 s32 frontPointerElsewhere(void);
+/* slot's page came up under the pointer as it is; and whether it has not moved since (nor been
+ * clicked: the caller's) */
+void frontPointerHold(s32 slot);
+s32 frontPointerStill(s32 slot);
 /* the mouse wheel over slot's screen this frame, as rows: -1 up, 1 down, 0 none */
 s32 frontPanelWheel(s32 slot);
 /* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:
@@ -488,9 +493,38 @@ typedef struct {
     s8 gives;     /* the column that gives way when the first has too little */
 } FrontTableHead;
 Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head, const FrontOptionRow *rows,
-                          const FrontTableRow *cells, s32 count, s32 pinned, s32 cursor, const char *info);
+                          const FrontTableRow *cells, s32 count, s32 pinned, s32 cursor, const char *start, s32 startdim,
+                          const char *info);
 /* a line above the next page's info line */
 void frontFolderInfoAbove(const char *text);
+/* the players of a lobby in that table, and a player's page: the pre-match lobby's and a co-op
+ * party's (gevr_lobby.inc.h) */
+extern const FrontTableHead g_LobbyTableHead;
+void gevrLobbyPlayerCells(s32 slot, FrontTableRow *row, char *ping, s32 size);
+enum { GEVR_PLAYER_SAYS, GEVR_PLAYER_FRIEND, GEVR_PLAYER_BOT_CHARACTER, GEVR_PLAYER_KICK };   /* what A does on a line */
+#define GEVR_PLAYER_LINES 8
+typedef struct {
+    const char *label;
+    char value[48];
+    const char *hint;   /* NULL: the keys' usual */
+    s8 does;
+    s8 usable;
+} GevrPlayerLine;
+/* mine: who asks has this machine's friends list; host: they are the host. The count; *first the
+ * first line that does something (those above it are read) */
+s32 gevrLobbyPlayerLines(s32 who, s32 mine, s32 host, GevrPlayerLine *out, s32 *first);
+/* what A on slot's row of the table is for, NULL to look only */
+const char *gevrLobbyPlayerHint(s32 slot, s32 mine, s32 host);
+/* the folder's pages below are slot's from here on (0: the title's one player) */
+void frontFolderFor(s32 slot);
+/* a folder page of slot's own, in box of the screen (NULL: all of it) on one of its papers, and
+ * its end: the pre-match lobby's (mpmenu.c), one a local player */
+enum { FRONT_PAPER_PAGE, FRONT_PAPER_PHOTOS, FRONT_PAPER_BLANK };
+Gfx *frontFolderPageBegin(Gfx *DL, s32 slot, const s32 *box, s32 paper);
+Gfx *frontFolderPageEnd(Gfx *DL);
+/* Select Handicap and Select Teams on such a page */
+Gfx *frontFolderHandicapDraw(Gfx *DL, const FrontHandicapEntry *e, s32 count, s32 cursor, const char *note);
+Gfx *frontFolderTeamsDraw(Gfx *DL, const FrontTeamEntry *e, s32 count, s32 pick, s32 cap_red, s32 cap_blue, const char *note);
 /* Multiplayer's first page: up to three big numbered rows, the mode select's, beside
  * Bond's photo (GE32's Coop Campaign, Online and Local Multiplayer) */
 Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info);

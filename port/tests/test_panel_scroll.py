@@ -1,14 +1,18 @@
 """The lists' wheel and page arrows (owner, 2026-12-10: "the mouse wheel should let you scroll the
 list too"; 2026-12-15: pages, not scrolling), compiled as written from src/game/front.c (frontPointerSlot, frontPanelWheel,
 frontMpOptionsScroll, frontPanelScrollBy, frontFolderScrollBy) and src/game/mpmenu.c
-(gevrSetupScroll, the in-match folder's and Scenario list's):
+(gevrSetupInput, the in-match folder's, Scenario list's and the pre-match lobby's pages'):
 
   a. a page turned by the wheel or an arrow survives the next draw, on any list, from any row or
      the START tab, the cursor keeping its place on the page: on the tab the wheel up did nothing
      (the draw, keeping the tab on the last row's page, turned straight back);
-  b. the in-match folder: a click on its arrows turns a page and takes the click (it was a dead
+  b. the in-match folder: a click on its arrows turns a page and chooses nothing (it was a dead
      target over the first and last rows); the wheel moves the cursor a row and stops at the
-     list's ends (it went round from the last row to the first);
+     list's ends (it went round from the last row to the first); the pointer over a row takes
+     the cursor there and a click chooses that row (until 2026-12-28 a click anywhere chose the
+     lit one), the tab's words and PREVIOUS are the pointer's too, the "< 3 >" halves step; a
+     line that is only read takes nothing; a page that came up under a still pointer keeps its
+     own row until the pointer moves or a mouse clicks; the pad steps past the read lines;
   c. the pointer's and the wheel's slot: the folder's (0) on the title stage whatever slot a game
      being joined or hosted gave this machine (they did nothing there for a machine not slot 0);
      in a match this machine's own slot.
@@ -35,7 +39,7 @@ def function(source, signature):
     return source[start:end]
 
 
-hits = '\n'.join(re.findall(r'#define FRONT_HIT_(?:UP|DOWN)\s+\d+', header))
+hits = '\n'.join(re.findall(r'#define FRONT_HIT_\w+\s+\d+', header))
 
 fixture = r'''
 #include <stdio.h>
@@ -53,7 +57,8 @@ s32 gevrInMatchLobby(void) { return s_lobby; }
 s32 inputMenuWheel(void) { return s_wheel; }
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
 static s32 s_mpOptShown[MAX_PLAYER_COUNT];
-static s32 s_folderPinned;   /* the games table's rows above its columns */
+static s32 s_folderSlot;
+static s32 s_folderPinned[MAX_PLAYER_COUNT];   /* a table's rows above its columns */
 ''' + function(front, 'static s32 frontPointerSlot(void)\n{') + '\n' + function(front, 's32 frontPanelWheel(') + '\n' + \
     function(front, 's32 frontMpOptionsScroll(') + '\n' + function(front, 's32 frontPanelScrollBy(') + '\n' + \
     function(front, 's32 frontFolderScrollBy(') + r'''
@@ -64,7 +69,23 @@ static s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     *click = s_ptrClick;
     return s_ptrId >= 0 && slot == frontPointerSlot();
 }
-''' + function(menu, 'static s32 gevrSetupScroll(') + r'''
+static s32 s_still, s_mouseClick, s_padResult, s_padDx, s_padDy, s_held, s_beeps;
+static s32 frontPointerStill(s32 slot) { (void)slot; return s_still; }
+static void frontPointerHold(s32 slot) { (void)slot; s_held++; }
+s32 inputMenuClickHeld(void) { return s_mouseClick; }
+static s32 frontPanelPad(s32 slot, s32 *dx, s32 *dy) { (void)slot; *dx = s_padDx; *dy = s_padDy; return s_padResult; }
+static void mpwatchPlayBeep(void) { s_beeps++; }
+''' + menu[menu.index('typedef struct {\n    s32 cursor;   /* in and out'):menu.index('static void gevrSetupInput(')] + \
+    function(menu, 'static void gevrSetupInput(') + r'''
+/* a frame of slot's list at cursor: the cursor after it */
+static GevrSetupInput s_in;
+static s32 step(s32 slot, s32 cursor, s32 first, s32 count, s32 tab)
+{
+    s_in = (GevrSetupInput){ .cursor = cursor, .first = first, .count = count, .tab = tab };
+    gevrSetupInput(slot, &s_in);
+    return s_in.cursor;
+}
+static void point(s32 id, s32 click) { s_ptrId = id; s_ptrClick = click; }
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); failures++; } } while (0)
 
@@ -116,7 +137,7 @@ int main(void) {
         CHECK(s_mpOptScroll[0] == 0 && cursor == 7, "a. the wheel up on the tab: rows 1 to 8 (from %d), the cursor on the 8th (%d)",
               s_mpOptScroll[0] + 1, cursor);
         /* the games table (issue #447): two rows of its own above, twelve games, eight a page */
-        s_folderPinned = 2;
+        s_folderPinned[0] = 2;
         s_mpOptScroll[0] = 0;
         s_mpOptShown[0] = 8;
         cursor = frontFolderScrollBy(1, 1, 14);
@@ -124,50 +145,97 @@ int main(void) {
         s_mpOptScroll[0] = 8;
         CHECK(frontFolderScrollBy(1, cursor, 14) == cursor, "a. on the last page it stays");
         CHECK(frontFolderScrollBy(-1, 13, 14) == 5, "a. up from the last game: the first page's fourth (%d)", frontFolderScrollBy(-1, 13, 14));
-        s_folderPinned = 0;
+        s_folderPinned[0] = 0;
     }
 
     /* b. the in-match folder of slot 2 online, in a match: twelve rows and the START tab, five shown */
     s_active = 1; s_local = 2; s_stage = 33;
     {
-        s32 took, cursor = 0;
+        s32 cursor = 0;
         s_mpOptScroll[2] = 0;
         draw(2, cursor, 12, 5);
-        s_ptrId = FRONT_HIT_DOWN; s_ptrClick = 1;
-        cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
+        point(FRONT_HIT_DOWN, 1);
+        cursor = step(2, cursor, 0, 12, 1);
         draw(2, cursor, 12, 5);
-        CHECK(took && s_mpOptScroll[2] == 5 && cursor == 5, "b. a click on the down arrow turns a page (took %d, scroll %d, cursor %d)",
-              took, s_mpOptScroll[2], cursor);
-        s_ptrId = FRONT_HIT_UP;
-        cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
+        CHECK(s_in.result == 0 && s_mpOptScroll[2] == 5 && cursor == 5, "b. a click on the down arrow turns a page and chooses nothing (%d, scroll %d, cursor %d)",
+              s_in.result, s_mpOptScroll[2], cursor);
+        point(FRONT_HIT_UP, 1);
+        cursor = step(2, cursor, 0, 12, 1);
         draw(2, cursor, 12, 5);
-        CHECK(took && s_mpOptScroll[2] == 0 && cursor == 0, "b. the up arrow turns back (took %d, scroll %d, cursor %d)",
-              took, s_mpOptScroll[2], cursor);
-        s_ptrClick = 0;
-        cursor = gevrSetupScroll(2, cursor, 12, 13, &took);
-        CHECK(!took && cursor == 0, "b. pointing at an arrow without a click: nothing");
-        s_ptrId = -1;
+        CHECK(s_in.result == 0 && s_mpOptScroll[2] == 0 && cursor == 0, "b. the up arrow turns back (%d, scroll %d, cursor %d)",
+              s_in.result, s_mpOptScroll[2], cursor);
+        point(FRONT_HIT_UP, 0);
+        cursor = step(2, cursor, 0, 12, 1);
+        CHECK(s_in.result == 0 && cursor == 0, "b. pointing at an arrow without a click: nothing");
+        point(-1, 0);
         /* the wheel: a row, stopped at the ends (the tab the last) */
         s_wheel = -120;
-        cursor = gevrSetupScroll(2, 3, 12, 13, &took);
-        CHECK(!took && cursor == 4, "b. the wheel down: the next row (%d)", cursor);
-        cursor = gevrSetupScroll(2, 12, 12, 13, &took);
+        cursor = step(2, 3, 0, 12, 1);
+        CHECK(s_in.result == 0 && cursor == 4 && s_held, "b. the wheel down: the next row, a still pointer not taking it back (%d)", cursor);
+        cursor = step(2, 12, 0, 12, 1);
         CHECK(cursor == 12, "b. the wheel down on the START tab stays there, not round to the first row (%d)", cursor);
         s_wheel = 120;
-        cursor = gevrSetupScroll(2, 0, 12, 13, &took);
+        cursor = step(2, 0, 0, 12, 1);
         CHECK(cursor == 0, "b. the wheel up on the first row stays there, not round to the tab (%d)", cursor);
-        cursor = gevrSetupScroll(2, 12, 12, 13, &took);
+        cursor = step(2, 12, 0, 12, 1);
         CHECK(cursor == 11, "b. the wheel up from the tab: the last row (%d)", cursor);
         /* the Scenario list: no tab */
         s_wheel = -120;
-        cursor = gevrSetupScroll(2, 13, 14, 14, &took);
+        cursor = step(2, 13, 0, 14, 0);
         CHECK(cursor == 13, "b. the wheel down on the Scenario list's last stays (%d)", cursor);
         s_wheel = 0;
         /* another slot's screen (a split screen's guest): the pointer is not there */
-        s_ptrId = FRONT_HIT_DOWN; s_ptrClick = 1;
-        cursor = gevrSetupScroll(3, 0, 12, 13, &took);
-        CHECK(!took && cursor == 0, "b. slot 3's list: the pointer is slot 2's");
-        s_ptrId = -1; s_ptrClick = 0;
+        point(FRONT_HIT_DOWN, 1);
+        cursor = step(3, 0, 0, 12, 1);
+        CHECK(s_in.result == 0 && cursor == 0, "b. slot 3's list: the pointer is slot 2's");
+        /* the pointer over the rows */
+        point(FRONT_HIT_ROW + 7, 0);
+        s_beeps = 0;
+        cursor = step(2, 2, 0, 12, 1);
+        CHECK(cursor == 7 && s_in.result == 0 && s_beeps == 1, "b. over row 7 the cursor is there, with a beep (%d, %d)", cursor, s_beeps);
+        point(FRONT_HIT_ROW + 4, 1);
+        cursor = step(2, 2, 0, 12, 1);
+        CHECK(cursor == 4 && s_in.result == 1, "b. a click chooses the row under the pointer, not the lit one (%d, %d)", cursor, s_in.result);
+        point(FRONT_HIT_STEP + 2 * 4, 1);
+        cursor = step(2, 2, 0, 12, 1);
+        CHECK(cursor == 4 && s_in.result == 0 && s_in.dx == -1, "b. a value's left half steps it down");
+        point(FRONT_HIT_STEP + 2 * 4 + 1, 1);
+        step(2, 2, 0, 12, 1);
+        CHECK(s_in.result == 0 && s_in.dx == 1, "b. its right half up");
+        point(FRONT_HIT_OK, 1);
+        cursor = step(2, 2, 0, 12, 1);
+        CHECK(cursor == 12 && s_in.result == 1, "b. a click on the tab is START");
+        cursor = step(2, 2, 0, 12, 0);
+        CHECK(cursor == 2 && s_in.result == 0, "b. a page with no tab has none to click");
+        point(FRONT_HIT_BACK, 1);
+        step(2, 2, 0, 12, 1);
+        CHECK(s_in.result == -1, "b. a click on PREVIOUS goes back");
+        /* a lobby's page of a player: five lines to read, then three to choose */
+        point(FRONT_HIT_ROW + 1, 1);
+        cursor = step(2, 6, 5, 8, 1);
+        CHECK(cursor == 6 && s_in.result == 0, "b. a line that is only read takes no click (%d, %d)", cursor, s_in.result);
+        /* the page came up under the pointer: its own row is lit until the pointer moves; a mouse's click counts */
+        s_still = 1;
+        point(FRONT_HIT_ROW + 4, 0);
+        cursor = step(2, 0, 0, 12, 1);
+        CHECK(cursor == 0 && s_in.result == 0, "b. a still pointer moves no cursor (%d)", cursor);
+        point(FRONT_HIT_ROW + 4, 1);
+        cursor = step(2, 0, 0, 12, 1);
+        CHECK(cursor == 0 && s_in.result == 1, "b. a pad's A or Enter is the lit row's (%d)", cursor);
+        s_mouseClick = 1;
+        cursor = step(2, 0, 0, 12, 1);
+        CHECK(cursor == 4 && s_in.result == 1, "b. the mouse's own click is the row under it (%d)", cursor);
+        s_still = s_mouseClick = 0;
+        point(-1, 0);
+        /* the pad: round the rows and the tab, past the lines that are only read */
+        s_padDy = 1;
+        CHECK(step(2, 12, 0, 12, 1) == 0 && step(2, 8, 5, 8, 1) == 5, "b. the pad down from the tab: the first row that is chosen");
+        s_padDy = -1;
+        CHECK(step(2, 0, 0, 12, 1) == 12 && step(2, 5, 5, 8, 1) == 8, "b. the pad up from it: the tab");
+        s_padDy = 0;
+        s_padResult = 1;
+        CHECK(step(2, 3, 0, 12, 1) == 3 && s_in.result == 1, "b. A is the lit row's");
+        s_padResult = 0;
     }
 
     /* c. the wheel's slot */

@@ -5,9 +5,9 @@ pictures by its red. Three copies at once; test_menu_crosshair.py has the rules 
   a. the folder's pages (Practice): there from the first frame, before anything is pushed, beside the lit line; the
      d-pad and the keys take it down a line with the band; the left stick moves it alone, and A takes the line under
      it, not the one the d-pad was on; the mouse moves it where it goes;
-  b. a hosted lobby on a 16:9 screen with two players: each half has its own, each pad's stick moves its own only,
-     the mouse the first player's; round, though the page is drawn wide;
-  c. the running match's folder of the two, the same: there, on the lit line, the stick's; the lobby's size.
+  b. a hosted lobby on a 16:9 screen with two players, a page each side by side: each has its own, each pad's stick moves its own only,
+     the mouse the first player's; round;
+  c. the running match's folder of the two, the same: there, on the lit line, the stick's, the size of a page's.
 
 Needs a PC build and the ROM. Nothing goes online (127.0.0.1).
 # gevr_run_tests: hosts on the game's port
@@ -35,20 +35,21 @@ PAGE = TO_PRACTICE + ['21000 shot open', '21500 pad dpdown 100', '22200 shot dpa
 TWO = HOST[:-1] + ['24000 wait after menu=26 sched', '26500 pad2 start 100', '28000 pad2 a 100', '29500 pad dpdown 100', '29500 pad2 dpdown 100']
 LOBBY = TWO + ['30200 pad2 dpdown 100', '31000 shot dpad', '31500 axis2 leftx -0.8 300', '32500 shot two', '33000 axis lefty 0.8 300', '34000 shot one',
                '34500 mouse 200 300', '34800 mouse 220 320', '35500 shot mouse', '36000 quit']
-MATCH = TWO + ['30200 shot lobby', '30400 pad2 start 100', '31200 pad2 start 100', '32000 pad start 100', '32800 pad start 100',
+MATCH = TWO + ['32000 pad start 100',   # the second is READY as they join
                '33000 wait round: loaded, into play', '38500 pad start 100', '40500 pad a 100', '42500 pad dpdown 100', '43100 shot dpad',
                '43500 axis leftx -0.8 300', '44500 shot stick', '45000 quit']
 
 
-def crosshair(path, half=None):
-    """(x, y, width, height) of the crosshair in the picture, or in its upper (0) or lower (1) half: its red, apart
-    from the paper's paler CONFIDENTIAL; None for none"""
+def crosshair(path, half=None, side=None):
+    """(x, y, width, height) of the crosshair in the picture, or in its upper (0) or lower (1) half, or on its left (0)
+    or right (1) side: its red, apart from the paper's paler CONFIDENTIAL; None for none"""
     im = Image.open(path).convert('RGB')
     w, h = im.size
     px = im.load()
     rows = range(0, h) if half is None else range(half * h // 2, (half + 1) * h // 2)
     # a match's page: the red of the health arcs is further right, above no page
-    at = [(x, y) for y in rows for x in range(w) if px[x, y][0] > 120 and px[x, y][1] < 60 and px[x, y][2] < 60]
+    across = range(w) if side is None else range(side * w // 2, (side + 1) * w // 2)
+    at = [(x, y) for y in rows for x in across if px[x, y][0] > 120 and px[x, y][1] < 60 and px[x, y][2] < 60]
     if len(at) < 20:
         return None
     xs, ys = [p[0] for p in at], [p[1] for p in at]
@@ -108,24 +109,24 @@ def main():
     code, log, shots = lobby
     check('b. the lobby\'s run to its end', code == 0 and len(shots) == 4, f'exit {code}, {sorted(shots)}')
     if len(shots) == 4:
-        at = {k: (crosshair(p, 0), crosshair(p, 1)) for k, p in shots.items()}
-        check('b. each half has its own', all(at['dpad']), f'{at["dpad"]}')
-        check('b. round on the wide page', all(c and abs(c[2] - c[3]) <= 7 for c in at['dpad']), f'{at["dpad"]}')
+        at = {k: (crosshair(p, side=0), crosshair(p, side=1)) for k, p in shots.items()}
+        check('b. each page has its own', all(at['dpad']), f'{at["dpad"]}')
+        check('b. round', all(c and abs(c[2] - c[3]) <= 7 for c in at['dpad']), f'{at["dpad"]}')
         check('b. player 2\'s stick moves player 2\'s only', near(at['two'][0], at['dpad'][0], 2) and at['two'][1]
-              and at['dpad'][1][0] - at['two'][1][0] > 60, f'{at["dpad"]} to {at["two"]}')
+              and at['dpad'][1][0] - at['two'][1][0] > 30, f'{at["dpad"]} to {at["two"]}')
         check('b. player 1\'s stick moves player 1\'s only', near(at['one'][1], at['two'][1], 2) and at['one'][0]
               and at['one'][0][1] - at['two'][0][1] > 30, f'{at["two"]} to {at["one"]}')
         check('b. the mouse has player 1\'s only', near(at['mouse'][1], at['one'][1], 2) and at['mouse'][0]
               and abs(at['mouse'][0][0] - 0.220 * 640) < 5 and abs(at['mouse'][0][1] - 0.320 * 360) < 5, f'{at["mouse"]}')
 
     code, log, shots = match
-    check('c. the match\'s run to its end', code == 0 and len(shots) == 3, f'exit {code}, {sorted(shots)}')
-    if len(shots) == 3:
+    check('c. the match\'s run to its end', code == 0 and len(shots) == 2, f'exit {code}, {sorted(shots)}')
+    if len(shots) == 2:
         at = {k: crosshair(p, 0) for k, p in shots.items()}
         check('c. on the match\'s folder too', at['dpad'] is not None, f'{at["dpad"]}')
         check('c. the stick moves it along the line', at['stick'] and at['dpad'] and at['dpad'][0] - at['stick'][0] > 40
               and abs(at['dpad'][1] - at['stick'][1]) < 4, f'{at["dpad"]} to {at["stick"]}')
-        check('c. the lobby\'s size', at['dpad'] and at['lobby'] and abs(at['dpad'][3] - at['lobby'][3]) <= 5, f'{at["lobby"]}, {at["dpad"]}')
+        check('c. round, and the size of a page\'s', at['dpad'] and abs(at['dpad'][2] - at['dpad'][3]) <= 5 and abs(at['dpad'][3] - 32) <= 5, f'{at["dpad"]}')
 
     if failed:
         print(f'run folders kept: {temp}')

@@ -336,7 +336,7 @@ s32 g_AppendCheatMultiPlayer = FALSE;
 f32 cursor_h_pos = 220.0;
 f32 cursor_v_pos = 165.0;
 #ifdef GEVR
-static void frontPointerToFrame(f32 u, f32 v, f32 *x, f32 *y);   /* below: a pointer's point of the frame */
+static void frontPointerToFrame(s32 slot, f32 u, f32 v, f32 *x, f32 *y);   /* below: a pointer's point of the frame */
 extern void mpwatchPlayBeep(void);
 extern s32 netIsActive(void);   /* the game's bool */
 #endif
@@ -1636,7 +1636,7 @@ void frontUpdateControlStickPosition(void) {
         if (pointing)
         {
             /* Screen shape 16:9: the folders are a 4:3 canvas centred on the wide screen */
-            frontPointerToFrame(u, v, &cursor_h_pos, &cursor_v_pos);
+            frontPointerToFrame(0, u, v, &cursor_h_pos, &cursor_v_pos);
         }
         s_frontPointing = pointing;
     }
@@ -1656,14 +1656,15 @@ void frontUpdateControlStickPosition(void) {
 #ifdef GEVR
 /*
  * How wide the crosshair is drawn, of its own width, to come out round: less than all of it on
- * a page that fills a wide screen (a match's, a split screen's lobby, the release's folder),
- * not on one in the middle of it (menu_jump_constructor_handler's boxed pages).
+ * a page that fills a wide screen (a match's, the release's folder), not on one in the
+ * middle of it (menu_jump_constructor_handler's boxed pages) or in its own part of it (a
+ * split screen's lobby, frontFolderPageBegin).
  */
 static int gevrBeanFolderStretched(void);
 static f32 frontCrosshairSqueeze(void)
 {
     const f32 wide = portNativeAspect() * (f32)viGetY() / (f32)viGetX();
-    const s32 boxed = bossGetStageNum() == LEVELID_TITLE && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched();
+    const s32 boxed = bossGetStageNum() == LEVELID_TITLE && !gevrBeanFolderStretched();
 
     return boxed || wide <= 1.0f ? 1.0f : 1.0f / wide;
 }
@@ -6454,14 +6455,34 @@ static s32 frontCharSelTile(s32 slot, s32 tile)
 
 #ifdef GEVR
 /*
+ * A folder page for each player at this machine (the pre-match lobby on a split screen,
+ * frontFolderPageBegin): the slot whose page is being drawn or stepped (0, the title's one
+ * player, everywhere else), and the part of the screen each slot's page is in, in fractions
+ * of it (w 0: all of it).
+ */
+static s32 s_folderSlot;
+static f32 s_folderBox[MAX_PLAYER_COUNT][4];   /* x y w h */
+
+static s32 frontFolderSplit(void)
+{
+    return current_menu == MENU_MP_LOBBY && gevrLocalViewCount() > 1;
+}
+
+void frontFolderFor(s32 slot)
+{
+    s_folderSlot = slot >= 0 && slot < MAX_PLAYER_COUNT ? slot : 0;
+}
+
+/*
  * Bean's own folder on a 16:9 screen: the front end stretched across it, as the
  * release draws its 4:3 menu on a wide television (owner, 2026-12-16). The 4:3
- * shape, and a window wider than 16:9 (Fit window), keep the pillarbox.
+ * shape, and a window wider than 16:9 (Fit window), keep the pillarbox; so do a
+ * split screen's lobby pages, each in a 4:3 part of the screen of its own.
  */
 static int gevrBeanFolderStretched(void)
 {
     const f32 aspect = portNativeAspect();
-    return gevrBeanFolderUp() && aspect > 1.3334f && aspect < 1.7790f;
+    return gevrBeanFolderUp() && aspect > 1.3334f && aspect < 1.7790f && !frontFolderSplit();
 }
 /*
  * A pointer at the screen (the headset's laser on the virtual screen, a flat
@@ -6470,15 +6491,24 @@ static int gevrBeanFolderStretched(void)
  * constructor_handler, PORT_HUD_ASPECT, which a split screen's views skip),
  * and u runs across the whole screen: into the canvas, or the cursor sat
  * inside the spot, by an eighth at the edges (user, SteamVR screenshot).
+ * slot: whose page. In a split screen's lobby it is in its own part of the
+ * screen; a point outside it stays outside (another player's page).
  */
-static void frontPointerToFrame(f32 u, f32 v, f32 *x, f32 *y)
+static void frontPointerToFrame(s32 slot, f32 u, f32 v, f32 *x, f32 *y)
 {
     const f32 wide = portNativeAspect();
     const f32 canvas = (f32)viGetX() / (f32)viGetY();
 
+    if (frontFolderSplit() && s_folderBox[slot][2] > 0.0f)
+    {
+        *x = (u - s_folderBox[slot][0]) / s_folderBox[slot][2] * (f32)viGetX();
+        *y = (v - s_folderBox[slot][1]) / s_folderBox[slot][3] * (f32)viGetY();
+        return;
+    }
+
     /* pillarboxed only on the title stage (the front end's 4:3); in a match the
      * screens draw with the HUD, stretched over the whole width */
-    if (wide > 1.3334f && canvas > 0.0f && gevrLocalViewCount() < 2 && bossGetStageNum() == LEVELID_TITLE && !gevrBeanFolderStretched())
+    if (wide > 1.3334f && canvas > 0.0f && bossGetStageNum() == LEVELID_TITLE && !gevrBeanFolderStretched())
     {
         u = 0.5f + (u - 0.5f) * wide / canvas;
         u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;   /* on a bar: the canvas's edge */
@@ -6568,6 +6598,36 @@ void frontCrosshairRest(s32 slot)
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_cross[slot].stick) return;
     s_cross[slot].stick = 0;
     s_panelPointing[slot] = 0;
+}
+
+/*
+ * A page comes up under the pointer that chose the row before: whatever row is there now was not
+ * pointed at (Coop Campaign clicked, "Your Name" lit under it, and Enter typed a name). It counts
+ * once it moves, is clicked, or a finger is let go; until then a pad's A or Enter is the lit row's,
+ * the page's first. frontPointerHold: slot's page is up, the pointer as it is; frontPointerStill,
+ * after frontPanelPointer (whose call takes the pointer's "moved"): it has not moved since.
+ */
+extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
+static struct { s32 still; f32 u; f32 v; } s_pointerHeld[MAX_PLAYER_COUNT];
+
+void frontPointerHold(s32 slot)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    frontCrosshairRest(slot);
+    s_pointerHeld[slot].still = slot == frontPointerSlot() && gevrVrScreenPointer(&s_pointerHeld[slot].u, &s_pointerHeld[slot].v) != 0;
+}
+
+s32 frontPointerStill(s32 slot)
+{
+    f32 u;
+    f32 v;
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
+    if (s_pointerHeld[slot].still && (frontCrosshairOnStick(slot) || !gevrVrScreenPointer(&u, &v)
+                                      || u - s_pointerHeld[slot].u > 0.01f || s_pointerHeld[slot].u - u > 0.01f
+                                      || v - s_pointerHeld[slot].v > 0.01f || s_pointerHeld[slot].v - v > 0.01f))
+        s_pointerHeld[slot].still = 0;
+    return s_pointerHeld[slot].still;
 }
 
 /* the stick pushed: the crosshair moved from where it is, at the speed of the folder's own
@@ -6761,7 +6821,7 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     /* B (back) and START are the pad's: the screen's own handling takes them,
      * pointer or not (they did nothing while it pointed) */
     if (joyGetButtonsPressedThisFrame(slot, B_BUTTON | START_BUTTON)) return 0;
-    if (!s_cross[slot].stick) frontPointerToFrame(u, v, &s_panelPointX[slot], &s_panelPointY[slot]);
+    if (!s_cross[slot].stick) frontPointerToFrame(slot, u, v, &s_panelPointX[slot], &s_panelPointY[slot]);
     px = s_panelPointX[slot];
     py = s_panelPointY[slot];
     for (i = s_panelHitCount[slot] - 1; i >= 0; i--)   /* the last drawn is on top */
@@ -7526,6 +7586,15 @@ s32 frontCharSelectShown(s32 slot)
 }
 
 /*
+ * The next draw is on the folder (a player's page of the pre-match lobby): GoldenEye's
+ * own Select Character as it stands, its two-player panel's width at its size on the
+ * folder's blank paper (interface_menu0F_mpcharsel), halfway down it, and the PREVIOUS tab.
+ */
+static s32 s_charSelOnFolder;
+void frontCharSelectOnFolder(void) { s_charSelOnFolder = 1; }
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+
+/*
  * The slot's panel over the view at (vx, vy), vw x vh screen pixels: a sheet
  * of the folder's paper, and on it the panel at the 4-player size (175 x 140)
  * scaled to the view's height, widened to its shape so a wide view shows
@@ -7539,9 +7608,22 @@ Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s
     s32 panel_width;
     s32 sw = viGetX();
     s32 sh = viGetY();
+    const s32 folder = s_charSelOnFolder;
 
+    s_charSelOnFolder = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || vw <= 0 || vh <= 0) return DL;
     if (count > gevrMpCharRows) count = gevrMpCharRows;
+    if (folder)
+    {
+        s_charSelAnyone = 1;
+        frontPanelHitsBegin(slot);
+        gSPClearGeometryMode(DL++, G_CULL_BOTH | G_LIGHTING | G_ZBUFFER);
+        DL = frontCharSelectPanel(DL, slot, 0x26, (0x1E + 0x136) / 2 - 0x46, 0x15E, count);
+        s_charSelAnyone = 0;
+        gDPPipeSync(DL++);
+        gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, sw, sh);
+        return frontFolderTabsEnd(microcode_constructor(DL), NULL, 0, 0);
+    }
 
     scale = (f32)vh / 140.0f;
     if ((f32)vw / scale < 175.0f) scale = (f32)vw / 175.0f;
@@ -10034,7 +10116,7 @@ void frontFolderRowsBefore(s32 right)
 }
 
 /* the rows above the last page's columns (frontFolderTableDraw): they stay as its list turns */
-static s32 s_folderPinned;
+static s32 s_folderPinned[MAX_PLAYER_COUNT];
 /* a line above the next page's info line, "" none */
 static char s_folderAbove[96];
 
@@ -10088,9 +10170,9 @@ s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count)
 
 s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count)
 {
-    const s32 pinned = s_folderPinned < count ? s_folderPinned : 0;
+    const s32 pinned = s_folderPinned[s_folderSlot] < count ? s_folderPinned[s_folderSlot] : 0;
     const s32 was = cursor > pinned ? cursor - pinned : 0;
-    const s32 now = frontPanelScrollBy(0, rows, was, count - pinned);
+    const s32 now = frontPanelScrollBy(s_folderSlot, rows, was, count - pinned);
 
     return now == was ? cursor : pinned + now;   /* from a row above the columns, onto the page turned to */
 }
@@ -10116,10 +10198,11 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     char value[64];
     char num[8];
     const s32 at = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;   /* menu0E's first row */
-    const s32 lifted = count > (FOLDER_FOOT_Y - 2 - at) / FOLDER_PITCH;
+    const s32 foot = s_folderAbove[0] ? FOLDER_FOOT_Y - FOLDER_ABOVE : FOLDER_FOOT_Y - 2;
+    const s32 lifted = count > (foot - at) / FOLDER_PITCH;
     const s32 top = at - (lifted ? FOLDER_LIFT : 0);
     const s32 titley = FOLDER_TITLE_Y - (lifted ? FOLDER_TITLE_LIFT : 0);
-    const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
+    const s32 shown = (foot - top) / FOLDER_PITCH;
     const s32 arrowsx = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - FRONT_SCROLL_W / 2 - 2;
     /* a list longer than the page: its rows stop short of the scroll arrows */
     const s32 rowsright = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - (count > shown ? FRONT_SCROLL_W + 6 : 0);
@@ -10136,10 +10219,10 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     s32 i;
 
     if (cursor < 0 || cursor > count) cursor = 0;
-    scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor, count, shown);
-    s_mpOptScroll[0] = scroll;
-    s_mpOptShown[0] = shown;
-    frontPanelHitsBegin(0);
+    scroll = frontMpOptionsScroll(s_mpOptScroll[s_folderSlot], cursor, count, shown);
+    s_mpOptScroll[s_folderSlot] = scroll;
+    s_mpOptShown[s_folderSlot] = shown;
+    frontPanelHitsBegin(s_folderSlot);
 
     if (title != NULL)
     {
@@ -10218,15 +10301,15 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     if (count > shown) DL = frontPageLabel(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH / 2 + 3, scroll / shown, (count + shown - 1) / shown);
     {
         /* what the page shows of its list, once a change (test_folder_scroll.py) */
-        static s32 s_scrollLogged = -1;
+        static s32 s_scrollLogged[MAX_PLAYER_COUNT];
         const s32 now = count > shown ? scroll * 100 + count : -1 - count;
 
-        if (now != s_scrollLogged && now >= 0)
+        if (now != s_scrollLogged[s_folderSlot] && now >= 0)
             sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d, page %d of %d", scroll + 1,
                          scroll + shown < count ? scroll + shown : count, count, scroll / shown + 1, (count + shown - 1) / shown);
-        else if (now != s_scrollLogged)
+        else if (now != s_scrollLogged[s_folderSlot])
             sysLogPrintf(LOG_NOTE, "folder: all %d rows on one page", count);
-        s_scrollLogged = now;
+        s_scrollLogged[s_folderSlot] = now;
     }
 
     /* the info line */
@@ -10284,7 +10367,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         DL = frontFolderFootLine(DL, info, FOLDER_FOOT_Y, 0, FOLDER_RIGHT);
     }
     s_folderAbove[0] = '\0';
-    s_folderPinned = 0;
+    s_folderPinned[s_folderSlot] = 0;
     s_folderInfoRight = 0;
     s_folderUnnumbered = 0;
     s_folderRowsRight = 0;
@@ -10305,6 +10388,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
  * read across.
  */
 #define FOLDER_TABLE_PITCH 0x10
+#define FOLDER_TABLE_CLOSE 0xE      /* where that puts the whole list on the page: a lobby's eight players */
 #define FOLDER_TABLE_LEFT  0x2c     /* wider than the other pages' lines: nearly the whole paper */
 #define FOLDER_TABLE_RIGHT 0x17e
 #define FOLDER_TABLE_GAP   6        /* between columns */
@@ -10316,11 +10400,13 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 #define FOLDER_TABLE_LIT   0x00000048   /* the cursor's */
 
 Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head, const FrontOptionRow *rows,
-                          const FrontTableRow *cells, s32 count, s32 pinned, s32 cursor, const char *info)
+                          const FrontTableRow *cells, s32 count, s32 pinned, s32 cursor, const char *start, s32 startdim,
+                          const char *info)
 {
     char text[96];
     const s32 top = FOLDER_ROWS_Y - FOLDER_LIFT;
     const s32 foot = FOLDER_FOOT_Y - FOLDER_ABOVE;
+    s32 pitch = FOLDER_TABLE_PITCH;
     s32 left[FRONT_TABLE_COLS];
     s32 wide[FRONT_TABLE_COLS];
     s32 most[FRONT_TABLE_COLS];   /* the widest cell */
@@ -10337,15 +10423,17 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
     s32 i;
     s32 c;
 
-    if (cursor < 0 || cursor >= count) cursor = 0;
+    if (cursor < 0 || cursor > count - (start == NULL)) cursor = 0;
     if (pinned > count) pinned = count;
-    shown = (foot - 2 - top) / FOLDER_TABLE_PITCH - pinned - 1;   /* the columns' names take a line */
-    scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor - pinned, count - pinned, shown);
-    s_mpOptScroll[0] = scroll;
-    s_mpOptShown[0] = shown;
-    s_folderPinned = pinned;
+    /* a line for the columns' names; a list a little too long for the page a little closer */
+    if ((count + 1) * pitch > foot - 2 - top && (count + 1) * FOLDER_TABLE_CLOSE <= foot - 2 - top) pitch = FOLDER_TABLE_CLOSE;
+    shown = (foot - 2 - top) / pitch - pinned - 1;
+    scroll = frontMpOptionsScroll(s_mpOptScroll[s_folderSlot], cursor - pinned, count - pinned, shown);
+    s_mpOptScroll[s_folderSlot] = scroll;
+    s_mpOptShown[s_folderSlot] = shown;
+    s_folderPinned[s_folderSlot] = pinned;
     turns = count - pinned > shown;
-    frontPanelHitsBegin(0);
+    frontPanelHitsBegin(s_folderSlot);
 
     x = FOLDER_LEFT;
     y = FOLDER_TITLE_Y - FOLDER_TITLE_LIFT;
@@ -10395,9 +10483,9 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
     if (table)
     {
         /* the band the columns' names are in, over the rows' sheet */
-        const s32 ty = top + pinned * FOLDER_TABLE_PITCH;
+        const s32 ty = top + pinned * pitch;
 
-        DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_BAND);
+        DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + pitch - 1, FOLDER_TABLE_BAND);
         for (c = 0; c < cols; c++)
         {
             x = left[c];
@@ -10406,7 +10494,7 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
                 textMeasure(&th, &tw, (char *)head->head[col[c]], ptrFontBankGothicChars, ptrFontBankGothic, 0);
                 x += wide[c] - tw;
             }
-            y = ty + 2;
+            y = ty + (pitch - 12) / 2;
             DL = frontPrintText(DL, &x, &y, (s8 *)head->head[col[c]], ptrFontBankGothicChars, ptrFontBankGothic, FOLDER_TABLE_HEAD, viGetX(), viGetY(), 0, 0);
         }
     }
@@ -10418,16 +10506,16 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
         s32 ty;
 
         if (i >= pinned && (i < pinned + scroll || i >= pinned + scroll + shown)) continue;
-        ty = top + (i < pinned ? i : i - scroll + 1) * FOLDER_TABLE_PITCH;
-        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + FOLDER_TABLE_PITCH - 1);
+        ty = top + (i < pinned ? i : i - scroll + 1) * pitch;
+        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + pitch - 1);
         if (across)
         {
-            DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_SHEET);
+            DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + pitch - 1, FOLDER_TABLE_SHEET);
             if ((i - pinned) & 1)
-                DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_SHADE);
+                DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + pitch - 1, FOLDER_TABLE_SHADE);
             if (i == cursor)
             {
-                DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_LIT);
+                DL = microcode_constructor_related_to_menus(DL, FOLDER_TABLE_LEFT, ty - 1, FOLDER_TABLE_RIGHT, ty + pitch - 1, FOLDER_TABLE_LIT);
                 s_crossRest[0] = FOLDER_TABLE_LEFT - 14;   /* before the row: every part of it is read */
                 s_crossRest[1] = ty + 7;
             }
@@ -10441,15 +10529,25 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
                     textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
                     x += wide[c] - tw;
                 }
+                if (i == cursor && text[0] == '<' && text[1] == ' ')
+                {
+                    /* "< -1 (Veteran) >": as on a page of options, its left half steps it down, the right up */
+                    textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+                    frontPanelHit(FRONT_HIT_STEP + i * 2, x - 6, ty - 1, x + tw / 2, ty + pitch - 1);
+                    frontPanelHit(FRONT_HIT_STEP + i * 2 + 1, x + tw / 2, ty - 1, x + tw + 6, ty + pitch - 1);
+                }
                 y = ty;
                 DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
             }
             continue;
         }
         /* the page's own rows, and More: the words, the value beside them */
+        char words[96];
+
         x = FOLDER_LEFT + 2;
         y = ty;
-        snprintf(text, sizeof(text), "%s%s%s", r->label, r->value != NULL && r->value[0] ? "  " : "", r->value != NULL ? r->value : "");
+        snprintf(words, sizeof(words), "%s%s%s", r->label, r->value != NULL && r->value[0] ? "  " : "", r->value != NULL ? r->value : "");
+        frontPanelFit(text, sizeof(text), words, FOLDER_RIGHT - x, ptrFontZurichBoldChars, ptrFontZurichBold);
         if (i == cursor)
         {
             textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
@@ -10467,7 +10565,8 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
     }
     {
         /* the games shown, once a change (test_games_table.py) */
-        static s32 s_logged[4] = { -1, -1, -1, -1 };
+        static s32 s_loggedFor[MAX_PLAYER_COUNT][4];
+        s32 *const s_logged = s_loggedFor[s_folderSlot];
         const s32 now[4] = { scroll, count - pinned, wide[0], shown };
 
         if (now[1] > 0 && (now[0] != s_logged[0] || now[1] != s_logged[1] || now[2] != s_logged[2] || now[3] != s_logged[3]))
@@ -10487,7 +10586,7 @@ Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head
     s_folderInfoRight = 0;
     s_folderUnnumbered = 0;
     s_folderRowsRight = 0;
-    return frontFolderTabsEnd(DL, NULL, 0, 0);
+    return frontFolderTabsEnd(DL, start, start != NULL && cursor == count, startdim);
 }
 
 /*
@@ -10551,6 +10650,10 @@ Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s3
 /* the folder's tabs (START when start is given, PREVIOUS), then the pointer's crosshair on top */
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim)
 {
+    char word[32];
+    const s32 slot = s_folderSlot;
+    const s32 pointing = s_panelPointing[slot] && s_panelPointX[slot] > TABS_LEFT_EDGE && s_panelPointX[slot] < viGetX();
+
     if (s_lookViewHit)
     {
         /* the FACE page's figure: a press there turns it (frontLookPreviewInput), not the row's A */
@@ -10559,22 +10662,173 @@ static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 sta
     }
     if (start != NULL)
     {
+        /* "KEEP WATCHING|WATCH": the first form the tab has the length for, the last whatever it is */
+        s32 long_;
+        s32 th = 0;
+
+        setTextSpacingInverted(TRUE);
+        do
+        {
+            const char *bar = strchr(start, '|');
+
+            snprintf(word, sizeof(word), "%.*s", bar != NULL ? (int)(bar - start) : (int)strlen(start), start);
+            start = bar != NULL ? bar + 1 : NULL;
+            long_ = 0;
+            textMeasure(&th, &long_, word, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        } while (start != NULL && long_ > STARTTAB_TEXT_BOTTOM - STARTTAB_TEXT_TOP + 8);
+        setTextSpacingInverted(FALSE);
         frontPanelHit(FRONT_HIT_OK, (s32)TABS_LEFT_EDGE, (s32)STARTTAB_TAB_TOP, viGetX(), (s32)STARTTAB_TAB_BOTTOM);
-        DL = frontTabWord(DL, (char *)start, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM,
-                          startlit || (s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] <= STARTTAB_TAB_BOTTOM),
-                          startdim ? 0x70 : 0xFF);
+        DL = frontTabWord(DL, word, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM,
+                          startlit || (pointing && s_panelPointY[slot] <= STARTTAB_TAB_BOTTOM), startdim ? 0x70 : 0xFF);
     }
     frontPanelHit(FRONT_HIT_BACK, (s32)TABS_LEFT_EDGE, (s32)PREVTAB_TAB_TOP, viGetX(), viGetY());
     DL = frontTabWord(DL, (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)), PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM,
-                      s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] > PREVTAB_TAB_TOP, 0xFF);
+                      pointing && s_panelPointY[slot] > PREVTAB_TAB_TOP, 0xFF);
     if (startlit)
     {
         s_crossRest[0] = (s32)NEXTTAB_CURSOR_HPOS;   /* as the folder's own pages rest it on their tab */
         s_crossRest[1] = (s32)STARTTAB_TAB_BOTTOM - 10;
     }
     s_panelHitSlot = -1;   /* the screen's places are noted */
-    if (!gevrOnlineFolderPoints()) s_crossRest[0] = -1;   /* the photo's page: the stick moves the picture */
-    return frontCrosshairDraw(DL, 0, 0, 0, viGetX(), viGetY());
+    if (current_menu != MENU_MP_LOBBY && !gevrOnlineFolderPoints()) s_crossRest[0] = -1;   /* the photo's page: the stick moves the picture */
+    return frontCrosshairDraw(DL, slot, 0, 0, viGetX(), viGetY());
+}
+
+/*
+ * Select Handicap and Select Teams on the folder (a player's page of the pre-match lobby),
+ * what frontHandicapDraw and frontTeamSelectDraw show in a match's view: the players and
+ * their health in a table, the cursor's between its arrows; the two sides beside each
+ * other as tables under their own colours, their open places, and those on neither below.
+ * START is OK. The pointer's places have those screens' ids (FRONT_HIT_*).
+ */
+Gfx *frontFolderHandicapDraw(Gfx *DL, const FrontHandicapEntry *e, s32 count, s32 cursor, const char *note)
+{
+    static const FrontTableHead head = { { "Player", "Health", "Set by" }, 3, 3, 1 };
+    static char health[MAX_PLAYER_COUNT][48];
+    FrontOptionRow rows[MAX_PLAYER_COUNT];
+    FrontTableRow cells[MAX_PLAYER_COUNT];
+    s32 i;
+
+    if (count > MAX_PLAYER_COUNT) count = MAX_PLAYER_COUNT;
+    memset(cells, 0, sizeof(cells));
+    for (i = 0; i < count; i++)
+    {
+        snprintf(health[i], sizeof(health[i]), i == cursor && e[i].editable ? "< %s >" : "%s", e[i].label);
+        rows[i].label = e[i].name;
+        rows[i].value = NULL;
+        rows[i].dim = !e[i].editable;
+        rows[i].more = 0;
+        cells[i].cell[0] = e[i].name;
+        cells[i].cell[1] = health[i];
+        cells[i].cell[2] = e[i].match ? "The match" : e[i].host ? "The host" : e[i].me ? "You" : "The player";
+    }
+    return frontFolderTableDraw(DL, (char *)langGet(getStringID(LTITLE, TITLE_STR_86_SELECTHANDICAP)), &head, rows, cells, count, 0,
+                                cursor, "OK", cursor < 0 || cursor >= count || !e[cursor].editable, note);
+}
+
+#define FOLDER_TEAM_GAP 8
+Gfx *frontFolderTeamsDraw(Gfx *DL, const FrontTeamEntry *e, s32 count, s32 pick, s32 cap_red, s32 cap_blue, const char *note)
+{
+    /* red, blue, neither: the band over each side's names */
+    static const u32 bands[3] = { 0x8C1A16F4, 0x1A2C80F4, FOLDER_TABLE_BAND };
+    const s32 top = FOLDER_ROWS_Y - FOLDER_LIFT;
+    const s32 colw = (FOLDER_TABLE_RIGHT - FOLDER_TABLE_LEFT - FOLDER_TEAM_GAP) / 2;
+    const s32 blink = (s_panelBlink[s_folderSlot] = (s_panelBlink[s_folderSlot] + 1) % 20) < 10;
+    const char *list[MAX_PLAYER_COUNT];
+    char text[64];
+    s32 caps[3];
+    s32 on[3] = { 0, 0, 0 };
+    s32 lines;
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+    s32 t;
+
+    if (count > MAX_PLAYER_COUNT) count = MAX_PLAYER_COUNT;
+    for (i = 0; i < count; i++)
+    {
+        const s32 team = e[i].me ? pick : e[i].team;
+
+        list[i] = e[i].name;
+        on[team == 0 || team == 1 ? team : 2]++;
+    }
+    caps[0] = cap_red;
+    caps[1] = cap_blue;
+    caps[2] = 0;
+    frontPanelHitsBegin(s_folderSlot);
+    x = FOLDER_LEFT;
+    y = FOLDER_TITLE_Y - FOLDER_TITLE_LIFT;
+    DL = frontPrintText(DL, &x, &y, (s8 *)langGet(getStringID(LTITLE, TITLE_STR_88_SELECTTEAMS)), ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF,
+                        viGetX(), viGetY(), 0, 0);
+    frontPanelFitNames(s_teamNames, list, count, colw - 14, ptrFontZurichBoldChars, ptrFontZurichBold);
+    lines = caps[0] > caps[1] ? caps[0] : caps[1];
+    for (t = 0; t < 2; t++) if (on[t] > lines) lines = on[t];
+    if (lines > 5) lines = 5;
+    for (t = 0; t < 3; t++)
+    {
+        /* the two sides at the top, an equal height; neither under them, across the paper, two to a line */
+        const s32 across = t == 2;
+        const s32 l = FOLDER_TABLE_LEFT + (t == 1 ? colw + FOLDER_TEAM_GAP : 0);
+        const s32 r = across ? FOLDER_TABLE_RIGHT : l + colw;
+        const s32 ty = across ? top + (lines + 1) * FOLDER_TABLE_PITCH + FOLDER_TEAM_GAP : top;
+        const s32 rows = across ? (on[2] + 1) / 2 : lines;
+        const s32 lit = t == (pick == 0 || pick == 1 ? pick : 2);
+        s32 shown = 0;
+        s32 pass;
+
+        if (across && on[2] == 0 && pick != 2) continue;
+        frontPanelHit(FRONT_HIT_TEAM + t, l, ty - 1, r, ty + (rows + 1) * FOLDER_TABLE_PITCH - 1);
+        DL = microcode_constructor_related_to_menus(DL, l, ty - 1, r, ty + FOLDER_TABLE_PITCH - 1, bands[t]);
+        if (across) snprintf(text, sizeof(text), "%s", "On neither side");
+        else snprintf(text, sizeof(text), "%s", (char *)langGet(getStringID(LTITLE, t == 0 ? TITLE_STR_89_RED : TITLE_STR_90_BLUE)));
+        x = l + 4;
+        y = ty + 2;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, FOLDER_TABLE_HEAD, viGetX(), viGetY(), 0, 0);
+        if (!across)
+        {
+            snprintf(text, sizeof(text), "%d/%d", (int)on[t], (int)caps[t]);
+            textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            x = r - 4 - tw;
+            y = ty + 2;
+            DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, FOLDER_TABLE_HEAD, viGetX(), viGetY(), 0, 0);
+        }
+        if (rows > 0) DL = microcode_constructor_related_to_menus(DL, l, ty + FOLDER_TABLE_PITCH - 1, r, ty + (rows + 1) * FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_SHEET);
+        if (lit)
+        {
+            /* the crosshair rests on the side being chosen */
+            s_crossRest[0] = r - 10;
+            s_crossRest[1] = ty + 8;
+        }
+        /* the player at this screen, then the other players, then the bots: the player is never cut */
+        for (pass = 0; pass < 3; pass++)
+        {
+            for (i = 0; i < count; i++)
+            {
+                const s32 team = e[i].me ? pick : e[i].team;
+                const s32 moving = e[i].me && pick != e[i].team;
+
+                if ((team == 0 || team == 1 ? team : 2) != t || pass != (e[i].me ? 0 : e[i].bot ? 2 : 1)) continue;
+                if (shown >= (across ? rows * 2 : rows)) continue;
+                x = l + 4 + (across ? (shown & 1) * (colw + FOLDER_TEAM_GAP) : 0);
+                y = ty + (1 + (across ? shown / 2 : shown)) * FOLDER_TABLE_PITCH;
+                if (e[i].me) DL = microcode_constructor_related_to_menus(DL, x - 4, y - 1, x - 4 + colw, y + FOLDER_TABLE_PITCH - 1, FOLDER_TABLE_LIT);
+                shown++;
+                if (moving && !blink) continue;   /* the choice blinks until it is theirs, as GoldenEye's changing team */
+                snprintf(text, sizeof(text), "%s%s", s_teamNames[i], moving || e[i].next ? " *" : "");
+                DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+            }
+        }
+        for (; !across && shown < rows && shown < caps[t]; shown++)
+        {
+            x = l + 4;
+            y = ty + (1 + shown) * FOLDER_TABLE_PITCH;
+            DL = frontPrintText(DL, &x, &y, (s8 *)"Open", ptrFontZurichBoldChars, ptrFontZurichBold, 0x60, viGetX(), viGetY(), 0, 0);
+        }
+    }
+    if (note != NULL && note[0]) DL = frontFolderFootLine(DL, note, FOLDER_FOOT_Y, 1, FOLDER_RIGHT);
+    return frontFolderTabsEnd(DL, "OK", 0, 0);
 }
 
 /* every character's portrait into the texture cache (the four parts each, as
@@ -14200,15 +14454,52 @@ void gevrMatchLobbyArrive(void)
     menu_update = MENU_MP_LOBBY;
 }
 
-/* The lobby's screen is up: the game runs (not the launcher's last frame) on it (input.c gevrNativePauseOpen) */
-s32 gevrLobbyScreenUp(void)
+/*
+ * A folder page of slot's own (the pre-match lobby: each local player has one). box: its part of
+ * the screen, GE_PAGE_BOX_UNITS to the width and the height (gevr_mpoptions.c gevrLobbyPageBox),
+ * NULL the whole of it. The folder is drawn as for every other page, its paper (FRONT_PAPER_*)
+ * the one the page is written on, and what follows until frontFolderPageEnd is on it.
+ */
+Gfx *frontFolderPageBegin(Gfx *DL, s32 slot, const s32 *box, s32 paper)
 {
-    return gevrInMatchLobby() && current_menu == MENU_MP_LOBBY;
+    s32 i;
+
+    frontFolderFor(slot);
+    for (i = 0; i < 4; i++) s_folderBox[s_folderSlot][i] = box != NULL ? box[i] / (f32)GE_PAGE_BOX_UNITS : 0.0f;
+    if (box != NULL) gSPPageBoxEXT(DL++, box[0], box[1], box[2], box[3]);
+    /*
+     * Every page from the state the frame gives the first (lv.c does it for each player's view
+     * of a split screen): the page before may have left its own, and its camera (Select
+     * Character's strip).
+     */
+    gSPDisplayList(DL++, &dlFastPipelineSetup);
+    gSPDisplayList(DL++, &dlZBufferGeometry);
+    DL = viSetupCurrentPlayerView(DL);
+    gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, viGetX(), viGetY());
+    disable_all_switches(walletinst[0]);
+    set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
+    if (paper == FRONT_PAPER_PHOTOS) set_item_visibility_in_objinstance(walletinst[0], SW_SLIDES, 1);
+    else if (paper == FRONT_PAPER_BLANK) set_item_visibility_in_objinstance(walletinst[0], SW_BLANK, 1);
+    else
+    {
+        set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
+        set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
+        set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
+    }
+    return microcode_constructor(frontSetupMenuBackground(DL));
+}
+
+Gfx *frontFolderPageEnd(Gfx *DL)
+{
+    if (s_folderBox[s_folderSlot][2] > 0.0f) gSPPageBoxEXT(DL++, 0, 0, 0, 0);
+    frontFolderFor(0);
+    return DL;
 }
 
 static void init_menu_mplobby(void)
 {
     fileValidateSaves();   /* the folder's music and effects volumes, as the legal screen reads them */
+    load_walletbond();
     screen_size = SCREEN_SIZE_440x330;
     gevrLobbyStageReset();
     sndApplyVolumeAllSfxSlot(GEVR_MENU_SFX_VOL);
@@ -14221,6 +14512,11 @@ static void init_menu_mplobby(void)
 
 static void interface_menu_mplobby(void)
 {
+    /* the folder's camera, as its other pages' (interface_menu0E_mpoptions) */
+    viSetFovY(FOV_Y_F);
+    viSetAspect(ASPECT_RATIO_SD);
+    viSetZRange(100.0f, 10000.0f);
+    viSetUseZBuf(0);
     g_MenuTimer++;
     gevrLobbyStageTick();
 }
@@ -14509,9 +14805,9 @@ Gfx * menu_jump_constructor_handler(Gfx *DL)
      * pillarboxed (centred, undistorted), with a canvas scissor so that what
      * slides in from off the canvas (the gun barrel) stops at its edge.
      * With several local players too (a co-op party's menus are one screen,
-     * not split): only the pre-match lobby's split screen is laid out per
-     * view, over the whole screen. */
-    if (portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY) && !gevrBeanFolderStretched())
+     * not split): only the pre-match lobby gives each player a page, in a
+     * part of the screen of its own (frontFolderPageBegin). */
+    if (portNativeAspect() > 1.3334f && !frontFolderSplit() && !gevrBeanFolderStretched())
     {
         gSPHudAspectEXT(DL++, GE_HUD_ASPECT_CENTER);
     }

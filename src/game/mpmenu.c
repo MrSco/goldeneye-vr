@@ -57,6 +57,12 @@ extern void netLobbySetReadySlot(int slot, bool ready);
 extern bool netRequestRemoveLocalGuest(int slot);
 extern void gevrNativePauseOpenPanel(void);
 extern int netSlotReady(int slot);
+extern int netSlotLoaded(int slot);
+extern int netGetHostSlot(void);
+extern const char *netGetSlotDeviceName(int slot);
+extern int netVoiceMuteOthers(void);
+extern void netVoiceSetMuteOthers(int muted);
+extern void inputCopyText(const char *text);
 extern int VrAlly;
 extern int VrCampaign;
 extern char VrCampaignMod[];
@@ -69,7 +75,6 @@ extern int netLobbyReadyCount(int *humans);
 extern int netSlotOfLocalSeat(int seat);
 void viSetViewSize(s16 x, s16 y);          /* fr.h */
 void viSetViewPosition(s16 left, s16 top);
-static s32 gevrLobbySeatCount(void);
 static s32 s_lobbyActing = -1;   /* the pre-match lobby's seat being ticked or drawn (gevrLobbyStageTick) */
 static s32 menuActingSlot(void)
 {
@@ -99,6 +104,8 @@ extern int netVoiceHasPermission(void);
 extern int netVoiceCaptureFailed(void);
 #include "net_game.h"
 #include "gevr_mpoptions.h"
+#include "gevr_online.h"      /* gevrInviteLink, gevrFriendState */
+#include "hudaspect.h"        /* GE_PAGE_BOX_UNITS */
 #include "gevr_mpmusic.h"
 #include "gevr_photohead.h"   /* gevrPhotoIdOfPlayer: a player's photo on their portrait */
 #include "assets/obseg/text/LtitleE.h"
@@ -1004,6 +1011,14 @@ void gevrMenuPanelRect(s32 *x, s32 *y, s32 *w, s32 *h)
     extern int vr_get_internal_render_width(void);
     extern int vr_get_internal_render_height(void);
 
+    if (gevrInMatchLobby())
+    {
+        /* a page of the folder: all of it, whatever part of the screen that is in */
+        *x = *y = 0;
+        *w = viGetX();
+        *h = viGetY();
+        return;
+    }
     if (g_gevrStereo)
     {
         gevrMenuPanelFit(viGetX(), viGetY(), vr_get_internal_render_width(), vr_get_internal_render_height(), x, y, w, h);
@@ -1629,6 +1644,7 @@ static s32 gevrPanelPointer(s32 slot, s32 *result, s32 *dx, s32 *dy, s32 *row)
     else if (id == FRONT_HIT_RIGHT || id == FRONT_HIT_TEAM + 1) *dx = 1;
     else if (id == FRONT_HIT_TEAM + 2) *dy = 1;
     else if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + MAX_PLAYER_COUNT) *row = id - FRONT_HIT_ROW;
+    else if (id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * MAX_PLAYER_COUNT) *dx = (id - FRONT_HIT_STEP) & 1 ? 1 : -1;   /* the cursor's row alone has them */
     return 1;
 }
 
@@ -1842,9 +1858,11 @@ static s32 gevrTeamSelTick(s32 player_num)
         s32 row;
 
         /* the pointer: a click on a side's column picks it, on A: or B: is the button */
+        pick = s_teamSelPick[player_num];
         if (!gevrPanelPointer(player_num, &result, &dx, &dy, &row)) result = frontPanelPad(player_num, &dx, &dy);
+        /* a click on the side already picked is A: OK */
+        else if ((dx < 0 && pick == NET_TEAM_RED) || (dx > 0 && pick == NET_TEAM_BLUE) || (dy > 0 && pick == NET_TEAM_NONE)) result = 1;
     }
-    pick = s_teamSelPick[player_num];
     if (result > 0)
     {
         if (pick != netGetSlotTeam(player_num) && gevrTeamSelFull(player_num, pick))
@@ -1961,7 +1979,6 @@ static const struct { u16 text; const char *label; void (*step)(s32); u8 open; c
     [GEVR_SETUP_AI_ALLY]       = { 0, "AI Ally:", rowAllyStep, SETUP_OPEN_NONE, "Ally:" },
     [GEVR_SETUP_LOBBY]         = { 0, "Lobby:", rowLobbyStep, SETUP_OPEN_NONE, "Lobby:" },
     [GEVR_SETUP_WARMUP]        = { 0, "Warmup:", rowWarmupStep, SETUP_OPEN_NONE, "Warmup:" },
-    [GEVR_SETUP_LEAVE]         = { 0, "Leave Match", rowLeaveStep, SETUP_OPEN_ACTION, "Leave" },
     [GEVR_SETUP_WATCH]         = { 0, "Watch Next Round:", rowWatchStep, SETUP_OPEN_NONE, "Watch:" },
     [GEVR_SETUP_FACES]         = { 0, "Faces:", rowFacesStep, SETUP_OPEN_NONE, "Faces:" },
     [GEVR_SETUP_DROP_WEAPON]   = { 0, "Drop Weapon:", rowDropWeaponStep, SETUP_OPEN_NONE, "Drop:" },
@@ -1996,7 +2013,6 @@ static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
     s.split = netLocalSlotCount() > 1;
     s.guest = netLocalSeatOfSlot(slot) > 0;
     s.ally = lobbyAlly();
-    s.lobby = gevrInMatchLobby();
     s.lobby_rule = gevrNetConfigGet(CFG_LOBBY) != 0;
     s.watch = netSlotMayWatch(slot) || netSlotWantsToWatch(slot);
     return gevrMpOptionsRowSet(&s, ids, hostonly);
@@ -2021,7 +2037,7 @@ s32 gevrMpOptionsAvailable(s32 slot)
  * with the whole setup on it (owner, 2026-11-25, Quest: "it shows the small
  * pause panel... it should show full panel if not in splitscreen").
  */
-static s32 gevrMpOptionsAsMenu(void) { return netLocalSlotCount() > 1; }   /* the lobby too: one player's is the window */
+static s32 gevrMpOptionsAsMenu(void) { return netLocalSlotCount() > 1; }
 
 /* where the folder opens by itself (arriving, RETURN TO LOBBY, Horde's setup
  * break): a split screen's folder, or one player's full pause window */
@@ -2045,12 +2061,17 @@ static void gevrSetupLine(GevrSetupLine *l, s32 id, const char *label, void (*va
                           s32 editable, s32 open)
 {
     /* the watch's capitals in the folder's words */
-    static const char *const words[][2] = { { "ON", "On" }, { "OFF", "Off" }, { "NO VOTE", "No vote" }, { "NONE", "None" } };
+    static const char *const words[][2] = {
+        { "ON", "On" }, { "OFF", "Off" }, { "NO VOTE", "No vote" }, { "NONE", "None" }, { "SHORT", "Short" }, { "GOLDENEYE", "GoldenEye" },
+        { "NORMAL", "Normal" }, { "TINY", "Tiny" }, { "BIG", "Big" }, { "ACTIVE", "On" }, { "MUTED", "Off" }, { "NO ACCESS", "No access" },
+        { "UNAVAILABLE", "Unavailable" },
+    };
     u32 k;
 
     l->id = id;
     l->brief = NULL;
-    snprintf(l->label, sizeof(l->label), "%s", label);
+    /* a label of the game's own text ends its line; the folder's rows add to theirs */
+    snprintf(l->label, sizeof(l->label), "%.*s", (int)strcspn(label, "\n"), label);
     l->value[0] = '\0';
     if (value != NULL) value(l->value, sizeof(l->value));
     for (k = 0; k < sizeof(words) / sizeof(words[0]); k++)
@@ -2157,11 +2178,7 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
                 case GEVR_SETUP_CUSTOM: value = rowSetupEmpty; break;
                 case GEVR_SETUP_LOADOUT: value = rowMyLoadoutValue; break;
                 case GEVR_SETUP_BOTS: value = rowBotModeValue; break;
-                case GEVR_SETUP_RETURN:
-                    value = rowReturnValue;
-                    if (gevrInMatchLobby()) name = "Cancel Start";   /* the lobby's countdown */
-                    break;
-                case GEVR_SETUP_LEAVE: value = rowLeaveValue; break;
+                case GEVR_SETUP_RETURN: value = rowReturnValue; break;
                 default: break;
             }
             gevrSetupLine(&out[n], id, name, value, step, editable, s_setupItems[id].open);
@@ -2287,7 +2304,6 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
     else if (gevrSetupHostSeat(slot))
     {
         const char *what = netGetPhase() == 2 ? NULL
-                           : netGetContenderCount() == 1 && gevrInMatchLobby() ? (narrow ? "PRACTICE" : "PRACTICE ON THE MAP")
                            : netGetContenderCount() == 1 ? (narrow ? "RESTART" : "RESTART WARMUP WITH CHANGES")
                            : netHostStartRequested() ? NULL
                            /* a START with changes reloads the warmup first (net_core.c netTryHostStartRequest) */
@@ -2324,16 +2340,6 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
         else if (netGetPhase() == 2 && narrow) snprintf(state, sizeof(state), "%s", "NEXT ROUND");
         else snprintf(state, sizeof(state), "%s%s", go, netGetPhase() == 2 ? "READY FOR THE NEXT ROUND" : narrow ? "READY" : "READY UP");
     }
-    if (gevrInMatchLobby() && secs <= 0 && !netHordeActive() && gevrLobbySeatCount() > 1)
-    {
-        /* the lobby: how many are READY (one player's screen lists them beside the folder) */
-        s32 humans = 0;
-        s32 ready = netLobbyReadyCount(&humans);
-        char tally[64];
-
-        snprintf(tally, sizeof(tally), "%s %d/%d", state, (int)ready, (int)humans);
-        snprintf(state, sizeof(state), "%s", tally);
-    }
     /* a narrow folder (a quarter of a split screen) has room for the code alone:
      * there when nothing else is to say (a private game is found by it alone) */
     if (!narrow && code != NULL && code[0]) snprintf(b, n, state[0] ? "%s   CODE %s" : "%sCODE %s", state, code);
@@ -2359,7 +2365,6 @@ void gevrMpOptionsOpen(s32 slot, s32 from)
 static void gevrMpOptionsClose(s32 slot, s32 back)
 {
     s_setupLeaving[slot] = 0;
-    if (gevrInMatchLobby()) return;   /* the lobby's folder stays up: there is no match under it */
     if (back && s_setupFrom[slot] >= 0)
     {
         gevrSeatSetMode(slot, s_setupFrom[slot]);
@@ -2419,30 +2424,75 @@ static s32 gevrSetupOpen(s32 slot, const GevrSetupLine *l)
 }
 
 /*
- * The scrolling of slot's in-match folder or Scenario list (count rows; total with the
- * START tab): a click on its scroll arrows (front.c frontScrollArrow) scrolls it a row,
- * the cursor kept in view (frontPanelScrollBy, as the folder's pages); the mouse wheel
- * moves the cursor a row, the list's ends stopping it, as the folder's pages' scroll
- * stops (it went round from the last row to the first; the arrows did nothing,
- * 2026-12-10). The cursor, moved; *took: the pointer's click was an arrow's (the pad's A
- * that made it chooses nothing).
+ * A frame of a page of rows at slot, a match's folder or the pre-match lobby's, as the
+ * Multiplayer folder's pages take it (gevr_online.c): the pointer (front.c frontPanelPointer:
+ * the mouse, a finger, the laser, a stick's crosshair) over a row takes the cursor there and a
+ * click chooses it, or steps it on half of a "< 3 >"; on START and PREVIOUS it is they, on the
+ * page's arrows it turns the page; else the pad. (Until 2026-12-28 a match's folder took only
+ * the arrows from it: a click anywhere chose the lit row.) A page that came up under a still
+ * pointer keeps its own lit row until it moves or a mouse or a finger clicks (frontPointerStill).
+ * The wheel moves the cursor a row, the list's ends stopping it, or turns the lobby's page.
  */
-static s32 gevrSetupScroll(s32 slot, s32 cursor, s32 count, s32 total, s32 *took)
+typedef struct {
+    s32 cursor;   /* in and out: a row, count the START tab */
+    s32 first;    /* the rows above it only say something */
+    s32 count;
+    s32 tab;      /* the page has a START tab */
+    s32 pages;    /* a page of the folder's own (frontFolderScrollBy), not a view's */
+    s32 result;   /* 1 A on the cursor's, -1 B */
+    s32 dx;
+} GevrSetupInput;
+static void gevrSetupInput(s32 slot, GevrSetupInput *in)
 {
+    extern s32 inputMenuClickHeld(void);
+    const s32 total = in->count + in->tab;
+    const s32 was = in->cursor;
+    const s32 wheel = frontPanelWheel(slot);
+    s32 turn = in->pages ? wheel : 0;
+    s32 dy = 0;
     s32 id;
     s32 click;
-    s32 wheel;
+    const s32 pointing = frontPanelPointer(slot, &id, &click);
+    const s32 still = frontPointerStill(slot);   /* after it: a call takes the pointer's "moved" */
 
-    *took = 0;
-    if (frontPanelPointer(slot, &id, &click) && click && (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN))
+    in->result = 0;
+    in->dx = 0;
+    if (pointing)
     {
-        *took = 1;
-        return frontPanelScrollBy(slot, id == FRONT_HIT_UP ? -1 : 1, cursor, count);
+        const s32 half = id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * in->count;
+        const s32 row = half ? (id - FRONT_HIT_STEP) / 2 : id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + in->count ? id - FRONT_HIT_ROW : -1;
+
+        if (row >= in->first && still && !(click && inputMenuClickHeld())) in->result = click != 0;
+        else if (row >= in->first)
+        {
+            in->cursor = row;
+            if (click && half) in->dx = (id - FRONT_HIT_STEP) & 1 ? 1 : -1;
+            else in->result = click != 0;
+        }
+        else if (click && id == FRONT_HIT_BACK) in->result = -1;
+        else if (click && (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN)) turn = id == FRONT_HIT_UP ? -1 : 1;
+        else if (click && id == FRONT_HIT_OK && in->tab)
+        {
+            in->cursor = in->count;
+            in->result = 1;
+        }
     }
-    wheel = frontPanelWheel(slot);
-    if (wheel < 0 && cursor > 0) return cursor - 1;
-    if (wheel > 0 && cursor < total - 1) return cursor + 1;
-    return cursor;
+    else in->result = frontPanelPad(slot, &in->dx, &dy);
+    if (turn != 0) in->cursor = in->pages ? frontFolderScrollBy(turn, in->cursor, in->count) : frontPanelScrollBy(slot, turn, in->cursor, in->count);
+    if (!in->pages && wheel != 0)
+    {
+        in->cursor += wheel;
+        if (in->cursor > total - 1) in->cursor = total - 1;
+        frontPointerHold(slot);   /* the row under the pointer does not take it straight back */
+    }
+    if (dy != 0 && total > in->first)
+    {
+        in->cursor += dy;
+        if (in->cursor < in->first) in->cursor = total - 1;
+        if (in->cursor >= total) in->cursor = in->first;
+    }
+    if (in->cursor < in->first) in->cursor = in->first;
+    if (in->cursor != was) mpwatchPlayBeep();
 }
 
 /* The folder's frame for the player ticking; whether it had the pad */
@@ -2457,7 +2507,6 @@ static s32 gevrMpOptionsTick(s32 player_num)
     s32 queued;
     s32 tab;
     s32 dx;
-    s32 dy;
 
     if (!gevrMpOptionsIsOpen(player_num)) return 0;
     if (!gevrMpOptionsAvailable(player_num))
@@ -2503,14 +2552,12 @@ static s32 gevrMpOptionsTick(s32 player_num)
         return 1;
     }
     {
-        const s32 was = cursor;
-        s32 took;
+        GevrSetupInput in = { cursor, 0, count, tab, 0, 0, 0 };
 
-        cursor = gevrSetupScroll(player_num, cursor, count, total, &took);
-        if (cursor != was) mpwatchPlayBeep();
-        dx = 0;
-        dy = 0;
-        result = took ? 0 : frontPanelPad(player_num, &dx, &dy);
+        gevrSetupInput(player_num, &in);
+        cursor = in.cursor;
+        result = in.result;
+        dx = in.dx;
     }
     if (result < 0)
     {
@@ -2518,11 +2565,6 @@ static s32 gevrMpOptionsTick(s32 player_num)
         if (sheet != SETUP_SHEET_MAIN) s_setupSheet[player_num] = SETUP_SHEET_MAIN;
         else s_setupLeaving[player_num] = 1;
         return 1;
-    }
-    if (dy != 0 && total > 0)
-    {
-        cursor = gevrCycled(cursor, dy, total);
-        mpwatchPlayBeep();
     }
     if (cursor < count && dx != 0 && lines[cursor].editable && lines[cursor].step != NULL &&
         lines[cursor].open != SETUP_OPEN_ACTION)
@@ -2827,8 +2869,21 @@ static s32 gevrMpOptionsFromResults(s32 slot)
 /* A split screen's new seat (input.c): in the warmup (Horde: the setup break),
  * the folder on its Select Character, which comes back to it; in a round,
  * Select Character as a drop-in */
+static s32 gevrLobbySeatCount(void)
+{
+    const s32 n = netLocalSlotCount();
+
+    return n < 1 ? 1 : n > 4 ? 4 : n;
+}
+
+static void lobbyDropIn(s32 slot);   /* gevr_lobby.inc.h */
 void gevrMpOptionsDropIn(s32 slot)
 {
+    if (gevrInMatchLobby())
+    {
+        lobbyDropIn(slot);
+        return;
+    }
     if ((netHordeActive() ? netHordeSetupBreak() : netGetPhase() == 1) && gevrMpOptionsAvailable(slot))
     {
         gevrMpOptionsOpen(slot, -1);
@@ -2864,140 +2919,7 @@ void gevrMpOptionsQueueStart(s32 slot)
     if (slot >= 0 && slot < MAX_PLAYER_COUNT && gevrMpOptionsIsOpen(slot)) s_setupStartQueued[slot] = 1;
 }
 
-/*
- * The pre-match lobby (front.c MENU_MP_LOBBY, docs/match-lobby.md): the title
- * stage, no players and no map. As in a match, one player on the screen (flat
- * or in a headset) has the full pause window (vr_pause_menu.cpp, input.c
- * gevrNativePauseOpen), which stays up; a split screen gives each local player
- * their folder in their own part of the screen (two: halves; three or four:
- * quarters, as the match's views), driven by their own pad. The folder stays
- * up: B on it does nothing, and a screen it opens comes back to it; leaving is
- * its Leave Match row. The game's own screens (Select Character, the stage
- * photos, Handicap, Teams) are drawn here for either. The host's START loads
- * the map (net_core.c).
- */
-static s32 gevrLobbySeatCount(void)
-{
-    s32 n = netLocalSlotCount();
-    return n < 1 ? 1 : n > 4 ? 4 : n;
-}
-
-/* seat k's part of the w x h screen */
-static void gevrLobbySeatRect(s32 k, s32 n, s32 sw, s32 sh, s32 *x, s32 *y, s32 *w, s32 *h)
-{
-    *x = 0;
-    *y = 0;
-    *w = sw;
-    *h = sh;
-    if (n == 2)
-    {
-        *h = sh / 2;
-        *y = k * *h;
-    }
-    else if (n > 2)
-    {
-        *w = sw / 2;
-        *h = sh / 2;
-        *x = (k % 2) * *w;
-        *y = (k / 2) * *h;
-    }
-}
-
-void gevrLobbyStageReset(void)
-{
-    s32 i;
-
-    for (i = 0; i < MAX_PLAYER_COUNT; i++)
-    {
-        s_lobbySeat[i].on = 0;
-        s_lobbySeat[i].mode = MENU_SETUP;
-        s_setupOwed[i] = 0;   /* the match's own openings are not the lobby's */
-        s_panelToSetup[i] = 0;
-        s_leaveAskedAt[i] = 0;
-    }
-    /* back in a stage after the lobby: no opening owed for arriving (the lobby was the arrival) */
-    s_setupSession = netSessionCount();
-    s_setupReturns = netLobbyReturnCount();
-    s_setupVote = netVoteRequested();
-}
-
-void gevrLobbyStageTick(void)
-{
-    s32 n = gevrLobbySeatCount();
-    s32 k;
-    s32 i;
-
-    if (!gevrInMatchLobby()) return;
-    /* the openings the match would owe on arriving: the lobby was the arrival */
-    s_setupSession = netSessionCount();
-    s_setupReturns = netLobbyReturnCount();
-    for (i = 0; i < MAX_PLAYER_COUNT; i++)
-    {
-        s_setupOwed[i] = 0;
-        if (!gevrNetSlotIsLocalHuman(i)) s_lobbySeat[i].on = 0;   /* a guest who dropped out */
-    }
-    for (k = 0; k < n; k++)
-    {
-        s32 slot = netSlotOfLocalSeat(k);
-
-        if (slot < 0 || slot >= MAX_PLAYER_COUNT || !gevrNetSlotIsLocalHuman(slot)) continue;
-        s_lobbyActing = slot;
-        if (!gevrMpOptionsAsMenu())
-        {
-            /* one player: the pause window; a folder left from a split screen gives way to it */
-            if (gevrSeatMode(slot) == MENU_SETUP) gevrSeatHide(slot);
-        }
-        else if (!gevrMenuPanelIsOpen(slot))
-        {
-            gevrMpOptionsOpen(slot, -1);   /* a split screen: each player's folder */
-        }
-        if (!gevrCharSelTick(slot) && !gevrStageSelTick(slot) && !gevrHandicapTick(slot) && !gevrTeamSelTick(slot) &&
-            gevrMpOptionsAsMenu())
-        {
-            gevrMpOptionsTick(slot);
-        }
-        s_lobbyActing = -1;
-    }
-}
-
-static Gfx *gevrLobbySeatDraw(Gfx *gdl, s32 slot, s32 x, s32 y, s32 w, s32 h)
-{
-    viSetViewPosition((s16)x, (s16)y);
-    viSetViewSize((s16)w, (s16)h);
-    if (gevrCharSelIsOpen(slot)) return frontCharSelectDraw(gdl, slot, netCharacterCount(), x, y, w, h);
-    if (gevrStageSelIsOpen(slot)) return gevrStageSelDraw(gdl, slot);
-    if (gevrHandicapIsOpen(slot)) return gevrHandicapDraw(gdl, slot);
-    if (gevrTeamSelIsOpen(slot)) return gevrTeamSelDraw(gdl, slot);
-    if (gevrMpOptionsIsOpen(slot)) return gevrMpOptionsDraw(gdl, slot);
-    return gdl;
-}
-
-Gfx *gevrLobbyStageDraw(Gfx *gdl)
-{
-    const s32 sw = viGetX();
-    const s32 sh = viGetY();
-    s32 n = gevrLobbySeatCount();
-    s32 k;
-
-    if (!gevrInMatchLobby()) return gdl;
-    for (k = 0; k < n; k++)
-    {
-        s32 slot = netSlotOfLocalSeat(k);
-        s32 x;
-        s32 y;
-        s32 w;
-        s32 h;
-
-        if (slot < 0 || slot >= MAX_PLAYER_COUNT || !gevrNetSlotIsLocalHuman(slot)) continue;
-        gevrLobbySeatRect(k, n, sw, sh, &x, &y, &w, &h);
-        s_lobbyActing = slot;
-        gdl = gevrLobbySeatDraw(gdl, slot, x, y, w, h);
-        s_lobbyActing = -1;
-    }
-    viSetViewPosition(0, 0);
-    viSetViewSize((s16)sw, (s16)sh);
-    return gdl;
-}
+#include "gevr_lobby.inc.h"   /* the pre-match lobby's pages (docs/match-lobby.md) */
 
 /* A on the LOBBY page: the selected action row */
 static s32 gevrMenuPageAction(void)

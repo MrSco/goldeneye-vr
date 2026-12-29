@@ -69,12 +69,97 @@ int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned ch
     if (s->teams) n = add(ids, hostonly, n, GEVR_SETUP_FRIENDLY_FIRE, 1);
     n = add(ids, hostonly, n, GEVR_SETUP_LOBBY, 1);
     if (s->lobby_rule) n = add(ids, hostonly, n, GEVR_SETUP_WARMUP, 1);
-    /* in the lobby, RETURN is the countdown's cancel */
     if (s->host && s->can_return) n = add(ids, hostonly, n, GEVR_SETUP_RETURN, 1);
     /* a player's own: a spectator from the next round, the host's seat too (#396); never a split screen's */
     if (s->watch && !s->split) n = add(ids, hostonly, n, GEVR_SETUP_WATCH, 0);
     if (s->split && s->guest) n = add(ids, hostonly, n, GEVR_SETUP_DROP_OUT, 0);
-    /* the lobby has no pause window: leaving is a row of its own */
-    if (!s->guest) n = add(ids, hostonly, n, s->lobby ? GEVR_SETUP_LEAVE : GEVR_SETUP_FULL_MENU, 0);
+    if (!s->guest) n = add(ids, hostonly, n, GEVR_SETUP_FULL_MENU, 0);
     return n;
+}
+
+int gevrLobbyPageParent(int page)
+{
+    switch (page)
+    {
+        case GEVR_LOBBY_ROOT: return -1;
+        case GEVR_LOBBY_RULES:
+        case GEVR_LOBBY_SCENARIO:
+        case GEVR_LOBBY_CUSTOM:
+        case GEVR_LOBBY_BOTS: return GEVR_LOBBY_MATCH;
+        case GEVR_LOBBY_SOUND:
+        case GEVR_LOBBY_LOADOUT: return GEVR_LOBBY_YOU;
+        case GEVR_LOBBY_KICK: return GEVR_LOBBY_PLAYER;
+        default: return GEVR_LOBBY_ROOT;
+    }
+}
+
+int gevrLobbyRowPage(int id)
+{
+    switch (id)
+    {
+        case GEVR_SETUP_PLAYERS:
+        case GEVR_SETUP_SCENARIO:
+        case GEVR_SETUP_LEVEL:
+        case GEVR_SETUP_NEXT_MAP:
+        case GEVR_SETUP_LENGTH:
+        case GEVR_SETUP_WEAPONS:
+        case GEVR_SETUP_CUSTOM:
+        case GEVR_SETUP_NEXT_WEAPONS:
+        case GEVR_SETUP_HEALTH:
+        case GEVR_SETUP_BOTS: return GEVR_LOBBY_MATCH;
+        case GEVR_SETUP_HANDICAPS:
+        case GEVR_SETUP_FACES:
+        case GEVR_SETUP_DUAL_WIELD:
+        case GEVR_SETUP_LOADOUTS:
+        case GEVR_SETUP_NEXT_ROUND:
+        case GEVR_SETUP_FRIENDLY_FIRE:
+        case GEVR_SETUP_LOBBY:
+        case GEVR_SETUP_WARMUP: return GEVR_LOBBY_RULES;
+        case GEVR_SETUP_CHARACTER:
+        case GEVR_SETUP_TEAMS:
+        case GEVR_SETUP_LOADOUT:
+        case GEVR_SETUP_WATCH: return GEVR_LOBBY_YOU;
+        default: return -1;
+    }
+}
+
+int gevrLobbyPageBox(int k, int n, float aspect, int units, int box[4])
+{
+    const float page = 4.0f / 3.0f;
+    float w = 1.0f;   /* the player's part of the screen */
+    float h = 1.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float shape;
+
+    box[0] = box[1] = 0;
+    box[2] = box[3] = units;
+    if (n < 2 || aspect <= 0.0f) return 0;
+    if (n > 2)
+    {
+        w = h = 0.5f;
+        x = (k & 1) * 0.5f;
+        y = ((k >> 1) & 1) * 0.5f;
+    }
+    else
+    {
+        w = 0.5f;   /* side by side: the most of a 4:3 page two can have on a screen no narrower than one */
+        x = k * 0.5f;
+    }
+    shape = aspect * w / h;
+    if (shape > page)
+    {
+        x += w * (1.0f - page / shape) * 0.5f;
+        w *= page / shape;
+    }
+    else
+    {
+        y += h * (1.0f - shape / page) * 0.5f;
+        h *= shape / page;
+    }
+    box[0] = (int)(x * units + 0.5f);
+    box[1] = (int)(y * units + 0.5f);
+    box[2] = (int)(w * units + 0.5f);
+    box[3] = (int)(h * units + 0.5f);
+    return 1;
 }

@@ -182,9 +182,11 @@ and options live in the game's menus. One release at the end.
      and player 2 joins couch co-op with the name.
    - **Done: Hosting (co-op), and copying the code** (GE32's host page). An
      online co-op host gets a Hosting page right after HOST (the save is
-     the one chosen on the way to Multiplayer, so not the folders again):
-     Code (A or a click copies it, "copied" beside it), Players (who is in,
-     the host marked), Voice, Choose the Mission, Stop Hosting; START goes
+     the one chosen on the way to Multiplayer, so not the folders again).
+     Since 2026-12-28 it is laid out as the pre-match lobby is
+     (docs/match-lobby.md): Choose the Mission, Invite (A or a click copies
+     the join link), Voice, Settings and Friends, Faces, Drop Weapon, Stop
+     Hosting, and under them the table of who is in; START goes
      on to the party's mission select (`front.c` GEVR_MPFOLDER_MISSIONS),
      whose PREVIOUS comes back to Hosting. Hosting's PREVIOUS and Stop
      Hosting end it and put the Coop Campaign page it was hosted from back
@@ -198,8 +200,8 @@ and options live in the game's menus. One release at the end.
      goes to the folders with a party live (`frontChangeMenu` logs one as
      an error; `test_coop_back.py`). The others see only the
      mission screens mirrored (`net_coop_menu.c`), so the host's folder
-     pages are the host's own. Anywhere online, the pause window's and the
-     lobby's header code copies on a click, tap or the laser
+     pages are the host's own. Anywhere online, the pause window's header
+     code and the lobby's Invite copy on a click, tap or the laser
      (`gevr_pause_widgets.h` gevrPauseHeader, GEVR_PAUSE_COPY_CODE). The
      copy is `input.c` inputCopyText: SDL's clipboard, the browser's on
      the web; a test's run writes it to GEVR_TEST_CLIPBOARD's file, not the

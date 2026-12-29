@@ -119,6 +119,7 @@ extern int VrMpFaces;                      /* the host's Faces rule: players' ph
 extern int VrMpDropWeapon;                 /* the host's Drop Weapon rule: Co-op & Horde (default on, #409) */
 extern int netIsActive(void);
 extern int netIsHost(void);
+extern void gevrNativePauseOpenPanel(void);   /* input.c: the settings panel */
 extern int VrCampaign;
 extern char VrCampaignMod[];
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
@@ -135,7 +136,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
        ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING,
-       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_STOPASK, ONLINE_SHEETS };
+       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_STOPASK, ONLINE_KICKASK, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -158,7 +159,7 @@ enum {
     ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_HERE, ROW_COOP_HOST,
     ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
-    ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
+    ROW_HOST_CODE, ROW_HOST_SETTINGS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
@@ -173,6 +174,10 @@ enum {
     ROW_JOINSTATUS,   /* the join page's lines: what, how it goes, how long (they do nothing) */
     ROW_FACE_HANDS,   /* FACE's Hands (#405) */
     ROW_STOPASK_STOP, ROW_STOPASK_KEEP,   /* Stop Hosting? (ONLINE_STOPASK): stop, or keep hosting */
+    ROW_KICKASK_KICK, ROW_KICKASK_KEEP,   /* Kick? (ONLINE_KICKASK) */
+    ROW_PLAYER,       /* + what a line of a player's page does (front.h GEVR_PLAYER_*) */
+    ROW_PLAYER_LAST = ROW_PLAYER + GEVR_PLAYER_KICK,
+    ROW_PARTY = 1400,    /* + a player's slot in Hosting's table */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_HOSTOPT_END = 1700,
@@ -199,12 +204,14 @@ static s32 s_typedHeld;             /* a box just closed: A, START and B wait to
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
 static s32 s_hostedCoop;            /* co-op hosted from the folder: the party's first file select goes to Hosting */
 static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
+static s32 s_partyWho;              /* the player whose page is up (ONLINE_PLAYERS) */
+static s32 s_partyRow;              /* what Hosting's cursor is on, its ROW_* (0 the START tab), */
+static s32 s_partyCursor = -1;      /* at that row then: players come and go in its table */
+static s32 s_readRows;              /* the page's first lines that are only read: the cursor stops below them */
 static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_modeKept = -1;         /* Host a Game's own Mode, while Coop Campaign's Host Online shows the page on Co-op */
-static s32 s_pointerStill;          /* the pointer has not moved since the page came up under it (onlinePointerStill) */
-static f32 s_pointerAt[2];
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
 static s32 s_joinFrom = -1;   /* the page a join began on (ONLINE_JOINING goes back to it) */
 static s32 s_page[ONLINE_SHEETS];   /* a list's page (More) */
@@ -331,28 +338,6 @@ static s32 onlineLocalDevices(void)
 
 extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
 
-/*
- * A page comes up under the pointer that chose the row before: whatever row is there now was not
- * pointed at (Coop Campaign clicked, "Your Name" lit under it, and Enter typed a name). It counts
- * once it moves, is clicked, or a finger is let go; until then a pad's A or Enter is the lit row's,
- * the page's first.
- */
-static s32 onlinePointerStill(void)
-{
-    f32 u, v;
-
-    if (s_pointerStill && (frontCrosshairOnStick(0) || !gevrVrScreenPointer(&u, &v) || u - s_pointerAt[0] > 0.01f || s_pointerAt[0] - u > 0.01f
-                           || v - s_pointerAt[1] > 0.01f || s_pointerAt[1] - v > 0.01f))
-        s_pointerStill = 0;
-    return s_pointerStill;
-}
-/* a page is up: the pointer as it is */
-static void onlinePointerHold(void)
-{
-    frontCrosshairRest(0);
-    s_pointerStill = gevrVrScreenPointer(&s_pointerAt[0], &s_pointerAt[1]) != 0;
-}
-
 static void onlineFolderOpenAt(s32 sheet, const char *why)
 {
     s32 i;
@@ -367,7 +352,7 @@ static void onlineFolderOpenAt(s32 sheet, const char *why)
     s_back[ONLINE_PICK] = -1;
     s_cursor[sheet] = 0;
     frontPanelPadReset(0);
-    onlinePointerHold();
+    frontPointerHold(0);
     if (onlineHackCampaign()) VrMpMode = NET_MODE_COOP;
     vr_log("%s: folder open", why);
 }
@@ -1284,7 +1269,7 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
             frontFolderInfoAbove(above);
         }
     }
-    return frontFolderTableDraw(DL, title, &head, shown, cells, count, pinned, cursor, info);
+    return frontFolderTableDraw(DL, title, &head, shown, cells, count, pinned, cursor, NULL, 0, info);
 }
 
 /* A listed game chosen (A or a click) asks Play or Watch (owner, 2026-12-08, a PC joining a
@@ -1327,6 +1312,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
 
     *start = NULL;
     info[0] = '\0';
+    s_readRows = 0;
     switch (sheet)
     {
         case ONLINE_PICK:
@@ -1357,39 +1343,47 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         }
         case ONLINE_HOSTING:
         {
+            /* the co-op party's lobby, as a match's (gevr_lobby.inc.h): its lines, then who is here
+             * in the same table (onlinePartyDraw) */
             const char *code = netGetLobbyCode();
-            const s32 players = netGetLivePlayerCount();
+            const s32 known = code != NULL && code[0];
 
-            /* no code: the lobby service is not reached (a game on the network still finds it) */
-            if (code != NULL && code[0]) snprintf(text, sizeof(text), "%s", s_copiedFrames > 0 ? "Link copied" : code);
-            add(rows, &n, ROW_HOST_CODE, "Code:", code != NULL && code[0] ? text : "None", code == NULL || !code[0], 0);
-            snprintf(text, sizeof(text), "%d of %d", players, 4);
-            add(rows, &n, ROW_HOST_PLAYERS, "Players:", text, 0, 1);
-            add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
             add(rows, &n, ROW_HOST_MISSIONS, "Choose the Mission", NULL, 0, 1);
-            add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
-            /* last, the rows above keep their places; live: the room's rule */
+            /* no code: the lobby service is not reached (a game on the network still finds it) */
+            add(rows, &n, ROW_HOST_CODE, "Invite:", !known ? "None" : s_copiedFrames > 0 ? "Link copied" : code, !known, 0);
+            add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
+            add(rows, &n, ROW_HOST_SETTINGS, "Settings and Friends", NULL, 0, 1);
+            /* live: the room's rules */
             add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_DROP_WEAPON, "Drop Weapon:", gevrNetConfigGet(CFG_DROP_WEAPON) ? "On" : "Off", 0, 0);
-            *start = "START";
-            snprintf(info, infosize, "%d/4 - %s", players,
-                     code != NULL && code[0] ? gevrHint("{A} on the code copies it - {START}: the missions")
-                                             : gevrHint("{START}: the missions"));
-            break;
-        }
-        case ONLINE_PLAYERS:
-        {
-            const s32 host = netGetHostSlot();
-
+            add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
             for (i = 0; i < 8; i++)
             {
                 const char *name = netGetSlotName(i);
 
-                if (name != NULL) add(rows, &n, ROW_PLAYERNAME, name, i == host ? "Host" : "", 0, 0);
+                if (name != NULL) add(rows, &n, ROW_PARTY + i, name, i == netGetHostSlot() ? "Host" : "", 0, 1);
             }
-            snprintf(info, infosize, "Others join with the code, or from Open Games.");
+            *start = "START";
+            snprintf(info, infosize, "%s   %d of 4 players", gevrHint("{START}: Choose the mission"), netGetLivePlayerCount());
             break;
         }
+        case ONLINE_PLAYERS:
+        {
+            /* one of them, as a match's lobby has a player's page */
+            GevrPlayerLine lines[GEVR_PLAYER_LINES];
+            const s32 count = gevrLobbyPlayerLines(s_partyWho, 1, 1, lines, &s_readRows);
+
+            for (i = 0; i < count; i++)
+                add(rows, &n, ROW_PLAYER + lines[i].does, lines[i].label, lines[i].value, !lines[i].usable, lines[i].does == GEVR_PLAYER_KICK);
+            *start = "START";
+            snprintf(info, infosize, "%s", gevrHint("{B}: Back"));
+            break;
+        }
+        case ONLINE_KICKASK:
+            add(rows, &n, ROW_KICKASK_KICK, "Kick", NULL, 0, 0);
+            add(rows, &n, ROW_KICKASK_KEEP, "Keep Playing", NULL, 0, 0);
+            snprintf(info, infosize, "%s", gevrHint("{A}: Choose   {B}: Back"));
+            break;
         case ONLINE_PRACTICE:
         {
             /* GE32's order; the values the match would play (net_core.c netPracticeConfig) */
@@ -1871,6 +1865,28 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
     return n;
 }
 
+/* Hosting's cursor on the row it was on, wherever that is now */
+static s32 onlinePartyCursor(const OnlineRow *rows, s32 count, s32 cursor)
+{
+    s32 i;
+
+    if (s_sheet != ONLINE_HOSTING || cursor != s_partyCursor) return cursor;   /* another page, or it was opened anew */
+    if (s_partyRow == 0) return count;
+    for (i = 0; i < count; i++)
+    {
+        if (rows[i].id == s_partyRow) return i;
+    }
+    return cursor;
+}
+
+/* off a player's page: kicked, or gone */
+static void onlinePartyBack(void)
+{
+    s_sheet = ONLINE_HOSTING;
+    s_pointerRow = -1;
+    frontPointerHold(0);
+}
+
 static s32 onlineCycle(s32 v, s32 dir, s32 count)
 {
     v += dir;
@@ -2069,7 +2085,7 @@ static void onlineOpenSheet(s32 sheet)
     s_cursor[sheet] = 0;
     s_page[sheet] = 0;
     s_pointerRow = -1;
-    onlinePointerHold();
+    frontPointerHold(0);
     if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
     if (sheet == ONLINE_ADDRESS && s_address[0] == '\0' && gevrOnlineRecentGet(0, s_address, sizeof(s_address)))
         s_addressLen = (s32)strlen(s_address);   /* the last server joined, to join again */
@@ -2286,7 +2302,7 @@ static void onlineChoose(const OnlineRow *r)
             vr_log("coop: invite link %s copied", link);
             break;
         }
-        case ROW_HOST_PLAYERS: onlineOpenSheet(ONLINE_PLAYERS); break;
+        case ROW_HOST_SETTINGS: gevrNativePauseOpenPanel(); break;
         case ROW_COOP_HERE:
             /* couch co-op: the join page (front.c), then the party's mission select */
             vr_log("coop: this screen");
@@ -2310,7 +2326,17 @@ static void onlineChoose(const OnlineRow *r)
             s_sheet = ONLINE_HOSTING;
             s_pointerRow = -1;
             break;
-        case ROW_PLAYERNAME: break;
+        case ROW_PLAYER + GEVR_PLAYER_FRIEND: gevrFriendAsk(s_partyWho); break;
+        case ROW_PLAYER + GEVR_PLAYER_KICK:
+            onlineOpenSheet(ONLINE_KICKASK);
+            s_cursor[ONLINE_KICKASK] = 1;   /* on Keep Playing */
+            break;
+        case ROW_KICKASK_KICK:
+            vr_log("coop: player %d kicked", (int)s_partyWho);
+            netHostKickPlayer(s_partyWho);
+            onlinePartyBack();
+            break;
+        case ROW_KICKASK_KEEP: onlineBack(); break;
         case ROW_JOINSTATUS: onlineJoinBusy("A on the join page"); break;
         case ROW_GUEST:
         case ROW_GUEST + 1:
@@ -2385,6 +2411,11 @@ static void onlineChoose(const OnlineRow *r)
             else if (onlineLevelHas(r->id))
             {
                 onlineLevelsOpen(r->id);   /* the photo grid */
+            }
+            else if (r->id >= ROW_PARTY && r->id < ROW_PARTY + 8)
+            {
+                s_partyWho = r->id - ROW_PARTY;
+                onlineOpenSheet(ONLINE_PLAYERS);
             }
             else if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
             {
@@ -2578,7 +2609,7 @@ static s32 onlineBack(void)
         gevrOnlineFolderClose();
         return -1;
     }
-    onlinePointerHold();
+    frontPointerHold(0);
     s_pointerRow = -1;
     return 0;
 }
@@ -2875,6 +2906,10 @@ static s32 onlineFolderTick(void)
     }
     onlineJoinPage();
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
+    /* the player whose page it is left */
+    if ((s_sheet == ONLINE_PLAYERS || s_sheet == ONLINE_KICKASK) && (!netLobbySlotConnected(s_partyWho)
+                                                                      || (s_sheet == ONLINE_KICKASK && !netHostCanKickPlayer(s_partyWho))))
+        onlinePartyBack();
     if (s_typing != TYPE_NONE)
     {
         char *buf = onlineTypingBuf();
@@ -2938,18 +2973,19 @@ static s32 onlineFolderTick(void)
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsTick();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
-    cursor = s_cursor[s_sheet];
+    cursor = onlinePartyCursor(rows, count, s_cursor[s_sheet]);
     if (cursor >= total) cursor = total - 1;
-    if (cursor < 0) cursor = 0;
+    if (cursor < s_readRows) cursor = s_readRows;
 
     result = 0;
     dx = 0;
     dy = 0;
     scrollBy = frontPanelWheel(0);
     const s32 pointing = frontPanelPointer(0, &id, &click);
-    const s32 still = onlinePointerStill();   /* after it: a call takes the pointer's "moved" */
+    const s32 still = frontPointerStill(0);   /* after it: a call takes the pointer's "moved" */
     if (pointing)
     {
+        if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + s_readRows) id = -1;   /* a line that is only read */
         if (still && !(click && inputMenuClickHeld()) && ((id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count) || (id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * count)))
             id = FRONT_HIT_ROW + (cursor < count ? cursor : 0);
         /* the pointer: over a row it moves the band there, a click chooses */
@@ -3053,6 +3089,7 @@ static s32 onlineFolderTick(void)
     if (dy != 0 && total > 0)
     {
         cursor = onlineCycle(cursor, dy, total);
+        if (cursor < s_readRows) cursor = dy < 0 ? total - 1 : s_readRows;
         mpwatchPlayBeep();
     }
     if (dx != 0 && cursor < count)
@@ -3060,6 +3097,11 @@ static s32 onlineFolderTick(void)
         if (onlineStep(&rows[cursor], dx)) mpwatchPlayBeep();
     }
     s_cursor[s_sheet] = cursor;
+    if (s_sheet == ONLINE_HOSTING)
+    {
+        s_partyCursor = cursor;
+        s_partyRow = cursor < count ? rows[cursor].id : 0;
+    }
     if (result > 0)
     {
         if (cursor >= count) onlineStart(rows, count, cursor);
@@ -3086,15 +3128,58 @@ static s32 onlineFolderTick(void)
 #define PHOTO_HOLD_FRONT 20.0f    /* degrees from facing the player (GE32's faces them; the owner's a little off) */
 #define PHOTO_HOLD_SIDE  90.0f    /* in profile, facing left as the side photo does */
 
+/* Hosting: the co-op party's lobby, the players in the lobby's table */
+static Gfx *onlinePartyDraw(Gfx *DL, const char *title, const OnlineRow *rows, const FrontOptionRow *shown, s32 count, s32 cursor,
+                            const char *start, const char *status, const char *info)
+{
+    static char pings[8][12];
+    FrontTableRow cells[ONLINE_ROWS];
+    s32 pinned = count;
+    s32 i;
+
+    memset(cells, 0, sizeof(cells));
+    for (i = 0; i < count; i++)
+    {
+        const s32 who = rows[i].id - ROW_PARTY;
+
+        if (who < 0 || who >= 8) continue;
+        if (i < pinned) pinned = i;
+        gevrLobbyPlayerCells(who, &cells[i], pings[who], sizeof(pings[who]));
+    }
+    frontFolderInfoAbove(status);
+    return frontFolderTableDraw(DL, title, &g_LobbyTableHead, shown, cells, count, pinned, cursor, start, 0, info);
+}
+
+/* its lit line's hint */
+static const char *onlinePartyHint(const OnlineRow *r)
+{
+    if (r == NULL) return "{B}: Stop hosting";
+    if (r->id >= ROW_PARTY && r->id < ROW_PARTY + 8)
+    {
+        const char *say = gevrLobbyPlayerHint(r->id - ROW_PARTY, 1, 1);
+
+        return say != NULL ? say : "{A}: Open   {B}: Stop hosting";
+    }
+    switch (r->id)
+    {
+        case ROW_HOST_CODE: return r->dim ? "No code: only your network finds this game" : "{A}: Copy a link that joins this game";
+        case ROW_FACES: return "Players' photo faces, for everyone in your game.";
+        case ROW_DROP_WEAPON: return "Drop your held weapon with its loaded ammo for teammates.";
+        case ROW_HOST_STOP: return "{A}: Choose   {B}: Stop hosting";
+        default: return "{A}: Open   {B}: Stop hosting";
+    }
+}
+
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host Options", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
-                                                       "Hosting", "Players", "Practice", "Face", "Head", "Outfit",
+                                                       "Lobby", NULL, "Practice", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Bots", "Edit Bot",
                                                        NULL, NULL, "Play or Watch", "Joining", "Character", "Look",
-                                                       "Stop Hosting?" };   /* CHOICES has its row's */
+                                                       "Stop Hosting?", NULL };   /* CHOICES has its row's, a player's page their name */
     char heading[48];
+    char status[96];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -3146,6 +3231,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     }
     else frontLookPreviewFree();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+    cursor = onlinePartyCursor(rows, count, cursor);
+    snprintf(status, sizeof(status), "%s", info);   /* Hosting's; its foot is the lit line's (below) */
     for (i = 0; i < count; i++)
     {
         shown[i].label = rows[i].label;
@@ -3243,6 +3330,18 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         else if (id == ROW_PICK_PRACTICE) snprintf(info, sizeof(info), "Against bots, on this screen.");
         else if (id == ROW_PICK_FACE) snprintf(info, sizeof(info), "An outfit and a head over your character.");
     }
+    if (s_sheet == ONLINE_HOSTING) snprintf(info, sizeof(info), "%s", gevrHint(onlinePartyHint(cursor < count ? &rows[cursor] : NULL)));
+    if (s_sheet == ONLINE_PLAYERS || s_sheet == ONLINE_KICKASK)
+    {
+        const char *name = netGetSlotName(s_partyWho);
+
+        snprintf(heading, sizeof(heading), s_sheet == ONLINE_KICKASK ? "Kick %s?" : "%s", name != NULL ? name : "Player");
+        if (s_sheet == ONLINE_PLAYERS)
+        {
+            if (cursor < count && rows[cursor].id > ROW_PLAYER) snprintf(info, sizeof(info), "%s", gevrHint("{A}: Choose   {B}: Back"));
+            frontFolderUnnumbered();
+        }
+    }
     {
         /* what the line says, once a change (a test reads the keys it names: test_folder_hints.py) */
         static char s_infoLogged[96];
@@ -3304,6 +3403,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         return frontFolderFirstPageDraw(DL, shown, count, cursor, info);
     }
     if (s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) return onlineGamesDraw(DL, titles[s_sheet], rows, shown, count, cursor, info);
+    if (s_sheet == ONLINE_HOSTING) return onlinePartyDraw(DL, titles[s_sheet], rows, shown, count, cursor, start, status, info);
+    if (s_sheet == ONLINE_PLAYERS || s_sheet == ONLINE_KICKASK) return frontFolderOptionsDraw(DL, heading, shown, count, cursor, start, 0, info);
     /* Play or Watch: the game's name, as the list had it */
     return frontFolderOptionsDraw(DL, s_sheet == ONLINE_CHOICES ? onlineListTitle()
                                       : s_sheet == ONLINE_JOINAS && s_joinAsName[0] ? s_joinAsName : titles[s_sheet], shown, count, cursor, start,
