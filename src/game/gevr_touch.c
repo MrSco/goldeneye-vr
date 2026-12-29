@@ -62,8 +62,10 @@
 /* the label lists under the controllers, in the page's 320 x 240 */
 #define GEVR_TOUCH_ROW_Y      133
 #define GEVR_TOUCH_ROW_PITCH  13
-#define GEVR_PAD_ROWS         7    /* a side's rows on the pad's and the keyboard's page: closer together past six */
-#define GEVR_PAD_ROW_PITCH    11   /* seven of these end where six of the others do, above the page's tabs */
+#define GEVR_PAD_ROWS         8    /* a side's rows on the pad's and the keyboard's page: closer together past six
+                                    * (a pad's right half has eight controls, each on something else once rebound) */
+#define GEVR_PAD_ROW_PITCH    11   /* seven of these end where six of the others do, above the page's tabs, */
+#define GEVR_PAD_ROW_PITCH_8  9    /* and eight of these */
 #define GEVR_TOUCH_LEFT_X     36
 #define GEVR_TOUCH_RIGHT_X    164
 #define GEVR_TOUCH_NAME_GAP   7
@@ -1155,7 +1157,8 @@ static void gevrPadVrRows(const GevrPadState *st, GevrPadRow rows[2][GEVR_PAD_RO
 static Gfx *gevrPadDrawLists(Gfx *gdl, const GevrPadRow rows[2][GEVR_PAD_ROWS], const s32 n[2])
 {
     GevrTouchRow tr[GEVR_PAD_ROWS];
-    const s32 pitch = n[0] > 6 || n[1] > 6 ? GEVR_PAD_ROW_PITCH : GEVR_TOUCH_ROW_PITCH;
+    const s32 most = n[0] > n[1] ? n[0] : n[1];
+    const s32 pitch = most > 7 ? GEVR_PAD_ROW_PITCH_8 : most > 6 ? GEVR_PAD_ROW_PITCH : GEVR_TOUCH_ROW_PITCH;
     s32 actionw = 0;
     s32 phys, i;
 

@@ -16,7 +16,9 @@ its parts jumping with what the stack held (owner: "they kind of glitch out").
      GoldenEye's own static, which fades the page now and then), and holding W and
      the left mouse button lights their rows (WASD: Move, L-Click: Fire) and not the right one's;
      its seventh row (V: View) is on the page
-  c. neither page ran out of room for a row (gevr_touch.c gevrPadRow says so)
+  c. a gamepad with A, X, B and Y each on something else: eight rows on the right, closer together
+     (Y's was off the page: found in the code review of 2026-12-28), the last on the page and lit
+  d. no page ran out of room for a row (gevr_touch.c gevrPadRow says so)
 
 Needs a PC build (GEVR_PC_BUILD or tools/build_pc.py's) and the ROM (GEVR_GE_ROM);
 gevr_run_tests.py gives them.
@@ -25,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,14 +49,16 @@ BLANK = (860, 110, 1000, 170)
 RESTS, HELDS = 8, 6
 
 
-def row_box(right, row, width=36):
+def row_box(right, row, width=36, pitch=11):
     x = 160 + 3 * (158 if right else 30)
-    y = 3 * (133 + 11 * row)
-    return (x, y + 3, x + 3 * width, y + 27)
+    y = 3 * (133 + pitch * row)
+    return (x, y + 3, x + 3 * width, y + 3 * pitch - 6)
 
 
 RT, A, X, BY = (row_box(True, k) for k in (0, 4, 5, 6))
 LT = row_box(False, 0)
+RT8, A8, X8, B8, Y8 = (row_box(True, k, pitch=9) for k in (0, 4, 5, 6, 7))
+EIGHT = '[Input.Player1.Binds]\nA_BUTTON=Q, JOY1_A\nPREV_WEAPON=MOUSE_WHEEL_UP, JOY1_X\nB_BUTTON=E, JOY1_B\nCROUCH=C, JOY1_Y\n'
 WASD, LCLICK, RCLICK, VIEW = row_box(False, 0), row_box(True, 1), row_box(True, 2), row_box(True, 6)
 
 
@@ -114,11 +119,11 @@ def clean(images):
     return [im for im in images if np.asarray(im.convert('RGB').crop(BLANK))[..., 1].astype(int).std() < 3]
 
 
-def play(build, rom, pad):
+def play(build, rom, pad, binds=''):
     """{shot kind: [PIL images]}, gevr.log, the run's folder"""
     from PIL import Image
     folder = Path(tempfile.mkdtemp(prefix='gevr-pad360-'))
-    cmd, env, flags = prepare(build, rom, folder, script(pad), {'goldeneye.ini': SCREEN, 'goldeneye-vr.ini': INI})
+    cmd, env, flags = prepare(build, rom, folder, script(pad), {'goldeneye.ini': SCREEN + binds, 'goldeneye-vr.ini': INI})
     env['SDL_AUDIODRIVER'] = 'dummy'
     with open(folder / 'out.txt', 'wb') as out:
         try:
@@ -129,9 +134,19 @@ def play(build, rom, pad):
     shots = {}
     for f in sorted((folder / 'shots').glob('*.bmp')):
         shots.setdefault(f.stem.split('_')[0], []).append(Image.open(f).copy())
-    print(f'{"gamepad" if pad else "keyboard"}: clean shots: ' + ', '.join(f'{k} {len(clean(v))} of {len(v)}' for k, v in shots.items()))
+    print(f'{"gamepad, eight rows" if binds else "gamepad" if pad else "keyboard"}: clean shots: ' + ', '.join(f'{k} {len(clean(v))} of {len(v)}' for k, v in shots.items()))
     shots = {k: clean(v) for k, v in shots.items()}
     return shots, logs(folder), folder
+
+
+def played(build, rom, pad, binds=''):
+    """play, again when the static was over most of its shots: it comes by chance and may last (all but
+    three of one run's, 2026-12-28)"""
+    for _ in range(3):
+        shots, log, folder = play(build, rom, pad, binds)
+        if len(shots.get('rest', [])) >= 3 and shots.get('held'):
+            break
+    return shots, log, folder
 
 
 def best(images, box):
@@ -145,8 +160,11 @@ def main():
         print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
         return 0
     failures, folders = [], []
+    with ThreadPoolExecutor(3) as pool:
+        plays = [pool.submit(played, build, rom, *what) for what in ((True,), (False,), (True, EIGHT))]
+        plays = [p.result() for p in plays]
 
-    shots, log, folder = play(build, rom, pad=True)
+    shots, log, folder = plays[0]
     folders.append(folder)
     body = best(shots.get('rest', []), PAD)
     print(f'gamepad: pad white {body}, held RT {best(shots.get("held", []), RT)}, '
@@ -166,7 +184,23 @@ def main():
             failures.append('gamepad: a row lit that was not held')
 
     pad_log = log
-    shots, log, folder = play(build, rom, pad=False)
+    shots, eight_log, folder = plays[2]
+    folders.append(folder)
+    rest, held = shots.get('rest', []), shots.get('held', [])
+    if len(rest) < 3 or not held:
+        failures.append(f'eight rows: clean shots missing ({folder})')
+    else:
+        lit = {name: best(held, box) for name, box in (('RT', RT8), ('A', A8), ('X', X8), ('B', B8), ('Y', Y8))}
+        there = max(green(im, Y8) for im in rest)
+        print(f'gamepad, eight rows: held {lit}, Y at rest {there}')
+        if min(lit['RT'], lit['A'], lit['Y']) < 8:   # letters, the smaller for the closer rows
+            failures.append(f'eight rows: RT, A and Y held, their rows did not light ({lit})')
+        if max(lit['X'], lit['B']) > 10:
+            failures.append(f'eight rows: a row lit that was not held ({lit})')
+        if there < 15:
+            failures.append(f'eight rows: the last is not on the page ({there} pixels)')
+
+    shots, log, folder = plays[1]
     folders.append(folder)
     body = best(shots.get('rest', []), PAD)
     rest, held = shots.get('rest', []), shots.get('held', [])
@@ -189,7 +223,7 @@ def main():
         view = max(green(im, VIEW) for im in rest)
         if view < 15:
             failures.append(f'keyboard: no V: View row on the page ({view} pixels)')
-    for name, text in (('gamepad', pad_log), ('keyboard', log)):
+    for name, text in (('gamepad', pad_log), ('gamepad, eight rows', eight_log), ('keyboard', log)):
         for line in text.splitlines():
             if 'watch controls: no room' in line:
                 failures.append(f'{name}: {line[20:]}')
