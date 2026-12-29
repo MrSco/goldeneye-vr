@@ -4,6 +4,7 @@ Run in WSL/Linux with g++, libEGL and Mesa. No headset or APK installation.
 Mesa's single-view context replaces only OVR's view selector and declarations;
 the skinning, lighting, fog and VR presentation expressions stay unchanged.
 """
+# gevr_run_tests: only on linux (Mesa's GLES; the shaders are the same text everywhere)
 from pathlib import Path
 import ctypes as C
 import os
