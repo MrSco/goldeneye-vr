@@ -356,7 +356,7 @@ static void lobbyBotCharacter(s32 slot)
     s_panelToSetup[slot] = 1;
 }
 
-static s32 lobbyVoteOwed(s32 slot) { return lobbyVoting() && netVoteRequested() && netGetVote(0, slot) < 0; }
+static s32 lobbyVoteOwed(s32 slot) { return lobbyBallots() && netVoteRequested() && netGetVote(0, slot) < 0; }
 
 /* page's lines for slot (menuActingSlot), and their count; *first: the first the cursor stops at */
 static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
@@ -406,7 +406,7 @@ static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
             return n;
         case GEVR_LOBBY_RULES:
             lobbySetupLines(out, &n, slot, page);
-            if (host && lobbyVoting() && !netVoteRequested())
+            if (host && lobbyBallots() && !netVoteRequested())
             {
                 l = lobbyLine(out, &n, LOBBY_LINE_ASK_VOTES, "Ask for Votes Now", NULL, NULL, !lobbyStarting());
                 l->act = lobbyAskVotes;
@@ -459,7 +459,7 @@ static s32 lobbyLines(s32 slot, s32 page, GevrLobbyLine *out, s32 *first)
                 l = lobbyLine(out, &n, does[d].id + (d == GEVR_PLAYER_SAYS ? i : 0), has[i].label, NULL, NULL, has[i].usable);
                 snprintf(l->s.value, sizeof(l->s.value), "%s", has[i].value);
                 l->hint = has[i].hint;
-                l->page = does[d].page;
+                l->page = has[i].usable ? does[d].page : -1;
                 l->act = does[d].act;
             }
             return n;
@@ -535,18 +535,12 @@ static void lobbyKeepCursor(s32 slot, const GevrLobbyLine *l, s32 count, s32 cur
     s_lobbyView[slot].line[page] = cursor < count ? l[cursor].s.id : LOBBY_LINE_START;
 }
 
-/* the page's lines as front.h's number: a player's line is that player's */
-static u32 lobbyLinesKey(s32 page, const GevrLobbyLine *l, s32 count)
+/* a line of the page as front.h's number: a player's is that player's */
+static u32 lobbyLineKey(s32 page, const GevrLobbyLine *l)
 {
-    u32 key = frontRowsKey(0, page, NULL);
-    s32 i;
+    const u32 key = frontRowsKey(frontRowsKey(0, page, NULL), l->s.id, l->s.label);
 
-    for (i = 0; i < count; i++)
-    {
-        key = frontRowsKey(key, l[i].s.id, l[i].s.label);
-        if (l[i].s.id >= LOBBY_LINE_PLAYER) key = frontRowsKey(key, (s32)netSlotOccupant(l[i].s.id - LOBBY_LINE_PLAYER), NULL);
-    }
-    return key;
+    return l->s.id >= LOBBY_LINE_PLAYER ? frontRowsKey(key, (s32)netSlotOccupant(l->s.id - LOBBY_LINE_PLAYER), NULL) : key;
 }
 
 /* START, the pad's or the tab, is the lobby's on every page of it but its questions */
@@ -669,7 +663,8 @@ static void lobbyPageTick(s32 slot)
     frontFolderFor(slot);
     gevrSetupInput(slot, &in);
     frontFolderFor(0);
-    if (in.result >= 0 && frontRowsMoved(slot, lobbyLinesKey(page, lines, count)))
+    if ((in.result > 0 || in.dx != 0) && in.cursor < count
+        && frontRowUnseen(slot, in.pointed ? in.cursor : -1, lobbyLineKey(page, &lines[in.cursor])))
     {
         in.cursor = lit;
         in.result = in.dx = 0;
@@ -834,7 +829,8 @@ static Gfx *lobbyPageDraw(Gfx *gdl, s32 slot)
         }
         gevrLobbyPlayerCells(who, &cells[i], pings[who], sizeof(pings[who]));
     }
-    frontRowsDrawn(slot, lobbyLinesKey(page, lines, count));
+    frontRowsBegin(slot);
+    for (i = 0; i < count; i++) frontRowDrawn(slot, lobbyLineKey(page, &lines[i]));
     lobbyLogPage(slot, title, lines, cells, count, cursor, start, status, hint);
     if (page == GEVR_LOBBY_ROOT)
     {

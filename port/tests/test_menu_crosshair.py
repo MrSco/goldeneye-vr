@@ -15,7 +15,9 @@ inputMenuStick). A page is drawn and read a frame at a time, as the game does:
      crosshair only while something points there; a page gone takes no stick;
   g. the panel over it (the port's own menu) and the Siri Remote's ring leave it alone;
   h. it is one size on the screen and round, on the folder, a lobby drawn over a wide screen and a match's
-     smaller frame; less over a quarter of the screen.
+     smaller frame; less over a quarter of the screen;
+  i. on a split screen a mouse button is whose page it was pressed on until it is let go, each button by
+     itself (input.c inputUpdate): one pressed over another player's page is nobody's.
 
 Mutation: draw it only while pointing (as it was), let the lines step on the stick too, or drop the tremble's
 allowance, or draw it by the frame's own pixels, and it fails. test_menu_crosshair_play.py plays it in the game.
@@ -115,11 +117,21 @@ static s32 current_menu, s_bean;
 #define gevrBeanFolderStretched() s_bean
 @SQUEEZE@
 @TAKES@
+@SCREEN@
 @CROSSHAIR@
 @POINTER@
 @SCALE@
 #define gevrNativePauseOpen() s_panel
 @PUSHES@
+
+enum { SDL_BUTTON_LMASK = 1, SDL_BUTTON_MMASK = 2, SDL_BUTTON_RMASK = 4 };
+static s32 mouseLocked;
+/* a poll with these buttons down: those the first player's page gets */
+static u32 buttons(u32 mouseButtons)
+{
+@BUTTONS@
+    return mouseButtons;
+}
 
 static s32 failures;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what); failures += !ok; }
@@ -257,11 +269,32 @@ int main(void)
     check(size(97, 97, 1), "h. a match's smaller frame: the same size on the screen");
     frame(0, 0, 0, 0, 0, 0, 160, 110, 1);
     check(size(68, 68, 1), "h. a quarter of the screen: smaller, round");
+    /* i. */
+    s_stage = LEVELID_TITLE; s_lobby = 1; s_net = 1; s_views = 2; s_frame[0] = 440; s_frame[1] = 330;
+    frame(0, 0, 0, 0, 0, 0, 220, 330, 1);
+    s_ptr = 1; s_ptrU = 0.25f; s_ptrV = 0.5f;
+    check(!frontPointerElsewhere() && buttons(1) == 1, "i. the mouse on the first player's page: its button is theirs");
+    s_ptrU = 0.75f;
+    check(frontPointerElsewhere() && buttons(1) == 1, "i. held, it stays theirs over the other's page");
+    check(buttons(1 | 4) == 1, "i. and the right one pressed there is nobody's");
+    s_ptrU = 0.25f;
+    check(buttons(1 | 4) == 1 && buttons(4) == 0, "i. nor once it is back on theirs, until it is let go");
+    buttons(0);
+    check(buttons(4) == 4, "i. let go and pressed there, it is");
+    buttons(0); s_ptrU = 0.75f;
+    check(buttons(1) == 0 && buttons(1 | 4) == 0, "i. one pressed over the other's page is nobody's");
+    buttons(0); s_views = 1;
+    check(buttons(1) == 1, "i. one player: the whole screen is theirs");
+    buttons(0); s_views = 2; mouseLocked = 1;
+    check(buttons(1) == 1, "i. held for looking, it has no place");
     return failures != 0;
 }
 '''
 body = crosshair
+owned = pads.index("            /* over the pages of a split screen a button is whose page it was pressed on")
+owned = pads[owned:pads.index('            mouseButtons &= ~theirs;', owned)] + '            mouseButtons &= ~theirs;'
 code = (fixture.replace('@HITS@', hits).replace('@TAKES@', function(front, 'static s32 frontPointerTakes('))
+        .replace('@SCREEN@', function(front, 'static s32 frontScreenPointer(')).replace('@BUTTONS@', owned)
         .replace('@CROSSHAIR@', body).replace('@SQUEEZE@', function(front, 'static f32 frontCrosshairSqueeze('))
         .replace('@POINTER@', function(front, 'static s32 frontPointerSlot(void)\n{') + '\n' + function(front, 's32 frontPanelPointer('))
         .replace('@SCALE@', scale).replace('@PUSHES@', pushes))

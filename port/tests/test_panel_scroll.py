@@ -15,7 +15,9 @@ frontMpOptionsScroll, frontPanelScrollBy, frontFolderScrollBy) and src/game/mpme
      own row until the pointer moves or a mouse clicks; the pad steps past the read lines;
   c. the pointer's and the wheel's slot: the folder's (0) on the title stage whatever slot a game
      being joined or hosted gave this machine (they did nothing there for a machine not slot 0);
-     in a match this machine's own slot.
+     in a match this machine's own slot; over another player's page of a split screen, nobody's;
+  d. a row is chosen only if it was seen: a player left or the list was refreshed between the page's
+     draw and its next tick, and the row under the click was another; what stayed is still chosen.
 
 test_folder_scroll.py plays a. on the hidden PC build.
 """
@@ -59,6 +61,11 @@ static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
 static s32 s_mpOptShown[MAX_PLAYER_COUNT];
 static s32 s_folderSlot;
 static s32 s_folderPinned[MAX_PLAYER_COUNT];   /* a table's rows above its columns */
+static s32 s_elsewhere;
+s32 frontPointerElsewhere(void) { return s_elsewhere; }
+typedef uint32_t u32;
+typedef uint8_t u8;
+#define FRONT_ROWS_MAX ''' + re.search(r'#define FRONT_ROWS_MAX (\d+)', header).group(1) + r'''
 ''' + function(front, 'static s32 frontPointerSlot(void)\n{') + '\n' + function(front, 's32 frontPanelWheel(') + '\n' + \
     function(front, 's32 frontMpOptionsScroll(') + '\n' + function(front, 's32 frontPanelScrollBy(') + '\n' + \
     function(front, 's32 frontFolderScrollBy(') + r'''
@@ -76,7 +83,8 @@ s32 inputMenuClickHeld(void) { return s_mouseClick; }
 static s32 frontPanelPad(s32 slot, s32 *dx, s32 *dy) { (void)slot; *dx = s_padDx; *dy = s_padDy; return s_padResult; }
 static void mpwatchPlayBeep(void) { s_beeps++; }
 ''' + menu[menu.index('typedef struct {\n    s32 cursor;   /* in and out'):menu.index('static void gevrSetupInput(')] + \
-    function(menu, 'static void gevrSetupInput(') + r'''
+    function(menu, 'static void gevrSetupInput(') + '\n' + \
+    front[front.index('static struct { u32 key[FRONT_ROWS_MAX]'):front.index('/*', front.index('s32 frontRowUnseen('))] + r'''
 /* a frame of slot's list at cursor: the cursor after it */
 static GevrSetupInput s_in;
 static s32 step(s32 slot, s32 cursor, s32 first, s32 count, s32 tab)
@@ -238,6 +246,31 @@ int main(void) {
         s_padResult = 0;
     }
 
+    /* d. a page of four rows, 11 to 14, drawn; the row chosen then */
+    {
+        const s32 ids[4] = { 11, 12, 13, 14 };
+        frontRowsBegin(2);
+        for (s32 i = 0; i < 4; i++) frontRowDrawn(2, frontRowsKey(0, ids[i], "Row"));
+        CHECK(!frontRowUnseen(2, 1, frontRowsKey(0, 12, "Row")) && !frontRowUnseen(2, -1, frontRowsKey(0, 12, "Row")), "d. row 12 is where it was");
+        /* 11 left: 12 is the first now, and what the mouse is on in the second place is 13 */
+        CHECK(frontRowUnseen(2, 1, frontRowsKey(0, 13, "Row")), "d. a click on the second row, 12 as it was drawn, is not 13's");
+        CHECK(!frontRowUnseen(2, -1, frontRowsKey(0, 12, "Row")), "d. the pad's A on 12, still lit, is 12's");
+        CHECK(!frontRowUnseen(2, 3, frontRowsKey(0, 14, "Row")), "d. a click on a row that stayed counts, whoever came or went");
+        CHECK(frontRowUnseen(2, -1, frontRowsKey(0, 12, "Another")) && frontRowUnseen(2, -1, frontRowsKey(0, 15, "Row")), "d. one not seen yet is not chosen");
+        CHECK(frontRowsKey(frontRowsKey(0, 12, "Row"), 1, NULL) != frontRowsKey(frontRowsKey(0, 12, "Row"), 2, NULL), "d. a player's row is that player's");
+        frontRowsBegin(2);
+        CHECK(frontRowUnseen(2, -1, frontRowsKey(0, 12, "Row")) && !frontRowUnseen(9, 0, 1), "d. a new page begins with none");
+        for (s32 i = 0; i < 2 * FRONT_ROWS_MAX; i++) frontRowDrawn(2, i);   /* (stays inside its array) */
+        point(FRONT_HIT_ROW + 3, 1);
+        step(2, 1, 0, 4, 1);
+        CHECK(s_in.pointed && s_in.result == 1, "d. a click is the pointer's");
+        point(-1, 0);
+        s_padResult = 1;
+        step(2, 1, 0, 4, 1);
+        CHECK(!s_in.pointed && s_in.result == 1, "d. A is the lit row's");
+        s_padResult = 0;
+    }
+
     /* c. the wheel's slot */
     s_wheel = 120;
     s_active = 0; s_stage = LEVELID_TITLE;
@@ -252,6 +285,8 @@ int main(void) {
     CHECK(frontPanelWheel(3) == -1 && frontPanelWheel(0) == 0, "c. in a match: this machine's slot 3");
     s_wheel = -120;
     CHECK(frontPanelWheel(3) == 1, "c. the wheel down: a row down");
+    s_elsewhere = 1;
+    CHECK(frontPanelWheel(3) == 0, "c. over another player's page: nobody's");
 
     if (failures) { printf("%d failures\n", failures); return 1; }
     printf("PASS: the lists' wheel and arrows turn their pages, from the START tab too; the in-match folder's arrows "

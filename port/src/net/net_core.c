@@ -3487,7 +3487,24 @@ static bool netReadLobbySlot(struct netbuf *buf, NetLobbySlot *slot) {
 }
 
 static uint64_t s_lobby_received_us, s_last_latency_us;
+
+/* Who is in each slot, as a number (netSlotOccupant): the next one is another's, a player's who
+ * came into a free slot or a bot's in a player's place. A page about a player keeps it
+ * (gevr_lobby.inc.h, gevr_online.c): Bots on Fill put one in the place of a guest who left while
+ * Kick was asked, and the answer kicked the bot. Noted as the host tells of its slots and as a
+ * guest hears it, so that nobody comes and goes unseen; a name, a face or a new connection to a
+ * place that was kept is the same player still. */
+static struct { unsigned number; uint8_t is; } s_occupant[GEVR_MAX_PLAYERS];   /* is: 1 a player, 2 a bot */
+static void netNoteOccupants(void) {
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        const uint8_t is = !s_lobby_state.slots[i].connected ? 0 : s_lobby_state.slots[i].is_bot ? 2 : 1;
+        if (is && is != s_occupant[i].is && !++s_occupant[i].number) s_occupant[i].number = 1;
+        s_occupant[i].is = is;
+    }
+}
+
 static void netBroadcastLobbyState(void) {
+    netNoteOccupants();
     u8 raw[640];   /* 538 bytes at eight players with full names */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
@@ -7462,6 +7479,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (voice_changed) for (int i=0;i<GEVR_MAX_PLAYERS;i++) netVoiceForgetSlot((uint8_t)i);
             s_lobby_received_us = sysGetMicroseconds();
             s_lobby_state = next;
+            netNoteOccupants();
             netNoteDropRule(&round);
             s_round = round;netImportCombatIdentity(&round);
             netSyncRoundHandicaps();   /* a guest dropped in here, or a seat changed hands mid-round */
@@ -8292,8 +8310,10 @@ static void netReceiveVote(ENetPeer *peer, int slot, struct netbuf *buf, size_t 
     uint8_t vote = netbufReadU8(buf);
     if (buf->error || kind >= NET_BALLOT_COUNT || !netAcceptPlayerEvent(peer, slot)) return;
     if (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0) return;
-    /* one sent as the countdown began is told to them as not counted: their own screen has it */
-    if (netBallotOpen()) s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
+    /* one sent as the countdown began is told to them as not counted: their own screen has it. So
+     * is one a guest who has yet to load the match sent from the lobby (v0.6.7's take one until
+     * their own countdown is out): it stood in the next match's */
+    if (netBallotOpen() && !(s_round_reset_loading && !s_lobby_state.slots[slot].loaded)) s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
     netBroadcastVotes(kind);
 }
 
@@ -9034,18 +9054,9 @@ static void netHostDropSlot(int slot, ENetPeer *stale) {
     }
 }
 
-/* Who is in slot, as a number: another player's, or a bot's, in the same slot is another. A page
- * about a player keeps it (gevr_lobby.inc.h, gevr_online.c): Bots on Fill put one in the place of
- * a guest who left while Kick was asked, and the answer kicked the bot. */
 unsigned netSlotOccupant(int slot) {
-    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected) return 0;
-    uint32_t h = 2166136261u;
-    for (const char *c = s_lobby_state.slots[slot].name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-    h = (h ^ (netSlotIsBot(slot) ? 1u : 0u)) * 16777619u;
-    h = (h ^ (uint32_t)netGetSlotOwner(slot)) * 16777619u;
-    /* the host knows the connection too: two guests may have one name */
-    if (netIsHost() && s_client_peers[slot]) h = (h ^ s_client_peers[slot]->connectID) * 16777619u;
-    return h ? h : 1;
+    netNoteOccupants();
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].connected ? s_occupant[slot].number : 0;
 }
 
 int netHostCanKickPlayer(int slot) {

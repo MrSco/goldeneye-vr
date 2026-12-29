@@ -1627,6 +1627,12 @@ EXPORT int test_core_lobby_ballot(void) {
     netSetVoteSlot(0,NET_BALLOT_STAGE,late);votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);
     CHECK(netGetVote(NET_BALLOT_STAGE,0)<0 && netGetVote(NET_BALLOT_STAGE,1)<0);
     CHECK(sent_size==9+GEVR_MAX_PLAYERS && sent_data[sent_size-GEVR_MAX_PLAYERS+1]==0xFF);   /* their screen is told */
+    /* one that arrives once the match is loading, from a guest still in the lobby (v0.6.7's own
+     * countdown runs a moment longer): not the next match's (review, 2026-12-28) */
+    s_countdown_end_us=0;s_round.lobby=0;s_round_reset_loading=true;s_lobby_state.slots[1].loaded=0;
+    votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);CHECK(netBallotOpen() && netGetVote(NET_BALLOT_STAGE,1)<0);
+    s_lobby_state.slots[1].loaded=1;votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);CHECK(netGetVote(NET_BALLOT_STAGE,1)==late);
+    s_round_reset_loading=false;s_round.lobby=1;s_countdown_end_us=clock_us+1000000;netClearVotes(-1);
     /* the countdown stopped: open again */
     netHostReturnToLobby();CHECK(!s_countdown_end_us && netBallotOpen());
     votePacket(&hit_peers[1],1,NET_BALLOT_STAGE,late);CHECK(netGetVote(NET_BALLOT_STAGE,1)==late);
@@ -1647,15 +1653,20 @@ EXPORT int test_core_slot_occupant(void) {
     s_client_peers[2]=&hit_peers[2];hit_peers[2].connectID=77;
     was=netSlotOccupant(2);CHECK(was && was==netSlotOccupant(2));
     s_lobby_state.slots[2].ready^=1;s_lobby_state.slots[2].chr_id^=1;s_lobby_state.slots[2].loaded^=1;
-    CHECK(netSlotOccupant(2)==was);   /* the same player, whatever they do */
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Bea");
+    CHECK(netSlotOccupant(2)==was);   /* the same player, whatever they do, by another name too */
+    netHostParkPeer(&hit_peers[2]);s_client_peers[2]=&hit_peers[2];hit_peers[2].connectID=78;
+    CHECK(netSlotOccupant(2)==was);   /* back on another link in a place that was kept */
     s_lobby_state.slots[2].connected=0;CHECK(!netSlotOccupant(2));
-    s_lobby_state.slots[2].connected=1;hit_peers[2].connectID=78;now=netSlotOccupant(2);
-    CHECK(now && now!=was);           /* another connection of the same name */
-    s_client_peers[2]=NULL;was=netSlotOccupant(2);
-    s_lobby_state.slots[2].is_bot=1;CHECK(netSlotOccupant(2)!=was);
-    s_lobby_state.slots[2].is_bot=0;CHECK(netSlotOccupant(2)==was);
-    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Bea");CHECK(netSlotOccupant(2)!=was);
-    hit_peers[2].connectID=0;
+    s_lobby_state.slots[2].connected=1;now=netSlotOccupant(2);
+    CHECK(now && now!=was);           /* another player of the same name */
+    /* gone and another in, between two looks: the host told of the first, a guest read of it */
+    s_lobby_state.slots[2].connected=0;netBroadcastLobbyState();s_lobby_state.slots[2].connected=1;
+    was=netSlotOccupant(2);CHECK(was!=now);
+    s_lobby_state.slots[2].is_bot=1;now=netSlotOccupant(2);CHECK(now!=was);
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"A Face");CHECK(netSlotOccupant(2)==now);   /* a bot given a face */
+    s_lobby_state.slots[2].is_bot=0;CHECK(netSlotOccupant(2)!=now && netSlotOccupant(2)!=was);
+    hit_peers[2].connectID=0;s_client_peers[2]=NULL;s_slot_new_link[2]=false;s_slot_grace_us[2]=0;
     return 0;
 }
 /* Practice (net_core.c): the Host page's saved choices as a deathmatch with Fixed bots, no lobby or

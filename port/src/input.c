@@ -3957,13 +3957,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #ifdef GEVR_PC_FLAT
         /* gepc-ref: in the front end the free mouse's left button selects (A)
          * and its right goes back (B), where in play they fire and aim */
-        static s32 clickOf = 0;   /* a held click is where it was pressed: 1 this player's, 2 on another's page */
-        if (mouseLocked || !(mouseButtons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK))) clickOf = 0;
-        else if (!clickOf) clickOf = frontPointerElsewhere() ? 2 : 1;
-        if (clickOf == 2) {
-            /* a click on another player's page of a split screen: nobody's */
-            npad->button &= ~(A_BUTTON | Z_TRIG | B_BUTTON | R_TRIG);
-        } else if (bossGetStageNum() == LEVELID_TITLE && !mouseLocked) {
+        if (bossGetStageNum() == LEVELID_TITLE && !mouseLocked) {
             if (mouseButtons & SDL_BUTTON_LMASK) {
                 npad->button = (npad->button & ~Z_TRIG) | A_BUTTON;
             }
@@ -5811,6 +5805,18 @@ void inputUpdate(void)
             } else {
                 mouseButtonsWait = 0;
             }
+        }
+        {
+            /* over the pages of a split screen a button is whose page it was pressed on, until it is
+             * let go, wherever the mouse goes with it: on another player's it is nobody's */
+            extern s32 frontPointerElsewhere(void);
+            static u32 was = 0, theirs = 0;
+            const u32 now = mouseLocked ? 0 : mouseButtons & (SDL_BUTTON_LMASK | SDL_BUTTON_MMASK | SDL_BUTTON_RMASK);
+            const u32 pressed = now & ~was;
+            if (pressed && frontPointerElsewhere()) theirs |= pressed;
+            was = now;
+            theirs &= now;
+            mouseButtons &= ~theirs;
         }
         if (!scripted) {
             /* a match's own pages draw the crosshair where the mouse is, as the front end does */

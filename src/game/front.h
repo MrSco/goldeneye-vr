@@ -410,13 +410,16 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 #define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
-/* A page's rows as a number (key: 0, then each row's added): the draw keeps it for slot, and the
- * tick asks with its own rows' whether they are still the ones on the screen. A player left or a
- * list was refreshed between the two: the row under the click, or the one lit, is another now,
- * and nothing is chosen until it has been seen */
+/* What a page's rows are, a number each (key: 0 or the page's, then the row's): the draw keeps
+ * them for slot (frontRowsBegin, then each), and the tick asks about the row it is to choose. A
+ * player left or a list was refreshed between the two: the row under the click (row: which, of
+ * those drawn), or the lit one (row -1: anywhere on the page), is one that was not seen there,
+ * and nothing is chosen until it has been. The rest of the page may come and go */
+#define FRONT_ROWS_MAX 40
 u32 frontRowsKey(u32 key, s32 id, const char *label);
-void frontRowsDrawn(s32 slot, u32 key);
-s32 frontRowsMoved(s32 slot, u32 key);
+void frontRowsBegin(s32 slot);
+void frontRowDrawn(s32 slot, u32 key);
+s32 frontRowUnseen(s32 slot, s32 row, u32 key);
 /* the crosshair on these pages (front.c frontCrosshairDraw): the stick moved it last; a page is
  * up, one the stick left somewhere rests on its first line again; the pointer of this machine
  * is on one (no other is drawn) */

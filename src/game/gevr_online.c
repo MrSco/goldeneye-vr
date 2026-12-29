@@ -2877,22 +2877,15 @@ static void onlineJoinPage(void)
     }
 }
 
-/* the page's rows as front.h's number: a listed game by its name, a player's row as theirs (the
+/* a row of the page as front.h's number: a listed game's by its name, a player's as theirs (the
  * lines that only say how a join goes change by themselves) */
-static u32 onlineRowsKey(const OnlineRow *rows, s32 count)
+static u32 onlineRowKey(const OnlineRow *row)
 {
-    u32 key = frontRowsKey(0, s_sheet, NULL);
-    s32 i;
+    const s32 who = row->id - ROW_PARTY;
+    const s32 game = (row->id >= 0 && row->id < ROW_QUICKPLAY) || (row->id >= ROW_LANGAME && row->id < ROW_RECENT);
+    const u32 key = frontRowsKey(frontRowsKey(0, s_sheet, NULL), row->id, game ? row->label : NULL);
 
-    for (i = 0; i < count; i++)
-    {
-        const s32 who = rows[i].id - ROW_PARTY;
-        const s32 game = (rows[i].id >= 0 && rows[i].id < ROW_QUICKPLAY) || (rows[i].id >= ROW_LANGAME && rows[i].id < ROW_RECENT);
-
-        key = frontRowsKey(key, rows[i].id, game ? rows[i].label : NULL);
-        if (who >= 0 && who < 8) key = frontRowsKey(key, (s32)netSlotOccupant(who), NULL);
-    }
-    return key;
+    return who >= 0 && who < 8 ? frontRowsKey(key, (s32)netSlotOccupant(who), NULL) : key;
 }
 
 static s32 onlineFolderTick(void)
@@ -3053,7 +3046,7 @@ static s32 onlineFolderTick(void)
         }
         result = frontPanelPad(0, &dx, &dy);
     }
-    if (result >= 0 && frontRowsMoved(0, onlineRowsKey(rows, count)))
+    if ((result > 0 || dx != 0) && cursor < count && frontRowUnseen(0, pointing ? cursor : -1, onlineRowKey(&rows[cursor])))
     {
         /* a game or a player came or went since the page was drawn */
         cursor = lit;
@@ -3259,7 +3252,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     }
     else frontLookPreviewFree();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
-    frontRowsDrawn(0, onlineRowsKey(rows, count));
+    frontRowsBegin(0);
+    for (i = 0; i < count; i++) frontRowDrawn(0, onlineRowKey(&rows[i]));
     cursor = onlinePartyCursor(rows, count, cursor);
     snprintf(status, sizeof(status), "%s", info);   /* Hosting's; its foot is the lit line's (below) */
     for (i = 0; i < count; i++)

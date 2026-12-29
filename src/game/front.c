@@ -6794,15 +6794,29 @@ static s32 frontPointerSlot(void)
 }
 
 /* A page's rows, what the player saw of them and what they are now (front.h) */
-static u32 s_rowsDrawn[MAX_PLAYER_COUNT];
+static struct { u32 key[FRONT_ROWS_MAX]; s32 count; } s_rowsDrawn[MAX_PLAYER_COUNT];
 u32 frontRowsKey(u32 key, s32 id, const char *label)
 {
     key = ((key != 0 ? key : 2166136261u) ^ (u32)id) * 16777619u;
     for (; label != NULL && *label != '\0'; label++) key = (key ^ (u8)*label) * 16777619u;
     return key;
 }
-void frontRowsDrawn(s32 slot, u32 key) { if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_rowsDrawn[slot] = key; }
-s32 frontRowsMoved(s32 slot, u32 key) { return slot >= 0 && slot < MAX_PLAYER_COUNT && s_rowsDrawn[slot] != key; }
+void frontRowsBegin(s32 slot) { if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_rowsDrawn[slot].count = 0; }
+void frontRowDrawn(s32 slot, u32 key)
+{
+    if (slot >= 0 && slot < MAX_PLAYER_COUNT && s_rowsDrawn[slot].count < FRONT_ROWS_MAX) s_rowsDrawn[slot].key[s_rowsDrawn[slot].count++] = key;
+}
+s32 frontRowUnseen(s32 slot, s32 row, u32 key)
+{
+    s32 i;
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
+    for (i = 0; i < s_rowsDrawn[slot].count; i++)
+    {
+        if (s_rowsDrawn[slot].key[i] == key && (row < 0 || row == i)) return 0;
+    }
+    return 1;
+}
 
 /*
  * The pointer on slot's screen this frame: 0 when it is not pointing (none at

@@ -60,7 +60,10 @@ the Steam Frame's file access page opens on Android 11 and up; eight rows on the
 In the lobby: a watcher's pad works its pages (it could not leave them), a host who watches can ask to
 play again, Kick is about the player it named, not whoever has their slot since, votes close with
 START, volumes go down by a click too, Talk is on Sound, a page of a split screen takes no click meant
-for another, no row's name or hint is cut. test_slow_host_load_play.py, test_round_goes_on_play.py and
+for another, no row's name or hint is cut. The fixes were reviewed again and corrected: a guest whose
+own computer stood still goes back to its host; the last items of a crate stay when one is taken; a file
+list the Frame shows in part asks for the rest; a row is refused only if it, not its page, has changed
+since it was drawn; a vote sent before the match was loaded does not count in it. test_slow_host_load_play.py, test_round_goes_on_play.py and
 test_lobby_pages_play.py play it. Known and left: a guest whose own network is out over 10 s, its game
 running on, still has a second host elected.
 

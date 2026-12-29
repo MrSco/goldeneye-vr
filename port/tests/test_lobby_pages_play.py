@@ -7,7 +7,7 @@ real pads, keys, the mouse and a finger, and what each page says read from the l
      dimmed; a player's page and Kick, asked first on Keep Playing; Ask for Votes Now takes the guest to their map
      vote; the host's START counts down on both screens, closing the photos a guest votes on, and B stops it; Kick
      asked about a guest who then leaves is about nobody, though a bot has their place; the guest kicked is out;
-     one who comes to watch works the pages too;
+     one who comes to watch works the pages too, and votes; the host alone again has no ballot;
   b. one copy, the keys and the mouse: the pointer lights the row it is on and a click opens that one, Q (A) is the lit
      row's though the mouse rests on another, E and Escape go back; the wheel and the arrows turn Rules' pages; a click on PREVIOUS goes back, on
      Settings and Friends opens the panel, which closes back onto the page and chooses nothing on it; a finger does the
@@ -86,14 +86,20 @@ class Copy(rig.Copy):
 
     def to(self, label, slot=0, press='pad dpdown'):
         """down to the line of that name (a page comes back to the line it was left on)"""
-        time.sleep(max(0.0, self.done - time.time()))   # the page this starts from: not the one a press is leaving
-        for _ in range(20):
+        def lit():
             said = re.findall(rf'lobby: slot {slot} sees (.*)', self.log())
             self.last = said[-1] if said else ''
+            return re.findall(r'> ([^:;,|]*)', self.last)[-1:]
+
+        time.sleep(max(0.0, self.done - time.time()))   # the page this starts from: not the one a press is leaving
+        for _ in range(20):
+            was = lit()
             if re.search(rf'> {label}', self.last):
                 return True
             self.do(press)
-            self.sees('', slot, 3)   # the page has said where that got it: a press too many went past the line
+            # the press has got it to another line: a page that said itself again for a ping (every
+            # second) was taken for that, and the press too many went past the line (2026-12-28)
+            rig.wait(lambda: lit() != was, 3, [self])  # noqa: B023
         return False
 
     def logs(self, text, secs=12):
@@ -226,13 +232,17 @@ def main():
             host.sees(r'"Bots" tab', 0)
             host.do('pad a')
             check('a. bots fill the match', host.sees(r'"Bots" tab START: > Bots: Fill', 0), host)
-            host.do('pad b', 'pad b')
+            host.do('pad b')
+            host.sees('"Multiplayer Options"', 0)
+            host.do('pad b')
             check('a. the empty places are bots\' in the table', host.sees(r'"Lobby \((\d) of \1\)".*Guest, [^;]*, PC, Waiting; .*, Bot, Bot', 0), host)
             kick()
             guest.do('pad b')
             guest.sees(r'"Leave the Match\?": Leave; > Stay', slot)
             host.mark = len(host.log())
-            guest.do('pad dpup', 'pad a')
+            guest.do('pad dpup')
+            guest.sees(r'"Leave the Match\?": > Leave; Stay', slot)
+            guest.do('pad a')
             check('a. they leave: the question goes, and with it the page', host.sees(r'"Lobby \((\d) of \1\)" tab START: (?!.*Guest,)', 0, 20), host)
             host.do('pad a')   # the A that was on its way
             host.sees('"', 0, 3)
@@ -246,7 +256,9 @@ def main():
             guest.net('join 127.0.0.1')
             check('a. they come back, in a bot\'s place', host.sees(r'"Lobby \((\d) of \1\)".*Guest, [^;]*, PC, Waiting', 0, 60, False), host)
             kick()
-            host.do('pad dpup', 'pad a')
+            host.do('pad dpup')
+            host.sees(r'"Kick Guest\?": > Kick; Keep Playing', 0)
+            host.do('pad a')
             check('a. Kick, chosen: off the table, on the first page', host.sees(r'"Lobby[^"]*" tab START: (?!.*Guest,)', 0), host)
             before = guest.folder / 'gevr.prev.log'   # the guest's game starts again at Online, so its log is the one before
             check('a. and out of the game', rig.wait(lambda: 'Host removed this player' in guest.log() or
@@ -260,8 +272,22 @@ def main():
                 rig.wait(lambda: 'lobby: slot ' in guest.log(), 20, [guest])
                 slot = int(re.findall(r'lobby: slot (\d) sees', guest.log())[-1])
                 check('a. their pad steps its lines', guest.to('You: ', slot), guest)
-                guest.do('pad b', 'pad dpup', 'pad a')
+                guest.do('pad dpup', 'pad a')
+                check('a. they vote too, though the host alone plays', guest.sees(r'"Multiplayer Options".*; Map Vote: No vote;', slot), guest)
+                guest.do('pad b')
+                guest.sees(r'"Lobby', slot)
+                guest.do('pad b')
+                guest.sees(r'"Leave the Match\?": Leave; > Stay', slot)
+                guest.do('pad dpup')
+                guest.sees(r'"Leave the Match\?": > Leave; Stay', slot)
+                guest.do('pad a')
                 check('a. and B leaves', host.sees(r'"Lobby \(\d of \d\)" tab START: (?!.*Guest,)', 0, 20, False), host)
+                host.to('Match: ')
+                host.do('pad a')
+                check('a. alone, the host has no ballot', host.sees(r'"Multiplayer Options" tab START: (?!.*Map Vote).*; Rules', 0), host)
+                host.to('Rules')
+                host.do('pad a')
+                check('a. nor anyone to ask for votes', host.sees(r'"Rules" tab START: (?!.*Ask for Votes)', 0), host)
         finally:
             guest.stop()
             kill_copies(guest.folder)
@@ -360,7 +386,11 @@ def main():
         check('c. a click in the second\'s page is nobody\'s', not re.search('lobby: slot |select character', copy.log()[copy.mark:]), copy)
         # what leaves the match, one press away on the first's page: the mouse come from there with its click at
         # once, a finger and the wheel on the second's page choose nothing on it
-        copy.do('mouse 250 450', 'pad b', 'pad b', 'pad dpup')
+        copy.do('mouse 250 450', 'pad b')
+        copy.sees(r'"Lobby[^"]*"', 0)   # (each page before the next press: two in one frame of a busy machine are one)
+        copy.do('pad b')
+        copy.sees(r'"Leave the Match\?": Leave; > Stay', 0)
+        copy.do('pad dpup')
         check('c. the first asked to leave, Leave lit', copy.sees(r'"Leave the Match\?": > Leave; Stay', 0), copy)
         for name, lines in (('a click there as it arrives', ('mouse 750 450', 'click')), ('a finger there', ('touch down 750 450', 'touch up')),
                             ('the wheel there', ('mouse 751 451', 'wheel -1'))):
@@ -368,7 +398,9 @@ def main():
             time.sleep(1.5)
             check(f'c. {name} is not the first\'s A', copy.alive() and 'lobby: slot 0 on ' not in copy.log()[copy.mark:] and
                   copy.sees(r'"Leave the Match\?": > Leave; Stay', 0, 1, False), copy)
-        copy.do('pad dpdown', 'pad a')
+        copy.do('pad dpdown')
+        copy.sees(r'"Leave the Match\?": Leave; > Stay', 0)
+        copy.do('pad a')
         copy.sees(r'"Lobby[^"]*"', 0)
         copy.do('pad a')
         copy.sees(r'"Player Options"', 0)
@@ -377,7 +409,9 @@ def main():
               copy.sees(r'1 of 2 ready', 0), copy)
         copy.do('pad2 b')
         check('c. B on the second\'s first page asks', copy.sees(r'"Leave the Match\?": Leave; > Stay', 1), copy)
-        copy.do('pad2 dpup', 'pad2 a')
+        copy.do('pad2 dpup')
+        copy.sees(r'"Leave the Match\?": > Leave; Stay', 1)
+        copy.do('pad2 a')
         check('c. Leave: the first player alone again', copy.logs('online seats cleared (one local player)'), copy)
         copy.do('pad b')
         check('c. whose page goes on, with nobody else in its table', copy.sees(r'"Lobby[^"]*" tab START(?!.*Two \(2\))', 0), copy)

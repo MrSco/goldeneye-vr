@@ -319,6 +319,8 @@ static const GevrMenuRow s_pauseRows[] = {
 
 /* ---- LOBBY: the match ---- */
 static s32 lobbyVoting(void) { return gevrNetConfigGet(CFG_NEXT_ROUND) == NET_NEXT_VOTE_ROW; }
+/* the pre-match lobby has a ballot: alone START is Practice, and who only watches votes too (net_core.c netResolveVotes) */
+static s32 lobbyBallots(void) { return lobbyVoting() && netGetHumanPlayerCount() > 1; }
 /* the host chooses the weapons: not a scenario with its own (net_rules.h: the Golden Gun, Gun Game) */
 static s32 lobbyChoosesWeapons(void) { return netScenarioWeaponSet(gevrNetConfigGet(CFG_SCENARIO)) < 0; }
 static s32 lobbyNotYolt(void) { return gevrNetConfigGet(CFG_SCENARIO) != NET_SCENARIO_YOLT; }
@@ -1998,7 +2000,6 @@ static s32 gevrSetupHostSeat(s32 slot) { return netIsHost() && slot == netGetLoc
 static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
 {
     GevrSetupState s;
-    int humans = 0;
 
     s.mode = !gevrNetConfigPve() ? GEVR_SETUP_MODE_DEATHMATCH : gevrNetConfigCoop() ? GEVR_SETUP_MODE_COOP : GEVR_SETUP_MODE_HORDE;
     s.host = gevrSetupHostSeat(slot);
@@ -2006,8 +2007,7 @@ static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
     s.teams = lobbyTeams();
     s.fixed_size = !lobbyNoTeams();
     s.lobby = gevrInMatchLobby();
-    netLobbyReadyCount(&humans);
-    s.voting = lobbyVoting() && (!s.lobby || humans > 1 || netVoteRequested());   /* alone, START is Practice: no ballot */
+    s.voting = s.lobby ? lobbyBallots() : lobbyVoting();
     s.own_weapons = !lobbyChoosesWeapons();
     s.yolt = !lobbyNotYolt();
     s.custom = lobbyCustomSet();
@@ -2444,6 +2444,7 @@ typedef struct {
     s32 pages;    /* a page of the folder's own (frontFolderScrollBy), not a view's */
     s32 result;   /* 1 A on the cursor's, -1 B */
     s32 dx;
+    s32 pointed;  /* the pointer's, on the cursor's row; not the pad's, on the lit one */
 } GevrSetupInput;
 static void gevrSetupInput(s32 slot, GevrSetupInput *in)
 {
@@ -2460,6 +2461,7 @@ static void gevrSetupInput(s32 slot, GevrSetupInput *in)
 
     in->result = 0;
     in->dx = 0;
+    in->pointed = 0;
     if (pointing)
     {
         const s32 half = id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * in->count;
@@ -2469,6 +2471,7 @@ static void gevrSetupInput(s32 slot, GevrSetupInput *in)
         else if (row >= in->first)
         {
             in->cursor = row;
+            in->pointed = 1;
             if (click && half) in->dx = (id - FRONT_HIT_STEP) & 1 ? 1 : -1;
             else in->result = click != 0;
         }
@@ -2498,15 +2501,8 @@ static void gevrSetupInput(s32 slot, GevrSetupInput *in)
     if (in->cursor != was) mpwatchPlayBeep();
 }
 
-/* the sheet's lines as front.h's number */
-static u32 gevrSetupLinesKey(s32 sheet, const GevrSetupLine *l, s32 count)
-{
-    u32 key = frontRowsKey(0, sheet, NULL);
-    s32 i;
-
-    for (i = 0; i < count; i++) key = frontRowsKey(key, l[i].id, l[i].label);
-    return key;
-}
+/* a line of the sheet as front.h's number */
+static u32 gevrSetupLineKey(s32 sheet, const GevrSetupLine *l) { return frontRowsKey(frontRowsKey(0, sheet, NULL), l->id, l->label); }
 
 /* The folder's frame for the player ticking; whether it had the pad */
 static s32 gevrMpOptionsTick(s32 player_num)
@@ -2565,10 +2561,11 @@ static s32 gevrMpOptionsTick(s32 player_num)
         return 1;
     }
     {
-        GevrSetupInput in = { cursor, 0, count, tab, 0, 0, 0 };
+        GevrSetupInput in = { cursor, 0, count, tab, 0, 0, 0, 0 };
 
         gevrSetupInput(player_num, &in);
-        if (in.result >= 0 && frontRowsMoved(player_num, gevrSetupLinesKey(sheet, lines, count)))
+        if ((in.result > 0 || in.dx != 0) && in.cursor < count
+            && frontRowUnseen(player_num, in.pointed ? in.cursor : -1, gevrSetupLineKey(sheet, &lines[in.cursor])))
         {
             in.cursor = cursor;
             in.result = in.dx = 0;
@@ -2663,7 +2660,8 @@ static Gfx *gevrMpOptionsDraw(Gfx *gdl, s32 slot)
     s32 cursor = gevrSetupCursorIndex(slot, sheet, lines, count);
     s32 i;
 
-    frontRowsDrawn(slot, gevrSetupLinesKey(sheet, lines, count));
+    frontRowsBegin(slot);
+    for (i = 0; i < count; i++) frontRowDrawn(slot, gevrSetupLineKey(sheet, &lines[i]));
     s32 x;
     s32 y;
     s32 w;
