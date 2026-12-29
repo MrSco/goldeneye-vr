@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PUSH, AND, OR, NOT, IN, SHOW, PORTAL, ADD, HIDE, IF, ELSE, ENDIF, END = 1, 3, 4, 5, 0x14, 0x1e, 0x1f, 0x20, 0x21, 0x5a, 0x5b, 0x5c, 0
+HIDE_UNLESS, OFF, OFFS, BLOCK, STOP, ENDIF_GO, UNKNOWN = 0x23, 0x24, 0x25, 0x50, 0x51, 0x52, 0x70
 OWN, ALL = 0, -1
 
 
@@ -63,6 +64,16 @@ def small():
         ('and, or, not', level(6, ways, cmds((IN, 1, 3), (IN, 2, 2), (NOT,), (AND,), (IN, 9, 9), (OR,), (IF,), (SHOW,), (ADD, 4), (ENDIF,)), box), 4, 1),
         ('a block inside one not carried out', level(6, ways, cmds((IN, 9, 9), (IF,), (PUSH, 1), (IF,), (ADD, 4), (ENDIF,), (ENDIF,)), box), 4, ALL),
         ('added with no condition (the list starts out showing)', level(6, ways, cmds((ADD, 4)), box), 4, 2),
+        # the commands no retail level's list has, a hack's may: as bg.c carries them out (0.6.8 review)
+        ('stopped before it is added', level(6, ways, cmds((SHOW,), (STOP,), (ADD, 4)), box), 4, ALL),
+        ('a stop in a block stops the list around it', level(6, ways, cmds((IN, 1, 3), (IF,), (STOP,), (ENDIF,), (ADD, 4)), box), 4, ALL),
+        ('one in a block not carried out does not', level(6, ways, cmds((IN, 9, 9), (IF,), (STOP,), (ENDIF,), (ADD, 4)), box), 4, 2),
+        ('a block that ends its own stop', level(6, ways, cmds((IN, 1, 3), (IF,), (STOP,), (ENDIF_GO,), (ADD, 4)), box), 4, 2),
+        ('an unknown command ends the list', level(6, ways, cmds((UNKNOWN,), (ADD, 4)), box), 4, ALL),
+        ('a plain block takes the command after it along', level(6, ways, cmds((BLOCK,), (SHOW,), (ENDIF,), (HIDE,), (ADD, 4)), box), 4, 2),
+        ('disabled before it is added', level(6, ways, cmds((OFF, 4), (ADD, 4)), box), 4, ALL),
+        ('disabled with others', level(6, ways, cmds((OFFS, 3, 5), (ADD, 4)), box), 4, ALL),
+        ('hidden unless a portal is on screen', level(6, ways, cmds((HIDE_UNLESS, 0), (ADD, 4)), box), 4, ALL),
         ('Bond in no room of the level', level(6, ways, cmds(*see(1)), box), 6, OWN),
     ]
 
