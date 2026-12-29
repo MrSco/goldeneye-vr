@@ -104,7 +104,8 @@ void chrpropEnable(PropRecord *p) { p->flags |= PROPFLAG_ENABLED; }
 void chrpropDisable(PropRecord *p) { p->flags &= ~PROPFLAG_ENABLED; }
 void objFreePermanently(ObjectRecord *obj, s32 freeprop) { (void)freeprop; freed++; obj->prop = NULL; }
 static void netTakeSpecialItem(int slot, int item) { (void)slot; (void)item; }
-void propExecuteTickOperation(PropRecord *p, TICKOP op) { (void)p; (void)op; }
+static int delisted;   /* out of the world, as chrprop.c's does it: not only hidden */
+void propExecuteTickOperation(PropRecord *p, TICKOP op) { if (op == TICKOP_DISABLE) { p->flags &= ~PROPFLAG_ENABLED; delisted++; } }
 void objDetach(PropRecord *p) { p->parent = NULL; }
 void gevrCoopObjectCollected(ObjectRecord *obj) { (void)obj; }
 /* a key or mission item anyone takes is everyone's (#446): net_coop.c hears of every pickup, and picks */
@@ -278,6 +279,20 @@ static void test_glass(void)
     snap_len=packet_size; memcpy(snap,packet,snap_len); init_objects(); host=0; local=1; receive_world(snap,snap_len,NULL,NULL);
     assert((setup.tinted.runtime_bitflags & RUNTIMEBITFLAG_REMOVE) && (setup.tinted.state & PROPSTATE_DESTROYED));
     assert(shards==0);
+    /* a thing on the floor taken before this player joined (a key): out of the world, or it is
+     * walked over and had twice; one the host has too stays; one in a guard's hands or that comes
+     * back in time is only hidden */
+    for (int held=0; held<3; held++) {
+        PropRecord guard;
+        init_objects(); host=1; local=s_local_slot=2; object_prop.flags=0; object_prop.timetoregen=held==2?600:0; netSendWorldSnapshot(NULL);
+        snap_len=packet_size; memcpy(snap,packet,snap_len); init_objects(); host=0; local=1; delisted=0; object_prop.flags=PROPFLAG_ENABLED;
+        if (held==1) { memset(&guard,0,sizeof(guard)); guard.type=PROP_TYPE_CHR; object_prop.parent=&guard; }
+        receive_world(snap,snap_len,NULL,NULL);
+        assert(!(object_prop.flags & PROPFLAG_ENABLED) && delisted==(held==0));
+    }
+    init_objects(); host=1; local=s_local_slot=2; object_prop.flags=PROPFLAG_ENABLED; netSendWorldSnapshot(NULL);
+    snap_len=packet_size; memcpy(snap,packet,snap_len); init_objects(); host=0; local=1; delisted=0; object_prop.flags=PROPFLAG_ENABLED;
+    receive_world(snap,snap_len,NULL,NULL); assert((object_prop.flags & PROPFLAG_ENABLED) && !delisted);
 }
 static u8 mission[] = {
     AI_SetObjectFlags2,7,0,0,0,4,

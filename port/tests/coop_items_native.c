@@ -993,7 +993,7 @@ static void run_tank_sync(void)
 static void party_items(struct player *players, PropRecord *props)
 {
     static ObjectRecord key1, key2, paper, gun;
-    static PropRecord kp1, kp2, pp, gp, guard;
+    static PropRecord kp1, kp2, pp, gp, guard, crate;
     struct { ObjectRecord *obj; PropRecord *prop; int type, index; } all[] = {
         { &key1, &kp1, PROPDEF_KEY, 32 }, { &key2, &kp2, PROPDEF_KEY, 25 }, { &paper, &pp, PROPDEF_PROP, 63 },
         { &gun, &gp, PROPDEF_COLLECTABLE, 40 } };
@@ -1074,6 +1074,14 @@ static void party_items(struct player *players, PropRecord *props)
     coopItemTakenBefore(63, PROPDEF_PROP);
     assert(!(pp.flags & PROPFLAG_ENABLED) && has[0][63] == 1 && detached == 1);
     assert(!lines[0]);   /* no pickup line for each thing taken before */
+    /* still in its crate here (the host's was broken and emptied): out of it, or breaking this one drops another */
+    coopItemsReset();
+    memset(has, 0, sizeof(has));
+    crate.type = PROP_TYPE_OBJ;
+    kp1.parent = &crate;
+    kp1.flags = 0;   /* as a thing in a crate is, and as the world's snapshot left it */
+    coopItemTakenBefore(32, PROPDEF_KEY);
+    assert(detached == 2 && !kp1.parent && has[0][32] == 1);
     coopItemsReset();   /* the next mission's setup has other things at these places */
     memset(has, 0, sizeof(has));
     g_GlobalTimer += COOP_ITEMS_CHECK_TICKS;

@@ -3364,7 +3364,8 @@ static void coopItemTakenBefore(s32 index, u8 type)
     ObjectRecord *obj = setupGetPtrToCommandByIndex(index);
 
     if (!obj || obj->type != type || !obj->prop || coopItemTaken(index)) return;
-    if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_CHR) {
+    /* on a guard here, or still in the crate that held it: breaking that must not drop a second one */
+    if (obj->prop->parent && (obj->prop->parent->type == PROP_TYPE_CHR || obj->prop->parent->type == PROP_TYPE_OBJ)) {
         propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
         objDetach(obj->prop);
     } else if (obj->prop->flags & PROPFLAG_ENABLED) {

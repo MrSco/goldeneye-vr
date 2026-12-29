@@ -30,6 +30,12 @@ assert "gevrCoopPartyRunStart();" in run[:run.index("gevrCoopScriptEffect(AiList
 assert "GEVR_PARTY_TEST(TRUE," in block(ai, "                case AI_IFBondDistanceToPadGreaterThanDecimeter:")
 chrprop = (ROOT / "src/game/chrprop.c").read_text(encoding="utf-8")
 assert chrprop.count("tickop = propobjInteract(prop);\n#ifdef GEVR\n") == 2 and chrprop.count("gevrInteractObjectOnline(prop);") == 2
+# whatever way a thing is taken, the others hear of it: walked over, by hand, or with B (a setup flag makes some B's alone)
+for taker, op in (("void propsTickPlayer(void)", "isCollected"), ("s32 gevrHandPickup(PropRecord *prop, s32 mine)", "op"),
+                  ("bool bond_interact_object(void)", "tickop"), ("s32 gevrHandInteract(PropRecord *prop)", "tickop")):
+    assert f"gevrPickupOnline(prop, {op});" in block(chrprop, taker), taker
+taken = block(chrprop, "static void gevrPickupOnline(PropRecord *prop, TICKOP op)")
+assert "netSendObjectPickup(prop->obj, op);" in taken and "netSendSpecialTaken(prop->weapon->weaponnum);" in taken
 online = block(chrprop, "static void gevrInteractObjectOnline(PropRecord *prop)\n{")
 assert "gevrCoopReportActivate(prop->obj);" in online
 # a switch's door goes out only from this player's own press, never from a host's co-op script

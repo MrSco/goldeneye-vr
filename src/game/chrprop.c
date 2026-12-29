@@ -3031,6 +3031,25 @@ f32 gevrHandPropDistance(PropRecord *prop, const f32 p[3])
 
 static void gevrInteractObjectOnline(PropRecord *prop);   /* below */
 
+/* This machine's player took prop (walked over it, by hand, or with B): the others take it away
+ * too, and co-op shares a key or mission item (net_core.c). Before propExecuteTickOperation. */
+static void gevrPickupOnline(PropRecord *prop, TICKOP op)
+{
+    extern void netSendObjectPickup(ObjectRecord *obj, s32 tickop);
+    extern void netSendSpecialTaken(s32 item);
+
+    if (op == TICKOP_NONE || (prop->type != PROP_TYPE_OBJ && prop->type != PROP_TYPE_WEAPON))
+    {
+        return;
+    }
+    netSendObjectPickup(prop->obj, op);
+    if (prop->type == PROP_TYPE_WEAPON && prop->weapon != NULL)
+    {
+        /* the flag or the Golden Gun: into this player's copy's hands on the others' headsets */
+        netSendSpecialTaken(prop->weapon->weaponnum);
+    }
+}
+
 /* B's own use of one prop (bond_interact_object): the door or the object's rules. */
 s32 gevrHandInteract(PropRecord *prop)
 {
@@ -3047,6 +3066,7 @@ s32 gevrHandInteract(PropRecord *prop)
             tickop = propobjInteract(prop);
 #ifdef GEVR
             gevrInteractObjectOnline(prop);   /* online: the host's scripts, a switch's door */
+            gevrPickupOnline(prop, tickop);   /* one that is taken with B alone (flag 0x80000) */
 #endif
             break;
         case PROP_TYPE_DOOR:
@@ -3070,8 +3090,6 @@ s32 gevrHandPickup(PropRecord *prop, s32 mine)
 {
     extern PropRecord *g_gevrHandGrabProp;
     extern s32 g_gevrHandGrabMine;
-    extern void netSendObjectPickup(ObjectRecord *obj, s32 tickop);
-    extern void netSendSpecialTaken(s32 item);
     TICKOP op;
 
     if (prop == NULL || isBondInTank() || g_PlayerInvincible || gevrSpectating() || gevrCoopLocalDowned())
@@ -3087,12 +3105,7 @@ s32 gevrHandPickup(PropRecord *prop, s32 mine)
     {
         return FALSE;
     }
-    /* as propsTickPlayer: the other headsets take it away too */
-    netSendObjectPickup(prop->obj, op);
-    if (prop->type == PROP_TYPE_WEAPON && prop->weapon != NULL)
-    {
-        netSendSpecialTaken(prop->weapon->weaponnum);
-    }
+    gevrPickupOnline(prop, op);
     propExecuteTickOperation(prop, op);
     return TRUE;
 }
@@ -3421,6 +3434,7 @@ bool bond_interact_object(void)
                 tickop = propobjInteract(prop);
 #ifdef GEVR
                 gevrInteractObjectOnline(prop);   /* online: the host's scripts, a switch's door */
+                gevrPickupOnline(prop, tickop);   /* one that is taken with B alone (flag 0x80000) */
 #endif
                 break;
             case PROP_TYPE_DOOR:
@@ -4065,19 +4079,7 @@ void propsTickPlayer(void)
             propprev = prop->prev; //not sure why rare put this here and not in the for statement
 
 #ifdef GEVR
-            /* online: the other headsets take the pickup away too (net_core.c) */
-            if (isCollected && ((prop->type == PROP_TYPE_OBJ) || (prop->type == PROP_TYPE_WEAPON)))
-            {
-                extern void netSendObjectPickup(ObjectRecord *obj, s32 tickop);
-                extern void netSendSpecialTaken(s32 item);
-
-                netSendObjectPickup(prop->obj, isCollected);
-                if (prop->type == PROP_TYPE_WEAPON && prop->weapon != NULL)
-                {
-                    /* the flag or the Golden Gun: into this player's copy's hands on the others' headsets */
-                    netSendSpecialTaken(prop->weapon->weaponnum);
-                }
-            }
+            gevrPickupOnline(prop, isCollected);
 #endif
             propExecuteTickOperation(prop, isCollected);
         }

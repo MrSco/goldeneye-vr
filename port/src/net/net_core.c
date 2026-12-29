@@ -7875,6 +7875,10 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if ((type == PROPDEF_GLASS || type == PROPDEF_TINTED_GLASS) && (runtime & RUNTIMEBITFLAG_REMOVE))
                     obj->state |= PROPSTATE_DESTROYED; /* join mid-shatter: remove without replaying the shards */
                 if (enabled) chrpropEnable(obj->prop);
+                else if (!regen && !obj->prop->parent && (obj->prop->flags & PROPFLAG_ENABLED))
+                    /* taken before this player joined, or in someone's hands: out of the world, as
+                     * there. Only hidden, it stayed on the floor to be walked over: a second key */
+                    propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
                 else chrpropDisable(obj->prop);
                 obj->prop->timetoregen = (s32)regen;
                 if (type == PROPDEF_DOOR) {
