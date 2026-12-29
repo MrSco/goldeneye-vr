@@ -3366,8 +3366,8 @@ static void coopItemTakenBefore(s32 index, u8 type)
     if (!obj || obj->type != type || !obj->prop || coopItemTaken(index)) return;
     /* on a guard here, or still in the crate that held it: breaking that must not drop a second one */
     if (obj->prop->parent && (obj->prop->parent->type == PROP_TYPE_CHR || obj->prop->parent->type == PROP_TYPE_OBJ)) {
+        objDetach(obj->prop);   /* first: the other clears the links a crate's other things hang on */
         propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
-        objDetach(obj->prop);
     } else if (obj->prop->flags & PROPFLAG_ENABLED) {
         propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
     }

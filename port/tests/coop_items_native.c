@@ -146,8 +146,24 @@ u8 *bondinvGetActivatedTextObject(ObjectRecord *obj) { (void)obj; return (u8 *)"
 #define HUDMESSAGEBOTTOM(text) ((void)(text), lines[cur_player]++)
 #define langGet(id) ((char *)"")
 #define getStringID(bank, id) 0
-#define propExecuteTickOperation(p, op) ((p)->flags &= (u8)~PROPFLAG_ENABLED)
-#define objDetach(p) ((p)->parent = NULL, detached++)
+/* with their lists, as chrprop.c's (chrpropDelist, chrpropDetach): what clears a thing's links
+ * before it is out of its parent leaves the parent with none of its other things */
+static void itemDelist(PropRecord *p)
+{
+    if (p->prev) p->prev->next = p->next;
+    if (p->next) p->next->prev = p->prev;
+    p->prev = p->next = NULL;
+}
+static void itemDisable(PropRecord *p) { itemDelist(p); p->flags &= (u8)~PROPFLAG_ENABLED; }
+static void itemDetach(PropRecord *p)
+{
+    if (p->parent && p->parent->child == p) p->parent->child = p->prev;
+    itemDelist(p);
+    p->parent = NULL;
+    detached++;
+}
+#define propExecuteTickOperation(p, op) itemDisable(p)
+#define objDetach(p) itemDetach(p)
 static void coopSendGunTo(int to, int slot, u8 op, const CoopGun *g, const f32 *dir)
 {
     (void)slot; (void)dir;
@@ -1078,10 +1094,15 @@ static void party_items(struct player *players, PropRecord *props)
     coopItemsReset();
     memset(has, 0, sizeof(has));
     crate.type = PROP_TYPE_OBJ;
-    kp1.parent = &crate;
+    kp1.parent = pp.parent = &crate;
     kp1.flags = 0;   /* as a thing in a crate is, and as the world's snapshot left it */
+    crate.child = &kp1;   /* the last put in, the other under it */
+    kp1.prev = &pp;
+    pp.next = &kp1;
     coopItemTakenBefore(32, PROPDEF_KEY);
     assert(detached == 2 && !kp1.parent && has[0][32] == 1);
+    assert(crate.child == &pp && !pp.next && pp.parent == &crate);   /* the other is in it still */
+    crate.child = pp.parent = NULL;
     coopItemsReset();   /* the next mission's setup has other things at these places */
     memset(has, 0, sizeof(has));
     g_GlobalTimer += COOP_ITEMS_CHECK_TICKS;

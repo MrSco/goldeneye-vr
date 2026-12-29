@@ -8048,8 +8048,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                     /* a guard holds it here (a list gave it him: Facility's decoder on Dr. Doak) and the
                      * host's list gave it to its Bond: out of his hands, as on the host (propExecuteTickOperation
                      * TICKOP_GIVETOPLAYER), or his death drops a second one */
+                    objDetach(obj->prop);   /* first: the other clears the links his other things hang on */
                     propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
-                    objDetach(obj->prop);
                 }
                 if (obj->state & PROPSTATE_RESPAWN) {
                     /* Gone here too, and back on the sender's timer. Already
