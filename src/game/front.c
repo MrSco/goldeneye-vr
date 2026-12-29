@@ -9367,6 +9367,7 @@ static void frontPanelFit(char *out, s32 size, const char *text, s32 w, struct f
         while (keep > 1)
         {
             keep--;
+            if (keep > 1 && src[keep - 1] == ' ') continue;   /* "AGENT.(2)", not "AGENT .(2)" */
             snprintf(out, size, "%.*s.%s", (int)keep, src, tail);
             textMeasure(&th, &tw, out, chars, font, 0);
             if (tw <= w) return;
@@ -9380,6 +9381,11 @@ static void frontPanelFit(char *out, s32 size, const char *text, s32 w, struct f
         out[n - 1] = '.';
         out[n] = '\0';
         textMeasure(&th, &tw, out, chars, font, 0);
+    }
+    for (; n > 2 && out[n - 2] == ' '; n--)   /* cut at a space: the '.' at the word */
+    {
+        out[n - 2] = '.';
+        out[n - 1] = '\0';
     }
 }
 

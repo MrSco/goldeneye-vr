@@ -66,6 +66,13 @@ int main(void)
     /* too narrow for "A.(2)": each cut on its own, still within the room */
     frontPanelFitNames(out, guests, 4, 24, &c, &f);
     for (int i = 0; i < 4; i++) CHECK((s32)strlen(out[i]) * 6 <= 24, "the narrowest room: %s", out[i]);
+    /* a cell of a table or a row's value (Open Games): the '.' is at the word there too, not "Headsets ." */
+    frontPanelFit(out[0], PANEL_NAME_LEN, "Headsets Only Please", 60, &c, &f);
+    CHECK(!strcmp(out[0], "Headsets."), "cut at a space: %s", out[0]);
+    frontPanelFit(out[0], PANEL_NAME_LEN, "Headsets Only Please", 66, &c, &f);
+    CHECK(!strcmp(out[0], "Headsets O."), "cut in a word: %s", out[0]);
+    frontPanelFit(out[0], PANEL_NAME_LEN, "Old Timer (2)", 48, &c, &f);
+    CHECK(!strcmp(out[0], "Old.(2)"), "its (2) kept: %s", out[0]);
 
     if (failures) { printf("%d failures\n", failures); return 1; }
     printf("PASS: the Handicap and Teams screens' names cut alike, their (n) kept, within their room\n");
