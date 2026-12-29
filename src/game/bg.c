@@ -35,6 +35,7 @@
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
 #include "gevr_bean.h"
+#include "gevr_viewroom.h"
 #include "system.h"
 #include "platform.h"
 #include <stdlib.h>
@@ -477,6 +478,39 @@ static s32 s_gevrHitN64;         /* the last far test had a point inside the N64
 static s32 s_gevrPathN64 = 1;    /* the room being added was reached inside it */
 /* drawn only for its Bean geometry (gevrAddBeanRooms), not reached by the portal walk */
 static u8 s_gevrBeanOnlyRoom[MAXROOMCOUNT];
+/* rooms nothing leads out of, Dam's island (gevr_viewroom.h, #448): the room each is looked out of */
+static s16 s_gevrViewRoom[MAXROOMCOUNT];
+static s32 s_gevrLoneRoom;       /* the one he stands in this frame, drawn as well; 0 none */
+static s32 s_gevrViewAll;        /* and no room sees it: every room on screen */
+static u8 s_gevrLoneSaid[MAXROOMCOUNT];
+
+static void gevrFindLoneRooms(void)
+{
+    static GevrViewPortal portals[PORTMAX];
+    static GevrViewBox boxes[MAXROOMCOUNT];
+    s32 num = 0;
+    s32 i;
+    s32 k;
+
+    for (i = 0; i < PORTMAX && g_BgPortals[i].offset_portal != NULL; i++, num++)
+    {
+        portals[i].a = g_BgPortals[i].connectedRoom1;
+        portals[i].b = g_BgPortals[i].connectedRoom2;
+    }
+    for (i = 0; i < g_MaxNumRooms && i < MAXROOMCOUNT; i++)
+    {
+        for (k = 0; k < 3; k++)
+        {
+            boxes[i].min[k] = g_BgRoomInfo[i].minbounds.f[k];
+            boxes[i].max[k] = g_BgRoomInfo[i].maxbounds.f[k];
+        }
+    }
+    for (i = 0; i < MAXROOMCOUNT; i++)
+    {
+        s_gevrViewRoom[i] = gevrViewRoomFor(i, portals, num, dword_CODE_bss_8007FF90, boxes, g_MaxNumRooms < MAXROOMCOUNT ? g_MaxNumRooms : MAXROOMCOUNT);
+    }
+    memset(s_gevrLoneSaid, 0, sizeof(s_gevrLoneSaid));
+}
 
 s32 gevrRoomIsRenderedN64(s32 roomID)
 {
@@ -681,7 +715,7 @@ static void gevrOrderSecondaryPass(void)
     {
         extern int vr_mr_diorama_active(void);
         if (!vr_mr_diorama_active() &&
-            (levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) &&
+            (levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) && !s_gevrViewAll &&
             (g_BgPortals->offset_portal != NULL))
         {
             return;
@@ -1240,6 +1274,9 @@ void load_bg_file(LEVEL_INDEX levelid)
         }
  
         sub_GAME_7F0B37EC();
+#ifdef GEVR
+        gevrFindLoneRooms();
+#endif
     }
  
     fogRemoved7F0BAA5C(levelid);
@@ -1327,6 +1364,19 @@ void bgRoomVisibilityRelated(void)
     }
 
     room = bondviewGetCurrentPlayersRoom();
+#ifdef GEVR
+    s_gevrLoneRoom = room > 0 && room < MAXROOMCOUNT && s_gevrViewRoom[room] != GEVR_VIEW_OWN ? room : 0;
+    s_gevrViewAll = s_gevrLoneRoom && s_gevrViewRoom[room] == GEVR_VIEW_ALL;
+    if (s_gevrLoneRoom && !s_gevrLoneSaid[room])
+    {
+        s_gevrLoneSaid[room] = 1;
+        sysLogPrintf(LOG_NOTE, "bg: in room %d, which nothing leads out of: drawn from room %d", room, s_gevrViewRoom[room]);
+    }
+    if (s_gevrLoneRoom && !s_gevrViewAll)
+    {
+        room = s_gevrViewRoom[room];
+    }
+#endif
     g_BgCurrentRoom = room;
 
     pos = bondviewGetCurrentPlayersPosition();
@@ -5218,7 +5268,11 @@ void bgDetermineVisibleRooms(void)
                 added++;
             }
         }
-        else if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)) 
+        else if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)
+#ifdef GEVR
+                 || s_gevrViewAll
+#endif
+                )
     {
         if (levelentry_index == gevrCrad) 
         {
@@ -5250,6 +5304,12 @@ void bgDetermineVisibleRooms(void)
         }
 
         sub_GAME_7F0B39BC(g_BgCurrentRoom, 0, &g_CurrentPlayer->screensize, 1);
+#ifdef GEVR
+        if (s_gevrLoneRoom)
+        {
+            sub_GAME_7F0B39BC(s_gevrLoneRoom, 0, &g_CurrentPlayer->screensize, 1);   /* his own room, as ever, and all that is in it */
+        }
+#endif
 
         for (var_s0 = 0; g_BgPortals[var_s0].offset_portal != NULL; var_s0++) 
         {
