@@ -3517,8 +3517,9 @@ s32 inputConsumeVrDropWeapon(s32 player, s32 hand)
     return hit;
 }
 
-/* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
-static bool inputSlotWatches(s32 player) { return netIsActive() && gevrSlotSpectating(player) != 0; }
+/* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more. In the
+ * pre-match lobby there is nothing to watch: its pages are a watcher's too (they could not be left) */
+static bool inputSlotWatches(s32 player) { return netIsActive() && !gevrInMatchLobby() && gevrSlotSpectating(player) != 0; }
 static bool inputSlotDown(s32 player) { return netIsActive() && netSlotIsLocalHuman(player) && gevrCoopDowned(player) != 0; }
 
 static bool inputSlotLocked(s32 player) { return inputSlotWatches(player) || inputSlotDown(player); }

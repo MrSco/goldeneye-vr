@@ -3217,8 +3217,8 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
  * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE, "faces N" the host's
- * Faces rule, "dropout N" the player here in slot N leaves (the guest's DROP OUT). Any other word stays for the
- * launcher's probe.
+ * Faces rule, "dropout N" the player here in slot N leaves (the guest's DROP OUT), "lobby" the pause window's Return
+ * to lobby. Any other word stays for the launcher's probe.
  */
 extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
 /* the pause window's Player tab row of this label (or Horde's, starting label2: its switches are
@@ -3262,6 +3262,11 @@ static void gevrNetHookGameProbe(void)
     } else if (n >= 1 && strcmp(word, "start") == 0) {
         vr_log("nethook: start%s", netIsHost() ? "" : " ignored: not the host");
         if (netIsHost()) netHostStartRoundNow();
+    } else if (n >= 1 && strcmp(word, "lobby") == 0) {
+        /* the pause window's Return to lobby (test_lobby_pages_play.py) */
+        const bool can = gevrPauseActionAvailable("RETURN TO LOBBY") != 0;
+        vr_log("nethook: return to the lobby%s", can ? "" : " ignored: no such row now");
+        if (can) gevrPauseAction("RETURN TO LOBBY");
     } else if (n >= 1 && strcmp(word, "wave") == 0) {
         /* Horde's START WAVE (test_house_horde.py) */
         vr_log("nethook: start wave%s (can start %d, restart pending %d)", netIsHost() ? "" : " ignored: not the host",
