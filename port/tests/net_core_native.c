@@ -105,6 +105,7 @@ unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
 static uint64_t clock_us=10000000;
+s32 bossGetStageNum(void) { return LEVELID_FACILITY; }   /* in a level, not the party's menus */
 static uint64_t wall_ahead;   /* seconds the clock on the wall ran on while the game's stood still (a device asleep) */
 static time_t fixtureWall(time_t *out) { (void)out; return (time_t)(1000000+clock_us/1000000+wall_ahead); }
 static int voice_resets;
@@ -347,14 +348,30 @@ EXPORT int test_core_away_guest(void) {
     /* a guest loading the level is silent and not away */
     awayFixture(); awayPlay(1,true); s_lobby_state.slots[1].loaded=0; awayPlay(12,false);
     CHECK(!s_slot_away[1] && s_lobby_state.slots[1].connected);
-    /* a new round while one is away: it is one that has yet to load it, not one back in the old */
-    awayFixture(); awayPlay(1,true); awayPlay(7,false); CHECK(s_slot_away[1]);
-    netBeginRoundReset(true); CHECK(!s_slot_away[1] && !s_slot_grace_us[1] && s_lobby_state.slots[1].connected);
+    /* a new round while one is away: the others load it and play, and nobody waits for the one
+     * who is gone (code review, 2026-12-28: up to 35 s). Its place goes when it would have */
+    awayFixture(); awayPlay(1,true); awayPlay(7,false); CHECK(s_slot_away[1] && netAllLoaded());
+    { const uint64_t until=s_slot_grace_us[1]; s_lobby_state.slots[2].ready=1;
+      CHECK(netLobbyCanLaunch() && netPresentContenders()==2 && netGetContenderCount()==3);   /* nor for its READY */
+      netBeginRoundReset(true); CHECK(s_slot_away[1] && s_slot_grace_us[1]==until && s_lobby_state.slots[1].connected);
+      CHECK(!netAllLoaded()); s_lobby_state.slots[0].loaded=s_lobby_state.slots[2].loaded=1; CHECK(netAllLoaded());
+      s_round_reset_loading=false; s_phase=NET_PHASE_IN_PROGRESS; CHECK(netAllPlayersLoaded());
+      awayPlay(18,false); CHECK(s_slot_away[1]); awayPlay(2,false); CHECK(!s_lobby_state.slots[1].connected && netAllLoaded()); }
+    /* heard again in that round: it has it to load, which nobody waits for either once it plays, and is
+     * then in it, as one that returns and not as one who comes late and watches the round out */
+    awayFixture(); awayPlay(1,true); awayPlay(7,false); netBeginRoundReset(true);
+    s_lobby_state.slots[0].loaded=s_lobby_state.slots[2].loaded=1; s_round_reset_loading=false; s_phase=NET_PHASE_IN_PROGRESS;
+    awayPlay(3,false); awayPlay(0.1,true);
+    CHECK(!s_slot_away[1] && !s_lobby_state.slots[1].loaded && s_slot_grace_us[1] && s_client_peers[1]==&away_peer);
+    awayPlay(40,false); CHECK(!s_slot_away[1] && s_lobby_state.slots[1].connected);   /* a load is no silence */
+    { u8 raw[24]={0}; struct netbuf buf={.data=raw,.size=sizeof(raw)}; netbufStartRead(&buf); buf.rp=8; buf.wp=sizeof(raw);
+      netReceiveStageReady(&away_peer,&buf,sizeof(raw));
+      CHECK(s_lobby_state.slots[1].loaded && !s_lobby_state.slots[1].spectator && !s_slot_grace_us[1] && netAllLoaded()); }
     /* back on a new link: the old one goes, and the slot and its score wait for the player */
     awayFixture(); awayPlay(1,true); awayPlay(7,false);
     /* its link ends by itself (ENet's timeout, 20 s) before its place is up (26 s): the place waits on, for it */
     { const uint64_t until=s_slot_grace_us[1]; CHECK(netHostKeepPlace(&away_peer) && !s_client_peers[1] && !away_peer.data);
-      CHECK(s_lobby_state.slots[1].connected && s_slot_grace_us[1]==until && !s_slot_away[1]); }
+      CHECK(s_lobby_state.slots[1].connected && s_slot_grace_us[1]==until && s_slot_away[1] && netAllLoaded() && netAllPlayersLoaded()); }
     CHECK(!netHostKeepPlace(&other_peer) && s_client_peers[2]==&other_peer);   /* one that was not away has none */
     awayFixture(); awayPlay(1,true); awayPlay(7,false);
     netHostParkPeer(&away_peer);
@@ -407,6 +424,20 @@ EXPORT int test_core_return_to_host(void) {
     clock_us+=NET_RETURN_US-1000000; netMigrationHostAnswered(); CHECK(netMigrationWantsRejoin(&ip));
     clock_us+=1000001;
     CHECK(!netMigrationWantsRejoin(&ip) && s_state==NET_STATE_OFFLINE && !netTakeHostTakeover() && s_host_slot==0);
+    /* A level this guest loads in 6 s and the host in 25: its own load is no stop and the host's
+     * no silence (code review, 2026-12-28: it went back 3 s after its load, to a host that had
+     * not stopped, and lost its place). Nor does the link end, nor the 30 s silence clock run */
+    returnFixture(); returnPlay(1,true); s_lobby_state.slots[0].loaded=s_lobby_state.slots[1].loaded=0;
+    clock_us+=6000000; s_lobby_state.slots[1].loaded=1; s_slot_loaded_us[1]=clock_us; s_phase=NET_PHASE_WARMUP;
+    returnPlay(24,false);
+    CHECK(s_state==NET_STATE_INGAME && notices==0 && away_peer.timeoutMaximum==NET_LOADING_TIMEOUT_MS && !netSilenceClockRuns());
+    s_lobby_state.slots[0].loaded=1; returnPlay(1,true);
+    CHECK(s_state==NET_STATE_INGAME && !s_woke_us && away_peer.timeoutMaximum==NET_HOST_GONE_MS);
+    /* a stop in the match once both have loaded it is one, as before */
+    clock_us+=60000000; returnPlay(3.5,false); CHECK(s_state==NET_STATE_MIGRATING);
+    /* and the host lets it in again though it reads the old link's last words with the new one's first */
+    { ENetPeer back=away_peer; back.address.port=5; CHECK(netSameMachine(&away_peer,&back)); ((u8 *)&back.address.ipv6)[15]^=1; CHECK(!netSameMachine(&away_peer,&back)); }
+    s_phase=NET_PHASE_WARMUP;
     /* a goodbye from the host is one, whatever this game did before */
     returnFixture(); s_local_slot=2; s_local_slots[0]=2; netHostLost(&away_peer);
     CHECK(s_state==NET_STATE_MIGRATING && s_host_slot==1 && !netMigrationReturning(NULL,NULL) && netMigrationWantsRejoin(&ip));

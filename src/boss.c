@@ -712,6 +712,14 @@ void bossMainloop(void)
             gevrBotStageLoaded();   /* the bots' props, routes and players were the last stage's */
             gevrSndPathStageLoaded();   /* how sound travels between this stage's rooms */
         }
+        {
+            /* a test's: this copy's levels take so many ms more to load (test_slow_host_load_play.py) */
+            const char *more = getenv("GEVR_TEST_LOAD_MS");
+            if (more && atoi(more) > 0 && g_StageNum != LEVELID_TITLE) {
+                sysLogPrintf(LOG_NOTE, "stage: loading: a test's %d ms more", atoi(more));
+                sysSleep((s64)atoi(more) * 10000);
+            }
+        }
         netStageLoaded();
 #endif
         sysLogPrintf(LOG_NOTE, "stage: loading: lvlStageLoad done (stage pool %d bytes left)", mempGetBankSizeLeft(MEMPOOL_STAGE));
