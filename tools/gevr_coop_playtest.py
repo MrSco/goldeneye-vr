@@ -560,6 +560,16 @@ def tracer_seen(frames, lines, base):
     return seen, best
 
 
+FIRES = r"net: copy {s} right hand fires weapon {i}\b"   # each shot of another player's copy (net_player_sync.c)
+
+
+def burst_shots(text, name, shots):
+    """how many shots the burst called name holds, by the log text since it was asked for: the
+    game logs its first frame (the script's command) and, its frames written, its end"""
+    m = re.search(rf'input script: \d+ ms: command \d+\n(.*?)input script: wrote the burst {name}, ', text, re.S)
+    return len(re.findall(shots, m.group(1))) if m else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('exe_dir', help='the folder with GoldenEyeVR.exe and its DLLs (a build folder)')
@@ -1876,38 +1886,54 @@ def main():
             pause(2.0)
             base = [shot(watcher, f'tracers_{shooter.name}_base{n}') for n in range(3)]
             since = {c.name: len(c.lines) for c in copies}
-            shooter.script('0 axis righttrigger 1 5000')
-            pause(0.8)
             # every frame shown for a while (the input script's burst: game frames and the
             # redraws between them), as a tracer lives a few game frames and a shot is one frame
-            # (up to three, along each shot logged: a guard's hit moves the shooter's aim)
-            fired, seen, best, lines = [], [], [], []
-            for attempt in range(3):
+            # (up to three, along each shot logged: a guard's hit moves the shooter's aim). A pull
+            # empties the magazine in two seconds and no shot follows it, so each burst has a pull
+            # of its own and begins at that pull's first shot on the watcher (one pull for all
+            # three, and 0.8 s: on a loaded machine the first burst began at the 28th of the 30
+            # rounds and the others long after them, 2026-12-29). One that held fewer than five
+            # shots is not one of the three
+            shots = FIRES.format(s=s, i=item)
+            fired, seen, best, lines, drawn, held = [], [], [], [], [], []
+            for attempt in range(8):
                 name = f'tracers_{shooter.name}_fire{attempt}'
+                at = len(watcher.lines)
+                shooter.script('0 axis righttrigger 1 5000')
+                for _ in range(80):
+                    if watcher.find(shots, at):
+                        break
+                    pause(0.1)
                 at = len(watcher.lines)
                 watcher.script(f'0 burst {name} 96')
                 wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
-                fired += sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
-                pause(1.0)
+                held.append(burst_shots('\n'.join(watcher.lines[at:]), name, shots))
+                taken = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+                shooter.script('0 axis righttrigger 0 10')
+                pause(3.0)   # the next magazine goes in
+                if not held[-1]:
+                    for f in taken:
+                        f.unlink()
+                    continue
+                fired += taken
                 drawn = watcher.findall(TRACER_DRAWN.format(w=wn, s=s, i=item), since[watcher.name])
                 lines = list(dict.fromkeys(tuple(float(v) for v in m.groups()) for m in drawn))[-8:]
                 seen, best = tracer_seen(fired, lines, base)
-                if seen:
+                if seen or sum(n >= 5 for n in held) == 3:
                     break
             made = watcher.findall(TRACER_MADE.format(s=s, i=item), since[watcher.name])
-            impacts = watcher.findall(r'shot: ', since[watcher.name])
+            impacts = watcher.findall(shots, since[watcher.name])
             scheck(f'{label}: the shooter\'s copy makes its body\'s tracer on the watcher', bool(made),
-                   f'{len(made)} beam lines, {len(impacts)} shot lines')
+                   f'{len(made)} beam lines (one shot in 30 is logged), {len(impacts)} shots')
             scheck(f'{label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
             if not drawn:
                 continue
-            log(f'  {label}: lines {lines}, best orange on each (pixels/length/spread) '
+            log(f'  {label}: lines {lines}, shots in each burst {held}, best orange on each line (pixels/length/spread) '
                 + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
+            scheck(f'{label}: a burst holds shots', bool(seen) or max(held) >= 5, f'{held}')
             scheck(f'{label}: the tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
                    f'{len(seen)} of {len(fired)} frames: {", ".join(seen[:6]) or "none"} '
                    '(12 pixels or more, 12 long, 1.5 spread at most)')
-            shooter.script('0 axis righttrigger 0 10')
-            pause(1.0)
 
     def diorama():
         """both play in the Diorama on their flat screens (--ini FlatDiorama=1; docs/mixed-reality.md):
@@ -2097,19 +2123,26 @@ def main():
             pause(3.0)   # they arm, turn and open fire
             # a burst is half a second at 180 frames a second, and two or three guards' tracers
             # come a few times a second, each shown a few frames, none while they reload or run:
-            # a burst misses about one time in three, so up to six bursts until one shows a streak
-            frames, seen, best, lines = [], [], [], []
-            for attempt in range(6):
+            # a burst misses about one time in three, so up to six bursts until one shows a streak,
+            # not counting (nor keeping) one with no guard's shot in it (every fifth is logged)
+            frames, seen, best, lines, drawn, held = [], [], [], [], [], []
+            for attempt in range(16):
                 name = f'guardtracers_{watcher.name}_fire{attempt}'
                 at = len(watcher.lines)
                 watcher.script(f'0 burst {name} 96')
                 wait(f'{watcher.name}: the burst', lambda: watcher.find(rf'input script: wrote the burst {name}, \d+ frames', at), 30)
-                frames += sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
+                held.append(burst_shots('\n'.join(watcher.lines[at:]), name, r"gunshot: guard \d+ hand \d's shot"))
+                taken = sorted((watcher.dir / 'shots').glob(f'{name}_*.bmp'))
                 pause(1.0)
+                if not held[-1]:
+                    for f in taken:
+                        f.unlink()
+                    continue
+                frames += taken
                 drawn = watcher.findall(GUARD_DRAWN.format(w=wn), since[watcher.name])
                 lines = list(dict.fromkeys(tuple(float(v) for v in m.groups()[3:]) for m in drawn))[-8:]
                 seen, best = tracer_seen(frames, lines, base)
-                if seen:
+                if seen or sum(n > 0 for n in held) == 6:
                     break
             hosts = host.findall(GUARD_MADE.format(where=''), since['host'])
             made = watcher.findall(GUARD_MADE.format(where='' if watcher is host else ' on the host'),
@@ -2118,7 +2151,7 @@ def main():
             scheck(f'{label}: the {watcher.name}\'s machine makes their tracers', bool(made),
                    f'{len(made)} beam lines, guards {sorted(set(m.group(1) for m in made))}')
             scheck(f'{label}: the {watcher.name}\'s view draws them', bool(drawn), f'{len(drawn)} drawn lines')
-            log(f'  {label}: lines {lines}, best orange on each (pixels/length/spread) '
+            log(f'  {label}: lines {lines}, shots logged in each burst {held}, best orange on each line (pixels/length/spread) '
                 + ', '.join(f'{n}/{along:.0f}/{across:.1f}' for n, along, across in best))
             scheck(f'{label}: a tracer\'s streak along a shot on the {watcher.name}\'s screen', bool(seen),
                    f'{len(seen)} of {len(frames)} frames: {", ".join(seen[:6]) or "none"}')

@@ -46,7 +46,7 @@ from test_photo_sync import put
 from test_split_playtest import find_build, find_rom
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from gevr_coop_playtest import TRACER_DRAWN, TRACER_MADE, tracer_seen  # noqa: E402
+from gevr_coop_playtest import FIRES, TRACER_DRAWN, TRACER_MADE, burst_shots, tracer_seen  # noqa: E402
 
 KF7 = 8
 RCP90 = 14
@@ -95,33 +95,52 @@ def play(build, rom, root, mode, scenario, check):
 
     since = {}   # by label: the watcher's log where its first placement began
 
-    def watch(label, shooter_slot, watcher, item, fire, stop, delay=0.8, last=True, place=0):
-        """the watcher's checks while fire() has the shooter firing item (three shots before it).
+    def watch(label, shooter_slot, watcher, item, fire, stop, pulls=True, last=True, place=0):
+        """the watcher's checks while fire() has the shooter firing item (three shots before it):
+        one pull of a trigger, asked for again for each burst, or (pulls False) a bot's, held.
         Not the last placement and no streak: False, nothing checked (the next placement's turn)"""
         w = slot[watcher.folder.name]
         tag = re.sub(r'\W+', '_', f'{mode[:3]} {label} {place}')   # one word: the script's file names
         base = [shot(watcher, f'{tag}_base{n}') for n in range(3)]
         mark = len(watcher.log())
         since.setdefault(label, mark)
-        fire()
-        time.sleep(delay)   # the trigger down (and a bot's gun drawn)
+        if not pulls:
+            fire()
+            time.sleep(2.5)   # the bot's gun drawn
         # up to three bursts (each 1.6 s at 60 frames a second) until one shows the streak: a
-        # tracer is shown a few frames and has the cartridge's chance to show at all
-        frames, seen, best, lines, drawn = [], [], [], [], []
-        for attempt in range(3):
+        # tracer is shown a few frames and has the cartridge's chance to show at all. A pull
+        # empties the KF7's magazine in two seconds and no shot follows it, so each burst has a
+        # pull of its own and begins at that pull's first shot on the watcher (one pull for all
+        # three missed them on a loaded machine: test_coop_tracers_play, 2026-12-29); one that
+        # held fewer than five shots is not one of the three
+        shots = FIRES.format(s=shooter_slot, i=item)
+        frames, seen, best, lines, drawn, held = [], [], [], [], [], []
+        for attempt in range(8 if pulls else 3):
             name = f'{tag}_fire{attempt}'
             at = len(watcher.log())
+            if pulls:
+                fire()
+                end = time.time() + 8
+                while time.time() < end and not re.search(shots, watcher.log()[at:]):
+                    time.sleep(0.1)
+                at = len(watcher.log())
             script(watcher, f'0 burst {name} 96')
             wait(lambda: re.search(rf'input script: wrote the burst {name}, \d+ frames', watcher.log()[at:]), 30, both)
-            time.sleep(1.0)
+            held.append(burst_shots(watcher.log()[at:], name, shots))
+            if pulls:
+                stop()
+                time.sleep(3.0)   # the next magazine goes in
+            else:
+                time.sleep(1.0)
             frames += sorted((watcher.folder / 'shots').glob(f'{name}_*.bmp'))
             drawn = [m.groups() for m in re.finditer(TRACER_DRAWN.format(w=w, s=shooter_slot, i=item),
                                                      watcher.log()[mark:])]
             lines = list(dict.fromkeys(tuple(float(v) for v in g) for g in drawn))[-8:]
             seen, best = tracer_seen(frames, lines, base)
-            if seen:
+            if seen or pulls and sum(n >= 5 for n in held) == 3:
                 break
-        stop()
+        if not pulls:
+            stop()
         if not seen and not last:
             for p in frames + base:
                 p.unlink()
@@ -134,7 +153,7 @@ def play(build, rom, root, mode, scenario, check):
         check(f'{mode}: {label}: the watcher\'s view draws it', bool(drawn), f'{len(drawn)} drawn lines')
         check(f'{mode}: {label}: a tracer\'s streak along the shot on the watcher\'s screen', bool(seen),
               f'{len(seen)} of {len(frames)} frames: {", ".join(seen[:4]) or "none"}; best (pixels/length/spread) '
-              + ', '.join(f'{n}/{a:.0f}/{s:.1f}' for n, a, s in best))
+              + ', '.join(f'{n}/{a:.0f}/{s:.1f}' for n, a, s in best) + f'; shots in each burst {held}')
         if os.environ.get('GEVR_KEEP_SHOTS'):   # the runner deletes a passing test's temp
             out = Path(os.environ['GEVR_KEEP_SHOTS'])
             out.mkdir(parents=True, exist_ok=True)
@@ -232,7 +251,7 @@ def play(build, rom, root, mode, scenario, check):
             if watch(label, bot, player, RCP90,
                      lambda: check(f'{mode}: the bot draws an RCP-90 and fires', cheat(
                          host, f'botsfire{RCP90}', r'cheathook: bots fire item \d+: [1-9]\d* bots') is not None),
-                     lambda: cheat(host, 'botsgo', r'cheathook: bots think again'), delay=2.5,
+                     lambda: cheat(host, 'botsgo', r'cheathook: bots think again'), pulls=False,
                      last=attempt == PLACES - 1, place=attempt):
                 break
         if bot >= 0:
