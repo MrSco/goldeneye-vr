@@ -1248,7 +1248,8 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
     static GevrOnlineGame games[ONLINE_ROWS];
     static char players[ONLINE_ROWS][8];
     static char pings[ONLINE_ROWS][8];
-    FrontGameRow cells[ONLINE_ROWS];
+    static const FrontTableHead head = { { "Game", "Mode", "Map", "State", "Players", "Ping" }, 6, 4, 2 };
+    FrontTableRow cells[ONLINE_ROWS];
     s32 pinned = count;
     s32 i;
 
@@ -1260,17 +1261,17 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
         if (!onlineRowGame(rows[i].id, g)) continue;
         if (i < pinned) pinned = i;
         snprintf(players[i], sizeof(players[i]), "%d/%d", g->players, g->maxPlayers);
-        cells[i].cell[FRONT_GAME_NAME] = g->name[0] ? g->name : "?";
-        cells[i].cell[FRONT_GAME_MODE] = g->mode;
-        cells[i].cell[FRONT_GAME_MAP] = g->map[0] ? g->map : g->where;   /* an older host's: "Dam - Slappers Only" */
-        cells[i].cell[FRONT_GAME_STATUS] = g->status;
-        cells[i].cell[FRONT_GAME_PLAYERS] = players[i];
+        cells[i].cell[0] = g->name[0] ? g->name : "?";
+        cells[i].cell[1] = g->mode;
+        cells[i].cell[2] = g->map[0] ? g->map : g->where;   /* an older host's: "Dam - Slappers Only" */
+        cells[i].cell[3] = g->status;
+        cells[i].cell[4] = players[i];
         if (g->ping >= -1)
         {
             /* as Dab's Mod's list: "--" not known; an estimate says so at the foot (Dab's "~" took a map's room) */
             if (g->ping >= 0) snprintf(pings[i], sizeof(pings[i]), "%d", g->ping > 999 ? 999 : g->ping);
             else snprintf(pings[i], sizeof(pings[i]), "--");
-            cells[i].cell[FRONT_GAME_PING] = pings[i];
+            cells[i].cell[5] = pings[i];   /* none has one: no such column */
         }
         if (i == cursor)
         {
@@ -1279,11 +1280,11 @@ static Gfx *onlineGamesDraw(Gfx *DL, const char *title, const OnlineRow *rows, c
             char ping[32] = "";
 
             if (g->ping >= 0) snprintf(ping, sizeof(ping), ". Ping %s%d ms", g->pingAbout ? "about " : "", g->ping);
-            snprintf(above, sizeof(above), "%s, %s%s", cells[i].cell[FRONT_GAME_NAME], cells[i].cell[FRONT_GAME_MAP], ping);
+            snprintf(above, sizeof(above), "%s, %s%s", cells[i].cell[0], cells[i].cell[2], ping);
             frontFolderInfoAbove(above);
         }
     }
-    return frontFolderTableDraw(DL, title, shown, cells, count, pinned, cursor, info);
+    return frontFolderTableDraw(DL, title, &head, shown, cells, count, pinned, cursor, info);
 }
 
 /* A listed game chosen (A or a click) asks Play or Watch (owner, 2026-12-08, a PC joining a

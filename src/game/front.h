@@ -474,13 +474,19 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
-/* a list of games as a table on the same paper: rows[pinned] on have cells (a NULL first
- * one: a plain row, More), in columns under their names; the rows before stay above the
- * columns as the list turns its pages. No row with a ping: no such column */
-enum { FRONT_GAME_NAME, FRONT_GAME_MODE, FRONT_GAME_MAP, FRONT_GAME_STATUS, FRONT_GAME_PLAYERS, FRONT_GAME_PING, FRONT_GAME_COLS };
-typedef struct { const char *cell[FRONT_GAME_COLS]; } FrontGameRow;
-Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, const FrontGameRow *games, s32 count,
-                          s32 pinned, s32 cursor, const char *info);
+/* a list as a table on the same paper: rows[pinned] on have cells (a NULL first one: a plain
+ * row, More), in columns under their names; the rows before stay above the columns as the
+ * list turns its pages. The first column has the room the others leave */
+#define FRONT_TABLE_COLS 6
+typedef struct { const char *cell[FRONT_TABLE_COLS]; } FrontTableRow;
+typedef struct {
+    const char *head[FRONT_TABLE_COLS];   /* a column no row says anything in is left out */
+    s8 cols;
+    s8 numbers;   /* from this column on written from the right */
+    s8 gives;     /* the column that gives way when the first has too little */
+} FrontTableHead;
+Gfx *frontFolderTableDraw(Gfx *DL, const char *title, const FrontTableHead *head, const FrontOptionRow *rows,
+                          const FrontTableRow *cells, s32 count, s32 pinned, s32 cursor, const char *info);
 /* a line above the next page's info line */
 void frontFolderInfoAbove(const char *text);
 /* Multiplayer's first page: up to three big numbered rows, the mode select's, beside
