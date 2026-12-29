@@ -242,7 +242,7 @@ s32 gevrLobbyPlayerLines(s32 who, s32 mine, s32 host, GevrPlayerLine *out, s32 *
         GevrPlayerLine *l = lobbyPlayerLine(out, &n, GEVR_PLAYER_FRIEND, words[friends], NULL);
 
         l->usable = friends == GEVR_RELATION_NONE || friends == GEVR_RELATION_REQUEST;
-        l->hint = friends == GEVR_RELATION_UNKNOWN ? "They play without a friend code, or Friends is offline" : l->usable ? NULL : "Friends are in Settings and Friends";
+        l->hint = friends == GEVR_RELATION_UNKNOWN ? "No friend code, or Friends is offline" : l->usable ? NULL : "Friends are in Settings and Friends";
     }
     if (host && gevrNetSlotIsBot(who)) lobbyPlayerLine(out, &n, GEVR_PLAYER_BOT_CHARACTER, "Choose its Character", NULL);
     if (host && netHostCanKickPlayer(who)) lobbyPlayerLine(out, &n, GEVR_PLAYER_KICK, "Kick", NULL);

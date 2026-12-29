@@ -284,6 +284,8 @@ def main():
         for copy in copies:
             copy.stop()
             kill_copies(copy.folder)
+    cut = {l for copy in copies for l in re.findall(r'folder: a foot line does not fit: .*', copy.log())}
+    check('every hint fits the page', not cut, None) or print('     ' + '; '.join(sorted(cut)))
     if failed:
         print(f'FAIL: {len(failed)} of the lobby\'s pages: {root}')
         return 1

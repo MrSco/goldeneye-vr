@@ -10186,6 +10186,14 @@ static Gfx *frontFolderFootLine(Gfx *DL, const char *words, s32 y, s32 left, s32
     s32 x;
 
     frontPanelFit(text, sizeof(text), words, right - FOLDER_LEFT - 4, ptrFontBankGothicChars, ptrFontBankGothic);
+    if (strcmp(text, words) != 0)
+    {
+        /* a hint nobody can read to its end: the tests look for this */
+        static char said[96];
+
+        if (strncmp(said, words, sizeof(said) - 1) != 0) sysLogPrintf(LOG_NOTE, "folder: a foot line does not fit: %s", words);
+        snprintf(said, sizeof(said), "%s", words);
+    }
     textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     x = left ? FOLDER_LEFT + 2 : FOLDER_LEFT + (right - FOLDER_LEFT - tw) / 2;
     return frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
