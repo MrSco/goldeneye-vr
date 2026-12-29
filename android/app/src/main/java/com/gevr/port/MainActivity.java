@@ -359,18 +359,20 @@ public class MainActivity extends SDLActivity {
      * Whether files outside the app's folder (Download) can be read by path: 0 never, 1 once the
      * player allows it, 2 yes. Android 10 with the quest1 flavor's requestLegacyExternalStorage, and
      * the Steam Frame (issue #445): its Lepton opens the system's file window out of sight, and grants
-     * the frame flavor's all-files access at install. Elsewhere Android 11 and later never allow it,
-     * and there the system's file window works.
+     * the frame flavor's all-files access at install; where it has not (and Download shows nothing),
+     * the list asks for it. Elsewhere Android 11 and later never allow it, and there the system's file
+     * window works.
      */
     public int sharedStorageAccess() {
         if ("frame".equals(BuildConfig.FLAVOR)) {
+            final boolean all = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+            final String[] seen = all && storageLogged ? null : new File("/sdcard/Download").list();
             if (!storageLogged) {
                 storageLogged = true;
-                Log.i(TAG, "Storage: all files " + (android.os.Build.VERSION.SDK_INT < 30
-                        || android.os.Environment.isExternalStorageManager()) + ", Download "
-                        + (new File("/sdcard/Download").list() != null ? "read" : "not read"));
+                Log.i(TAG, "Storage: all files " + all + ", Download "
+                        + (seen != null ? seen.length + " files" : "not read"));
             }
-            return 2;
+            return all || (seen != null && seen.length > 0) ? 2 : 1;
         }
         if (android.os.Build.VERSION.SDK_INT != 29 || !android.os.Environment.isExternalStorageLegacy()) return 0;
         return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -378,8 +380,19 @@ public class MainActivity extends SDLActivity {
     }
 
     public void askSharedStorage() {
-        runOnUiThread(() -> requestPermissions(
-                new String[] { android.Manifest.permission.READ_EXTERNAL_STORAGE }, REQUEST_STORAGE));
+        runOnUiThread(() -> {
+            if ("frame".equals(BuildConfig.FLAVOR) && android.os.Build.VERSION.SDK_INT >= 30) {
+                // all-files access has no question of its own, only its page in the settings
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.fromParts("package", getPackageName(), null)));
+                } catch (Exception e) {
+                    Log.e(TAG, "No page for the storage access", e);
+                }
+                return;
+            }
+            requestPermissions(new String[] { android.Manifest.permission.READ_EXTERNAL_STORAGE }, REQUEST_STORAGE);
+        });
     }
 
     /** Before an open...Picker call: that picker takes this file. */

@@ -4,8 +4,10 @@ Quest's folder. Its APK now has the game's own file list on the Frame's Download
 
   a. the merged manifests: the Frame's APK may read all files (Lepton grants it after an install), and
      no other flavor asks for that
-  b. MainActivity.sharedStorageAccess gives the frame flavor the list, and the list there offers
-     no system window; the launcher also looks beside the APK, whose folder Lepton mounts whole
+  b. MainActivity.sharedStorageAccess gives the frame flavor the list (without the access and with
+     nothing to see, the list's page that asks for it, and Allow opens the settings' page), and the
+     list there offers no system window; the launcher also looks beside the APK, whose folder
+     Lepton mounts whole
   c. the class: no text a player reads names an APK's folder by hand. Four APKs, three packages:
      it comes from the folder the game itself uses (vr_menus.cpp dataDirOverUsb)
 The list itself: test_launcher_ui.py and test_file_list_play.py.
@@ -36,7 +38,10 @@ def check_list():
     java = (ANDROID / "app/src/main/java/com/gevr/port/MainActivity.java").read_text(encoding="utf-8")
     body = java[java.index("public int sharedStorageAccess() {"):]
     frame = body[body.index('if ("frame".equals(BuildConfig.FLAVOR)) {'):body.index("Build.VERSION.SDK_INT != 29")]
-    assert "return 2;" in frame, frame
+    assert re.search(r"return all \|\| \(seen != null && seen\.length > 0\) \? 2 : 1;", frame), frame
+    ask = body[body.index("public void askSharedStorage() {"):body.index("public void useFile(")]
+    assert re.search(r'"frame"\.equals\(BuildConfig\.FLAVOR\).*ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION.*return;.*requestPermissions',
+                     ask, re.S), ask
     menus = (ROOT / "port/vr/vr_menus.cpp").read_text(encoding="utf-8")
     assert re.search(r"#ifdef GEVR_FRAME\s+s_fileList\.systemLabel\.clear\(\);", menus)
     roms = menus[menus.index("std::vector<RomInfo> findRoms("):]
